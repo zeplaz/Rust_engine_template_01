@@ -520,7 +520,7 @@ pub fn sync_truck_presentation(
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct ParkedHeading(pub Vec2);
 
-/// Depot yards and the truck lots that park for them (read only).
+/// Depot yards, the truck lots that park for them, works drop-off pads and the roads (read only).
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct YardBays<'w, 's> {
     sites: Query<'w, 's, &'static crate::economy::logistics::orders::LogisticsOrderSite>,
@@ -536,6 +536,39 @@ pub struct YardBays<'w, 's> {
         &'static crate::construction::site_staging::DepotYard,
         With<crate::construction::site_staging::TruckLot>,
     >,
+    pads: Query<
+        'w,
+        's,
+        &'static crate::construction::site_staging::SiteStagingArea,
+        (
+            With<crate::construction::corridor_works::CorridorWorksSite>,
+            Without<crate::construction::site_staging::DepotYard>,
+        ),
+    >,
+    network: Option<Res<'w, crate::construction::CorridorNetwork>>,
+}
+
+/// A works drop-off pad as a truck crosses its edge (metres): its box and the point on the edge
+/// nearest the road.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PadGate {
+    lo: Vec2,
+    hi: Vec2,
+    gate: Vec2,
+}
+
+impl PadGate {
+    /// The gate of the pad laid out as `pad` (tile units): where the way in to the road
+    /// ([`yard_way_in`](crate::construction::site_staging::yard_way_in)) leaves it.
+    fn of(pad: &crate::construction::site_staging::DepotYard, network: &crate::construction::CorridorNetwork) -> Option<Self> {
+        let tm = crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+        let (_, road) = crate::construction::site_staging::yard_way_in(pad.lo, pad.hi, network)?;
+        Some(Self { lo: pad.lo * tm, hi: pad.hi * tm, gate: road.clamp(pad.lo, pad.hi) * tm })
+    }
+
+    fn holds(&self, p: Vec2) -> bool {
+        p.cmpge(self.lo).all() && p.cmple(self.hi).all()
+    }
 }
 
 /// An idle truck with no free bay: after a short wait in sight (`SHED_AFTER_IDLE_S`) it stands
@@ -567,11 +600,15 @@ pub struct YardDrive {
     bayless_s: f32,
     /// Has had a bay before.
     parked_once: bool,
+    /// The works pad of that bay; `None` at a depot, whose driveway is part of the road route.
+    pad: Option<PadGate>,
+    /// Pad edge point still to be driven through.
+    via: Option<Vec2>,
 }
 
 impl YardDrive {
     fn start(at: Vec2, bay: Option<Vec2>) -> Self {
-        Self { at, bay, driving: false, stood: false, bayless_s: 0.0, parked_once: bay.is_some() }
+        Self { at, bay, driving: false, stood: false, bayless_s: 0.0, parked_once: bay.is_some(), pad: None, via: None }
     }
 
     /// Whether an idle truck is out of sight this frame. One already in the shed stays there; one
@@ -588,14 +625,36 @@ impl YardDrive {
     }
 
     /// Where to draw a truck that belongs at `target` (its `bay`, or on the road), allowed `reach`
-    /// metres this frame, and the way it is driving while it has not got there.
+    /// metres this frame, and the way it is driving while it has not got there. At a works pad it
+    /// drives between bay and road through the pad's gate, and waits there while the sim still has
+    /// the departing truck on the pad.
     fn follow(&mut self, target: Vec2, bay: Option<Vec2>, reach: f32) -> (Vec2, Option<Vec2>) {
         // Only leaving, entering or changing a bay is driven; the road itself is the sim's.
-        self.driving |= bay != self.bay;
+        if bay != self.bay {
+            self.driving = true;
+            // Leaving always goes by the gate; parking only from off the pad.
+            self.via = self.pad.filter(|p| bay.is_none() || !p.holds(self.at)).map(|p| p.gate);
+        }
         self.bay = bay;
+        let far = self.at.distance(target) > YARD_DRIVE_MAX_M;
+        if let Some(gate) = self.via.filter(|_| !far) {
+            let to_gate = gate - self.at;
+            if to_gate.length() > reach {
+                let dir = to_gate.normalize();
+                self.at += dir * reach;
+                return (self.at, Some(dir));
+            }
+            self.at = gate;
+            if let Some(pad) = self.pad.filter(|p| bay.is_none() && p.holds(target)) {
+                return (gate, Some((gate - (pad.lo + pad.hi) * 0.5).normalize_or(Vec2::Y)));
+            }
+            self.via = None;
+            return (gate, Some((target - gate).normalize_or(Vec2::Y)));
+        }
+        self.via = None;
         let gap = target - self.at;
         let left = gap.length();
-        if !self.driving || left <= reach || left > YARD_DRIVE_MAX_M {
+        if !self.driving || left <= reach || far {
             self.driving = false;
             self.at = target;
             return (target, None);
@@ -623,10 +682,11 @@ fn assign_bays(ids: &[VehicleId], bays: &[Vec2], held: &HashMap<VehicleId, Vec2>
     ids.iter().zip(kept).map(|(id, k)| (*id, k.or_else(|| free.next()).map(|k| bays[k]))).collect()
 }
 
-/// Trucks standing at a depot (idle, loading, unloading, or queued to pull out) are drawn in its
-/// yard's bays, in vehicle-id order, instead of piled on the depot point, and drive between bay
-/// and road. Presentation only: reads the order sim, sim time, the site registry and the yard
-/// layout ([`DepotYard`]); writes truck transforms.
+/// Trucks standing at a depot or a works drop-off yard (idle, loading, unloading, or queued to
+/// pull out) are drawn in its bays, in vehicle-id order, instead of piled on the site point or the
+/// grass beside it, and drive between bay and road (at a works pad through its road-side edge).
+/// Presentation only: reads the order sim, sim time, the site registry, the yard and pad layouts
+/// and the roads; writes truck transforms.
 pub fn park_trucks_in_yard_bays(
     mut commands: Commands,
     sim: Option<Res<LogisticsOrderSimRes>>,
@@ -658,6 +718,8 @@ pub fn park_trucks_in_yard_bays(
     // Bay per standing truck while bays last; idle trucks past that (or at a depot whose yard is
     // not laid out yet, e.g. the first frames) wait in the shed instead of a queue into the trees.
     let mut bay_of: HashMap<VehicleId, Option<Vec2>> = HashMap::new();
+    // Trucks given a bay this frame: the works pad it is on, if it is one.
+    let mut pad_of: HashMap<VehicleId, Option<PadGate>> = HashMap::new();
     // The bay each truck is in now (tile units).
     let held: HashMap<VehicleId, Vec2> = trucks
         .iter()
@@ -669,6 +731,12 @@ pub fn park_trucks_in_yard_bays(
         let lot = entity.and_then(|e| yards.yards.get(*e).ok()).map(|y| {
             crate::construction::site_staging::site_bays(y, yards.lots.iter())
         });
+        // A works drop-off pad parks trucks the same way (drawing only, no parking capacity).
+        let pad = entity
+            .and_then(|e| yards.pads.get(*e).ok())
+            .and_then(|a| crate::construction::site_staging::DepotYard::over(&a.tiles));
+        let gate = pad.as_ref().zip(yards.network.as_deref()).and_then(|(p, n)| PadGate::of(p, n));
+        let lot = lot.or_else(|| pad.map(|p| p.bays));
         // A depot whose yard is not laid yet: nobody stands on its junction, busy or not.
         let no_yard_yet = lot.is_none()
             && entity
@@ -679,6 +747,7 @@ pub fn park_trucks_in_yard_bays(
             match bay {
                 Some(b) => {
                     bay_of.insert(id, Some(b));
+                    pad_of.insert(id, gate);
                 }
                 // Only idle trucks wait out of sight; a working one stays on the road.
                 None if no_yard_yet || is_depot_idle(&sim, id) => {
@@ -705,6 +774,9 @@ pub fn park_trucks_in_yard_bays(
                 // bay from the start.
                 *drive = YardDrive::start(bay.unwrap_or(road), bay);
             }
+            if let Some(pad) = pad_of.get(&tp.vehicle_id) {
+                drive.pad = *pad;
+            }
             drive.parked_once |= bay.is_some();
             let hide = drive.goes_in_shed(idle_without_bay, in_shed, sim_secs);
             let off_bay = if idle_without_bay && !hide { drive.lingers_at(road) } else { road };
@@ -714,7 +786,8 @@ pub fn park_trucks_in_yard_bays(
         } else {
             // Never drawn before: nothing in sight to keep.
             let target = bay.unwrap_or(road);
-            commands.entity(e).try_insert(YardDrive::start(target, bay));
+            let pad = pad_of.get(&tp.vehicle_id).copied().flatten();
+            commands.entity(e).try_insert(YardDrive { pad, ..YardDrive::start(target, bay) });
             (idle_without_bay, (target, None))
         };
         tf.translation.x = at.x;
@@ -806,6 +879,73 @@ mod parked_tests {
         // A loaded save is not a drive.
         let far = Vec2::splat(4000.0);
         assert_eq!(drive.follow(far, None, 24.0), (far, None));
+    }
+
+    #[test]
+    fn a_truck_leaves_and_enters_a_works_pad_through_its_road_side() {
+        let gate = Vec2::new(48.0, 24.0);
+        let pad = PadGate { lo: Vec2::ZERO, hi: Vec2::splat(48.0), gate };
+        let bay = Vec2::new(12.0, 8.0);
+        let mut drive = YardDrive { pad: Some(pad), ..YardDrive::start(bay, Some(bay)) };
+        // The sim sets off from the pad's centre: the truck drives to the gate and waits there.
+        let centre = Vec2::splat(24.0);
+        for _ in 0..10 {
+            drive.follow(centre, None, 10.0);
+        }
+        assert_eq!(drive.follow(centre, None, 10.0), (gate, Some(Vec2::X)));
+        let road = Vec2::new(80.0, 24.0);
+        assert_eq!(drive.follow(road, None, 40.0), (gate, Some(Vec2::X)));
+        assert_eq!(drive.follow(road, None, 40.0), (road, None));
+        // Back in: by the gate first, then to the bay.
+        let (mut at, mut through) = (road, false);
+        for _ in 0..20 {
+            at = drive.follow(bay, Some(bay), 10.0).0;
+            through |= at.distance(gate) < 1e-3;
+        }
+        assert!(through && at == bay, "{at}");
+    }
+
+    /// Dam game: trucks at a road works drop-off stood on the grass beside the pad.
+    #[test]
+    fn a_truck_unloading_at_a_works_yard_stands_in_a_bay_on_the_pad() {
+        use crate::construction::corridor_works::CorridorWorksSite;
+        use crate::construction::site_staging::{DepotYard, SiteStagingArea};
+        use crate::economy::logistics::orders::{CargoClassMask, Leg, LogisticsOrderCommand, OwnerId};
+        let works = SiteId(1);
+        let mut app = App::new();
+        app.init_resource::<LogisticsOrderSimRes>()
+            .init_resource::<LogisticsSiteRegistry>()
+            .init_resource::<SimTimeMicros>()
+            .add_systems(Update, park_trucks_in_yard_bays);
+        let tiles: Vec<IVec2> = (0..3).flat_map(|x| (10..13).map(move |z| IVec2::new(x, z))).collect();
+        let tm = crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+        let bays: Vec<Vec2> = DepotYard::over(&tiles).expect("a pad").bays.iter().map(|b| *b * tm).collect();
+        let area = SiteStagingArea { tiles, centre: Vec2::new(1.5, 11.5) };
+        let site = app.world_mut().spawn((CorridorWorksSite { owner: OwnerId(0), anchor: Vec2::new(1.5, 8.5) }, area)).id();
+        app.world_mut().resource_mut::<LogisticsSiteRegistry>().entity_of.insert(works, site);
+        app.world_mut()
+            .resource_mut::<LogisticsSiteRegistry>()
+            .travel
+            .positions
+            .insert(works, [1.5 * tm, 11.5 * tm]);
+        let vehicle_id = {
+            let mut res = app.world_mut().resource_mut::<LogisticsOrderSimRes>();
+            res.sim.apply(LogisticsOrderCommand::RegisterSite { site: works, name: "Works".into() });
+            res.sim.apply(LogisticsOrderCommand::AddVehicle {
+                owner: OwnerId(0),
+                home: works,
+                class_mask: CargoClassMask::FREIGHT,
+                capacity_units: 10,
+                speed_mps: 10.0,
+            });
+            let (id, truck) = res.sim.vehicles.iter_mut().next().expect("one truck");
+            truck.phase = VehiclePhase::Unloading(Leg::new(5));
+            *id
+        };
+        let truck = app.world_mut().spawn((TruckPresentation { vehicle_id, wagons: 0 }, Transform::default())).id();
+        app.update();
+        let place = app.world().get::<Transform>(truck).expect("truck").translation.truncate();
+        assert!(bays.iter().any(|b| b.distance(place) < 0.1), "{place} is not in a bay");
     }
 
     /// No free bay, and a job given and taken back every three seconds: the truck was drawn while it

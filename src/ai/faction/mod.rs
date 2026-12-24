@@ -29,6 +29,7 @@ pub mod engineering;
 pub mod rng;
 pub mod start;
 pub mod start_ground;
+pub mod truck_yard;
 
 #[cfg(test)]
 mod scenario;
@@ -749,6 +750,10 @@ impl Plugin for FactionAiPlugin {
                     powerhouse_upgrade::ai_queue_powerhouse_upgrades_system,
                     research::ai_research_pick_system,
                     engineering::ai_engineering_flow_system,
+                    // Before the yard owner drains the queue, so one faction never has two asks in it.
+                    truck_yard::ai_extend_yard_for_waiting_trucks_system
+                        .after(crate::construction::site_staging::ai_extend_full_yards_system)
+                        .before(crate::construction::site_staging::lay_lot_plans_system),
                 )
                     .chain()
                     .in_set(FactionAiSet::Tick),

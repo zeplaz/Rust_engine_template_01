@@ -528,8 +528,8 @@ pub fn attach_depot_yard_system(
         }
     }
     // Roads plus a one-tile verge: the yard keeps clear of them, so its driveway is always a
-    // stretch of real road with a junction on the main road.
-    let roads = road_and_verge_tiles(network.as_deref());
+    // stretch of real road with a junction on the main road. Only worked out when a yard is sited.
+    let roads = std::cell::LazyCell::new(|| road_and_verge_tiles(network.as_deref()));
     let unusable = |t: IVec2| t.x < 0 || t.y < 0 || water.is_water(t.x, t.y) || roads.contains(&t);
     for (e, site, slot, yard, by_hand) in &depots {
         if site.role != crate::economy::logistics::orders::SiteRole::Depot {
@@ -764,6 +764,17 @@ pub fn yard_earthworks(
     out
 }
 
+/// What [`grade_depot_yards_system`] has levelled.
+#[derive(Default)]
+pub struct GradedYards {
+    /// Network revision of the last pass over the yards (`None` inside: no network).
+    seen_revision: Option<Option<u64>>,
+    /// Per yard: box and road tile it was levelled for.
+    graded: std::collections::HashMap<Entity, (IVec2, IVec2, Option<IVec2>)>,
+    /// Per yard: cut / fill (m) it has on the ground.
+    applied: std::collections::HashMap<Entity, std::collections::HashMap<IVec2, f32>>,
+}
+
 /// Level each yard flush with the road its driveway joins (terrain's deform queue, like a road's
 /// cut and fill): the yard tiles and the verge tiles the driveway crosses go to the road's height,
 /// so the lot is flat, trucks stand on it, and the short driveway has no step to climb (a yard
@@ -775,12 +786,20 @@ pub fn grade_depot_yards_system(
     heights: GroundHeights,
     network: Option<Res<CorridorNetwork>>,
     mut queue: ResMut<crate::terrain::ground_deform::GroundDeformQueue>,
-    mut graded: Local<std::collections::HashMap<Entity, (IVec2, IVec2, Option<IVec2>)>>,
-    mut applied: Local<std::collections::HashMap<Entity, std::collections::HashMap<IVec2, f32>>>,
+    mut book: Local<GradedYards>,
+    moved: Query<(), Changed<DepotYard>>,
 ) {
     if !heights.live() {
+        book.seen_revision = None;
         return;
     }
+    // A yard's way in follows from its box and the roads alone.
+    let revision = network.as_deref().map(|n| n.revision);
+    if book.seen_revision == Some(revision) && moved.is_empty() {
+        return;
+    }
+    let GradedYards { seen_revision, graded, applied } = &mut *book;
+    *seen_revision = Some(revision);
     for (e, lot) in &yards {
         let (lo, hi) = (lot.lo.as_ivec2(), lot.hi.as_ivec2());
         // Levelled for the driveway that stands now: its own end is the nearest road from here on.
@@ -822,16 +841,62 @@ pub fn grade_depot_yards_system(
     }
 }
 
+/// Network revision, sim step, link state, water ready, map known.
+type AuthoredSeen = (u64, Option<u64>, u64, bool, bool);
+
+/// What authored-access staging is worked out from, besides the roads and water (read only).
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct AuthoredStagingInputs<'w, 's> {
+    footprints: Query<'w, 's, &'static SiteFootprint>,
+    params: Option<Res<'w, crate::terrain::generation::world_generator_enhanced::WorldGenParams>>,
+    links: Option<Res<'w, super::corridor_link::CorridorLinkBook>>,
+    clock: Option<Res<'w, crate::systems::sim_control::SimStepClock>>,
+    edited: Query<
+        'w,
+        's,
+        (),
+        Or<(
+            Changed<SiteFootprint>,
+            Changed<SiteEntrances>,
+            Changed<SiteStagingArea>,
+            Changed<crate::strategic::PlannedSite>,
+        )>,
+    >,
+    cleared: RemovedComponents<'w, 's, SiteFootprint>,
+    seen: Local<'s, Option<AuthoredSeen>>,
+}
+
+impl AuthoredStagingInputs<'_, '_> {
+    /// Whether anything changed since the last look. Water only moves with the sim, so it is looked
+    /// at once a sim step (every frame without a clock).
+    fn take_changed(&mut self, revision: u64, water_ready: bool) -> bool {
+        use std::hash::{Hash, Hasher};
+        // The link book is written every frame: compare what is read from it.
+        let mut links = std::hash::DefaultHasher::new();
+        if let Some(book) = self.links.as_deref() {
+            book.revision.hash(&mut links);
+            for i in &book.intents {
+                if let Some(a) = &i.authored {
+                    (i.driveway_site, i.connected, a.selected).hash(&mut links);
+                }
+            }
+        }
+        let step = self.clock.as_deref().map(|c| c.steps);
+        let now = (revision, step, links.finish(), water_ready, self.params.is_some());
+        let cleared = self.cleared.read().count() > 0;
+        let same = self.seen.replace(now) == Some(now);
+        !same || cleared || step.is_none() || !self.edited.is_empty()
+    }
+}
+
 /// Cut / re-cut access tracks when roads change or a site gets its staging area.
 pub fn link_staging_to_roads_system(
     mut commands: Commands,
     network: Option<Res<CorridorNetwork>>,
     mut legacy: Query<(&SiteStagingArea, &mut SiteAccessTrack, Option<&SiteEntrances>)>,
     authored: Query<(Entity, &crate::strategic::PlannedSite, &SiteEntrances, Option<&SiteStagingArea>)>,
-    footprints: Query<&SiteFootprint>,
     water: WaterTileProbe,
-    params: Option<Res<crate::terrain::generation::world_generator_enhanced::WorldGenParams>>,
-    links: Option<Res<super::corridor_link::CorridorLinkBook>>,
+    mut inputs: AuthoredStagingInputs,
 ) {
     let Some(network) = network.as_deref() else {
         return;
@@ -855,12 +920,13 @@ pub fn link_staging_to_roads_system(
         entrances.authored_access()?;
         Some((e, site.site_id.0, area))
     }).peekable();
-    if authored.peek().is_none() {
+    if authored.peek().is_none() || !inputs.take_changed(network.revision, water.ready()) {
         return;
     }
-    let occupied: std::collections::HashSet<_> = footprints.iter().flat_map(|fp| fp.tiles.iter().copied()).collect();
+    let (params, links) = (inputs.params.as_deref(), inputs.links.as_deref());
+    let occupied: std::collections::HashSet<_> = inputs.footprints.iter().flat_map(|fp| fp.tiles.iter().copied()).collect();
     for (e, site_id, area) in authored {
-        let selected = params.as_deref().zip(links.as_deref()).and_then(|(params, links)| {
+        let selected = params.zip(links).and_then(|(params, links)| {
             let link = links.intents.iter().find(|link| link.driveway_site == Some(site_id) && link.connected)?;
             let authored = link.authored.as_ref()?;
             let path = authored.paths.get(authored.selected?)?;
@@ -1150,6 +1216,161 @@ mod tests {
         assert!(level_yard_to(&tiles, |_| Some(14.1), Some(14.0)).is_empty());
     }
 
+    fn flat_water() -> crate::systems::water::WorldStaticWaterDepth {
+        crate::systems::water::WorldStaticWaterDepth { width: 64, height: 64, depth_m: vec![0.0; 64 * 64], stamp: 1 }
+    }
+
+    fn add_road(app: &mut App, a: (u32, u32), b: (u32, u32)) {
+        let gravel = CorridorKind::Road { tier: crate::infrastructure::RoadTier::Gravel, lanes: 1 };
+        let tile = |(x, z)| crate::strategic::BuildSiteTile { x, z };
+        app.world_mut().resource_mut::<CorridorNetwork>().add_segment(gravel, tile(a), tile(b)).expect("road");
+    }
+
+    #[test]
+    fn a_standing_yard_still_moves_off_a_new_road() {
+        use crate::economy::logistics::orders::{LogisticsOrderSite, OwnerId, SiteRole};
+        let mut app = App::new();
+        app.insert_resource(flat_water())
+            .init_resource::<CorridorNetwork>()
+            .add_message::<super::super::corridor_link::CorridorLinkCommand>()
+            .add_systems(Update, attach_depot_yard_system);
+        let site = LogisticsOrderSite {
+            name: "HQ".into(),
+            owner: OwnerId::PLAYER,
+            role: SiteRole::Depot,
+            position_m: Some([20.5 * 16.0, 20.5 * 16.0]),
+        };
+        let hq = app.world_mut().spawn(site).id();
+        app.update();
+        app.update();
+        let first = app.world().get::<SiteStagingArea>(hq).expect("yard").clone();
+        let row = first.centre.y as u32;
+        add_road(&mut app, (5, row), (45, row));
+        app.update();
+        let moved = app.world().get::<SiteStagingArea>(hq).expect("yard");
+        assert_ne!(*moved, first);
+        let roads = road_and_verge_tiles(Some(app.world().resource::<CorridorNetwork>()));
+        assert!(moved.tiles.iter().all(|t| !roads.contains(t)));
+    }
+
+    #[test]
+    fn yards_are_levelled_again_only_when_a_yard_or_the_roads_change() {
+        use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
+        use crate::terrain::generation::WorldGenDenseTerrainCache;
+        use crate::terrain::ground_deform::GroundDeformQueue;
+        let mut app = App::new();
+        // Ground rises 1 m a tile eastward.
+        app.insert_resource(WorldGenParams { width: 64, height: 64, elevation_range_m: 100.0, ..default() })
+            .insert_resource(WorldGenDenseTerrainCache {
+                width: 64,
+                height: 64,
+                elevation: (0..64 * 64).map(|i| (i % 64) as f32 * 0.01).collect(),
+                moisture: Vec::new(),
+                temperature: Vec::new(),
+                family: Vec::new(),
+                region_index: Vec::new(),
+            })
+            .init_resource::<CorridorNetwork>()
+            .init_resource::<GroundDeformQueue>()
+            .add_systems(Update, grade_depot_yards_system);
+        let yard = app.world_mut().spawn(DepotYard::over(&rect(20, 30, 3, 3)).expect("yard")).id();
+        let ops = |app: &App| app.world().resource::<GroundDeformQueue>().len();
+        app.update();
+        app.update();
+        assert_eq!(ops(&app), 1);
+        add_road(&mut app, (26, 20), (26, 45));
+        app.update();
+        assert_eq!(ops(&app), 2, "a new road re-levels");
+        app.update();
+        app.world_mut().entity_mut(yard).insert(DepotYard::over(&rect(20, 36, 3, 3)).expect("yard"));
+        app.update();
+        assert_eq!(ops(&app), 3, "a moved yard is levelled");
+    }
+
+    #[test]
+    fn ai_yard_patience_is_counted_once_a_sim_step() {
+        use crate::economy::logistics::orders::{LogisticsOrderSimRes, LogisticsSiteRegistry};
+        use crate::systems::sim_control::SimStepClock;
+        let mut app = App::new();
+        app.init_resource::<LogisticsOrderSimRes>()
+            .init_resource::<LogisticsSiteRegistry>()
+            .init_resource::<SimStepClock>()
+            .init_resource::<LotPlanQueue>()
+            .add_systems(Update, ai_extend_full_yards_system);
+        let plan = LotPlan::between(IVec2::new(3, 4), IVec2::new(4, 6), 1);
+        app.world_mut().resource_mut::<LotPlanQueue>().accept(plan, YardTier::Gravel, false);
+        app.update();
+        app.world_mut().resource_mut::<SimStepClock>().steps += AI_LOT_PATIENCE_STEPS;
+        app.update();
+        let cancels = |app: &mut App| std::mem::take(&mut app.world_mut().resource_mut::<LotPlanQueue>().cancels);
+        assert_eq!(cancels(&mut app).len(), 1);
+        app.update();
+        assert!(cancels(&mut app).is_empty(), "same step: not looked at again");
+        app.world_mut().resource_mut::<SimStepClock>().steps += 1;
+        app.update();
+        assert_eq!(cancels(&mut app).len(), 1);
+    }
+
+    #[test]
+    fn authored_staging_follows_its_link_and_new_buildings_between_sim_steps() {
+        use super::super::corridor_link::{apply_link_command, CorridorLinkBook, CorridorLinkCommand};
+        use super::super::studio_entrance::DoorLayout;
+        use crate::strategic::{BuildSiteTile, FootprintTiles, LayerType, PlannedSite, SiteArchetype, SiteId};
+        let origin = BuildSiteTile { x: 10, z: 10 };
+        let footprint = FootprintTiles { width: 1, depth: 1 };
+        let entrances = DoorLayout::parse(serde_json::json!({"width": 4, "depth": 4, "cells": [], "access": {
+            "version": 1, "lot": [0, 0, 4, 4], "doors": [], "ties": [], "routes": [],
+            "pads": [], "reserved_open": []
+        }}))
+        .unwrap()
+        .placed(origin, footprint, 0, false)
+        .unwrap();
+        let path = AuthoredServicePath {
+            facing: Vec2::Y,
+            waypoints: vec![Vec2::new(20.5, 20.5), Vec2::new(20.5, 24.5)],
+            pad_tiles: vec![IVec2::new(20, 24)],
+        };
+        let mut book = CorridorLinkBook::default();
+        apply_link_command(&mut book, CorridorLinkCommand::AuthoredDriveway {
+            owner_slot: 0,
+            site_id: 7,
+            footprint: (Vec2::new(10.0, 10.0), Vec2::new(11.0, 11.0)),
+            paths: vec![path],
+            blocked: Default::default(),
+            reserved: Default::default(),
+        });
+        let mut app = App::new();
+        app.insert_resource(flat_water())
+            .insert_resource(crate::terrain::generation::world_generator_enhanced::WorldGenParams::default())
+            .insert_resource(book)
+            .init_resource::<CorridorNetwork>()
+            .init_resource::<crate::systems::sim_control::SimStepClock>()
+            .add_systems(Update, link_staging_to_roads_system);
+        let planned = PlannedSite {
+            site_id: SiteId(7),
+            origin,
+            footprint,
+            archetype: SiteArchetype::Factory,
+            layer: LayerType::Surface,
+            catalog_id: None,
+            placement: None,
+        };
+        let site = app.world_mut().spawn((planned, entrances)).id();
+        app.update();
+        assert!(app.world().get::<SiteStagingArea>(site).is_none(), "not linked yet");
+        {
+            let mut book = app.world_mut().resource_mut::<CorridorLinkBook>();
+            book.intents[0].connected = true;
+            book.intents[0].authored.as_mut().expect("authored").selected = Some(0);
+        }
+        app.update();
+        app.update();
+        assert!(app.world().get::<SiteStagingArea>(site).is_some(), "linked");
+        app.world_mut().spawn(SiteFootprint { tiles: vec![IVec2::new(20, 22)], layer: LayerType::Surface });
+        app.update();
+        assert!(app.world().get::<SiteStagingArea>(site).is_none(), "built over");
+    }
+
     #[test]
     fn a_yard_without_a_road_into_it_gets_road_spans_queued() {
         use crate::construction::corridor_link::{attempt_link_commit, enqueue_driveway, CorridorLinkBook, LinkKind};
@@ -1343,7 +1564,7 @@ impl YardTier {
     pub fn gives(self) -> &'static str {
         match self {
             Self::Gravel => "Parking bays",
-            Self::Paved => "A paved surface; truck speed stays the same for now",
+            Self::Paved => "A paved surface; trucks load and unload in 20% less time",
         }
     }
 }
@@ -1946,6 +2167,17 @@ const AI_YARD_OVERFLOW_STEPS: u32 = 120;
 /// may try another side of the yard later, so a shortage never holds ground or stock for good.
 const AI_LOT_PATIENCE_STEPS: u64 = 1800;
 
+/// What [`ai_extend_full_yards_system`] counts between sim steps.
+#[derive(Default)]
+pub struct AiYardWatch {
+    /// Last sim step looked at.
+    stepped: Option<u64>,
+    /// Per depot site: steps over its bays, step last seen, next side to try.
+    over: std::collections::HashMap<u32, (u32, u64, u8)>,
+    /// Per waiting lot (works id): step it was first seen.
+    waiting_since: std::collections::HashMap<u32, u64>,
+}
+
 /// The AI grows a depot's yard when more trucks stand there than it has bays (TY-4): one row
 /// (or column) along a side of the yard, a side per try; the owner drops plans that do not fit.
 pub fn ai_extend_full_yards_system(
@@ -1955,14 +2187,19 @@ pub fn ai_extend_full_yards_system(
     lots: Query<&DepotYard, With<TruckLot>>,
     clock: Option<Res<crate::systems::sim_control::SimStepClock>>,
     mut queue: ResMut<LotPlanQueue>,
-    mut over: Local<std::collections::HashMap<u32, (u32, u64, u8)>>,
-    mut waiting_since: Local<std::collections::HashMap<u32, u64>>,
+    mut watch: Local<AiYardWatch>,
 ) {
     use crate::economy::logistics::orders::VehiclePhase;
     let (Some(sim), Some(registry), Some(clock)) = (sim, registry, clock) else {
         return;
     };
+    // Trucks move and patience runs in sim steps: nothing to count between them.
     let step = clock.steps;
+    if watch.stepped == Some(step) {
+        return;
+    }
+    let AiYardWatch { stepped, over, waiting_since } = &mut *watch;
+    *stepped = Some(step);
     waiting_since.retain(|id, _| queue.waiting.iter().any(|w| w.works_id == *id));
     let late: Vec<u32> = queue
         .waiting

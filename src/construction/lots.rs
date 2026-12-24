@@ -104,8 +104,26 @@ pub fn yard_extensions(
         .collect()
 }
 
-/// Looks up the free sides of the yard whose card is open, on the same terms as the lot tool. None
-/// while something is being built onto that yard or it is being paved: its box is about to change.
+/// Sides `yard` can grow to now, on the same terms as the lot tool. None while something is being
+/// built onto it or it is being paved: its box is about to change.
+#[must_use]
+pub(crate) fn free_yard_extensions(
+    yard: &DepotYard,
+    owner_slot: u8,
+    tier: YardTier,
+    ground: &LotGround,
+    queue: &LotPlanQueue,
+) -> Vec<YardExtension> {
+    let at = yard_box(yard);
+    if queue.building_onto(at) || queue.paving(at) {
+        return Vec::new();
+    }
+    let mut taken = ground.taken(&[]);
+    taken.extend(queue.waiting_tiles());
+    yard_extensions(at, owner_slot, tier, |plan| ground.problem(plan, &taken).is_none())
+}
+
+/// Looks up the free sides of the yard whose card is open.
 pub fn find_yard_extensions_system(
     mut offers: ResMut<YardExtensions>,
     yards: Query<(&DepotYard, Option<&YardTier>)>,
@@ -125,16 +143,8 @@ pub fn find_yard_extensions_system(
         return;
     }
     *frames = 0;
-    let at = yard_box(yard);
-    let sides = if queue.building_onto(at) || queue.paving(at) {
-        Vec::new()
-    } else {
-        let mut taken = ground.taken(&[]);
-        taken.extend(queue.waiting_tiles());
-        yard_extensions(at, crate::economy::logistics::orders::OwnerId::PLAYER.0, tier.copied().unwrap_or_default(), |plan| {
-            ground.problem(plan, &taken).is_none()
-        })
-    };
+    let tier = tier.copied().unwrap_or_default();
+    let sides = free_yard_extensions(yard, crate::economy::logistics::orders::OwnerId::PLAYER.0, tier, &ground, &queue);
     if offers.found_for != Some(e) || offers.sides != sides {
         offers.found_for = Some(e);
         offers.sides = sides;
