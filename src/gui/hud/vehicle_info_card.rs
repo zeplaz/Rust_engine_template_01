@@ -75,7 +75,7 @@ pub fn vehicle_card_lines(v: &Vehicle, site_name: &dyn Fn(u32) -> String, select
     }
     if let Some(trip) = &v.road_trip {
         if trip.is_held() {
-            lines.push(format!("Road held: {}", trip.hold_reason.map_or("Awaiting validated continuation", |r| r.label())));
+            lines.push(format!("Road held: {}", trip.hold_reason.map_or("waiting for a route", |r| r.label())));
         } else if trip.is_suffix {
             lines.push(format!("Validated bypass: {:.0}% of remaining route", trip.fraction() * 100.0));
         }
@@ -326,5 +326,12 @@ mod tests {
         assert!(text.contains("Position unknown") && text.contains("Order #3") && text.contains("inbound claim 40"));
         assert!(text.contains("load a verified earlier save"));
         assert!(!text.contains("Speed:") && !text.contains("%"));
+        // Backing off between searches there is no typed reason yet; say what it waits for.
+        let trip = "(points_m: [], accepted_revision: 1, pair: ((1), (2)), pose_m: (0.0, 0.0), segment: 0, \
+                    segment_offset_m: 0.0, driven_m: 0.0, length_m: 100.0, delay_ticks: 0, held: true)";
+        let mut waiting = v.clone();
+        waiting.road_trip = Some(ron::from_str(trip).unwrap());
+        let text = vehicle_card_lines(&waiting, &name, 1, None).join("\n");
+        assert!(text.contains("Road held: waiting for a route"), "{text}");
     }
 }

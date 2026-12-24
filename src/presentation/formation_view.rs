@@ -19,10 +19,11 @@ use crate::combat::{
 pub const FORMATION_VEHICLE_PX_MIN: f32 = 8.0;
 use crate::gui::{MainWorldCameraOrthoTrace, WorldPresentationMode};
 use crate::presentation::vehicle_atlas::{
-    apply_vehicle_sprite, facing_from_dir, family_for_unit_kind, sprite_size_for_family,
+    apply_vehicle_sprite, damaged_sprite_tint, facing_from_dir, family_for_unit_kind, sprite_size_for_family,
     VehicleAtlasCatalog, VehicleLightingKey, VehicleLoadKey,
 };
 use crate::presentation::vehicle_grammar::VehicleGrammarRegistryRes;
+use crate::presentation::vehicle_voxel_mesher::DamageLook;
 use crate::presentation::visual_asm::{VisualActionPhase, VisualActionState};
 use crate::render::pixel_world::PixelWorldCameraFrame;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
@@ -296,6 +297,8 @@ pub fn sync_formation_presentation(
             apply_vehicle_sprite(&mut fresh, &ctx.atlas, f, load, lighting, facing, size);
             fresh.color = sheet_tint(fresh.color, lighting);
         }
+        let damaged = damage.is_some_and(|d| DamageLook::from(d.lost).any());
+        fresh.color = damaged_sprite_tint(fresh.color, damaged);
 
         if let Some(&e) = index.by_member.get(&member_e) {
             if let Ok((_, mut tf, mut vis, mut sprite)) = q.get_mut(e) {
@@ -421,6 +424,17 @@ mod tests {
             );
         }
         atlas
+    }
+
+    #[test]
+    fn a_lost_part_scorches_the_flat_sprite_and_repair_restores_it() {
+        let base = stance_tint(0, Stance::Moving);
+        let hit = damaged_sprite_tint(base, true).to_linear();
+        let whole = base.to_linear();
+        assert!(hit.red < whole.red || hit.green < whole.green);
+        assert!(hit.green <= whole.green && hit.blue <= whole.blue);
+        assert_eq!(hit.alpha, whole.alpha);
+        assert_eq!(damaged_sprite_tint(base, false), base);
     }
 
     #[test]

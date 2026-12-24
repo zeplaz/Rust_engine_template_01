@@ -4,11 +4,14 @@
 //! **authoritative catalog** of which presentation domains share the instanced-quad backend.
 
 mod exhaust;
+mod truck_response;
 
 pub use exhaust::{
     append_exhaust_particles, publish_plant_outlets, tick_exhaust_particles, EmitterKind, PlantOutlet, PlantOutlets,
     ExhaustParticleBook, EXHAUST_SOOT_TINT, EXHAUST_STEAM_TINT, FLARE_FLAME_CLASS,
 };
+
+pub use truck_response::{append_truck_response_particles, sample_truck_motion, TruckMotionBook};
 
 use bevy::prelude::*;
 
@@ -130,6 +133,14 @@ impl Plugin for ParticleDomainRegistryPlugin {
         app.init_resource::<ParticleDomainRegistry>()
             .init_resource::<ExhaustParticleBook>()
             .init_resource::<PlantOutlets>()
-            .add_systems(Update, (tick_exhaust_particles, publish_plant_outlets));
+            .init_resource::<TruckMotionBook>()
+            .add_systems(Update, (tick_exhaust_particles, publish_plant_outlets))
+            .add_systems(
+                Update,
+                (sample_truck_motion, append_truck_response_particles)
+                    .chain()
+                    .after(append_exhaust_particles)
+                    .in_set(crate::render::extraction::FireVisualFrameSet::EmitParticles),
+            );
     }
 }

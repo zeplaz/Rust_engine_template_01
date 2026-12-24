@@ -240,6 +240,16 @@ pub fn apply_vehicle_sprite(
     sprite.custom_size = Some(size);
 }
 
+/// Flat (2D) sprite colour of a vehicle: scorched when it has lost a part, else unchanged.
+#[must_use]
+pub fn damaged_sprite_tint(color: Color, damaged: bool) -> Color {
+    if !damaged {
+        return color;
+    }
+    let c = color.to_linear();
+    Color::linear_rgba(c.red * 0.55, c.green * 0.35, c.blue * 0.3, c.alpha)
+}
+
 pub fn load_vehicle_atlas_catalog_system(
     mut commands: Commands,
     asset_server: Res<AssetServer>,

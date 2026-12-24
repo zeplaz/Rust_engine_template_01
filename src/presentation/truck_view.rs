@@ -9,7 +9,7 @@ use crate::economy::logistics::orders::{
 };
 use crate::entities::components::Waypoints;
 use crate::presentation::vehicle_atlas::{
-    apply_vehicle_sprite as apply_atlas_sprite, sprite_size_for_family, VehicleAtlasCatalog,
+    apply_vehicle_sprite as apply_atlas_sprite, damaged_sprite_tint, sprite_size_for_family, VehicleAtlasCatalog,
     VehicleLightingKey, VehicleLoadKey,
 };
 use crate::presentation::vehicle_grammar::VehicleGrammarRegistryRes;
@@ -373,10 +373,11 @@ pub fn sync_truck_presentation(
             atlas.family_for_mode(is_rail, prefer_bus).to_string()
         };
         let load = load_key(&v.phase);
+        let look = sim.sim.truck_damage.get(id).map(super::vehicle_voxel_mesher::DamageLook::from).unwrap_or_default();
         let voxel = TruckVoxelDraw {
             family_id: voxel_family_id(is_rail, prefer_bus, prefer_ural, &atlas),
             state: voxel_mesh_state(load, lighting),
-            damage: sim.sim.truck_damage.get(id).map(super::vehicle_voxel_mesher::DamageLook::from).unwrap_or_default().mesh_key(),
+            damage: look.mesh_key(),
         };
         let sprite_size = sprite_size_for_family(&family, &grammar.registry);
 
@@ -452,7 +453,7 @@ pub fn sync_truck_presentation(
                         vis.facing,
                         sprite_size,
                     );
-                    sprite.color = Color::WHITE;
+                    sprite.color = damaged_sprite_tint(Color::WHITE, look.any());
                 } else {
                     sprite.image = Handle::default();
                     sprite.texture_atlas = None;
@@ -485,7 +486,7 @@ pub fn sync_truck_presentation(
             };
             if atlas.ready && !is_rail && atlas.has_own_art(&family) {
                 apply_atlas_sprite(&mut sprite, &atlas, &family, load, lighting, facing, size);
-                sprite.color = Color::WHITE;
+                sprite.color = damaged_sprite_tint(Color::WHITE, look.any());
             }
             let e = commands
                 .spawn((
