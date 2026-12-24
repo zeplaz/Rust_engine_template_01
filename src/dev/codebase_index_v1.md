@@ -18,7 +18,7 @@ Paths below start at the repository root. Each row points to a definition. Read 
 | Sea share and beaches | src/terrain/generation/coast.rs | limit_sea, max_sea_share, near_sea. Used by compute_tiling_parallel |
 | Simulation chunks of menu worlds | src/terrain/generation/world_chunks.rs | sync_world_chunks (chunk spawner outside test scenes), open_world_in_tile_editor |
 | Play an edited map | src/terrain/generation/edited_ground.rs | EditedGround, OpenedWorldGround, PlayEditedGround (message). Sent by gui/editor/map_editor/play.rs, applied by world generation |
-| A dam's own axes | src/construction/dam_barrier.rs | DamBody::downstream (writer aim_dam_at_its_river_system), DamTurn, dam_powerhouse_tiles |
+| A dam's own axes | src/construction/dam_barrier.rs | DamBody::downstream (writer aim_dam_at_its_river_system), DamTurn, dam_powerhouse_tiles; DamBody::powerhouse_causes, damage_cause_line |
 | Optional ice age | src/terrain/generation/glacial.rs | GlacialParams, glaciate, GlacialHistory |
 | Scenario scripts | src/scenario/scenario_runner.rs | ScenarioScriptSystemSet |
 | DamFlood timeline | src/scenario/dam_flood/mod.rs | DamFloodStage, DamFloodBenchmarkBook, DamFloodPlugin |
@@ -91,13 +91,14 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Rail reservations and signal snapshot | src/economy/logistics/rail_dispatch.rs | RailSignalFrame |
 | Rail route planning and publication | src/systems/navigation/rail_legs.rs | plan_rail_legs_system, publish_rail_signal_frame_system |
 | Lot preview | src/construction/lots.rs | LotPaintGhost, LotPaintPointer |
-| Yard placement and capacity | src/construction/site_staging.rs | SiteStagingArea, DepotYard, TruckLot, LotPlanQueue, GroundHeights, YardWait, YardTier, WaitingLot, FirstYard |
+| Yard placement and capacity | src/construction/site_staging.rs | SiteStagingArea, DepotYard, TruckLot, LotPlanQueue, GroundHeights, YardWait, YardTier, WaitingLot, FirstYard, choose_joined_depot_yard, yard_track |
 | Free sides a yard can grow to | src/construction/lots.rs | YardExtensions, YardExtension |
 | First truck arrivals (sole owner) | src/economy/logistics/orders/fleet_arrival.rs | HandLaidFirstYard, WaitingTrucks |
 | Paved yard loading time | src/economy/logistics/orders/yard_surface.rs | PAVED_YARD_HANDLING_MUL, `sync_paved_yards_system` writes `LogisticsOrderSim::paved_yards` |
-| Trains whose yard is gone or hostile | src/economy/logistics/orders/train_care.rs | `LogisticsOrderSim::train_hold`, `RailBoard::reach` |
+| Trains and trucks with no friendly end for their load | src/economy/logistics/orders/train_care.rs | `LogisticsOrderSim::vehicle_hold`, `RailBoard::reach` |
 | AI yard extension for waiting trucks | src/ai/faction/truck_yard.rs | `ai_extend_yard_for_waiting_trucks_system` queues in `LotPlanQueue` |
 | Strikes that can never fire | src/combat/fire_mission/stuck.rs | `end_impossible_strikes_system`, `release_ended_fire_tasks_system`; `FirePlatformStand` keeps a battery's place |
+| What a strike was aimed at | src/combat/fire_mission/types.rs | `AimedAt` on `TargetEntry`; `remember_strike_aim_system`, `finish_destroyed_targets_system` (stuck.rs) |
 | Stored ground of ready-made maps | src/terrain/generation/stored_ground.rs | `OpenPremadeMap` opens one in a single pass |
 | Road repair orders (sole writer of the queue) | src/construction/corridor_works/road_repair.rs | RoadRepairQueue, RoadRepairRequest, RoadRepairCancel, RoadRepairJob |
 | Road damage; drains finished repairs | src/economy/logistics/road_condition.rs | RoadConditionBook, RoadMendQueue |
@@ -186,7 +187,8 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 | Studio art requests | tools/mcp/python/rust_engine_mcp/art_request.py | Library queue under assets/staging/artist_studio/art_requests. CLI art-request-submit/list/claim/handoff/status. Handoff allowed at any status. |
 | Rendered road bends, junctions and deck approaches | src/render/pixel_world/road_mesh.rs | joins, push_section, push_pads called by src/render/pixel_world/layers.rs |
 | Tree appearance, species selection and noise | src/render/vegetation_species.rs | VegSpeciesTable, SpeciesDef, species_noise_seed |
-| World seed binding for tree visuals | src/render/extraction/vegetation_visual_extract.rs | bind_species_noise_to_world_seed |
+| World seed binding for tree visuals | src/render/extraction/vegetation_visual_extract.rs | bind_species_noise_to_world_seed; VegExtractRow::topology_key keeps unburnt plants in place |
+| What to tell the player when their side has run out of a building material | src/economy/shortage_hint.rs | shortage_lines, producer_names; HudSiteShortage (writer sync_site_shortage_system, plant_info_card.rs) |
 | Yard capacity, waits and stock display | src/gui/hud/yard_card_section.rs | truck_yard_lines, yard_lines |
 | Blocked-haul notice (FEAT-11) | src/gui/hud/blocked_haul.rs | BlockedHaulPrompt (sole writer track_blocked_haul_system), BlockedHaulPlugin, format_blocked_haul_line |
 | Logistics drawer | src/gui/logistics_orders_panel.rs (registered via src/gui/logistics_targets_panel.rs) | `LogisticsOrdersPanelPlugin`, `LogisticsOrdersPanelState.visible` is the one open state for the bottom Logistics tab, F6 and Esc. Tabs: Orders, Standing lines, Demands, Fleet, Sites (site tracking), Priorities. Writes `LogisticsOrderRequest` only. |
