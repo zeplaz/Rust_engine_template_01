@@ -65,6 +65,8 @@ pub struct PowerNodeHoverCard {
     pub feeds_line: String,
     pub links_line: Option<String>,
     pub yard_line: Option<String>,
+    /// Utility graph node, for the damage cause line.
+    pub node_id: Option<u64>,
 }
 
 #[derive(Resource, Debug, Default)]
@@ -219,19 +221,6 @@ pub fn downstream_consumer_count(graph: &UtilityGraph, node_id: u64) -> u32 {
 }
 
 #[must_use]
-pub fn node_incident_damaged(
-    graph: &UtilityGraph,
-    presentation: Option<&PowerMapOverlayPresentation>,
-) -> bool {
-    let Some(p) = presentation else {
-        return false;
-    };
-    graph.power_edges.iter().any(|e| {
-        p.damaged_link_ids.contains(&e.link_id) || p.destroyed_link_ids.contains(&e.link_id)
-    })
-}
-
-#[must_use]
 pub fn build_hover_card(
     entity: Entity,
     planned: &PlannedSite,
@@ -315,7 +304,7 @@ pub fn build_hover_card(
                             || p.destroyed_link_ids.contains(&e.link_id)
                     })
                 })
-        }) || node_incident_damaged(g, presentation)
+        })
     });
 
     let status = if stats.integrity <= 0.0 {
@@ -342,6 +331,7 @@ pub fn build_hover_card(
         feeds_line,
         links_line,
         yard_line,
+        node_id,
     })
 }
 

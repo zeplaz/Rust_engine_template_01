@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use bevy::prelude::*;
 
+use crate::construction::destruction::{DamageCause, DamageRecord};
 use crate::infrastructure::utility::{
     key_is_voltage_bridge, UtilityGraph, UtilityNetworkSnapshot,
 };
@@ -46,6 +47,8 @@ pub struct PowerNodeHealth {
     pub hp: f32,
     pub max_hp: f32,
     pub destroyed: bool,
+    /// What wore it down; empty when intact or when no cause was published.
+    pub causes: DamageRecord,
 }
 
 impl PowerNodeHealth {
@@ -57,6 +60,7 @@ impl PowerNodeHealth {
             hp: DEFAULT_NODE_MAX_HP,
             max_hp: DEFAULT_NODE_MAX_HP,
             destroyed: false,
+            causes: DamageRecord::default(),
         }
     }
 
@@ -96,6 +100,25 @@ impl PowerNodeDamageBook {
         false
     }
 
+    /// [`Self::damage_node`] that also books the lost health to `cause`.
+    pub fn damage_node_by(&mut self, node_id: u64, amount: f32, cause: DamageCause) -> bool {
+        let before = self.nodes.get(&node_id).map(|n| n.hp);
+        let knocked = self.damage_node(node_id, amount);
+        if let (Some(before), Some(node)) = (before, self.nodes.get_mut(&node_id)) {
+            let max = node.max_hp.max(1e-3);
+            let mut share = [before / max];
+            node.causes.set(cause, &mut share, 0, node.hp / max);
+        }
+        knocked
+    }
+
+    /// Hover card line, "Damaged by explosions"; `None` when no cause is on record.
+    #[must_use]
+    pub fn damage_cause_line(&self, node_id: u64) -> Option<String> {
+        let node = self.nodes.get(&node_id)?;
+        (!node.causes.is_empty()).then(|| node.causes.line())
+    }
+
     pub fn knockout_node(&mut self, node_id: u64) -> bool {
         let Some(node) = self.nodes.get_mut(&node_id) else {
             return false;
@@ -113,6 +136,7 @@ impl PowerNodeDamageBook {
         if let Some(node) = self.nodes.get_mut(&node_id) {
             node.hp = node.max_hp;
             node.destroyed = false;
+            node.causes = DamageRecord::default();
         }
     }
 
@@ -268,7 +292,7 @@ pub fn apply_blast_to_power_nodes(
         }
         let dmg = peak_damage * crate::construction::blast_radius_falloff(dist, radius_m);
         book.ensure_node(node.id, kind);
-        if book.damage_node(node.id, dmg) {
+        if book.damage_node_by(node.id, dmg, DamageCause::Blast) {
             knocked.push(node.id);
         }
     }
@@ -298,6 +322,23 @@ mod blast_tests {
     use super::*;
     use crate::infrastructure::utility::hydrate_utility_graph_from_snapshot;
     use crate::infrastructure::{UtilityNetworkSnapshot, UTILITY_NETWORK_SCHEMA_V1};
+
+    #[test]
+    fn blast_cause_is_named_until_the_node_is_repaired() {
+        let g = hydrate_utility_graph_from_snapshot(&UtilityNetworkSnapshot {
+            schema_version: UTILITY_NETWORK_SCHEMA_V1,
+            nodes: vec!["xfmr_100_100".into()],
+            edges: vec![],
+            power_lines: vec![],
+            water_pipes: vec![],
+        });
+        let id = g.nodes[0].id;
+        let mut book = PowerNodeDamageBook::default();
+        apply_blast_to_power_nodes(&mut book, &g, Vec2::new(110.5, 100.5), 20.0, 60.0);
+        assert_eq!(book.damage_cause_line(id).as_deref(), Some("Damaged by explosions"));
+        book.restore_node(id);
+        assert_eq!(book.damage_cause_line(id), None);
+    }
 
     #[test]
     fn missile_blast_knocks_out_transformer_in_radius_only() {

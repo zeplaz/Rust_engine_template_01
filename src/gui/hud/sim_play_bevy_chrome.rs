@@ -9,7 +9,7 @@ use crate::gui::DeprecatedInteraction;
 use bevy::ui_widgets::Button;
 
 use crate::construction::{
-    PowerLineDamageBook, PowerRepairQueue, POWER_REPAIR_PARTS_PER_SEGMENT,
+    PowerLineDamageBook, PowerNodeDamageBook, PowerRepairQueue, POWER_REPAIR_PARTS_PER_SEGMENT,
 };
 use crate::engine::states::BaseState;
 use crate::gui::hud::panel_state::HudPanelState;
@@ -168,6 +168,7 @@ pub(crate) fn sync_sim_play_power_hover(
     mut presence: ResMut<PanelPresence>,
     mut root: Query<(&mut Visibility, &mut Node), With<SimPlayPowerHover>>,
     mut text: Query<&mut Text, With<SimPlayPowerHoverText>>,
+    node_damage: Option<Res<PowerNodeDamageBook>>,
 ) {
     presence.power_hover_root = !root.is_empty();
     let show = matches!(base.get(), BaseState::Simulation)
@@ -186,8 +187,13 @@ pub(crate) fn sync_sim_play_power_hover(
     };
     let links = card.links_line.as_deref().unwrap_or("—");
     let yard = card.yard_line.as_deref().unwrap_or("");
+    let cause = card
+        .node_id
+        .and_then(|id| node_damage.as_deref()?.damage_cause_line(id))
+        .map(|c| format!("\n{c}"))
+        .unwrap_or_default();
     let line = format!(
-        "{}  {}\n{}\nLoad {:.0}%\n{}\n{}\n{links}\n{yard}",
+        "{}  {}\n{}{cause}\nLoad {:.0}%\n{}\n{}\n{links}\n{yard}",
         card.title,
         card.voltage_label,
         card.status.label(),
