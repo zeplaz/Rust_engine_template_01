@@ -2228,3 +2228,59 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib dam_flood
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --seed 77 --frame 12500 --ticks 30000 --secs 1800 --min-secs 60 --charts dam_flood,water_layers
 ```
+
+### [YARD-LOOK] Drive through the yard entrance and tidy the ground around it
+- **Track:** B | **Wave:** 78 | **Status:** [DONE] | **Depends On:** FIRST-YARD
+- **Subsystem Scope:** `src/presentation/truck_view.rs` | **Edit Scope:** `src/presentation/truck_view.rs`, `src/construction/site_staging.rs`, `src/render/pixel_world/yards.rs`
+- **Contract / Entry Points:** `src/presentation/truck_view.rs` → `pub fn sync_truck_presentation(`
+- **Hard Constraints (Bevy 0.20):** Same rules for every yard. The view does not move simulated trucks.
+- **Acceptance & Verification Gate:** Trucks go bay, entrance, road. Bare ground is no wider than the slope needs. Play check: watch the dam opening for a minute; no truck crosses grass beside a yard.
+- **Found 2026-12-24 (pictures `open2`):** The yard stands beside the road with a short road in. Trucks still leave over its top edge. Wide bare strips lie above and below it, and brown squares follow the slanted road. The AI yard still has no way in.
+- **Evidence 2026-12-24:** In code: trucks at a works yard stand in bays and leave by the side facing the road; new works clear only their own trees, and stands age by game days instead of frames. 3,852 tests pass; 3 river tests of other open work fail. Left: a game check of both; trucks still cross the grass between a works yard and its road; burning may move unburnt trees nearby; the AI's first yard is chosen without asking whether a road can reach it (`attach_depot_yard_system`).
+- **Run 2026-12-24 (`batch_1224h`, dam seed 77):** In code: trucks follow the built track or driveway between bay and road. Left: a works yard without either still sends trucks straight; a look in play.
+- **Evidence 2026-12-24 (second batch):** In code: a works yard cut off by water or a building asks once for a driveway. The AI yard already prefers ground a road can reach. Left: a look in play.
+- **Evidence 2026-12-24 (third dam run):** Pictures of the dam start (seed 77, 08:21 to 08:38): the yard sits beside the road with a drawn driveway, goods stacked on one side and trucks parked in bays on the other; both road bridges stand on trestles with ramps.
+- **Evidence 2026-12-24 (breach run):** Pictures at 08:37: trucks stand in bays and two leave by the driveway. Left: the opening watched from above the yard for a minute.
+- **Evidence 2026-12-24 (picture run):** The opening from above (`batch_1224m/look`, 13 and 15): the yard, bays and driveway look right, but some trucks still cut over the grass from the top edge of the yard to the road while the driveway is under works.
+- **Done 2026-12-24:** Ten pictures over the first 48 s of the dam opening (`batch_1224n/look`, seed 77): every truck goes bay, driveway, road; none crosses grass. A new driveway is laid at once instead of at the next retry step (`corridor_link.rs`, test `a_new_link_is_laid_without_waiting_for_the_retry_step`).
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib truck_view
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+
+### [FA-1] Flooded roads
+- **Track:** C | **Wave:** 5 | **Status:** [DONE] | **Depends On:** None
+- **Verification 2026-12-22:** The flood edits compile, and `floods_wash_out_every_road_lower_tiers_faster_and_blasts_break_paved_less` passed in the full library run (`debug_runs/batch3_test.log`). The seed 77 capture is left.
+- **Subsystem Scope:** `src/economy/logistics/road_condition.rs` | **Edit Scope:** `Read only`
+- **Contract / Entry Points:** `src/economy/logistics/road_condition.rs`, `src/render/pixel_world/layers.rs` → `fn erosion_per_min(tier: RoadTier) -> f32`
+- **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Verify roads under >1 m water stay below the sheet in src/render/pixel_world/layers.rs. Check every tier erodes and damage ≥0.8 gives mud colour and 25× travel time. Validate seed 77 and capture timing against src/dev/handoff/flood_aftermath.md.
+- **Evidence 2026-12-23:** Left: road damage, flood depth and time multiplier per road section are not in the dump; then one run past the breach.
+- **Run 2026-12-24 (`batch_1224h`, dam seed 77):** The run stops at tick 6618, before the breach. Needs a run past tick 12500.
+- **Evidence 2026-12-24 (breach run):** `batch_1224l`, dam seed 77, breach at tick 17,298: 43 road sections damaged, 6 washed out, 5 shut by water. Damage 1.0 or 0.88 gives 25 times the travel time, 0.77 gives 2.5 times; track, gravel and paved all wear. Left: a picture past the breach that shows a road under the water sheet and mud on a washed-out one.
+- **Evidence 2026-12-24 (picture run):** Pictures past the breach (`batch_1224m/look`, 33 to 46): flooded roads were drawn as a row of humped bridges on top of the water, because any road over deep water got a temporary deck. In code: once the bridge list exists, only real bridges get a deck, so a flooded road lies under the water. Left: the same picture again.
+- **Done 2026-12-24:** `batch_1224n/look`, pictures 38 to 50 past the breach: flooded roads lie under the water, washed stretches show mud, only real bridges have a deck (`layers.rs`, test `a_flooded_road_beside_the_bridge_gets_no_deck`). Wear per tier and travel times: `batch_1224l`.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib floods_wash_out_every_road
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --seed 77 --frame 12500 --ticks 30000 --secs 1800 --min-secs 60 --charts dam_flood,water_layers
+```
+
+### [RD-8] AI infrastructure, code done
+- **Track:** C | **Wave:** 5 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/ai/faction/infrastructure.rs` | **Edit Scope:** `Read only`
+- **Contract / Entry Points:** `src/ai/faction/infrastructure.rs` → `fn plan_infrastructure(v: &InfraView, t: &AiRoadTuning, rail_reach: f32, rail_min_tiles: f32) -> Option<InfraAction>`
+- **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Observe one action per configured interval, clearance before upgrades, then off-road paving or heavy-haul rail. Verify owner bill and no duplicate request.
+- **Evidence 2026-12-23:** Seen: 30 decisions and 1 build order. Left: time and bill of each AI road action are not in the dump.
+- **Evidence 2026-12-23 (later):** `20261223_193800` (seed 77, past the breach): the dump recorded no AI road requests although AI links exist, so they are made some other way. AI road links are refused (slope, another site in the way).
+- **Run 2026-12-24 (`batch_1224h`, dam seed 77):** `ai_road_actions` now shows 13 bills with time and material. It exposed one stretch billed six times (ROUND-ERRORS 1).
+- **Evidence 2026-12-24 (breach run):** `batch_1224l`, dam seed 77, breach at tick 17,298: 18 AI bills, one per interval (about 97 ticks), dirt then gravel then paved, all to owner 1. Left: one 16 m gravel piece at (250.5,209.5) is billed at tick 9,922 after 64 m of gravel there at 9,236.
+- **Evidence 2026-12-24 (evening batch):** No double payment: the 16 m piece ends another road that shares the corner, and the report compared only the middle point; it now compares lengths too. Left: the running dam round.
+- **Done 2026-12-24:** `batch_1224n`, dam seed 77: 17 AI road bills, 0 repeats. Intervals and tiers: `batch_1224l`.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib rubble_first_then
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --charts dam_flood,logistics
+```

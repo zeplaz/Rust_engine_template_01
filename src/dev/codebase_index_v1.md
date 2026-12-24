@@ -199,7 +199,9 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 | Tree appearance, species selection and noise | src/render/vegetation_species.rs | VegSpeciesTable, SpeciesDef, species_noise_seed |
 | World seed binding for tree visuals | src/render/extraction/vegetation_visual_extract.rs | bind_species_noise_to_world_seed; VegExtractRow::topology_key keeps unburnt plants in place |
 | What to tell the player when their side has run out of a building material | src/economy/shortage_hint.rs | shortage_lines, producer_names; HudSiteShortage (writer sync_site_shortage_system, plant_info_card.rs) |
-| Yard capacity, waits and stock display | src/gui/hud/yard_card_section.rs | truck_yard_lines, yard_lines |
+| Yard capacity, waits and stock display | src/gui/hud/yard_card_section.rs | truck_yard_lines, yard_fleet_lines, yard_lines |
+| Truck building, one per bay | src/economy/logistics/orders/fleet_growth.rs | saturated_recipes, depot_may_build, YardRoom |
+| Dams in a save, failed columns included | src/systems/water/surface_water.rs | SavedDamSite, SurfaceWaterField::hydraulics_for_save |
 | Blocked-haul notice (FEAT-11) | src/gui/hud/blocked_haul.rs | BlockedHaulPrompt (sole writer track_blocked_haul_system), BlockedHaulPlugin, format_blocked_haul_line |
 | Logistics drawer | src/gui/logistics_orders_panel.rs (registered via src/gui/logistics_targets_panel.rs) | `LogisticsOrdersPanelPlugin`, `LogisticsOrdersPanelState.visible` is the one open state for the bottom Logistics tab, F6 and Esc. Tabs: Orders, Standing lines, Demands, Fleet, Sites (site tracking), Priorities. Writes `LogisticsOrderRequest` only. |
 | Plant and site phase updates | src/presentation/site_operating.rs | PresentationAsmPlugin, resolve_site_visual_phase, SiteOperatingFrame (sole site phase and operating-load writer) |

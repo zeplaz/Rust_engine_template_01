@@ -156,8 +156,8 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 75](#wave-75) - CLOUD-1, EVIDENCE-DUMP, BASE-TIDY
 - [Wave 76](#wave-76) - Truck yard tiers, road repair: TY-TIERS, ROAD-REPAIR
 - [Wave 77](#wave-77) - First yard, then trucks: FIRST-YARD
-- [Wave 78](#wave-78) - Yard entrance and ground: YARD-LOOK
 - [Wave 79](#wave-79) - Faults found on 2026-12-24: CLICK-OFFSET, WATER-FRAMES, START-HITCH, COVER-EDGE, POWER-DMG-SAVE, MOTION-REST, ROUND-ERRORS, FLEET-BAYS, MINIMAP-FLOOD
+- [Wave 80](#wave-80) - Dam repair and stranded trucks: TRUCK-STRANDED, DAM-REPAIR
 
 ## Wave 1
 
@@ -659,22 +659,6 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib sm
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
 ```
 
-### [FA-1] Flooded roads
-- **Track:** C | **Wave:** 5 | **Status:** [IN CODE] | **Depends On:** None
-- **Verification 2026-12-22:** The flood edits compile, and `floods_wash_out_every_road_lower_tiers_faster_and_blasts_break_paved_less` passed in the full library run (`debug_runs/batch3_test.log`). The seed 77 capture is left.
-- **Subsystem Scope:** `src/economy/logistics/road_condition.rs` | **Edit Scope:** `Read only`
-- **Contract / Entry Points:** `src/economy/logistics/road_condition.rs`, `src/render/pixel_world/layers.rs` → `fn erosion_per_min(tier: RoadTier) -> f32`
-- **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
-- **Acceptance & Verification Gate:** Verify roads under >1 m water stay below the sheet in src/render/pixel_world/layers.rs. Check every tier erodes and damage ≥0.8 gives mud colour and 25× travel time. Validate seed 77 and capture timing against src/dev/handoff/flood_aftermath.md.
-- **Evidence 2026-12-23:** Left: road damage, flood depth and time multiplier per road section are not in the dump; then one run past the breach.
-- **Run 2026-12-24 (`batch_1224h`, dam seed 77):** The run stops at tick 6618, before the breach. Needs a run past tick 12500.
-- **Evidence 2026-12-24 (breach run):** `batch_1224l`, dam seed 77, breach at tick 17,298: 43 road sections damaged, 6 washed out, 5 shut by water. Damage 1.0 or 0.88 gives 25 times the travel time, 0.77 gives 2.5 times; track, gravel and paved all wear. Left: a picture past the breach that shows a road under the water sheet and mud on a washed-out one.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib floods_wash_out_every_road
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --seed 77 --frame 12500 --ticks 30000 --secs 1800 --min-secs 60 --charts dam_flood,water_layers
-```
-
 ### [FA-3] Breach remains and pale bar
 - **Track:** C | **Wave:** 5 | **Status:** [IN CODE] | **Depends On:** None
 - **Cause and fix 2026-12-22, not seen live yet:** The pale stripe along the flooded river is the river bed. Bed ground is drawn as dry sand, flooded land beside it as dark green, and deep water let up to 18% of the ground through (`water_field_3d.wesl`, alpha times zoom). Water now hides the bottom from 1 m to 4 m depth. Check the stripe in the next dam picture.
@@ -700,6 +684,8 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Evidence 2026-12-23 (later):** `20261223_193800` (seed 77, past the breach): deepest cut 16.84 m, 290 tiles cut over 4 m, 4452 lowered; the next run gave 18.88 m, 293 and 4425. That is above the prior 13.9 m and 224 cells. Left: the barrier exclusion check, before any tuning.
 - **Evidence 2026-12-24 (second batch):** In code: standing dams and buildings no longer wash or slump; a breached dam cell still does. Bridges are not in the water field, so their ground is not protected. Left: a run past the breach, before any tuning.
 - **Evidence 2026-12-24 (breach run):** `batch_1224l`, dam seed 77, breach at tick 17,298: deepest cut 21.29 m at (308,334); 126 tiles cut over 4 m against 290 before, 4,124 lowered. New fault: the end columns of the broken dam keep integrity 1.0, yet the breach clears the barrier crest of the whole dam. Those ends no longer hold water, their ground loses its protection, and (308,318) sank 9.14 m under a standing column.
+- **Evidence 2026-12-24 (evening batch):** In code: a breach opens only the failed columns; standing ends keep holding water and protect their ground, and the flood can still wear them. Left: the running dam round.
+- **Evidence 2026-12-24 (night round):** `batch_1224n`, dam seed 77: the picture run breaks the dam, floods the valley and drains it. The run with the dump ended before the breach, because the dam is built later now. Left: a dump past the breach that shows the standing ends.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib sediment::
@@ -715,6 +701,8 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Evidence 2026-12-23:** Seen: the ecology clock leads the water clock by a steady 54 to 63 s. Left: outlet and spillway flow over time are not in the dump.
 - **Run 2026-12-24 (`batch_1224h`, dam seed 77):** The run stops at tick 6618, before the breach. Needs a run past tick 12500.
 - **Evidence 2026-12-24 (breach run):** `batch_1224l`, dam seed 77, breach at tick 17,298: steady river outflow 1,092 m3/s equals the inflow, and the full pool spills 1,092. Two faults to explain: the ecology clock leads the water clock by 1 to 2 s until the fast fill, then by about 190,000 s for good; and the spillway reads 7,835 m3/s in the last sample before the breach.
+- **Evidence 2026-12-24 (evening batch):** The clock gap is the time skip of the test scenario (it ages the plants, not the flood); no fault. The spillway surge was real: one damaged column lowered the sill of the whole dam. Changed in `dam_faces.rs`. Left: the running dam round.
+- **Evidence 2026-12-24 (night round):** Tests pass. `batch_1224n`, dam seed 77: the dump ends before the breach. Left: spillway flow through a breach.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib small_water_steps_do_not_lock_the_throttle
@@ -758,22 +746,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib corridor_grading::
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --charts dam_flood,logistics
-```
-
-### [RD-8] AI infrastructure, code done
-- **Track:** C | **Wave:** 5 | **Status:** [CODE READY] | **Depends On:** None
-- **Subsystem Scope:** `src/ai/faction/infrastructure.rs` | **Edit Scope:** `Read only`
-- **Contract / Entry Points:** `src/ai/faction/infrastructure.rs` → `fn plan_infrastructure(v: &InfraView, t: &AiRoadTuning, rail_reach: f32, rail_min_tiles: f32) -> Option<InfraAction>`
-- **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
-- **Acceptance & Verification Gate:** Observe one action per configured interval, clearance before upgrades, then off-road paving or heavy-haul rail. Verify owner bill and no duplicate request.
-- **Evidence 2026-12-23:** Seen: 30 decisions and 1 build order. Left: time and bill of each AI road action are not in the dump.
-- **Evidence 2026-12-23 (later):** `20261223_193800` (seed 77, past the breach): the dump recorded no AI road requests although AI links exist, so they are made some other way. AI road links are refused (slope, another site in the way).
-- **Run 2026-12-24 (`batch_1224h`, dam seed 77):** `ai_road_actions` now shows 13 bills with time and material. It exposed one stretch billed six times (ROUND-ERRORS 1).
-- **Evidence 2026-12-24 (breach run):** `batch_1224l`, dam seed 77, breach at tick 17,298: 18 AI bills, one per interval (about 97 ticks), dirt then gravel then paved, all to owner 1. Left: one 16 m gravel piece at (250.5,209.5) is billed at tick 9,922 after 64 m of gravel there at 9,236.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib rubble_first_then
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --charts dam_flood,logistics
 ```
 
@@ -861,7 +833,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Track:** A | **Wave:** 6 | **Status:** [PLANNING] | **Depends On:** FB-3
 - **Decision (2026-12-17):** Keep exact trucks in TruckPresentationIndex. Sample at most one representative per visible active bay and two per site using stable site, order and bay IDs. Pick the lowest stable IDs on ties. Move only along verified local paths. Suppress on blockage, unknown occupancy or lost order. No catch-up after pause. The yard card keeps exact counts. FB-7 checks one receipt and an interruption, FB-8 checks reduced motion and hidden sites.
 - **Subsystem Scope:** `src/presentation/truck_view.rs` | **Edit Scope:** `Architecture review`
-- **Contract / Entry Points:** `src/presentation/truck_view.rs`, `src/gui/hud/yard_card_section.rs`, `src/presentation/mod.rs` → `fn phase_to_visual(phase: &VehiclePhase) -> VisualActionPhase` · `pub fn truck_yard_lines(snap: &LogisticsOrdersSnapshot, depot: SiteId, capacity: usize) -> String`
+- **Contract / Entry Points:** `src/presentation/truck_view.rs`, `src/gui/hud/yard_card_section.rs`, `src/presentation/mod.rs` → `fn phase_to_visual(phase: &VehiclePhase) -> VisualActionPhase` · `pub fn truck_yard_lines(snap: &LogisticsOrdersSnapshot, depot: SiteId, fleet: &str) -> String`
 - **Hard Constraints (Bevy 0.20):** Astra owns the contract. Reuse the current vehicle index and yard snapshot. No additional simulated people, traffic or inventory. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** Specify a visible site, order identity, work state, safe local anchors, stable sample budget and fallback for absent inputs. Separate exact bay, wait and delivery counts from decorative movement. Trace one load to receipt and one interruption. Check whether the existing state can suppress a figure when a doorway is obstructed. Hand off FB-7 and FB-8 only once the [terrarium contract](plan_slice_c_sensory_v1.md#the-terrarium-effect) is agreed.
 
@@ -919,6 +891,8 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Acceptance & Verification Gate:** Compare wet unpaved slowdown, flood damage and upgrade reset against route times. FA-1 supersedes the old paved exemption. Leave repair to D-7.
 - **Evidence 2026-12-23:** Left: route times before and after weather, damage and upgrade are not in the dump.
 - **Evidence 2026-12-24 (breach run):** `batch_1224l`, dam seed 77, breach at tick 17,298: `road_route_times` is in the dump, but none of its six routes was planned again after the flood, so none shows damage. Left: a route that is planned over a damaged road.
+- **Evidence 2026-12-24 (evening batch):** In code: every route in `road_route_times` also carries its time on the roads as they are at dump time. Left: the running dam round.
+- **Evidence 2026-12-24 (night round):** `batch_1224n`, dam seed 77: every route shows its time now; the dump ends before the flood. Left: the same past the breach.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_condition::
@@ -1443,7 +1417,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ### [FB-9] Compare one order with district activity and exact totals
 - **Track:** C | **Wave:** 10 | **Status:** [BLOCKED] | **Depends On:** FB-7, FB-8
 - **Subsystem Scope:** `src/gui/hud/yard_card_section.rs` | **Edit Scope:** `Read only`
-- **Contract / Entry Points:** `src/gui/hud/yard_card_section.rs`, `src/presentation/truck_view.rs` → `pub fn truck_yard_lines(snap: &LogisticsOrdersSnapshot, depot: SiteId, capacity: usize) -> String`
+- **Contract / Entry Points:** `src/gui/hud/yard_card_section.rs`, `src/presentation/truck_view.rs` → `pub fn truck_yard_lines(snap: &LogisticsOrdersSnapshot, depot: SiteId, fleet: &str) -> String`
 - **Hard Constraints (Bevy 0.20):** Use comparable simulation ticks and seed. Do not count visible figures as simulation records. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** Compare Studio and play at the same site. Follow one real load, dispatch and receipt amid other traffic at 1× and accelerated speed. Record site, order, time window, bay use, waiting trucks, stock, completed deliveries and frame cost. Compare motion on and off. Require identical simulation outcomes and legible cause and effect at close and district zoom. Flag missing controls or data as gaps.
 
@@ -3721,26 +3695,6 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib fl
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
 ```
 
-## Wave 78
-
-### [YARD-LOOK] Drive through the yard entrance and tidy the ground around it
-- **Track:** B | **Wave:** 78 | **Status:** [OPEN] | **Depends On:** FIRST-YARD
-- **Subsystem Scope:** `src/presentation/truck_view.rs` | **Edit Scope:** `src/presentation/truck_view.rs`, `src/construction/site_staging.rs`, `src/render/pixel_world/yards.rs`
-- **Contract / Entry Points:** `src/presentation/truck_view.rs` → `pub fn sync_truck_presentation(`
-- **Hard Constraints (Bevy 0.20):** Same rules for every yard. The view does not move simulated trucks.
-- **Acceptance & Verification Gate:** Trucks go bay, entrance, road. Bare ground is no wider than the slope needs. Play check: watch the dam opening for a minute; no truck crosses grass beside a yard.
-- **Found 2026-12-24 (pictures `open2`):** The yard stands beside the road with a short road in. Trucks still leave over its top edge. Wide bare strips lie above and below it, and brown squares follow the slanted road. The AI yard still has no way in.
-- **Evidence 2026-12-24:** In code: trucks at a works yard stand in bays and leave by the side facing the road; new works clear only their own trees, and stands age by game days instead of frames. 3,852 tests pass; 3 river tests of other open work fail. Left: a game check of both; trucks still cross the grass between a works yard and its road; burning may move unburnt trees nearby; the AI's first yard is chosen without asking whether a road can reach it (`attach_depot_yard_system`).
-- **Run 2026-12-24 (`batch_1224h`, dam seed 77):** In code: trucks follow the built track or driveway between bay and road. Left: a works yard without either still sends trucks straight; a look in play.
-- **Evidence 2026-12-24 (second batch):** In code: a works yard cut off by water or a building asks once for a driveway. The AI yard already prefers ground a road can reach. Left: a look in play.
-- **Evidence 2026-12-24 (third dam run):** Pictures of the dam start (seed 77, 08:21 to 08:38): the yard sits beside the road with a drawn driveway, goods stacked on one side and trucks parked in bays on the other; both road bridges stand on trestles with ramps.
-- **Evidence 2026-12-24 (breach run):** Pictures at 08:37: trucks stand in bays and two leave by the driveway. Left: the opening watched from above the yard for a minute.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib truck_view
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
-```
-
 ## Wave 79
 
 ### [CLICK-OFFSET] Find why clicks land beside the pointer
@@ -3780,6 +3734,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Found 2026-12-24:** A dam start has one frame of 630 ms and one of 1.5 s.
 - **Evidence 2026-12-24 (batch):** Named: 550 ms is hydrology of a random map that the dam replaces (`world_gen_pipeline_tick`); 1.5 s is 400 chunks built twice. In code: chunks are built once and in parallel. Left: the timing, and the random map.
 - **Run 2026-12-24 (`batch_1224g`, dam seed 77):** The 1.5 s frame is gone (chunk builds 1097 ms to 83 ms). One long frame is left, 637 ms: hydrology of the random map.
+- **Evidence 2026-12-24 (evening batch):** Plan for the random map: set `river_count` and `lake_count` to 0 in the dam block of `src/engine/test_harness.rs`, and before `author_dam_flood_valley_system` insert an all-dry `WorldWaterGrid` of map size when none exists. Both together, or the valley is never made.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib frame_hitch
@@ -3795,6 +3750,8 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Found 2026-12-24:** The cover waits for trees, so a treeless map keeps it for 10 s, and keys still work under it.
 - **Evidence 2026-12-24 (batch):** In code: all three gaps are closed. Left: camera drag and wheel still work under the cover; a look in play.
 - **Run 2026-12-24 (`batch_1224g`, dam seed 77):** Pictures each second: 3 s of cover, then the finished valley; nothing changes after it.
+- **Evidence 2026-12-24 (evening batch):** In code: drag and wheel do nothing under the cover. Left: a look in play.
+- **Evidence 2026-12-24 (night round):** The new test passes. Left: a look in play.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib splash
@@ -3832,12 +3789,14 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [FLEET-BAYS] Keep a depot fleet within its bays
-- **Track:** B | **Wave:** 79 | **Status:** [OPEN] | **Depends On:** None
+- **Track:** B | **Wave:** 79 | **Status:** [PARTIAL] | **Depends On:** None
 - **Subsystem Scope:** `src/economy/logistics/orders/fleet_growth.rs` | **Edit Scope:** `src/economy/logistics/orders/fleet_growth.rs`
 - **Contract / Entry Points:** `src/economy/logistics/orders/fleet_growth.rs` → `pub fn grow_depot_fleets_system(`
 - **Hard Constraints (Bevy 0.20):** One writer of the fleet. No scenario-specific rule.
 - **Acceptance & Verification Gate:** The operator chose one truck per bay. A depot builds no truck without a free bay, and trucks waiting outside do not stop it from building a kind it has none of. Play check: the yard card shows trucks and bays, and the numbers agree with the yard.
 - **Found 2026-12-24 (breach run):** The player yard has 26 bays and 63 trucks, 37 of them drawn nowhere. Growth also stops while any truck waits outside.
+- **Evidence 2026-12-24 (evening batch):** In code: a depot builds a truck only for a free bay; a full yard still builds one for a cargo no owned truck carries. The yard card says why no more are built. The AI extends a full yard when all its trucks have a job and work is left. Left: the running dam round, and a look at the card.
+- **Evidence 2026-12-24 (night round):** `batch_1224n`, dam seed 77: the player has 26 trucks for 26 bays and none hidden (before: 63 trucks, 37 hidden). The dam was finished about 5,200 ticks later with the smaller fleet. Left: a look at the yard card.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib fleet_growth
@@ -3851,6 +3810,8 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** Reads the water snapshot only; no second water rule.
 - **Acceptance & Verification Gate:** At the flood peak the minimap misses no block that is mostly wet, and draws a dry riverbank dry unless its block is mostly wet. Play check: the flood edge on the minimap follows the one in the world.
 - **Found 2026-12-24 (breach run, tick 17,418):** The minimap misses 846 wet cells, most in two patches near (270,200) and (370,200), and draws 3,241 dry cells wet. Before the flood it draws the river 17 tiles wide instead of 13.
+- **Evidence 2026-12-24 (evening batch):** In code: depth comes from the exact ground, and a pixel is wet when half its block is, or when it holds narrow water. Left: the running dam round.
+- **Evidence 2026-12-24 (night round):** Tests pass. In the pictures of `batch_1224n` the minimap follows the flood. Left: the count of missed blocks at the flood peak.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib minimap
@@ -3875,3 +3836,33 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib infrastructure
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
 ```
+
+## Wave 80
+
+### [TRUCK-STRANDED] Bring home a truck that has no road left
+- **Track:** B | **Wave:** 80 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/economy/logistics/orders/stuck_watchdog.rs` | **Edit Scope:** `src/economy/logistics/orders/stuck_watchdog.rs`, `src/economy/logistics/orders/suffix.rs`
+- **Contract / Entry Points:** `src/economy/logistics/orders/stuck_watchdog.rs` → `pub fn trip_of(v: &Vehicle) -> Option<((SiteId, SiteId), f32)>`
+- **Hard Constraints (Bevy 0.20):** No jump to another place. Navigation owns the position.
+- **Acceptance & Verification Gate:** A truck at a site it can no longer drive home from finds a way over open ground, or says what blocks it. Play check: no truck is held at the end of a dam run without a reason the player can see.
+- **Found 2026-12-24 (`batch_1224n`, dam seed 77):** Truck 4 of the player is held at (369, 290.5) on its way from site 7 to the HQ, from tick 13,940 to the end: 14 replans and one recall change nothing. The span starts and ends at the same point. It starts soon after the dam is finished.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib stuck_watchdog
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --charts logistics
+```
+
+### [DAM-REPAIR] Repair a broken dam fully, also after a reload
+- **Track:** B | **Wave:** 80 | **Status:** [PARTIAL] | **Depends On:** FA-4, WATER-FRAMES
+- **Subsystem Scope:** `src/systems/water/surface_water.rs` | **Edit Scope:** `src/systems/water/surface_water.rs`
+- **Contract / Entry Points:** `src/systems/water/surface_water.rs` → `pub fn rebuild_runtime(&mut self)`
+- **Hard Constraints (Bevy 0.20):** Water mass is conserved. One writer of the barrier.
+- **Acceptance & Verification Gate:** A repaired dam is no longer marked damaged and fills like a new one. After a reload the failed columns are still open and can still be repaired. Play check: break a dam, save, load, repair; the lake comes back.
+- **Found 2026-12-24 (code review):** The `damaged` flag never clears. `rebuild_runtime` forgets failed columns. `barrier_installed` is not saved, so a load may put the full crest over the gap (not verified).
+- **Evidence 2026-12-24 (night round):** In code: a full repair clears the damaged state and moves water out of the column; saves hold each dam with its failed columns; old saves load. Tests pass. Left: break, save, load and repair in play. Gate settings per dam are still not saved.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib surface_water
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --charts dam_flood
+```
+
