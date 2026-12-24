@@ -4,6 +4,8 @@ use bevy::math::Vec2;
 use bevy::prelude::Entity;
 use serde::{Deserialize, Serialize};
 
+use crate::combat::formation::FormationId;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum FireDomain {
     #[default]
@@ -195,6 +197,21 @@ pub struct TargetEntry {
     /// records intent and the label shown in the panel).
     #[serde(default)]
     pub target_instance: Option<AimedUnit>,
+    /// `None` is bare ground, which also covers rows from older saves.
+    #[serde(default)]
+    pub aimed_at: Option<AimedAt>,
+}
+
+/// What a point row was aimed at when planned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AimedAt {
+    /// Not looked at yet.
+    Pending,
+    Unit(FormationId),
+    /// `ConstructionSite::site_id`.
+    Site(u64),
+    /// It is gone, so the row is finished.
+    Gone,
 }
 
 /// One visible equipment unit on a placed site picked as aim point.
@@ -231,6 +248,7 @@ impl TargetEntry {
             row_status: RowStatus::Waiting,
             domain_params: DomainParams::for_domain(domain),
             target_instance: None,
+            aimed_at: Some(AimedAt::Pending),
         }
     }
 
@@ -296,6 +314,7 @@ impl StrikePackage {
         for t in &mut p.targets {
             t.row_status = RowStatus::Waiting;
             t.salvos_fired = 0;
+            t.aimed_at = Some(AimedAt::Pending);
         }
         p
     }

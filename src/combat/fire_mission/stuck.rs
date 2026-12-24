@@ -1,5 +1,8 @@
 //! End what a strike can never do, with a notice saying why, and free the platforms it held.
 //! Waits that can still succeed (weather, pause, restock, a march) are left alone.
+//! A row aimed at a building or unit also finishes once that thing is gone.
+
+use std::collections::BTreeSet;
 
 use bevy::prelude::*;
 
@@ -8,14 +11,16 @@ use super::capable::{
     ActiveMissionTask, ArtilleryMagazine, DeployState, FireCapable, MissionTaskState,
 };
 use super::types::{
-    DomainParams, FireDomain, PackageStatus, PlatformMobility, RowStatus, TargetEntry,
+    AimedAt, DomainParams, FireDomain, PackageStatus, PlatformMobility, RowStatus, TargetEntry,
+    TargetMode,
 };
 use crate::combat::capability_toe::{CapabilityToeRegistry, MissileClass};
-use crate::combat::formation::{Formation, FormationLoadQueue};
+use crate::combat::formation::{Formation, FormationId, FormationLoadQueue};
 use crate::combat::missile_supply::MissilePackage;
 use crate::sim::effects::{
     push_player_event_row, PlayerEventCategory, PlayerEventLog, PlayerEventRow, PlayerEventSeverity,
 };
+use crate::strategic::{ConstructionSite, SiteConstructionBook, SiteFootprint, SiteId};
 use crate::systems::sim_control::SimTick;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
@@ -79,12 +84,12 @@ fn blocker(
     }
 }
 
-fn notice(log: Option<&mut PlayerEventLog>, tick: u64, at: Option<Vec2>, label: String) {
+pub(super) fn notice(log: Option<&mut PlayerEventLog>, tick: u64, at: Option<Vec2>, label: String) {
     let Some(log) = log else {
         return;
     };
     let target_ref = at.map_or_else(String::new, |p| {
-        let tile = (p / TILE_METRES_GAMEPLAY).floor().as_ivec2();
+        let tile = tile_of(p);
         format!("tile({},{})", tile.x, tile.y)
     });
     push_player_event_row(
@@ -195,6 +200,122 @@ pub fn end_impossible_strikes_system(
     }
 }
 
+fn tile_of(p: Vec2) -> IVec2 {
+    (p / TILE_METRES_GAMEPLAY).floor().as_ivec2()
+}
+
+/// The building, else the unit, standing where a point row was planned. Areas are ground.
+fn aim_of(
+    row: &TargetEntry,
+    sites: &Query<(Entity, &ConstructionSite, &SiteFootprint)>,
+    formations: &Query<(&FormationId, &Formation)>,
+) -> Option<AimedAt> {
+    if row.target_mode != TargetMode::Coordinate {
+        return None;
+    }
+    let tile = tile_of(row.pos_vec2());
+    let snapped = row.target_instance.as_ref().map(|a| a.site_bits);
+    sites
+        .iter()
+        .find(|(e, _, footprint)| {
+            snapped.map_or_else(|| footprint.tiles.contains(&tile), |bits| e.to_bits() == bits)
+        })
+        .map(|(_, site, _)| AimedAt::Site(site.site_id))
+        .or_else(|| {
+            let here = formations.iter().filter(|(_, f)| f.tile == tile);
+            here.map(|(id, _)| *id).min().map(AimedAt::Unit)
+        })
+}
+
+/// Note what each new row was aimed at.
+pub fn remember_strike_aim_system(
+    mut book: ResMut<StrikePackageBook>,
+    sites: Query<(Entity, &ConstructionSite, &SiteFootprint)>,
+    formations: Query<(&FormationId, &Formation)>,
+    loading: Option<Res<FormationLoadQueue>>,
+) {
+    let new = |t: &TargetEntry| t.aimed_at == Some(AimedAt::Pending);
+    if loading.is_some_and(|l| l.0.is_some()) || !book.packages.iter().any(|p| p.targets.iter().any(new)) {
+        return;
+    }
+    for row in book.packages.iter_mut().flat_map(|p| &mut p.targets).filter(|t| new(t)) {
+        row.aimed_at = aim_of(row, &sites, &formations);
+    }
+}
+
+/// Finish rows whose building or unit is gone. A unit that moved away leaves a row on bare ground.
+pub fn finish_destroyed_targets_system(
+    mut book: ResMut<StrikePackageBook>,
+    sites: Query<&ConstructionSite>,
+    site_book: Option<Res<SiteConstructionBook>>,
+    formations: Query<(&FormationId, &Formation)>,
+    mut log: Option<ResMut<PlayerEventLog>>,
+    tick: Option<Res<SimTick>>,
+    loading: Option<Res<FormationLoadQueue>>,
+    mut missing: Local<BTreeSet<(String, String)>>,
+) {
+    if loading.is_some_and(|l| l.0.is_some()) {
+        return;
+    }
+    // A load can take a frame to put things back: only two misses in a row count.
+    let missed_before = std::mem::take(&mut *missing);
+    let mut changes = Vec::new();
+    for (pi, p) in book.packages.iter().enumerate() {
+        if matches!(p.status, PackageStatus::Completed | PackageStatus::Aborted) {
+            continue;
+        }
+        for (ti, t) in p.targets.iter().enumerate() {
+            if matches!(t.row_status, RowStatus::Done) {
+                continue;
+            }
+            let there = match t.aimed_at {
+                Some(AimedAt::Unit(id)) => match formations.iter().find(|(other, _)| **other == id) {
+                    Some((_, f)) if f.tile != tile_of(t.pos_vec2()) => {
+                        changes.push((pi, ti, None));
+                        true
+                    }
+                    found => found.is_some(),
+                },
+                Some(AimedAt::Site(id)) => {
+                    sites.iter().any(|s| s.site_id == id)
+                        || site_book.as_ref().is_some_and(|b| b.by_site.contains_key(&SiteId(id)))
+                }
+                _ => true,
+            };
+            if there {
+                continue;
+            }
+            let key = (p.package_id.clone(), t.target_id.clone());
+            if missed_before.contains(&key) {
+                changes.push((pi, ti, Some(AimedAt::Gone)));
+            } else {
+                missing.insert(key);
+            }
+        }
+    }
+
+    let tick = tick.map_or(0, |t| t.0);
+    for (pi, ti, aim) in changes {
+        let p = &mut book.packages[pi];
+        let t = &mut p.targets[ti];
+        t.aimed_at = aim;
+        if aim.is_none() {
+            continue;
+        }
+        t.row_status = RowStatus::Done;
+        let (target_id, at) = (t.target_id.clone(), t.pos_vec2());
+        let over = !matches!(p.status, PackageStatus::Draft)
+            && p.targets.iter().all(|t| matches!(t.row_status, RowStatus::Done));
+        let label = if over {
+            p.status = PackageStatus::Completed;
+            format!("Strike {} ended: target destroyed", p.name)
+        } else {
+            format!("Strike {}: target {target_id} destroyed", p.name)
+        };
+        notice(log.as_deref_mut(), tick, Some(at), label);
+    }
+}
+
 /// A task whose strike or target is gone would hold its platform for ever.
 pub fn release_ended_fire_tasks_system(
     mut commands: Commands,
@@ -208,7 +329,9 @@ pub fn release_ended_fire_tasks_system(
         }
         let live = book.get(&task.package_id).is_some_and(|p| {
             !matches!(p.status, PackageStatus::Completed | PackageStatus::Aborted)
-                && p.targets.iter().any(|t| t.target_id == task.target_id)
+                && p.targets
+                    .iter()
+                    .any(|t| t.target_id == task.target_id && t.aimed_at != Some(AimedAt::Gone))
         });
         if live {
             continue;
@@ -225,6 +348,7 @@ mod tests {
     use super::*;
     use crate::combat::balance::UnitKind;
     use crate::combat::fire_mission::types::StrikePackage;
+    use crate::strategic::{LayerType, SiteArchetype, SiteConstructionPhase};
 
     fn war() -> App {
         let mut app = App::new();
@@ -232,7 +356,13 @@ mod tests {
             .init_resource::<PlayerEventLog>()
             .add_systems(
                 Update,
-                (end_impossible_strikes_system, release_ended_fire_tasks_system).chain(),
+                (
+                    remember_strike_aim_system,
+                    end_impossible_strikes_system,
+                    finish_destroyed_targets_system,
+                    release_ended_fire_tasks_system,
+                )
+                    .chain(),
             );
         app
     }
@@ -252,6 +382,99 @@ mod tests {
 
     fn said(app: &App, words: &str) -> bool {
         app.world().resource::<PlayerEventLog>().rows.iter().any(|r| r.label.contains(words))
+    }
+
+    fn aim(app: &App) -> Option<AimedAt> {
+        app.world().resource::<StrikePackageBook>().packages[0].targets[0].aimed_at
+    }
+
+    /// The tile of the point `order` aims at.
+    fn target_tile() -> IVec2 {
+        tile_of(Vec2::new(8_000.0, 0.0))
+    }
+
+    fn enemy(app: &mut App) -> Entity {
+        let formation = Formation::new(1, UnitKind::Armor, target_tile());
+        app.world_mut().spawn((FormationId(7), formation)).id()
+    }
+
+    #[test]
+    fn a_row_aimed_at_a_destroyed_unit_is_finished_and_its_gun_freed() {
+        let mut app = war();
+        let tank = enemy(&mut app);
+        let gun = app
+            .world_mut()
+            .spawn((
+                FireCapable { deploy_state: DeployState::Busy, ..FireCapable::artillery_fixed("BTY-1") },
+                ActiveMissionTask {
+                    package_id: "SP-1".into(),
+                    target_id: "T-01".into(),
+                    remaining_rounds_in_volley: 1,
+                    locked_target_pos: Vec2::ZERO,
+                    state: MissionTaskState::Firing,
+                    timer_sec: 0.0,
+                },
+            ))
+            .id();
+        order(&mut app, gun, FireDomain::Artillery);
+        app.update();
+        assert_eq!(aim(&app), Some(AimedAt::Unit(FormationId(7))));
+
+        app.world_mut().despawn(tank);
+        app.update();
+        app.update();
+        assert_eq!(status(&app), PackageStatus::Completed);
+        assert!(said(&app, "target destroyed"));
+        assert!(app.world().get::<ActiveMissionTask>(gun).is_none());
+    }
+
+    #[test]
+    fn a_row_aimed_at_a_demolished_building_is_finished() {
+        let mut app = war();
+        let building = app
+            .world_mut()
+            .spawn((
+                ConstructionSite {
+                    site_id: 3,
+                    owner: Entity::PLACEHOLDER,
+                    archetype: SiteArchetype::Factory,
+                    phase: SiteConstructionPhase::Operational,
+                    operational_readiness: 1.0,
+                },
+                SiteFootprint { tiles: vec![target_tile()], layer: LayerType::Surface },
+            ))
+            .id();
+        let gun = app.world_mut().spawn(FireCapable::artillery_fixed("BTY-1")).id();
+        order(&mut app, gun, FireDomain::Artillery);
+        app.update();
+        assert_eq!(aim(&app), Some(AimedAt::Site(3)));
+
+        app.world_mut().despawn(building);
+        app.update();
+        app.update();
+        assert_eq!(status(&app), PackageStatus::Completed);
+    }
+
+    #[test]
+    fn bare_ground_and_a_unit_that_moved_off_stay_targets() {
+        let mut app = war();
+        let gun = app.world_mut().spawn(FireCapable::artillery_fixed("BTY-1")).id();
+        order(&mut app, gun, FireDomain::Artillery);
+        app.update();
+        assert_eq!(aim(&app), None);
+
+        let mut app = war();
+        let tank = enemy(&mut app);
+        let gun = app.world_mut().spawn(FireCapable::artillery_fixed("BTY-1")).id();
+        order(&mut app, gun, FireDomain::Artillery);
+        app.update();
+        app.world_mut().get_mut::<Formation>(tank).expect("tank").tile.x += 5;
+        app.update();
+        app.world_mut().despawn(tank);
+        app.update();
+        app.update();
+        assert_eq!(aim(&app), None);
+        assert_eq!(status(&app), PackageStatus::Active);
     }
 
     #[test]

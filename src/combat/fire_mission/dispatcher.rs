@@ -9,12 +9,18 @@ use super::capable::{
 use super::types::{DistributionMode, PackageStatus, PlatformMobility, RowStatus};
 use super::weather::package_may_launch;
 use crate::combat::formation::CombatClock;
+use crate::systems::navigation::offroad_speed::OffroadSpeedField;
+use crate::systems::water::WaterTileProbe;
+use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 /// Push ACTIVE package rows onto assigned asset local queues (Focus / Distribute / priority).
 pub fn dispatch_strike_packages_system(
     mut book: ResMut<StrikePackageBook>,
     mut platforms: Query<(Entity, &Transform, &mut FireCapable, Option<&ActiveMissionTask>)>,
+    offroad: Option<Res<OffroadSpeedField>>,
+    water: WaterTileProbe,
 ) {
+    let standable = |p: Vec2| can_stand(p, offroad.as_deref(), &water);
     // Collect platform snapshots for range checks.
     let mut platform_meta: Vec<(Entity, Vec2, FireDomainMobility)> = platforms
         .iter()
@@ -82,11 +88,13 @@ pub fn dispatch_strike_packages_system(
                             ) {
                                 let origin = Vec2::new(xf.translation.x, xf.translation.z);
                                 if !fc.in_range(origin, target) {
-                                    let goal = firing_goal(&fc, origin, target);
-                                    fc.move_goal_xz = Some(goal);
-                                    fc.deploy_state = DeployState::MovingToRange;
-                                    fc.deploy_timer_sec = (origin.distance(goal) / 12.0)
-                                        .clamp(5.0, 120.0);
+                                    // No dry firing spot: stay.
+                                    if let Some(goal) = firing_goal(&fc, origin, target, standable) {
+                                        fc.move_goal_xz = Some(goal);
+                                        fc.deploy_state = DeployState::MovingToRange;
+                                        fc.deploy_timer_sec = (origin.distance(goal) / 12.0)
+                                            .clamp(5.0, 120.0);
+                                    }
                                 } else if !matches!(fc.deploy_state, DeployState::Deployed) {
                                     fc.deploy_state = DeployState::Deploying;
                                     fc.deploy_timer_sec = fc.setup_duration_sec;
@@ -181,6 +189,7 @@ pub fn dispatch_strike_packages_system(
                             volley,
                             priority,
                             &mut pkg.targets[ti].row_status,
+                            &standable,
                         );
                     }
                 }
@@ -205,6 +214,7 @@ pub fn dispatch_strike_packages_system(
                         volley,
                         priority,
                         &mut pkg.targets[ti].row_status,
+                        &standable,
                     );
                 }
             }
@@ -212,14 +222,33 @@ pub fn dispatch_strike_packages_system(
     }
 }
 
+/// Dry ground a platform can drive onto (the off-road field is zero on walls and off the map).
+fn can_stand(p: Vec2, offroad: Option<&OffroadSpeedField>, water: &WaterTileProbe) -> bool {
+    let tile = (p / TILE_METRES_GAMEPLAY).floor().as_ivec2();
+    offroad.is_none_or(|f| f.mul_at(tile) > 0.0) && !water.is_water(tile.x, tile.y)
+}
+
+/// Bearings round the target tried for a firing spot, straight approach first (degrees).
+const GOAL_BEARINGS_DEG: [f32; 12] =
+    [0.0, 30.0, -30.0, 60.0, -60.0, 90.0, -90.0, 120.0, -120.0, 150.0, -150.0, 180.0];
+
 /// Where a mobile platform goes to reach a target: inside max range, and backed off a target
-/// that is closer than its minimum range.
-fn firing_goal(fc: &FireCapable, origin: Vec2, target: Vec2) -> Vec2 {
+/// that is closer than its minimum range. `None` when no spot at that distance can be stood on.
+fn firing_goal(
+    fc: &FireCapable,
+    origin: Vec2,
+    target: Vec2,
+    standable: impl Fn(Vec2) -> bool,
+) -> Option<Vec2> {
     let standoff = origin
         .distance(target)
         .min(fc.max_range_m * 0.85)
         .max(fc.min_range_m * 1.1);
-    target - (target - origin).try_normalize().unwrap_or(Vec2::X) * standoff
+    let back = -(target - origin).try_normalize().unwrap_or(Vec2::X) * standoff;
+    GOAL_BEARINGS_DEG
+        .iter()
+        .map(|deg| target + Vec2::from_angle(deg.to_radians()).rotate(back))
+        .find(|goal| standable(*goal))
 }
 
 struct FireDomainMobility {
@@ -237,6 +266,7 @@ fn try_assign_task(
     _volley: u32,
     priority: i32,
     row_status: &mut RowStatus,
+    standable: &dyn Fn(Vec2) -> bool,
 ) {
     for (e, xf, mut fc, task) in platforms.iter_mut() {
         if e.to_bits() != asset_key {
@@ -273,7 +303,10 @@ fn try_assign_task(
                 fc.deploy_state,
                 DeployState::MovingToRange | DeployState::Deploying | DeployState::Displacing
             ) {
-                let goal = firing_goal(&fc, origin, pos);
+                // No dry firing spot: stay, and leave the row waiting.
+                let Some(goal) = firing_goal(&fc, origin, pos, standable) else {
+                    return;
+                };
                 fc.move_goal_xz = Some(goal);
                 fc.deploy_state = DeployState::MovingToRange;
                 fc.deploy_timer_sec = (origin.distance(goal) / 12.0).clamp(5.0, 120.0);
@@ -363,6 +396,8 @@ pub fn tick_fire_platform_timers_system(
     clock: Option<Res<CombatClock>>,
     mut book: ResMut<StrikePackageBook>,
     mut platforms: Query<(Entity, &mut Transform, &mut FireCapable, Option<&mut ActiveMissionTask>)>,
+    offroad: Option<Res<OffroadSpeedField>>,
+    water: WaterTileProbe,
 ) {
     let dt = clock.map(|c| c.dt_s.max(0.0)).unwrap_or(1.0 / 30.0);
 
@@ -403,9 +438,17 @@ pub fn tick_fire_platform_timers_system(
                     DeployState::Packing => {
                         fc.deploy_state = DeployState::Displacing;
                         fc.deploy_timer_sec = 8.0;
-                        // Scoot offset along +X (deterministic).
+                        // First dry side, +X first (deterministic); else stay.
                         let d = fc.scoot_distance_m.clamp(150.0, 300.0);
-                        xf.translation.x += d;
+                        let here = Vec2::new(xf.translation.x, xf.translation.z);
+                        let spot = [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y]
+                            .into_iter()
+                            .map(|side| here + side * d)
+                            .find(|p| can_stand(*p, offroad.as_deref(), &water));
+                        if let Some(spot) = spot {
+                            xf.translation.x = spot.x;
+                            xf.translation.z = spot.y;
+                        }
                     }
                     DeployState::Displacing => {
                         fc.deploy_state = DeployState::Deploying;
@@ -486,8 +529,35 @@ mod tests {
     fn a_target_inside_minimum_range_is_backed_off_from() {
         let gun = FireCapable::artillery_spg("SPG-1");
         let target = Vec2::new(500.0, 0.0);
-        let goal = firing_goal(&gun, Vec2::ZERO, target);
+        let goal = firing_goal(&gun, Vec2::ZERO, target, |_| true).expect("spot");
         assert!(gun.in_range(goal, target), "goal {goal}");
-        assert!(gun.in_range(firing_goal(&gun, target, target), target));
+        let goal = firing_goal(&gun, target, target, |_| true).expect("spot");
+        assert!(gun.in_range(goal, target));
+    }
+
+    #[test]
+    fn a_firing_spot_on_water_is_passed_over() {
+        let gun = FireCapable::artillery_spg("SPG-1");
+        let target = Vec2::new(500.0, 0.0);
+        // Everything behind the straight approach is wet.
+        let goal = firing_goal(&gun, Vec2::ZERO, target, |p| p.y > 100.0).expect("spot");
+        assert!(goal.y > 100.0 && gun.in_range(goal, target), "goal {goal}");
+        assert!(firing_goal(&gun, Vec2::ZERO, target, |_| false).is_none());
+    }
+
+    #[test]
+    fn a_battery_at_the_map_edge_does_not_scoot_off_it() {
+        let mut app = App::new();
+        app.init_resource::<StrikePackageBook>()
+            .insert_resource(OffroadSpeedField { width: 40, height: 40, mul: vec![1.0; 1600], ..default() })
+            .add_systems(Update, tick_fire_platform_timers_system);
+        let mut gun = FireCapable::artillery_spg("SPG-1");
+        gun.deploy_state = DeployState::Packing;
+        gun.deploy_timer_sec = 0.01;
+        let east = 39.5 * TILE_METRES_GAMEPLAY;
+        let gun = app.world_mut().spawn((gun, Transform::from_xyz(east, 0.0, 100.0))).id();
+        app.update();
+        let x = app.world().get::<Transform>(gun).expect("position").translation.x;
+        assert!(x < east, "scooted to {x}");
     }
 }

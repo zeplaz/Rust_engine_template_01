@@ -14,8 +14,11 @@ use super::capable::{
     ActiveMissionTask, ArtilleryMagazine, DeployState, FireCapable, LocalMissionRef,
     MissionTaskState,
 };
-use super::types::{PackageStatus, RowStatus};
+use super::stuck::notice;
+use super::types::{PackageStatus, RowStatus, TargetEntry};
 use crate::combat::formation::{FormationId, FormationLoadQueue, FormationRoster};
+use crate::sim::effects::PlayerEventLog;
+use crate::systems::sim_control::SimTick;
 
 /// First version that lists which assets are formations.
 const STRIKE_SCHEMA_FORMATION_IDS: u32 = 3;
@@ -217,12 +220,21 @@ fn apply_platform(p: &PlatformPersist, fc: &mut FireCapable, mag: Option<Mut<Art
 }
 
 /// Point every strike at today's assets. One that had assets and lost them all ends; a row nobody
-/// is working on any more waits for the assets that are left.
-fn rebind_strikes(book: &mut StrikePackageBook, assets: &SavedAssets, worked_on: &BTreeSet<(String, String)>) {
+/// is working on any more waits for the assets that are left. Returns a notice per ended strike.
+fn rebind_strikes(
+    book: &mut StrikePackageBook,
+    assets: &SavedAssets,
+    worked_on: &BTreeSet<(String, String)>,
+) -> Vec<(Option<Vec2>, String)> {
+    let mut ended = Vec::new();
     for p in &mut book.packages {
         let had = !p.assigned_assets.is_empty();
         p.assigned_assets = p.assigned_assets.iter().filter_map(|k| assets.resolve(*k)).collect();
         if had && p.assigned_assets.is_empty() && !matches!(p.status, PackageStatus::Draft) {
+            if !matches!(p.status, PackageStatus::Completed | PackageStatus::Aborted) {
+                let label = format!("Strike {} ended: launchers not restored by the load", p.name);
+                ended.push((p.targets.first().map(TargetEntry::pos_vec2), label));
+            }
             p.abort();
             continue;
         }
@@ -237,6 +249,7 @@ fn rebind_strikes(book: &mut StrikePackageBook, assets: &SavedAssets, worked_on:
             }
         }
     }
+    ended
 }
 
 /// Runs after the formations of the same load are back and have their fire platforms.
@@ -315,7 +328,13 @@ pub fn hydrate_strike_package_overlay_system(
         });
     }
     if !by_number {
-        rebind_strikes(&mut book, &assets, &worked_on);
+        for (at, label) in rebind_strikes(&mut book, &assets, &worked_on) {
+            commands.queue(move |world: &mut World| {
+                let tick = world.get_resource::<SimTick>().map_or(0, |t| t.0);
+                let mut log = world.get_resource_mut::<PlayerEventLog>();
+                notice(log.as_deref_mut(), tick, at, label);
+            });
+        }
     }
 }
 
@@ -385,6 +404,7 @@ mod tests {
             .init_resource::<StrikePackageBook>()
             .init_resource::<FormationRoster>()
             .init_resource::<FormationLoadQueue>()
+            .init_resource::<PlayerEventLog>()
             .init_resource::<CombatClock>()
             .init_resource::<FlightLaunchQueue>()
             .init_resource::<crate::combat::warheads::WarheadCatalog>()
@@ -492,6 +512,8 @@ mod tests {
         save(&mut app);
         load(&mut app);
         assert_eq!(strike(&app).status, PackageStatus::Aborted);
+        let rows = &app.world().resource::<PlayerEventLog>().rows;
+        assert!(rows.iter().any(|r| r.label.contains("not restored by the load")));
         let _ = std::fs::remove_dir_all(dir);
     }
 
