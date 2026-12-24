@@ -92,9 +92,9 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Rail reservations and signal snapshot | src/economy/logistics/rail_dispatch.rs | RailSignalFrame |
 | Rail route planning and publication | src/systems/navigation/rail_legs.rs | plan_rail_legs_system, publish_rail_signal_frame_system |
 | Lot preview | src/construction/lots.rs | LotPaintGhost, LotPaintPointer |
-| Yard placement and capacity | src/construction/site_staging.rs | SiteStagingArea, DepotYard, TruckLot, LotPlanQueue, GroundHeights, YardWait, YardTier, WaitingLot, FirstYard, choose_joined_depot_yard, yard_track |
+| Yard placement and capacity | src/construction/site_staging.rs | SiteStagingArea, DepotYard, TruckLot, LotPlanQueue, GroundHeights, YardWait, YardTier, WaitingLot, FirstYard, choose_joined_depot_yard, yard_track, yard_way_out (where a driveway leaves the yard), drop_driveways_of_removed_yards_system |
 | Free sides a yard can grow to | src/construction/lots.rs | YardExtensions, YardExtension |
-| First truck arrivals (sole owner) | src/economy/logistics/orders/fleet_arrival.rs | HandLaidFirstYard, WaitingTrucks |
+| First truck arrivals (sole owner) | src/economy/logistics/orders/fleet_arrival.rs | HandLaidFirstYard, WaitingTrucks; a freed bay goes to the waiting kind with the smallest share here |
 | Paved yard loading time | src/economy/logistics/orders/yard_surface.rs | PAVED_YARD_HANDLING_MUL, `sync_paved_yards_system` writes `LogisticsOrderSim::paved_yards` |
 | Trains and trucks with no friendly end for their load | src/economy/logistics/orders/train_care.rs | `LogisticsOrderSim::vehicle_hold`, `RailBoard::reach` |
 | Why a truck stands | src/economy/logistics/orders/train_care.rs | `LogisticsOrderSim::idle_reason` → `IdleReason`; read by the vehicle card (`idle_line`) and the truck dump |
@@ -107,7 +107,7 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Road repair orders (sole writer of the queue) | src/construction/corridor_works/road_repair.rs | RoadRepairQueue, RoadRepairRequest, RoadRepairCancel, RoadRepairJob |
 | Road damage; drains finished repairs | src/economy/logistics/road_condition.rs | RoadConditionBook, RoadMendQueue |
 | Saved bridges, links, road damage and formations | src/io/save/corridor_books_overlay.rs, road_repairs_overlay.rs, formations_overlay.rs | CorridorBooksOverlaySnapshot, FormationsOverlaySnapshot, SavedVehicleDamage, SavedDroneMissions |
-| Saved power line and yard damage, queued repairs | src/io/save/power_damage_overlay.rs | restore_power_damage_on_play_load; yards keyed by node key |
+| Saved power line and yard damage, queued repairs | src/io/save/power_damage_overlay.rs | restore_power_damage_on_play_load; yards keyed by node key; unpaid line bills through to_save / restore of `src/construction/power_lines/works.rs` |
 | Truck road entry and exit | src/economy/logistics/routes.rs | truck_road_route ranks passable road connections for RoadRouteWorld. The planner in src/systems/navigation/road_vehicles_motion.rs still compares the result with cross-country travel. |
 | Industrial activation | src/economy/activation/bridge.rs | IndustrialActivationPlugin |
 | Backup power | src/economy/backup_power.rs | BackupPower (sole writer update_backup_power_system), BackupUnit, BackupRating, BackupFuel. Solar, gas and diesel units carry what the grid does not; facility_inputs adds the share. |
@@ -144,7 +144,7 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 | Representation policy | src/gui/representation_policy.rs | RepresentationResult |
 | Viewport resolution | src/render/viewport_pipeline.rs | ResolvedViewports resource, ViewportPipelineSet |
 | Air threat edge labels | src/gui/hud/air_threat_edge_pills.rs | AirThreatEdgePillsPlugin, ScreenEdge, classify_offscreen_edge |
-| Event log panel (Events tab) | src/gui/hud/event_log_panel.rs | PlayerEventNoticeGroup, group_player_event_notices, player_event_target_tile. Reads PlayerEventLog only; located rows send OpsStripIntelFocusRequest and the minimap focus request. |
+| Event log panel (Events tab) | src/gui/hud/event_log_panel.rs | PlayerEventNoticeGroup, group_player_event_notices, player_event_target_tile. Recoveries come from push_recovery_row / is_recovery_label in `src/sim/effects/player_event_log.rs`. Reads PlayerEventLog only; located rows send OpsStripIntelFocusRequest and the minimap focus request. |
 | Growth land and pace | src/strategic/settlement/growth_site.rs | GrowthLand (read-only land check for every growth building), GrowthPace (sole writer apply_auto_build_policy_system), GROWTH_BUILDINGS_PER_DAY |
 | Settled rubble from terrain deltas | src/render/pixel_world/rubble.rs | PixelWorldRubbleLayer, sync_pixel_world_rubble |
 | Ruins of destroyed buildings and their clearing | src/construction/ruin.rs | Ruin, RuinClearing components; RuinBook (tiles, sole writer publish_ruin_book_system); RuinClearRequest message; spawn_ruins_from_destroyed_sites_system, drive_ruin_clearing_system (after LogisticsOrdersSet::Snapshot), dump_rubble_at_sinks_system. Transit: DebrisRouteBlockBook.ruins via publish_ruin_route_blocks_system. Card: src/gui/hud/ruin_card.rs. Draw: src/render/pixel_world/ruin.rs. Save: destruction overlay `ruins` slice |
@@ -159,7 +159,7 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 | Framed or full-screen window (Alt+Enter) | src/gui/options_window_ui.rs | WindowSettings (writers: its section, window_shortcut); apply_window_mode is the sole writer of the primary window's mode |
 | Loading cover at the start of play | src/gui/splash.rs | LoadingCover, LoadingCoverSet; lifts when `visible_world_built` (src/render/pixel_world/measure.rs) holds, or after 10 s; off under captures |
 | First build of terrain chunks | src/systems/terrain/material_plugin.rs | ChunkMaterializeSet; ground is authored before it. BuiltFromWaterGrid keeps a chunk from being built twice |
-| Reduced motion option | src/gui/options_reduced_motion_ui.rs | ReducedMotionSettings, set from the player options; read by src/render/particle_domains/exhaust.rs. |
+| Reduced motion option | src/gui/options_reduced_motion_ui.rs | ReducedMotionSettings, set from the player options; read by src/render/particle_domains/exhaust.rs, src/render/pixel_world/ and src/render/fire_vfx/ (FireAnim::still). |
 | Faction relations load | src/io/save/faction_relations_overlay.rs | FactionRelationsHydrateState: relations are read once per load; reset by apply_play_hydrate_reset_a_system. |
 | Logistics window advice | src/gui/logistics_orders_advice.rs | Wording for held-up orders, focus after a refresh, scroll limit. Pure functions used by logistics_orders_panel.rs. |
 | Road and rail lines, shared sections | src/construction/corridor_network.rs | CorridorNetwork::road_spans gives one section per stretch of road; finish_works lets an upgrade take over a standing road. |

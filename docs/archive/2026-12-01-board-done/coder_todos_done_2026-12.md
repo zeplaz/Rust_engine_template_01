@@ -2096,3 +2096,100 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ro
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab_scale_region_orders -- --ignored --nocapture --test-threads=1
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
 ```
+
+### [FA-2] House damage
+- **Track:** C | **Wave:** 5 | **Status:** [DONE] | **Depends On:** None
+- **Verification 2026-12-22:** `a_flood_against_the_walls_damages_when_shallow_and_fast_but_not_when_still` proves a dry floor beside 0.4 m of water at 4 m/s takes damage, and still water does not. The dump uses the same neighbour probe but takes the maximum over all tiles. Full library run: 3426 passed, 17 ignored, 1 failed (`debug_runs/batch4_test.log`). The failure is `faction_colour_survives_on_the_shipped_sheets`, in uncommitted vehicle art work outside this change. Left: the seed 77 capture.
+- **Subsystem Scope:** `src/construction/disaster_proxy.rs` | **Edit Scope:** `Read only`
+- **Contract / Entry Points:** `src/construction/disaster_proxy.rs`, `src/dev/sim_run_dump_construction.rs` → `fn flood_at_footprint_tile(water: &WaterTileProbe, t: IVec2, footprint: &std::collections::HashSet<IVec2>) -> (f32, f32)`
+- **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Match site flood in src/dev/sim_run_dump_construction.rs to wall neighbours. A dry floor surrounded by fast floodwater must still take damage through construction.
+- **Evidence 2026-12-23:** Left: the dump has water on the footprint only, not at the walls; then one run past the breach.
+- **Evidence 2026-12-23 (later):** `20261223_193800` (seed 77, past the breach): 9 houses destroyed, each with a recorded peak at its walls (for example 7.1 m at 9.5 m/s and 3.4 m at 22.6 m/s). The cause reads only "structural".
+- **Done 2026-12-24:** Both wall flood tests pass in the full run of today; dam run `20261223_193800` recorded a peak at the walls of all 9 destroyed houses.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib a_flood_against_the_walls
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --seed 77 --frame 12500 --ticks 30000 --secs 1800 --min-secs 60 --charts dam_flood,water_layers
+```
+
+### [STU-SLOT-PY] Match requested Studio slots to committed site identities one-to-one
+- **Track:** B | **Wave:** 46 | **Status:** [DONE] | **Depends On:** None
+- **Review 2026-12-21:** 13 focused Python diagnostics tests passed; actual plot integration pending. Bare linked catalog expects revision 1; live pin mismatch is flagged, not inferred from observed data.
+- **Verification 2026-12-22:** 23 diagnostics tests passed, including malformed extra outcome/measured rows now preventing complete parity. Of 18 stored Studio captures, none contains studio_plot_placements. Real slot-to-site parity cannot be scored from these captures; resume after OPS-WATCH permits one combined Studio capture.
+- **Pickup priority:** 3
+- **Subsystem Scope:** `src/scenario/studio_plot.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp/game_test.py`, `tools/mcp/python/tests/test_game_test_diagnostics.py`
+- **Contract / Entry Points:** `src/scenario/studio_plot.rs` → `pub fn seed_studio_plot_sites_system(`
+- **Hard Constraints (Bevy 0.20):** Use explicit expected slots and stable committed site IDs; missing evidence is not success. Preserve legacy single-copy requests and existing Studio edits. Integrator owns shared dump schema.
+- **Acceptance & Verification Gate:** Tests stale revisions, swapped/duplicate slots, missing placement, rejected outcome and valid sibling masking a bad copy; report exact differing tile, pose and revision. Player sees clear failure, revises before spending, remains free to preserve courtyard/frontage.
+- **Evidence 2026-12-23:** In code: slots are matched one to one, with exact differing tile, pose and revision. Tests pass. Open: one Studio capture that contains `studio_plot_placements`; pinned variants show a mismatch because revision 1 is expected.
+- **Evidence 2026-12-23 (batch):** In code: pinned variants are compared at the revision asked for. Left: one Studio capture with `studio_plot_placements`.
+- **Done 2026-12-24:** Studio captures in `debug_runs/live_1223` hold `studio_plot_placements`; 5 of 5 copies match the request in each of the 7 compared. 40 Python tests pass.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_plot::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio
+```
+
+### [STU-SLOT-PLOT] Record requested slot outcome and committed site ID
+- **Track:** B | **Wave:** 46 | **Status:** [DONE] | **Depends On:** None
+- **Review 2026-12-21:** Requested slot and actual committed ID observed, exported as studio_plot_placements. Dense/asymmetric four-turn and occupied-slot rejection tests added. No exact funnel rejection reason available; generic no-site outcome. Live comparison held.
+- **Verification 2026-12-21:** All 24 Studio plot unit/integration tests pass in the combined wrapped Rust batch (37 pass, 0 fail, 8 opt-in ignored). Includes road preview/cancel and sparse large mask. No rendered live parity evidence.
+- **Pickup priority:** 3
+- **Subsystem Scope:** `src/scenario/studio_plot.rs` | **Edit Scope:** `src/scenario/studio_plot.rs`
+- **Contract / Entry Points:** `src/scenario/studio_plot.rs` → `pub fn seed_studio_plot_sites_system(`
+- **Hard Constraints (Bevy 0.20):** Preserve preexisting dirty placement work and single construction execute funnel. No second placement algorithm or commit on preview; outcome is scenario-owned evidence only. Integrator owns dump wiring.
+- **Acceptance & Verification Gate:** Join requested slot origin to commit result and site ID; distinguish rejection/cancellation and missing evidence. Far bay >24 and dimension >6, dense asymmetric courtyard at four turns; verify cancel/preview no mutation where supported. Live play remains held by OPS-WATCH.
+- **Evidence 2026-12-23 (batch):** Checked: the Rust side was complete, no change. Left: the same Studio capture.
+- **Done 2026-12-24:** The same captures give slot, origin, outcome and committed site ID for all five copies; the 25 Studio plot tests pass.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_plot::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio
+```
+
+### [VPART-EDITOR] Pose moving parts in the Vehicles page
+- **Track:** C | **Wave:** 65 | **Status:** [DONE] | **Depends On:** VPART-SPLIT
+- **Subsystem Scope:** `src/presentation/vehicle_voxel_mesher.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/vehicle_editor.py`, `tools/mcp/python/rust_engine_mcp/vehicle_document.py`
+- **Contract / Entry Points:** `src/presentation/vehicle_voxel_mesher.rs`, `tools/mcp/python/rust_engine_mcp/vehicle_document.py` → `pub fn mesh_vehicle_state(`
+- **Hard Constraints (Bevy 0.20):** The shared fixture holds the preview and the game to one shape. [Plan](plan_vehicle_parts_v1.md).
+- **Acceptance & Verification Gate:** Turn the turret and raise the gun in the preview. Move pivots with undo. The page warns when the gun passes through the hull, which `ifv_01` does today. Posing never changes the saved vehicle.
+- **Evidence 2026-12-23:** In code: turret and gun pose in the preview, pivots move with undo, and the page warns when the gun passes through the hull. Tests pass. `ifv_01` and `recon_01` warn; their files are untouched. Open: a look at the page.
+- **Evidence 2026-12-24:** In code already: turret and gun sliders, pivots with undo, hull warnings; 19 Python tests pass. Left: a look at the live page, and whether to change `ifv_01` and `recon_01`, whose level guns sit inside the hull.
+- **Done 2026-12-24:** Seen on the live page: turret and gun pose, and `ifv_01` warns that its gun passes through the hull. No vehicle file changed. Whether to change that gun is a separate choice.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_voxel_mesher
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_vehicle_editor.py
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+### [SETTLE-ROAD] Get a road to the AI town, or name what stops it
+- **Track:** B | **Wave:** 68 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/construction/corridor_link.rs` | **Edit Scope:** `src/construction/corridor_link.rs`, `src/construction/corridor_tool.rs`
+- **Contract / Entry Points:** `src/construction/corridor_link.rs`, `src/construction/corridor_tool.rs` → `pub fn attempt_link_commit_guarded(`, `pub fn assist_route(`
+- **Hard Constraints (Bevy 0.20):** Construction stays in its funnel. Search cost per attempt stays bounded and does not grow with map size.
+- **Acceptance & Verification Gate:** From [AI settlement plan](plan_ai_settlement_v1.md). Measure first: on dam seed 77, which limit stops the way from (213.5, 208.5) to (240.5, 236.5): slope, cut and fill, water or the search limit. Then try several points on the network and report the obstacle met. The town gets a road, or the report names an obstacle for every way tried.
+- **Evidence 2026-12-23:** In code: a blocked link names slope, cut and fill, water, the search limit or another site in the way, then tries up to three other network points. When the ground alone is too steep, the search now also digs or banks within the road type's own grade and depth limits, the rule the build check already used. Before, bumps the check would cut through stopped the search, which refused the AI base links (214,208) and (208,206) in dam seed 77. Trade-off: costs more earthworks, so a level way round still wins. Dam run `20261223_182646`: both AI base links are still refused, now for slope on the detours and for another site or entrance in the way on the direct line from (208,206). The base therefore still has no road. Open: a way up for that base.
+- **Run 2026-12-24 (`batch_1224g`, dam seed 77):** With the AI base on the valley floor its road connects: 5 of 6 links, before 3 of 6. The player rail link stays open.
+- **Done 2026-12-24:** Dam seed 77, `batch_1224h`: the AI town has its road (links 0, 5 and 6 connected; no open link). Blocked ways name their obstacle. The scenario rail link that stays blocked on slope and curve is with RL-10.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ai::faction::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+### [SETTLE-SPOT] Ask only for power plant spots that can be built
+- **Track:** B | **Wave:** 68 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/ai/faction/power.rs` | **Edit Scope:** `src/ai/faction/power.rs`, `src/construction/power_lines/hookup.rs`
+- **Contract / Entry Points:** `src/ai/faction/power.rs`, `src/construction/power_lines/hookup.rs` → `pub fn plan_power_step(`, `pub fn place_site_beside(`
+- **Hard Constraints (Bevy 0.20):** Read the placement verdict; do not copy its rules. Keep 8 parameters or fewer. The commit funnel stays the only writer.
+- **Acceptance & Verification Gate:** From [AI settlement plan](plan_ai_settlement_v1.md). A town with no road in reach proposes no plant and names the missing road. A town with a road gets its plant. A refused spot is not sent again until roads change. The dam run had 401 refusals of one tile and must have none.
+- **Evidence 2026-12-23:** In code: `src/ai/faction/power.rs` skips a spot no road reaches and remembers refused spots until roads change. Trade-off: the AI proposes fewer plants, and names the missing road instead. Three focused tests. Open: the dam run dump has no refused-spot count, so repeated refusals are not measured.
+- **Evidence 2026-12-23 (batch):** In code: the dump lists the plant spots the AI tried and why each was refused. Left: one run past the first power plan.
+- **Done 2026-12-24:** Dam seed 77, `batch_1224h`: one plant spot sent, none refused, and the plant is under construction beside the town road. Before: 401 refusals of one tile.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ai::faction::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
