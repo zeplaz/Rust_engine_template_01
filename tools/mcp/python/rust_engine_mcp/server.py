@@ -85,6 +85,7 @@ def geometry_operations() -> str:
                 "module_door",
                 "module_window",
                 "module_prop",
+                "module_vehicle",
             ],
             "example_job": "tools/mcp/schemas/examples/wall_job.example.json",
         }

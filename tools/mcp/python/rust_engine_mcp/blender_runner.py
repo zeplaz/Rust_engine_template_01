@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from . import vehicle_geometry
 from .paths import (
     art_pipeline_log_dir,
     blender_exe,
@@ -22,6 +23,7 @@ from .schemas import (
     validate_assembly_build_job,
     validate_geometry_job,
     validate_tile_variant_bake_job,
+    validate_vehicle_grammar,
 )
 
 
@@ -82,6 +84,11 @@ def run_geometry_job(job_path: Path) -> JobResult:
     job = load_json_file(job_path)
     validate_geometry_job(job)
     _enforce_seed_in_params(job)
+    vehicle_plan = None
+    if job["operation"] == "module_vehicle":
+        # Refuse a bad grammar or seed before Blender starts.
+        validate_vehicle_grammar(vehicle_geometry.load_grammar(job["params"], repo_root()))
+        vehicle_plan = vehicle_geometry.plan_vehicle(job["params"], repo_root())
     job_id = str(job["job_id"])
 
     log_dir = art_pipeline_log_dir()
@@ -120,6 +127,8 @@ def run_geometry_job(job_path: Path) -> JobResult:
             before and before.st_mtime_ns == after.st_mtime_ns and before.st_size == after.st_size
         ):
             error = f"Blender did not write a fresh GLB: {glb_path}"
+        elif vehicle_plan and (issues := vehicle_geometry.check_vehicle_glb(glb_path, vehicle_plan)):
+            error = "vehicle GLB check failed: " + "; ".join(issues)
         else:
             outputs.append(str(glb_path.resolve()))
     except OSError as exc:

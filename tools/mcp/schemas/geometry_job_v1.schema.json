@@ -21,7 +21,7 @@
     },
     "operation": {
       "type": "string",
-      "enum": ["module_wall", "module_roof", "module_door", "module_window", "module_prop", "module_variant_merge"]
+      "enum": ["module_wall", "module_roof", "module_door", "module_window", "module_prop", "module_variant_merge", "module_vehicle"]
     },
     "params": {
       "type": "object",
@@ -47,5 +47,13 @@
       }
     }
   },
-  "additionalProperties": false
+  "additionalProperties": false,
+  "if": { "properties": { "operation": { "const": "module_vehicle" } } },
+  "then": {
+    "required": ["params"],
+    "properties": {
+      "params": { "required": ["grammar", "seed"] },
+      "output": { "properties": { "glb": { "pattern": "^assets/staging/" } } }
+    }
+  }
 }

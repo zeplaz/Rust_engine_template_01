@@ -19,7 +19,7 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 from ops.export_glb import export_glb  # noqa: E402
-from ops import module_door, module_prop, module_roof, module_variant_merge, module_wall, module_window  # noqa: E402
+from ops import module_door, module_prop, module_roof, module_variant_merge, module_vehicle, module_wall, module_window  # noqa: E402
 
 _OPS = {
     "module_wall": module_wall.build,
@@ -28,8 +28,9 @@ _OPS = {
     "module_window": module_window.build,
     "module_prop": module_prop.build,
     "module_variant_merge": module_variant_merge.build,
+    "module_vehicle": module_vehicle.build,
 }
-_SELF_EXPORT_OPS = frozenset({"module_variant_merge"})
+_SELF_EXPORT_OPS = frozenset({"module_variant_merge", "module_vehicle"})
 
 
 def _argv_after_double_dash() -> list[str]:

@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "asset_id": "vehicle_civ_truck_01",
+  "archetype": "module_vehicle",
+  "development_tier": "lod0",
+  "dimensions_m": {
+    "w": 6.4,
+    "h": 2.8,
+    "d": 2.4
+  },
+  "geometry_notes": {
+    "source": "assets/configs/vehicles/grammar/civ_truck_01.ron",
+    "frame": "+X forward, +Y up, +Z right; civilian truck"
+  },
+  "references": [
+    "assets/configs/vehicles/grammar/civ_truck_01.ron"
+  ]
+}

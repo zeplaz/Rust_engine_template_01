@@ -9,7 +9,7 @@
     "asset_id": { "type": "string", "pattern": "^[a-z][a-zA-Z0-9_]*$" },
     "archetype": {
       "type": "string",
-      "enum": ["module_wall", "module_roof", "module_door", "module_window", "module_prop", "module_kit"]
+      "enum": ["module_wall", "module_roof", "module_door", "module_window", "module_prop", "module_vehicle", "module_kit"]
     },
     "style_pack": { "type": "string" },
     "module": {

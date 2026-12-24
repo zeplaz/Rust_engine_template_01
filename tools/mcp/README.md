@@ -27,6 +27,7 @@ Blender path comes from `config.local.json` (copy `config.local.json.example`), 
 ```powershell
 cd tools\mcp\python
 python -m rust_engine_mcp.cli run-geometry ..\schemas\examples\wall_job.example.json
+python -m rust_engine_mcp.cli run-geometry ..\schemas\examples\vehicle_mbt_01_run001.json
 python -m rust_engine_mcp.cli validate-glb ..\..\..\assets\staging\wall_brick_1u_example\model.glb
 python -m rust_engine_mcp.cli promote wall_brick_1u_example
 ```
