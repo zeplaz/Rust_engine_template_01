@@ -195,6 +195,8 @@ pub enum CorridorLinkCommand {
         blocked: HashSet<IVec2>,
         reserved: HashSet<IVec2>,
     },
+    /// The site is gone: its driveway request goes, and the driveway built for it.
+    DropDriveway { site_id: u64 },
 }
 
 /// Sole writer: [`drain_corridor_link_requests_system`] + [`tick_corridor_link_intents_system`] +
@@ -210,6 +212,9 @@ pub struct CorridorLinkBook {
     /// Lines of driveways that were planned again elsewhere: `(site, segment)`. Taken up once the
     /// site's new driveway stands.
     replaced: Vec<(u64, u32)>,
+    /// Driveways of removed sites with stretches still in the plan queue, and the passes waited:
+    /// what lands is taken up like a replaced line.
+    dropped: Vec<(CorridorLinkIntent, u16)>,
 }
 
 /// The part of [`CorridorLinkBook`] a play save keeps.
@@ -245,6 +250,7 @@ impl CorridorLinkBook {
         }
         self.next_id = saved.next_id;
         self.replaced = saved.replaced;
+        self.dropped.clear();
         self.bump();
     }
 
@@ -404,7 +410,66 @@ fn dedupe_path_points(path: &mut Vec<Vec2>) {
     *path = out;
 }
 
+/// Route searches one pass may run. One that finds no way uses up all the ground in reach (up to
+/// about 10 ms), and a link with no way tries around ten: together they froze a frame.
+const LINK_SEARCHES_PER_PASS: usize = 1;
+
+/// The searches of one link's attempt, spread over passes. Each pass runs the attempt from its
+/// start; searches done before answer from here, so the route found is the one an undivided
+/// attempt finds.
+#[derive(Default)]
+struct LinkSearch {
+    done: Vec<((Vec2, Vec2, CorridorToolKind), Result<Vec<Vec2>, RouteBlock>)>,
+    next: usize,
+    left: usize,
+    /// This pass ran out: its result means nothing yet.
+    paused: bool,
+}
+
+impl LinkSearch {
+    fn undivided() -> Self {
+        Self { left: usize::MAX, ..Default::default() }
+    }
+
+    fn begin_pass(&mut self, searches: usize) {
+        (self.next, self.left, self.paused) = (0, searches, false);
+    }
+
+    fn route(
+        &mut self,
+        way: (Vec2, Vec2, CorridorToolKind),
+        run: impl FnOnce() -> Result<Vec<Vec2>, RouteBlock>,
+    ) -> Result<Vec<Vec2>, Option<RouteBlock>> {
+        if self.paused {
+            return Err(None);
+        }
+        // Water or roads may have changed the way through the attempt: answers from there on are stale.
+        if self.done.get(self.next).is_some_and(|(asked, _)| *asked != way) {
+            self.done.truncate(self.next);
+        }
+        if self.next == self.done.len() {
+            if self.left == 0 {
+                self.paused = true;
+                return Err(None);
+            }
+            self.left -= 1;
+            self.done.push((way, run()));
+        }
+        self.next += 1;
+        self.done[self.next - 1].1.clone().map_err(Some)
+    }
+}
+
+/// Links waiting for their turn, and the search of the one at work.
+#[derive(Default)]
+pub struct LinkTurns {
+    waiting: VecDeque<u64>,
+    search: LinkSearch,
+    searching: Option<u64>,
+}
+
 /// Build a candidate path: start, then each via in order, then assist to `to`.
+#[allow(clippy::too_many_arguments)]
 fn build_link_path(
     start: Vec2,
     to: Vec2,
@@ -414,6 +479,7 @@ fn build_link_path(
     water_m: &dyn Fn(IVec2) -> f32,
     network: &CorridorNetwork,
     map_tiles: UVec2,
+    search: &mut LinkSearch,
 ) -> Result<Vec<Vec2>, Option<RouteBlock>> {
     let mut path = vec![start];
     let stages: Vec<Vec2> = vias
@@ -423,7 +489,9 @@ fn build_link_path(
         .collect();
     let mut cursor = start;
     for goal in stages {
-        path.extend(assist_route_checked(cursor, goal, kind, ground_m, water_m, network, map_tiles)?);
+        path.extend(search.route((cursor, goal, kind), || {
+            assist_route_checked(cursor, goal, kind, ground_m, water_m, network, map_tiles)
+        })?);
         cursor = *path.last().unwrap_or(&goal);
     }
     dedupe_path_points(&mut path);
@@ -436,6 +504,7 @@ fn build_link_path(
 /// [`build_link_path`] as it will be laid: roads run between tile centres, and moving a bend there
 /// can push a stretch into a site the search had passed. Such a way is searched once more with a
 /// tile more room round other sites; one that still has a stretch refused is no way.
+#[allow(clippy::too_many_arguments)]
 fn layable_link_path(
     start: Vec2,
     to: Vec2,
@@ -445,6 +514,7 @@ fn layable_link_path(
     water_m: &dyn Fn(IVec2) -> f32,
     network: &CorridorNetwork,
     map_tiles: UVec2,
+    search: &mut LinkSearch,
 ) -> Result<Vec<Vec2>, Option<RouteBlock>> {
     let as_laid = |mut path: Vec<Vec2>| {
         if matches!(kind, CorridorToolKind::Road(_)) {
@@ -462,7 +532,7 @@ fn layable_link_path(
             None => Ok(path),
         }
     };
-    let refused = match as_laid(build_link_path(start, to, vias, kind, ground_m, water_m, network, map_tiles)?) {
+    let refused = match as_laid(build_link_path(start, to, vias, kind, ground_m, water_m, network, map_tiles, search)?) {
         Err(refused) => refused,
         laid => return laid,
     };
@@ -473,7 +543,7 @@ fn layable_link_path(
             .any(|d| ground_m(p + d) - h > SITE_KEEP_OUT_RISE_M * 0.5);
         if beside_site { h + SITE_KEEP_OUT_RISE_M } else { h }
     };
-    build_link_path(start, to, vias, kind, &roomy, water_m, network, map_tiles).and_then(as_laid).map_err(|_| refused)
+    build_link_path(start, to, vias, kind, &roomy, water_m, network, map_tiles, search).and_then(as_laid).map_err(|_| refused)
 }
 
 /// Road tiers below `tier` whose build limits differ from every tier already tried
@@ -608,9 +678,10 @@ fn find_link_route(
     network: &CorridorNetwork,
     map_tiles: UVec2,
     failed: &mut Vec<(String, RouteBlock)>,
+    search: &mut LinkSearch,
 ) -> Option<(Vec<Vec2>, CorridorToolKind, Option<String>)> {
     route_ladder(start, to, kind, attempt, &mut |vias, k| {
-        layable_link_path(start, to, vias, k, ground_m, water_m, network, map_tiles)
+        layable_link_path(start, to, vias, k, ground_m, water_m, network, map_tiles, search)
             .map_err(|block| failed.extend(block.map(|b| (way_label(k, vias.len()), b))))
             .ok()
     })
@@ -688,8 +759,25 @@ pub fn attempt_link_commit_guarded(
     map_tiles: UVec2,
     reservations: Option<&DoorApproachBook>,
 ) -> u32 {
+    let mut search = LinkSearch::undivided();
+    attempt_link_pass(intent, network, queue, ground_m, water_m, map_tiles, reservations, &mut search).unwrap_or(0)
+}
+
+/// One pass of [`attempt_link_commit_guarded`]. `None` = `search` ran out first: the intent is as it
+/// was, and another pass goes on.
+#[allow(clippy::too_many_arguments)]
+fn attempt_link_pass(
+    intent: &mut CorridorLinkIntent,
+    network: &CorridorNetwork,
+    queue: &mut ConstructionPlanQueue,
+    ground_m: &dyn Fn(Vec2) -> f32,
+    water_m: &dyn Fn(IVec2) -> f32,
+    map_tiles: UVec2,
+    reservations: Option<&DoorApproachBook>,
+    search: &mut LinkSearch,
+) -> Option<u32> {
     if intent.authored.is_some() {
-        return attempt_authored_driveway(intent, network, queue, ground_m, water_m, map_tiles, reservations);
+        return attempt_authored_driveway(intent, network, queue, ground_m, water_m, map_tiles, reservations, search);
     }
     let reach = intent.reach_tiles;
     let reserved = super::driveway::reserved_by_other(reservations, intent.driveway_site);
@@ -713,7 +801,7 @@ pub fn attempt_link_commit_guarded(
         intent.gaps.clear();
         intent.last_queued = 0;
         intent.pending_spans.clear();
-        return 0;
+        return Some(0);
     }
 
     // Prefer a legal assist path: own tier (direct, lateral vias), then a lower tier, then a
@@ -730,7 +818,11 @@ pub fn attempt_link_commit_guarded(
         network,
         map_tiles,
         &mut failed,
+        search,
     );
+    if search.paused {
+        return None;
+    }
     // What stopped each start point tried, for the report. A driveway's door candidates all
     // count against the first: it stays one gap.
     let mut tried = vec![(start, failed)];
@@ -765,6 +857,7 @@ pub fn attempt_link_commit_guarded(
                     network,
                     map_tiles,
                     &mut tried[0].1,
+                    search,
                 ) {
                     intent.from = from;
                     intent.to = to;
@@ -784,7 +877,7 @@ pub fn attempt_link_commit_guarded(
             'points: for (from, to) in alternative_points(network, intent, start) {
                 let mut failed = Vec::new();
                 for k in std::iter::once(own).chain(lowest) {
-                    match layable_link_path(from, to, &[], k, &ground, water_m, network, map_tiles) {
+                    match layable_link_path(from, to, &[], k, &ground, water_m, network, map_tiles, search) {
                         Ok(p) => {
                             start = from;
                             route = Some((p, k, Some("from another road point".to_string())));
@@ -797,6 +890,9 @@ pub fn attempt_link_commit_guarded(
             }
         }
     }
+    if search.paused {
+        return None;
+    }
     let Some((mut path, kind, note)) = route else {
         intent.gaps = tried
             .iter()
@@ -808,7 +904,7 @@ pub fn attempt_link_commit_guarded(
             .collect();
         intent.last_queued = 0;
         intent.pending_spans.clear();
-        return 0;
+        return Some(0);
     };
     // ACCESS-ROAD-WRITE: reject the whole route (never partial) if it would still cross a
     // protected reservation after routing — the assist grid can clip a thin reserved tile.
@@ -833,11 +929,12 @@ pub fn attempt_link_commit_guarded(
         }];
         intent.last_queued = 0;
         intent.pending_spans.clear();
-        return 0;
+        return Some(0);
     }
-    record_link_path(intent, network, queue, &ground, water_m, map_tiles, path, kind, note, reservations, endpoint)
+    Some(record_link_path(intent, network, queue, &ground, water_m, map_tiles, path, kind, note, reservations, endpoint))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn attempt_authored_driveway(
     intent: &mut CorridorLinkIntent,
     network: &CorridorNetwork,
@@ -846,7 +943,8 @@ fn attempt_authored_driveway(
     water: &dyn Fn(IVec2) -> f32,
     map: UVec2,
     reservations: Option<&DoorApproachBook>,
-) -> u32 {
+    search: &mut LinkSearch,
+) -> Option<u32> {
     use super::driveway::{
         access_path_clear, authored_road_attached, authored_road_candidates, road_reservation_verdict, RoadEndpoint,
         RoadReservationVerdict, DRIVEWAY_MAX_TILES,
@@ -889,10 +987,10 @@ fn attempt_authored_driveway(
                 intent.to = to;
                 authored.selected = Some(index);
                 intent.gaps.clear();
-                return 0;
+                return Some(0);
             }
             let route = route_ladder(from, to, intent.kind, intent.attempts, &mut |vias, kind| {
-                let mut path = build_link_path(from, to, vias, kind, &route_ground, water, network, map).ok()?;
+                let mut path = build_link_path(from, to, vias, kind, &route_ground, water, network, map, search).ok()?;
                 for p in &mut path {
                     *p = p.floor() + Vec2::splat(0.5);
                 }
@@ -906,11 +1004,16 @@ fn attempt_authored_driveway(
                     && check_corridor_path(&path, kind, ground, water, network, map)
                         .iter().all(|check| check.verdict.buildable())).then_some(path)
             });
+            if search.paused {
+                return None;
+            }
             if let Some((path, kind, note)) = route {
                 intent.from = from;
                 intent.to = to;
                 authored.selected = Some(index);
-                return record_link_path(intent, network, queue, ground, water, map, path, kind, note, reservations, endpoint);
+                return Some(record_link_path(
+                    intent, network, queue, ground, water, map, path, kind, note, reservations, endpoint,
+                ));
             }
         }
     }
@@ -922,7 +1025,7 @@ fn attempt_authored_driveway(
     }];
     intent.last_queued = 0;
     intent.pending_spans.clear();
-    0
+    Some(0)
 }
 
 fn record_link_path(
@@ -1249,6 +1352,30 @@ pub fn enqueue_driveway(
     id
 }
 
+/// Passes a dropped driveway's queued stretches are waited for.
+const DROPPED_LANDING_PASSES: u16 = 120;
+
+/// Forget the driveway of a removed site. Its road goes in [`rearm_corridor_links_on_loss_system`].
+fn drop_driveway(book: &mut CorridorLinkBook, site_id: u64) {
+    if let Some(k) = book.intents.iter().position(|i| i.driveway_site == Some(site_id)) {
+        let gone = book.intents.remove(k);
+        book.dropped.push((gone, 0));
+        book.bump();
+    }
+}
+
+/// Hand the lines of dropped driveways over to [`take_up_replaced_driveways`] as they land.
+fn release_dropped_driveways(book: &mut CorridorLinkBook, network: &CorridorNetwork) {
+    for (mut gone, passes) in std::mem::take(&mut book.dropped) {
+        bind_pending_segments(&mut gone, network);
+        let site = gone.driveway_site.unwrap_or_default();
+        book.replaced.extend(gone.segment_ids.drain(..).map(|segment| (site, segment)));
+        if !gone.pending_spans.is_empty() && passes < DROPPED_LANDING_PASSES {
+            book.dropped.push((gone, passes + 1));
+        }
+    }
+}
+
 /// Re-open every unfinished intent of `owner_slot` and force a retry pass next tick.
 pub fn retry_owner_links(book: &mut CorridorLinkBook, owner_slot: u8) {
     let mut changed = false;
@@ -1270,6 +1397,7 @@ pub fn retry_owner_links(book: &mut CorridorLinkBook, owner_slot: u8) {
 pub fn apply_link_command(book: &mut CorridorLinkBook, cmd: CorridorLinkCommand) {
     match cmd {
         CorridorLinkCommand::Retry { owner_slot } => retry_owner_links(book, owner_slot),
+        CorridorLinkCommand::DropDriveway { site_id } => drop_driveway(book, site_id),
         CorridorLinkCommand::NotePlacementGaps { owner_slot, kind, from, to, checks, queued } => {
             note_placement_gaps(book, owner_slot, kind, from, to, &checks, queued);
         }
@@ -1420,7 +1548,7 @@ pub fn tick_corridor_link_intents_system(
     heights: Option<Res<WorldGenDenseTerrainCache>>,
     water: WaterTileProbe,
     mut seen: Local<Option<(u64, u64, u64)>>,
-    mut turn: Local<VecDeque<u64>>,
+    mut turns: Local<LinkTurns>,
 ) {
     let CorridorLinkTickReads { network, bridges, reservations } = reads;
     let step = clock.as_ref().map_or(0, |c| c.steps);
@@ -1447,19 +1575,25 @@ pub fn tick_corridor_link_intents_system(
         }
     }
 
-    // Ground, water and reservations are read for a link's retry only. Links take turns, one per
-    // pass: a link with no way uses up every search it is allowed, and all of them at once froze play.
+    // Ground, water and reservations are read for a link's retry only. Links take turns, and one
+    // link's searches are spread over passes: all of them at once froze play.
     if step >= book.last_retry_step.saturating_add(LINK_RETRY_EVERY_STEPS) || book.last_retry_step == 0 {
         book.bypass_change_detection().last_retry_step = step;
         for i in book.intents.iter().filter(|i| i.phase.needs_work() && !i.connected) {
-            if !turn.contains(&i.id) {
-                turn.push_back(i.id);
+            if !turns.waiting.contains(&i.id) {
+                turns.waiting.push_back(i.id);
             }
         }
     }
-    let Some(next) = turn.pop_front() else {
+    let turns = &mut *turns;
+    let Some(next) = turns.waiting.pop_front() else {
         return;
     };
+    if turns.searching.replace(next) != Some(next) {
+        turns.search = LinkSearch::default();
+    }
+    turns.search.begin_pass(LINK_SEARCHES_PER_PASS);
+    let mut unfinished = false;
 
     let grid = heights.as_deref();
     let ground = |p: Vec2| sample_height_norm(p.x, p.y, params.as_ref(), grid) * params.elevation_range_m;
@@ -1508,7 +1642,11 @@ pub fn tick_corridor_link_intents_system(
             }
             continue;
         }
-        let _queued = attempt_link_commit_guarded(intent, &network, &mut queue, &ground, &wet, map, reservations);
+        let done = attempt_link_pass(intent, &network, &mut queue, &ground, &wet, map, reservations, &mut turns.search);
+        if done.is_none() {
+            unfinished = true;
+            continue;
+        }
         // Count an attempt only when gaps remain (blocked / no route). A fully legal queue
         // (or near-goal wait) must not race the attempt cap while works are still building.
         if !intent.gaps.is_empty() {
@@ -1517,18 +1655,24 @@ pub fn tick_corridor_link_intents_system(
         bind_pending_segments(intent, &network);
         refresh_intent_connection(intent, &network, bridges);
     }
+    if unfinished {
+        turns.waiting.push_front(next);
+    } else {
+        turns.searching = None;
+    }
     if inner.intents != before {
         book.bump();
     }
 }
 
 /// Take up the old driveway of every site whose new one is laid, from its loose end inward (a site
-/// still joined only through the old one keeps it). A piece
+/// still joined only through the old one keeps it), and of every site that is gone. A piece
 /// other roads or links use by now stays a road.
 fn take_up_replaced_driveways(book: &mut CorridorLinkBook, network: &mut CorridorNetwork) -> bool {
     let laid = |ids: &[u32]| !ids.is_empty() && ids.iter().all(|id| network.segment(*id).is_some());
-    let standing =
-        |site: u64| book.intents.iter().any(|i| i.driveway_site == Some(site) && i.connected && laid(&i.segment_ids));
+    let standing = |site: u64| {
+        book.intents.iter().find(|i| i.driveway_site == Some(site)).is_none_or(|i| i.connected && laid(&i.segment_ids))
+    };
     let (mut ready, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut book.replaced).into_iter().partition(|(site, _)| standing(*site));
     ready.retain(|(_, id)| !book.intents.iter().any(|i| i.segment_ids.contains(id)));
     book.replaced = waiting;
@@ -1547,6 +1691,9 @@ pub fn rearm_corridor_links_on_loss_system(
     bridges: Option<Res<BridgeBook>>,
     mut seen: Local<Option<(u64, u64)>>,
 ) {
+    if !book.dropped.is_empty() {
+        release_dropped_driveways(book.bypass_change_detection(), &network);
+    }
     if !book.replaced.is_empty() {
         let inner = book.bypass_change_detection();
         let waiting = inner.replaced.len();
@@ -2061,7 +2208,7 @@ mod tests {
     }
 
     fn settle(app: &mut App) {
-        for _ in 0..4 {
+        for _ in 0..40 {
             app.update();
         }
         assert!(!app.world().resource::<BookChanged>().0, "the book must go quiet");
@@ -2164,11 +2311,91 @@ mod tests {
             app.world().resource::<CorridorLinkBook>().intents.iter().map(|i| i.attempts).collect()
         };
         app.update();
-        assert_eq!(attempts(&app), [1, 0]);
+        assert_eq!(attempts(&app), [0, 0], "one search a frame, and there are more ways to try");
+        let mut seen = vec![attempts(&app)];
+        for _ in 0..80 {
+            app.update();
+            if seen.last() != Some(&attempts(&app)) {
+                seen.push(attempts(&app));
+            }
+        }
+        assert_eq!(seen, [[0, 0], [1, 0], [1, 1]], "then the next turn waits for the retry step");
+    }
+
+    #[test]
+    fn a_spread_search_ends_with_the_same_plan_as_an_undivided_one() {
+        let wall = |p: Vec2| -> f32 { if (24.0..27.0).contains(&p.x) { 400.0 } else { 100.0 } };
+        // A ridge with one gap well to the side, and one with none.
+        let gap = |p: Vec2| -> f32 { if (24.0..27.0).contains(&p.x) && p.y < 56.0 { 400.0 } else { 100.0 } };
+        for ground in [&wall as &dyn Fn(Vec2) -> f32, &gap] {
+            let (net, map) = (CorridorNetwork::default(), UVec2::new(64, 64));
+            let mut whole = link_to(Vec2::new(10.5, 40.5), Vec2::new(40.5, 40.5)).intents.remove(0);
+            let mut spread = whole.clone();
+            let (mut whole_queue, mut queue) = (ConstructionPlanQueue::default(), ConstructionPlanQueue::default());
+            let n = attempt_link_commit(&mut whole, &net, &mut whole_queue, ground, &|_| 0.0, map);
+            let untouched = spread.clone();
+            let mut search = LinkSearch::default();
+            let mut passes = 0;
+            let m = loop {
+                passes += 1;
+                assert!(passes < 100, "the search ends");
+                search.begin_pass(1);
+                let done = attempt_link_pass(&mut spread, &net, &mut queue, ground, &|_| 0.0, map, None, &mut search);
+                assert_eq!(search.done.len(), passes, "one search a pass");
+                if let Some(m) = done {
+                    break m;
+                }
+                assert_eq!(spread, untouched, "nothing is laid or reported half way");
+                assert!(queue.plans.is_empty());
+            };
+            assert_eq!((n, &whole, whole_queue.plans.len()), (m, &spread, queue.plans.len()));
+        }
+    }
+
+    #[test]
+    fn a_removed_yard_takes_its_driveway_with_it() {
+        use crate::construction::corridor_network::CorridorKind;
+        use crate::strategic::BuildSiteTile as T;
+        let gravel = CorridorKind::Road { tier: RoadTier::Gravel, lanes: 2 };
+        let ask = |app: &mut App, site_id: u64, x: f32| {
+            app.world_mut().write_message(CorridorLinkCommand::Driveway {
+                owner_slot: 0,
+                site_id,
+                footprint: (Vec2::new(x - 2.0, 27.0), Vec2::new(x + 2.0, 31.0)),
+                kind: LinkKind::Road(RoadTier::Gravel),
+                from: Vec2::new(x, 30.5),
+                to: Vec2::new(x, 40.5),
+                painted_approaches: Vec::new(),
+            });
+        };
+        let lay = |app: &mut App, a: (u32, u32), b: (u32, u32)| {
+            let mut net = app.world_mut().resource_mut::<CorridorNetwork>();
+            net.add_segment(gravel.clone(), T { x: a.0, z: a.1 }, T { x: b.0, z: b.1 }).expect("road")
+        };
+        let mut app = link_app();
+        let main = lay(&mut app, (5, 40), (60, 40));
+        for (site, x) in [(1, 20.5), (2, 30.5), (3, 40.5)] {
+            ask(&mut app, site, x);
+        }
+        settle(&mut app);
+        // The first is still only planned; the other two get their road, and one is built on.
+        let built = lay(&mut app, (30, 30), (30, 40));
+        let joined = lay(&mut app, (40, 30), (40, 40));
+        lay(&mut app, (40, 30), (50, 30));
+        settle(&mut app);
+        for site_id in [1, 2, 3] {
+            app.world_mut().write_message(CorridorLinkCommand::DropDriveway { site_id });
+        }
         app.update();
-        assert_eq!(attempts(&app), [1, 1]);
         app.update();
-        assert_eq!(attempts(&app), [1, 1], "the next turn waits for the retry step");
+        assert!(app.world().resource::<CorridorLinkBook>().intents.is_empty(), "no request, no blocked ground");
+        let stands = |app: &App, id| app.world().resource::<CorridorNetwork>().segment(id).is_some();
+        assert!(!stands(&app, built), "the driveway goes with its yard");
+        assert!(stands(&app, joined) && stands(&app, main), "a road others use stays");
+        // A stretch that was still in the queue is taken up when it lands.
+        let late = lay(&mut app, (20, 30), (20, 40));
+        app.update();
+        assert!(!stands(&app, late));
     }
 
     #[test]

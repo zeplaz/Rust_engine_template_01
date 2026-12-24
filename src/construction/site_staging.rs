@@ -696,6 +696,39 @@ pub fn yard_has_way_in(lo: Vec2, hi: Vec2, network: &CorridorNetwork) -> bool {
     road_nodes(network).any(|n| n.cmpge(lo).all() && n.cmple(hi).all())
 }
 
+/// The built way out of the yard box `[lo, hi]` (tile units): the point where it leaves the yard,
+/// then on over that ground to the road. A works yard's cleared `track` (road first, as a truck
+/// drives in), else a road that ends at the yard (its driveway). `None` where nothing is built
+/// between the two.
+#[must_use]
+pub fn yard_way_out(lo: Vec2, hi: Vec2, track: &[Vec2], network: Option<&CorridorNetwork>) -> Option<Vec<Vec2>> {
+    let centre = |t: &crate::strategic::BuildSiteTile| Vec2::new(t.x as f32 + 0.5, t.z as f32 + 0.5);
+    let at_yard = |p: Vec2| p.cmpge(lo - Vec2::ONE).all() && p.cmple(hi + Vec2::ONE).all();
+    let driveway = || {
+        network?.segments.iter().filter(|s| !s.kind.is_rail() && !s.kind.limited_access()).find_map(|s| {
+            let mut path: Vec<Vec2> = s.nodes.iter().map(centre).collect();
+            if !at_yard(*path.first()?) {
+                path.reverse();
+            }
+            (at_yard(*path.first()?) && !at_yard(*path.last()?)).then_some(path)
+        })
+    };
+    let path = if track.is_empty() { driveway()? } else { track.iter().rev().copied().collect() };
+    let inside = |p: Vec2| p.cmpge(lo).all() && p.cmple(hi).all();
+    let out = path.iter().position(|p| !inside(*p))?;
+    let edge = match out.checked_sub(1) {
+        Some(k) => {
+            let (a, d) = (path[k], path[out] - path[k]);
+            let share = |from: f32, d: f32, lo: f32, hi: f32| {
+                if d > 0.0 { (hi - from) / d } else if d < 0.0 { (lo - from) / d } else { 1.0 }
+            };
+            a + d * share(a.x, d.x, lo.x, hi.x).min(share(a.y, d.y, lo.y, hi.y)).clamp(0.0, 1.0)
+        }
+        None => path[0].clamp(lo, hi),
+    };
+    Some(std::iter::once(edge).chain(path[out..].iter().copied()).collect())
+}
+
 /// Sim steps between checks that every yard and lot has its way in.
 const YARD_WAY_IN_CHECK_STEPS: u64 = 300;
 
@@ -995,7 +1028,22 @@ pub fn yard_track(
     (tiles, waypoints)
 }
 
-/// Cut / re-cut access tracks when roads change or a site gets its staging area.
+/// Whether a road comes into the yard box `[lo, hi]` and stops there: a driveway laid into it.
+#[must_use]
+fn road_ends_in_yard(lo: Vec2, hi: Vec2, network: &CorridorNetwork) -> bool {
+    let inside = |t: &crate::strategic::BuildSiteTile| {
+        let p = Vec2::new(t.x as f32 + 0.5, t.z as f32 + 0.5);
+        p.cmpge(lo).all() && p.cmple(hi).all()
+    };
+    network
+        .segments
+        .iter()
+        .filter(|s| !s.kind.is_rail() && !s.kind.limited_access())
+        .any(|s| s.nodes.first().is_some_and(inside) != s.nodes.last().is_some_and(inside))
+}
+
+/// Cut / re-cut access tracks when roads change or a site gets its staging area. A works yard that
+/// cannot clear a track asks once for a driveway instead.
 pub fn link_staging_to_roads_system(
     mut commands: Commands,
     network: Option<Res<CorridorNetwork>>,
@@ -1003,16 +1051,21 @@ pub fn link_staging_to_roads_system(
         &SiteStagingArea,
         &mut SiteAccessTrack,
         Option<&SiteEntrances>,
-        Has<super::corridor_works::CorridorWorksSite>,
+        Option<&super::corridor_works::CorridorWorksSite>,
+        Entity,
     )>,
     authored: Query<(Entity, &crate::strategic::PlannedSite, &SiteEntrances, Option<&SiteStagingArea>)>,
     water: WaterTileProbe,
     mut inputs: AuthoredStagingInputs,
+    mut driveways: MessageWriter<super::corridor_link::CorridorLinkCommand>,
+    // Pad box each works yard has asked a driveway for.
+    mut asked: Local<std::collections::HashMap<Entity, (Vec2, Vec2)>>,
 ) {
     let Some(network) = network.as_deref() else {
         return;
     };
-    for (area, mut track, entrances, works_yard) in &mut legacy {
+    asked.retain(|e, _| legacy.contains(*e));
+    for (area, mut track, entrances, works_yard, e) in &mut legacy {
         if entrances.and_then(SiteEntrances::authored_access).is_some() {
             continue;
         }
@@ -1020,12 +1073,34 @@ pub fn link_staging_to_roads_system(
             continue;
         }
         // A works yard's track is also its trucks' route; other pads only clear the ground.
-        let (tiles, waypoints) = if works_yard {
-            yard_track(area, network, |t| {
-                t.cmplt(IVec2::ZERO).any()
-                    || water.is_water(t.x, t.y)
-                    || inputs.footprints.iter().any(|fp| fp.tiles.contains(&t))
-            })
+        let (tiles, waypoints) = if let Some(works) = works_yard {
+            let Some(pad) = DepotYard::over(&area.tiles) else {
+                continue;
+            };
+            // A driveway into the pad is the way: a track over it would stop short of the road.
+            if road_ends_in_yard(pad.lo, pad.hi, network) {
+                Default::default()
+            } else {
+                let cut = yard_track(area, network, |t| {
+                    t.cmplt(IVec2::ZERO).any()
+                        || water.is_water(t.x, t.y)
+                        || inputs.footprints.iter().any(|fp| fp.tiles.contains(&t))
+                });
+                let ask = cut.1.is_empty() && asked.get(&e) != Some(&(pad.lo, pad.hi));
+                if let Some((from, to)) = ask.then(|| yard_way_in(pad.lo, pad.hi, network)).flatten() {
+                    driveways.write(super::corridor_link::CorridorLinkCommand::Driveway {
+                        owner_slot: works.owner.0,
+                        site_id: depot_yard_link_key(e),
+                        footprint: (pad.lo, pad.hi),
+                        kind: super::corridor_link::LinkKind::Road(crate::infrastructure::RoadTier::Gravel),
+                        from,
+                        to,
+                        painted_approaches: Vec::new(),
+                    });
+                    asked.insert(e, (pad.lo, pad.hi));
+                }
+                cut
+            }
         } else {
             let tiles = nearest_road_node(network, area.centre)
                 .filter(|node| node.distance(area.centre) <= ACCESS_TRACK_MAX_TILES)
@@ -1067,15 +1142,39 @@ pub fn link_staging_to_roads_system(
         tiles.dedup();
         let next = SiteStagingArea { tiles: path.pad_tiles.clone(), centre };
         let track = SiteAccessTrack { tiles, network_revision: network.revision, waypoints: path.waypoints.clone() };
-        if area != Some(&next) || legacy.get(e).map_or(true, |(_, old, _, _)| *old != track) {
+        if area != Some(&next) || legacy.get(e).map_or(true, |(_, old, ..)| *old != track) {
             commands.entity(e).try_insert((next, track));
         }
+    }
+}
+
+/// A works yard, depot yard or truck lot that is gone takes its driveway with it.
+pub fn drop_driveways_of_removed_yards_system(
+    mut works: RemovedComponents<super::corridor_works::CorridorWorksSite>,
+    mut yards: RemovedComponents<DepotYard>,
+    mut driveways: MessageWriter<super::corridor_link::CorridorLinkCommand>,
+) {
+    for yard in works.read().chain(yards.read()) {
+        driveways.write(super::corridor_link::CorridorLinkCommand::DropDriveway { site_id: depot_yard_link_key(yard) });
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_removed_yard_drops_its_driveway() {
+        use super::super::corridor_link::CorridorLinkCommand;
+        let (mut app, yard) = works_pad_app(flat_water());
+        app.add_systems(Update, drop_driveways_of_removed_yards_system);
+        app.update();
+        app.world_mut().resource_mut::<Messages<CorridorLinkCommand>>().clear();
+        app.world_mut().entity_mut(yard).despawn();
+        app.update();
+        let sent: Vec<_> = app.world_mut().resource_mut::<Messages<CorridorLinkCommand>>().drain().collect();
+        assert!(matches!(sent[..], [CorridorLinkCommand::DropDriveway { site_id }] if site_id == depot_yard_link_key(yard)), "{sent:?}");
+    }
 
     #[test]
     fn authored_staging_reaches_the_loading_bay_and_checks_the_connecting_tiles() {
@@ -1250,6 +1349,58 @@ mod tests {
         assert!(first.keys().all(|t| !is_road(*t)), "the road keeps its ground");
     }
 
+    /// A works pad at tiles x 30..35, z 36..39 with a road along z = 40.
+    fn works_pad_app(water: crate::systems::water::WorldStaticWaterDepth) -> (App, Entity) {
+        use crate::construction::corridor_works::CorridorWorksSite;
+        use crate::economy::logistics::orders::OwnerId;
+        let mut app = App::new();
+        app.insert_resource(water)
+            .init_resource::<CorridorNetwork>()
+            .add_message::<super::super::corridor_link::CorridorLinkCommand>()
+            .add_systems(Update, link_staging_to_roads_system);
+        add_road(&mut app, (10, 40), (60, 40));
+        let area = SiteStagingArea { tiles: rect(30, 36, 5, 3), centre: Vec2::new(32.5, 37.5) };
+        let works = CorridorWorksSite { owner: OwnerId(2), anchor: Vec2::new(32.5, 40.5) };
+        let yard = app.world_mut().spawn((works, area, SiteAccessTrack::default())).id();
+        (app, yard)
+    }
+
+    fn driveway_asks(app: &mut App) -> Vec<(u8, u64)> {
+        use super::super::corridor_link::CorridorLinkCommand;
+        app.world_mut()
+            .resource_mut::<Messages<CorridorLinkCommand>>()
+            .drain()
+            .filter_map(|c| match c {
+                CorridorLinkCommand::Driveway { owner_slot, site_id, .. } => Some((owner_slot, site_id)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_works_yard_cut_off_by_water_asks_for_one_driveway() {
+        let mut water = flat_water();
+        water.depth_m[39 * 64 + 32] = 5.0;
+        let (mut app, yard) = works_pad_app(water);
+        app.update();
+        assert!(app.world().get::<SiteAccessTrack>(yard).expect("track").waypoints.is_empty());
+        assert_eq!(driveway_asks(&mut app), vec![(2, depot_yard_link_key(yard))]);
+        add_road(&mut app, (5, 55), (60, 55));
+        app.update();
+        assert!(driveway_asks(&mut app).is_empty(), "once a yard");
+    }
+
+    #[test]
+    fn a_driveway_into_a_works_yard_replaces_its_track() {
+        let (mut app, yard) = works_pad_app(flat_water());
+        app.update();
+        assert!(!app.world().get::<SiteAccessTrack>(yard).expect("track").waypoints.is_empty());
+        add_road(&mut app, (31, 38), (31, 40));
+        app.update();
+        assert!(app.world().get::<SiteAccessTrack>(yard).expect("track").waypoints.is_empty());
+        assert!(driveway_asks(&mut app).is_empty(), "the driveway is the way in");
+    }
+
     #[test]
     fn a_works_yard_track_runs_from_the_road_through_the_pad_edge() {
         use crate::construction::corridor_works::CorridorWorksSite;
@@ -1261,6 +1412,7 @@ mod tests {
         let area = SiteStagingArea { tiles: rect(30, 36, 5, 3), centre: Vec2::new(32.5, 37.5) };
         let mut app = App::new();
         app.insert_resource(net)
+            .add_message::<super::super::corridor_link::CorridorLinkCommand>()
             .add_systems(Update, link_staging_to_roads_system);
         let anchor = Vec2::new(32.5, 40.5);
         let site = app
@@ -1523,6 +1675,7 @@ mod tests {
             .insert_resource(book)
             .init_resource::<CorridorNetwork>()
             .init_resource::<crate::systems::sim_control::SimStepClock>()
+            .add_message::<CorridorLinkCommand>()
             .add_systems(Update, link_staging_to_roads_system);
         let planned = PlannedSite {
             site_id: SiteId(7),

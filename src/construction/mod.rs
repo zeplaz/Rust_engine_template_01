@@ -776,6 +776,7 @@ impl Plugin for BuildPlanningPlugin {
                     site_staging::reask_missing_yard_driveways_system,
                     site_staging::grade_depot_yards_system,
                     site_staging::link_staging_to_roads_system,
+                    site_staging::drop_driveways_of_removed_yards_system,
                 )
                     .chain()
                     .run_if(in_simulation_or_editor),
