@@ -44,6 +44,13 @@ pub fn pack_scar_u8(delta_m: f32) -> u8 {
     ((t * 127.0) + 128.0).round().clamp(0.0, 255.0) as u8
 }
 
+/// Height change (m) at cell `i` that shows as a scar: craters, rubble and washed ground. Built cut
+/// and fill (yard and road slopes) keeps the ground's own look.
+#[must_use]
+fn scar_m(book: &GroundDeltaBook, i: usize) -> f32 {
+    book.delta_m[i] - book.compacted_m.get(i).copied().unwrap_or(0.0)
+}
+
 /// Inverse of [`pack_scar_u8`] for tests / CPU consumers.
 #[must_use]
 #[cfg(test)]
@@ -147,7 +154,7 @@ pub fn sync_ground_scar_field(
     let mut written = 0u32;
     for y in 0..gh.min(bh) {
         for x in 0..gw.min(bw) {
-            data[y * gw + x] = pack_scar_u8(book.delta_m[y * bw + x]);
+            data[y * gw + x] = pack_scar_u8(scar_m(book.as_ref(), y * bw + x));
             written = written.saturating_add(1);
         }
     }
@@ -162,6 +169,20 @@ pub fn sync_ground_scar_field(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_levelled_yard_is_no_scar_but_a_crater_in_it_is() {
+        let book = GroundDeltaBook {
+            width: 3,
+            height: 1,
+            delta_m: vec![1.5, -1.0, -0.5],
+            compacted_m: vec![1.5, -1.0, 1.5],
+            ..Default::default()
+        };
+        assert_eq!([0, 1, 2].map(|i| scar_m(&book, i)), [0.0, 0.0, -2.0]);
+        let unsized_fill = GroundDeltaBook { delta_m: vec![-1.0], ..Default::default() };
+        assert_eq!(scar_m(&unsized_fill, 0), -1.0);
+    }
 
     #[test]
     fn pack_round_trip_flat_and_extremes() {
