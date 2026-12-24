@@ -28,6 +28,12 @@ const PARK_SLOT_ACROSS_M: f32 = 6.0;
 const PARK_SLOT_BACK_M: f32 = 11.0;
 /// How far (m) a truck unloading at the end of its drive pulls over from the road's centre line.
 const PULL_OVER_M: f32 = 10.0;
+/// Speed (m per sim second) a broken-down truck is drawn moving onto the verge and back.
+const VERGE_PULL_MPS: f32 = 2.5;
+/// Centre to nose or tail of a truck (m): the verge must be clear over its whole length.
+const TRUCK_HALF_LENGTH_M: f32 = 4.0;
+/// Shallowest water (m) that makes the verge too wet to stand on.
+const VERGE_WET_M: f32 = 0.05;
 /// Trucks abreast on the roadside.
 const ROADSIDE_ROW: usize = 4;
 /// Columns of a site-point parking row, in [`PARK_SLOT_ACROSS_M`]: the first truck keeps the point.
@@ -50,6 +56,8 @@ struct Placed {
     confirmed: bool,
     /// In a yard bay or the shed last frame: takes no place beside the road.
     off_road: bool,
+    /// Broken down and unable to move: nobody queues behind it.
+    stopped: bool,
     /// Moving on a leg: (leg key, metres along `route`).
     along: Option<(u64, f32)>,
     route: Vec<Vec2>,
@@ -79,7 +87,7 @@ fn space_out(placed: &mut [Placed], slots: &mut StandSlots) {
     let mut by_leg: HashMap<u64, Vec<usize>> = HashMap::new();
     for (i, p) in placed.iter().enumerate() {
         if let Some((key, _)) = p.along {
-            if !p.is_rail && !p.confirmed {
+            if !p.is_rail && !p.confirmed && !p.stopped {
                 by_leg.entry(key).or_default().push(i);
             }
         }
@@ -305,6 +313,7 @@ pub fn sync_truck_presentation(
         &TruckMotionLeg,
         Option<&YardDrive>,
         Has<InDepotShed>,
+        &mut VergePull,
     )>,
 ) {
     let Some(sim) = sim else {
@@ -373,7 +382,7 @@ pub fn sync_truck_presentation(
 
         if let Some(&e) = index.by_vehicle.get(id) {
             commands.entity(e).insert(voxel.clone());
-            if let Ok((_, mut tf, mut vis, mut sprite, wp, leg, drive, in_shed)) = q.get_mut(e) {
+            if let Ok((_, mut tf, mut vis, mut sprite, wp, leg, drive, in_shed, _)) = q.get_mut(e) {
                 let on_leg = nav_driven
                     .then(|| {
                         (leg.leg_key == truck_leg_key(v) && wp.points.len() >= 2)
@@ -417,6 +426,7 @@ pub fn sync_truck_presentation(
                     is_rail,
                     confirmed: confirmed.is_some_and(|t| !t.waiting_to_pull_out()),
                     off_road: in_shed || drive.is_some_and(|d| d.bay.is_some()),
+                    stopped: sim.sim.truck_stopped(*id),
                     along,
                     route: if driven.is_some() { wp.points.clone() } else { Vec::new() },
                 });
@@ -499,6 +509,7 @@ pub fn sync_truck_presentation(
                     Waypoints::default(),
                     RoadVehicleKinematics::default(),
                     TruckMotionLeg::new(*id),
+                    VergePull::default(),
                     Name::new(label),
                 ))
                 .id();
@@ -508,10 +519,79 @@ pub fn sync_truck_presentation(
 
     space_out(&mut placed, &mut index.stand_slots);
     for p in placed {
-        let Ok((_, mut tf, ..)) = q.get_mut(p.entity) else { continue };
-        let pos = if p.is_rail || (p.along.is_none() && !p.confirmed) { p.at } else { in_lane(p.at, p.heading) };
+        let Ok((_, mut tf, .., mut verge)) = q.get_mut(p.entity) else { continue };
+        let lane = !p.is_rail && (p.along.is_some() || p.confirmed);
+        let pos = if lane { in_lane(p.at, p.heading) } else { p.at };
+        verge.heading = (lane && p.heading != Vec2::ZERO).then_some(p.heading);
+        verge.stopped = p.stopped;
         tf.translation.x = pos.x;
         tf.translation.y = pos.y;
+    }
+}
+
+/// A road truck drawn in its lane, and how far it has pulled out of it towards the verge.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct VergePull {
+    /// Road heading this frame; `None` when the truck is not drawn in a lane.
+    heading: Option<Vec2>,
+    stopped: bool,
+    shift_m: f32,
+}
+
+/// Room for a truck at `at` (m) facing `heading`: clear of other trucks on the verge, and every
+/// tile under its length free.
+fn verge_has_room(at: Vec2, heading: Vec2, taken: &[Vec2], free: impl Fn(IVec2) -> bool) -> bool {
+    let tm = crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+    taken.iter().all(|t| t.distance(at) >= TRUCK_FOLLOW_GAP_M)
+        && [-1.0, 0.0, 1.0]
+            .into_iter()
+            .all(|s| free(((at + heading * (s * TRUCK_HALF_LENGTH_M)) / tm).floor().as_ivec2()))
+}
+
+/// A broken-down truck is drawn on the verge, facing along the road, where the ground there is dry
+/// and free; else it stays in its lane. Eases out and back in sim time. Presentation only, after
+/// [`sync_truck_presentation`] has placed the truck in its lane.
+pub fn pull_broken_trucks_onto_verge(
+    time: Option<Res<SimTimeMicros>>,
+    registry: Option<Res<LogisticsSiteRegistry>>,
+    water: crate::systems::water::WaterTileProbe,
+    ground: Option<Res<crate::systems::navigation::offroad_speed::OffroadSpeedField>>,
+    buildings: Query<&crate::strategic::SiteFootprint>,
+    yards: Query<&crate::construction::site_staging::SiteStagingArea>,
+    mut last_micros: Local<u64>,
+    mut trucks: Query<(Entity, &TruckPresentation, &mut VergePull, &mut Transform)>,
+) {
+    let now = time.map_or(0, |t| t.0);
+    let sim_secs = now.saturating_sub(*last_micros) as f32 / 1e6;
+    *last_micros = now;
+    let reach = sim_secs * registry.map_or(1.0, |r| r.travel.seconds_per_tick) * VERGE_PULL_MPS;
+    let free = |t: IVec2| {
+        !water.is_wet(t, VERGE_WET_M)
+            && ground.as_ref().is_none_or(|g| g.mul_at(t) > 0.0)
+            && !buildings.iter().any(|b| b.tiles.contains(&t))
+            && !yards.iter().any(|y| y.tiles.contains(&t))
+    };
+    // Trucks already out keep their place; then by vehicle id.
+    let mut order: Vec<(bool, u32, Entity)> =
+        trucks.iter().map(|(e, tp, pull, _)| (pull.shift_m <= 0.0, tp.vehicle_id.0, e)).collect();
+    order.sort_unstable();
+    let mut taken: Vec<Vec2> = Vec::new();
+    for (.., e) in order {
+        let Ok((.., mut pull, mut tf)) = trucks.get_mut(e) else { continue };
+        let Some(heading) = pull.heading.take() else {
+            pull.shift_m = 0.0;
+            continue;
+        };
+        let side = right_of(heading);
+        let full = PULL_OVER_M - TRUCK_LANE_OFFSET_M;
+        let at = tf.translation.truncate() + side * full;
+        let room = pull.stopped && verge_has_room(at, heading, &taken, &free);
+        if room {
+            taken.push(at);
+        }
+        let target = if room { full } else { 0.0 };
+        pull.shift_m += (target - pull.shift_m).clamp(-reach, reach);
+        tf.translation += (side * pull.shift_m).extend(0.0);
     }
 }
 
@@ -1075,9 +1155,61 @@ mod spacing_tests {
             is_rail: false,
             confirmed: false,
             off_road: false,
+            stopped: false,
             along: Some((7, along)),
             route: route.to_vec(),
         }
+    }
+
+    #[test]
+    fn nobody_queues_behind_a_broken_down_truck() {
+        let route = vec![Vec2::ZERO, Vec2::new(100.0, 0.0)];
+        let mut placed = vec![moving(1, 25.0, &route), moving(2, 20.0, &route)];
+        placed[0].stopped = true;
+        space_out(&mut placed, &mut StandSlots::default());
+        assert!(placed[1].at.distance(Vec2::new(20.0, 0.0)) < 1e-3, "held back: {}", placed[1].at);
+    }
+
+    /// One truck heading east on a road along y = 100 m; `steps` sim seconds of drawing.
+    fn drawn(app: &mut App, truck: Entity, stopped: bool, steps: usize) -> Vec2 {
+        let lane = in_lane(Vec2::new(104.0, 100.0), Vec2::X);
+        for _ in 0..steps {
+            let world = app.world_mut();
+            world.resource_mut::<SimTimeMicros>().0 += 1_000_000;
+            let mut pull = world.get_mut::<VergePull>(truck).expect("truck");
+            (pull.heading, pull.stopped) = (Some(Vec2::X), stopped);
+            world.get_mut::<Transform>(truck).expect("truck").translation = lane.extend(2.0);
+            app.update();
+        }
+        app.world().get::<Transform>(truck).expect("truck").translation.truncate()
+    }
+
+    fn verge_app() -> (App, Entity) {
+        let mut app = App::new();
+        app.init_resource::<SimTimeMicros>().add_systems(Update, pull_broken_trucks_onto_verge);
+        let truck = TruckPresentation { vehicle_id: VehicleId(1), wagons: 0 };
+        let e = app.world_mut().spawn((truck, VergePull::default(), Transform::default())).id();
+        (app, e)
+    }
+
+    #[test]
+    fn a_broken_down_truck_eases_onto_the_verge_and_back() {
+        let (mut app, truck) = verge_app();
+        let first = drawn(&mut app, truck, true, 1);
+        assert!(first.y < 97.2 && first.y > 90.0, "eased, not a hop: {first}");
+        assert!(drawn(&mut app, truck, true, 10).distance(Vec2::new(104.0, 90.0)) < 1e-3);
+        assert!(drawn(&mut app, truck, false, 10).distance(Vec2::new(104.0, 97.2)) < 1e-3);
+    }
+
+    #[test]
+    fn a_broken_down_truck_with_no_room_stays_in_its_lane() {
+        use crate::systems::navigation::offroad_speed::OffroadSpeedField;
+        let (mut app, truck) = verge_app();
+        // A wall along the whole verge row (tile y = 5).
+        let mut mul = vec![1.0; 100];
+        mul[50..60].fill(0.0);
+        app.insert_resource(OffroadSpeedField { width: 10, height: 10, mul, ..Default::default() });
+        assert!(drawn(&mut app, truck, true, 10).distance(Vec2::new(104.0, 97.2)) < 1e-3);
     }
 
     /// Through bends a truck in its lane moves the way it faces: no sideways hop, no step back,
@@ -1113,6 +1245,7 @@ mod spacing_tests {
 
     fn standing(id: u32, at: Vec2) -> Placed {
         Placed {
+            stopped: false,
             entity: Entity::from_raw_u32(id + 1).unwrap(),
             id: VehicleId(id),
             at,

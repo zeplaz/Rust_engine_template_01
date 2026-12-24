@@ -76,7 +76,8 @@ impl Plugin for PresentationAsmPlugin {
                     site_operating::publish_site_operating_frame
                         .after(site_operating::resolve_site_visual_phase),
                     sync_truck_presentation,
-                    truck_view::park_trucks_in_yard_bays.after(sync_truck_presentation),
+                    truck_view::pull_broken_trucks_onto_verge.after(sync_truck_presentation),
+                    truck_view::park_trucks_in_yard_bays.after(truck_view::pull_broken_trucks_onto_verge),
                     sync_formation_presentation,
                     formation_turrets::turn_member_turrets.after(sync_formation_presentation),
                     spawn_formation_wrecks_system,
