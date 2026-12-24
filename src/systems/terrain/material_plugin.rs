@@ -4,13 +4,15 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use bevy::asset::{AssetEvent, AssetEventSystems};
+use bevy::ecs::change_detection::Tick;
 use bevy::prelude::*;
+use rayon::prelude::*;
 
 use crate::terrain::generation::passes::{
-    apply_agent_overlay, apply_agent_overlay_into_book, apply_hydrology_chunk, apply_threshold_tags,
-    classify_cells_with, fill_fields, materialize,
+    apply_agent_overlay, apply_hydrology_chunk, apply_threshold_tags, classify_cells_with,
+    fill_fields, materialize, MaterializedChunkData,
 };
-use crate::terrain::TerrainAnalysisBook;
+use crate::terrain::{compute_terrain_analysis_rect, TerrainAnalysisBook, TerrainAnalysisCell};
 #[cfg(feature = "dev_tools")]
 use crate::terrain::generation::passes::materialize_traced;
 use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
@@ -55,6 +57,14 @@ use crate::terrain::material::{
 use crate::terrain::mobility::{MobilityProfileRegistry, MobilityProfileRegistryLoader};
 #[cfg(feature = "dev_tools")]
 use crate::terrain::material::RuleTrace;
+
+/// First build of new chunks. Systems that author the ground run before it.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ChunkMaterializeSet;
+
+/// The world water grid (its change tick) a chunk was built from; `None` if there was none.
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct BuiltFromWaterGrid(Option<Tick>);
 
 /// Strong handles for the dev/example terrain registries loaded at startup.
 #[derive(Resource, Clone)]
@@ -344,10 +354,10 @@ fn stitch_chunk_derived_slopes(
 }
 
 /// The world water grid changed (new world generation): re-run classification and hydrology on every chunk
-/// so the per-cell water class stays the current answer.
+/// so the per-cell water class stays the current answer. Chunks already built from this grid are left alone.
 pub(crate) fn mark_chunks_dirty_on_water_grid_change(
     grid: Option<Res<WorldWaterGrid>>,
-    mut q: Query<&mut ChunkDirty, With<ChunkDependency>>,
+    mut q: Query<(&mut ChunkDirty, Option<&BuiltFromWaterGrid>), With<ChunkDependency>>,
 ) {
     let Some(grid) = grid else {
         return;
@@ -355,8 +365,11 @@ pub(crate) fn mark_chunks_dirty_on_water_grid_change(
     if !grid.is_changed() {
         return;
     }
-    for mut d in &mut q {
-        d.passes |= DIRTY_PASS3 | DIRTY_PASS4;
+    let current = BuiltFromWaterGrid(Some(grid.last_changed()));
+    for (mut d, built) in &mut q {
+        if built != Some(&current) {
+            d.passes |= DIRTY_PASS3 | DIRTY_PASS4;
+        }
     }
 }
 
@@ -453,6 +466,77 @@ pub(crate) fn rebuild_dirty_chunks(
     }
 }
 
+/// Read-only inputs of a chunk's first build.
+#[derive(Clone, Copy)]
+struct ChunkBuildInputs<'a> {
+    params: &'a WorldGenParams,
+    families: &'a TerrainFamilyRegistry,
+    materials: &'a MaterialRegistry,
+    tags: &'a TagRegistry,
+    rules: &'a RuleSet,
+    world_water: Option<&'a WorldWaterGrid>,
+}
+
+/// One new chunk, computed but not yet written to the world.
+struct BuiltChunk {
+    entity: Entity,
+    coord: IVec2,
+    matrix: ChunkCellMatrix,
+    data: MaterializedChunkData,
+    analysis: Vec<TerrainAnalysisCell>,
+    derived: ChunkDerivedMetrics,
+    deps: ChunkDependency,
+    #[cfg(feature = "dev_tools")]
+    trace: RuleTrace,
+}
+
+fn build_chunk(
+    entity: Entity,
+    coord: IVec2,
+    source: &ChunkCellMatrix,
+    inputs: ChunkBuildInputs,
+) -> BuiltChunk {
+    let ChunkBuildInputs { params, families, materials, tags, rules, world_water } = inputs;
+    let chunk_field_authoritative = params.field_storage
+        == crate::terrain::world_map_scale::TerrainFieldStorage::ChunkCellMatrixAuthoritative;
+    let mut matrix = source.clone();
+    // Dense world-gen cache hydrates matrices; fill_fields would overwrite rivers/biomes.
+    if !chunk_field_authoritative {
+        fill_fields(&mut matrix, coord, params, None);
+    }
+    apply_threshold_tags(&mut matrix, &params.biome_tuning, tags, &params.tag_pool);
+    // Hydrated matrices (ChunkCellMatrixAuthoritative: dense cache filled them, incl. authored
+    // edits) keep their `family`; only freshly noise-filled fields get it derived.
+    classify_cells_with(&mut matrix, &params.biome_tuning, tags, families, !chunk_field_authoritative);
+    apply_hydrology_chunk(
+        &mut matrix,
+        coord,
+        &params.biome_tuning,
+        tags,
+        &params.tag_pool,
+        world_water,
+        !chunk_field_authoritative,
+    );
+    let analysis = compute_terrain_analysis_rect(matrix.size.x, matrix.size.y, &matrix.elevation);
+    #[cfg(feature = "dev_tools")]
+    let (data, trace) = materialize_traced(&matrix, rules, materials, tags);
+    #[cfg(not(feature = "dev_tools"))]
+    let data = materialize(&matrix, rules, materials, tags);
+    let derived = ChunkDerivedMetrics::from_chunk_matrix(&matrix);
+    let deps = compute_chunk_dependency(coord, params, materials, families, rules, tags);
+    BuiltChunk {
+        entity,
+        coord,
+        matrix,
+        data,
+        analysis,
+        derived,
+        deps,
+        #[cfg(feature = "dev_tools")]
+        trace,
+    }
+}
+
 pub fn materialize_chunks(
     handles: Res<TerrainRegistriesHandles>,
     family_assets: Res<Assets<TerrainFamilyRegistry>>,
@@ -482,48 +566,45 @@ pub fn materialize_chunks(
         return;
     };
 
-    let chunk_field_authoritative = params.field_storage
-        == crate::terrain::world_map_scale::TerrainFieldStorage::ChunkCellMatrixAuthoritative;
+    let inputs = ChunkBuildInputs {
+        params: &params,
+        families,
+        materials: reg,
+        tags: tag_reg,
+        rules: rule_set,
+        world_water: world_water.as_deref(),
+    };
+    let built_from = BuiltFromWaterGrid(world_water.as_ref().map(|g| g.last_changed()));
 
-    for (entity, chunk, mut matrix) in q.iter_mut() {
-        // Dense world-gen cache hydrates matrices; fill_fields would overwrite rivers/biomes.
-        if !chunk_field_authoritative {
-            fill_fields(&mut matrix, chunk.coord, &params, None);
-        }
-        apply_threshold_tags(&mut matrix, &params.biome_tuning, tag_reg, &params.tag_pool);
-        // Hydrated matrices (ChunkCellMatrixAuthoritative: dense cache filled them, incl. authored
-        // edits) keep their `family`; only freshly noise-filled fields get it derived.
-        classify_cells_with(&mut matrix, &params.biome_tuning, tag_reg, families, !chunk_field_authoritative);
-        apply_hydrology_chunk(
-            &mut matrix,
-            chunk.coord,
-            &params.biome_tuning,
-            tag_reg,
-            &params.tag_pool,
-            world_water.as_deref(),
-            !chunk_field_authoritative,
-        );
-        apply_agent_overlay(&mut matrix);
-        apply_agent_overlay_into_book(&matrix, chunk.coord, &mut analysis);
-        #[cfg(feature = "dev_tools")]
-        let (data, trace) = materialize_traced(&matrix, rule_set, reg, tag_reg);
-        #[cfg(not(feature = "dev_tools"))]
-        let data = materialize(&matrix, rule_set, reg, tag_reg);
-        let derived = ChunkDerivedMetrics::from_chunk_matrix(&matrix);
-        let deps = compute_chunk_dependency(chunk.coord, &params, reg, families, rule_set, tag_reg);
-        let res = MaterializedResources {
-            ids: data.materials.clone(),
+    // Computed in parallel, written below in query order.
+    let sources: Vec<(Entity, IVec2, &ChunkCellMatrix)> =
+        q.iter().map(|(e, c, m)| (e, c.coord, m)).collect();
+    let built: Vec<BuiltChunk> = sources
+        .into_par_iter()
+        .map(|(entity, coord, matrix)| build_chunk(entity, coord, matrix, inputs))
+        .collect();
+
+    for chunk in built {
+        let Ok((_, _, mut matrix)) = q.get_mut(chunk.entity) else {
+            continue;
         };
-        let mat_chunk = MaterializedChunk::from(data);
-        commands.entity(entity).insert((
-            mat_chunk,
+        let size = chunk.matrix.size;
+        let origin = IVec2::new(chunk.coord.x * size.x as i32, chunk.coord.y * size.y as i32);
+        analysis.merge_rect(origin, size.x, size.y, &chunk.analysis);
+        *matrix = chunk.matrix;
+        let res = MaterializedResources {
+            ids: chunk.data.materials.clone(),
+        };
+        commands.entity(chunk.entity).insert((
+            MaterializedChunk::from(chunk.data),
             res,
-            deps,
+            chunk.deps,
             ChunkDirty::default(),
-            derived,
+            chunk.derived,
+            built_from,
         ));
         #[cfg(feature = "dev_tools")]
-        commands.entity(entity).insert(trace);
+        commands.entity(chunk.entity).insert(chunk.trace);
         preview_state.dirty_queue.push(chunk.coord);
     }
 }
@@ -576,7 +657,7 @@ impl Plugin for MaterialUnificationPlugin {
             .register_asset_loader(WorldProfileLoader)
             .init_resource::<WorldProfileSelector>()
             .add_systems(Startup, terrain_registries_startup)
-            .add_systems(Update, materialize_chunks)
+            .add_systems(Update, materialize_chunks.in_set(ChunkMaterializeSet))
             .add_systems(
                 Update,
                 (
@@ -733,5 +814,101 @@ mod tests {
                 "full dirty mask must re-run pass 1 and reset fields"
             );
         }
+    }
+
+    /// App with the terrain registries loaded.
+    fn built_app() -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(AssetPlugin::default())
+            .init_resource::<WorldGenParams>()
+            .add_plugins(MaterialUnificationPlugin);
+        app.update();
+        app.update();
+        app
+    }
+
+    fn spawn_chunk(app: &mut App, coord: IVec2) -> Entity {
+        let mut matrix = ChunkCellMatrix::new(UVec2::new(8, 8));
+        for (i, h) in matrix.elevation.iter_mut().enumerate() {
+            *h = ((i as i32 * 7 + coord.x * 13 + coord.y * 29) % 17) as f32 / 17.0;
+        }
+        app.world_mut().spawn((Chunk { coord }, matrix)).id()
+    }
+
+    /// Each build or rebuild of a chunk queues one preview refresh.
+    fn builds(app: &App) -> usize {
+        app.world().resource::<WorldPreviewState>().dirty_queue.len()
+    }
+
+    fn touch_grid(mut grid: ResMut<WorldWaterGrid>) {
+        grid.set_changed();
+    }
+
+    #[test]
+    fn a_chunk_built_after_the_grid_change_is_not_rebuilt() {
+        let mut app = built_app();
+        app.insert_resource(WorldWaterGrid::default())
+            .add_systems(Update, touch_grid.before(ChunkMaterializeSet));
+        spawn_chunk(&mut app, IVec2::ZERO);
+        let before = builds(&app);
+        app.update();
+        assert_eq!(builds(&app) - before, 1);
+    }
+
+    #[test]
+    fn a_chunk_built_before_the_grid_change_is_rebuilt() {
+        let mut app = built_app();
+        app.insert_resource(WorldWaterGrid::default())
+            .add_systems(Update, touch_grid.after(ChunkMaterializeSet));
+        spawn_chunk(&mut app, IVec2::ZERO);
+        let before = builds(&app);
+        app.update();
+        assert_eq!(builds(&app) - before, 2);
+    }
+
+    #[test]
+    fn parallel_chunk_builds_match_serial_ones() {
+        let mut app = built_app();
+        let chunks: Vec<Entity> = (0..12)
+            .map(|i| spawn_chunk(&mut app, IVec2::new(i % 4, i / 4)))
+            .collect();
+
+        let world = app.world();
+        let handles = world.resource::<TerrainRegistriesHandles>();
+        let inputs = ChunkBuildInputs {
+            params: world.resource::<WorldGenParams>(),
+            families: world
+                .resource::<Assets<TerrainFamilyRegistry>>()
+                .get(&handles.terrain_families)
+                .unwrap(),
+            materials: world
+                .resource::<Assets<MaterialRegistry>>()
+                .get(&handles.material_registry)
+                .unwrap(),
+            tags: world.resource::<Assets<TagRegistry>>().get(&handles.tag_registry).unwrap(),
+            rules: world.resource::<Assets<RuleSet>>().get(&handles.rule_set).unwrap(),
+            world_water: None,
+        };
+        let serial: Vec<BuiltChunk> = chunks
+            .iter()
+            .map(|&e| {
+                let coord = world.get::<Chunk>(e).unwrap().coord;
+                build_chunk(e, coord, world.get::<ChunkCellMatrix>(e).unwrap(), inputs)
+            })
+            .collect();
+
+        app.update();
+
+        let mut book = TerrainAnalysisBook::default();
+        for chunk in &serial {
+            let world = app.world();
+            let matrix = world.get::<ChunkCellMatrix>(chunk.entity).unwrap();
+            assert_eq!(format!("{matrix:?}"), format!("{:?}", chunk.matrix));
+            let built = world.get::<MaterializedChunk>(chunk.entity).unwrap();
+            assert_eq!(built.materials, chunk.data.materials);
+            book.merge_rect(chunk.coord * 8, 8, 8, &chunk.analysis);
+        }
+        assert_eq!(app.world().resource::<TerrainAnalysisBook>().cells, book.cells);
     }
 }
