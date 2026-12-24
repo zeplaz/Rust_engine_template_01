@@ -21,6 +21,7 @@ use crate::strategic::{
 };
 use crate::systems::chunk_environment_set::ChunkEnvironmentSet;
 use crate::systems::fire::{ChunkFuelProfile, ChunkSurfaceFire};
+use crate::systems::sim_control::{SimTimeMicros, SIM_DAY_SECS};
 use crate::systems::weather::ChunkWeather;
 use crate::terrain::generation::{
     cell_canopy_scales, Chunk, ChunkCellMatrix, ChunkDerivedMetrics,
@@ -80,7 +81,7 @@ impl DisturbanceHistory {
 /// Succession age + graph-linked stage (LG-2-001).
 #[derive(Component, Clone, Debug, Default)]
 pub struct SuccessionState {
-    pub age_ticks: u32,
+    pub age_days: u32,
     pub stage: SuccessionTopologyStage,
     pub last_disturbance_tick: Option<u64>,
 }
@@ -142,11 +143,11 @@ pub struct LandscapeGrammarLg2Stats {
     pub recovery_ticks: u32,
 }
 
-fn succession_stage_from_age(age_ticks: u32, burned: bool) -> SuccessionTopologyStage {
+fn succession_stage_from_age(age_days: u32, burned: bool) -> SuccessionTopologyStage {
     if burned {
         return SuccessionTopologyStage::BurnScar;
     }
-    match age_ticks {
+    match age_days {
         0..=30 => SuccessionTopologyStage::Grass,
         31..=120 => SuccessionTopologyStage::Shrub,
         121..=400 => SuccessionTopologyStage::YoungForest,
@@ -162,7 +163,7 @@ pub fn attach_lg2_bundle_on_chunk(commands: &mut Commands, entity: Entity, pilot
     };
     commands.entity(entity).insert((
         SuccessionState {
-            age_ticks: age,
+            age_days: age,
             stage,
             last_disturbance_tick: None,
         },
@@ -176,8 +177,12 @@ pub fn attach_lg2_bundle_on_chunk(commands: &mut Commands, entity: Entity, pilot
     ));
 }
 
+/// Ages stands by the game days that passed, the clock the per-cell regrowth uses. Nothing ages
+/// while the sim is paused.
 pub fn tick_succession_age_on_ecology(
     tick: Res<crate::systems::sim_control::SimTick>,
+    sim_time: Option<Res<SimTimeMicros>>,
+    mut last_day: Local<Option<u64>>,
     mut q: Query<(
         &mut SuccessionState,
         &DisturbanceHistory,
@@ -187,6 +192,9 @@ pub fn tick_succession_age_on_ecology(
     )>,
     mut witness: ResMut<LandscapeGrammarLg2Stats>,
 ) {
+    let day = sim_time.map_or(0, |t| t.0 / (SIM_DAY_SECS * 1_000_000));
+    let days = last_day.replace(day).map_or(0, |was| day.saturating_sub(was));
+    let days = u32::try_from(days).unwrap_or(u32::MAX);
     for (mut state, history, fire, drivers, stand) in &mut q {
         let heat = fire.map(|f| f.heat).unwrap_or(0.0);
         // With per-cell stands the chunk is a burn scar when most of its stand burnt out (and stays one
@@ -201,12 +209,12 @@ pub fn tick_succession_age_on_ecology(
             }
         };
         if !burned_recently {
-            state.age_ticks = state.age_ticks.saturating_add(1);
-            if state.stage == SuccessionTopologyStage::BurnScar && state.age_ticks > 30 {
+            state.age_days = state.age_days.saturating_add(days);
+            if state.stage == SuccessionTopologyStage::BurnScar && state.age_days > 30 {
                 witness.recovery_ticks = witness.recovery_ticks.saturating_add(1);
             }
         }
-        let stage = succession_stage_from_age(state.age_ticks, burned_recently);
+        let stage = succession_stage_from_age(state.age_days, burned_recently);
         // Biome suitability: unsuitable ground never reaches the stages that carry trees.
         state.stage = clamp_stage_to_cap(stage, drivers.map_or(1.0, |d| d.suitability_cap));
         state.last_disturbance_tick = history.events.back().map(|e| e.tick);
@@ -254,14 +262,17 @@ pub fn apply_fire_disturbance_on_heat(
             });
             if let Ok(mut succ) = succession_q.get_mut(entity) {
                 succ.stage = SuccessionTopologyStage::BurnScar;
-                succ.age_ticks = 0;
+                // Per-cell stands regrow on their own clocks and leave unburnt trees their age.
+                if stand.is_none() {
+                    succ.age_days = 0;
+                }
             }
             witness.fire_disturbances = witness.fire_disturbances.saturating_add(1);
         }
     }
 }
 
-/// VEG-D03 — cleared or harvested land regrows from the start: succession resets to age 0 / `Grass`
+/// VEG-D03 — harvested land regrows from the start: succession resets to age 0 / `Grass`
 /// and the canopy writer is asked (one-shot) to cap cover at [`CANOPY_CLEARED_DENSITY`].
 fn reset_chunk_vegetation_for_clear(
     tick: u64,
@@ -269,7 +280,7 @@ fn reset_chunk_vegetation_for_clear(
     drivers: Option<&mut CanopyDrivers>,
 ) {
     if let Some(succ) = succession {
-        succ.age_ticks = 0;
+        succ.age_days = 0;
         succ.stage = SuccessionTopologyStage::Grass;
         succ.last_disturbance_tick = Some(tick);
     }
@@ -278,16 +289,13 @@ fn reset_chunk_vegetation_for_clear(
     }
 }
 
+/// Notes new works in the chunk's history. The trees they take are cleared cell by cell
+/// ([`super::stand_works`]); the rest of the chunk keeps its stand.
 pub fn apply_construction_clear_disturbance(
     tick: Res<crate::systems::sim_control::SimTick>,
     events: Option<MessageReader<CommitConstructionSiteEvent>>,
     raster: Option<Res<StrategicRasterConfig>>,
-    mut chunk_q: Query<(
-        &Chunk,
-        &mut DisturbanceHistory,
-        Option<&mut SuccessionState>,
-        Option<&mut CanopyDrivers>,
-    )>,
+    mut chunk_q: Query<(&Chunk, &mut DisturbanceHistory)>,
     mut witness: ResMut<LandscapeGrammarLg2Stats>,
 ) {
     let Some(mut events) = events else {
@@ -299,7 +307,7 @@ pub fn apply_construction_clear_disturbance(
     for ev in events.read() {
         let coords = footprint_affected_chunk_coords(ev.origin, ev.footprint, cells);
         for cc in coords {
-            for (chunk, mut history, succession, drivers) in &mut chunk_q {
+            for (chunk, mut history) in &mut chunk_q {
                 if chunk.coord != cc {
                     continue;
                 }
@@ -308,11 +316,6 @@ pub fn apply_construction_clear_disturbance(
                     kind: DisturbanceKind::ConstructionClear,
                     topology_kind: "BuildingFootprint".into(),
                 });
-                reset_chunk_vegetation_for_clear(
-                    tick.0,
-                    succession.map(Mut::into_inner),
-                    drivers.map(Mut::into_inner),
-                );
                 witness.construction_disturbances =
                     witness.construction_disturbances.saturating_add(1);
             }
@@ -368,15 +371,8 @@ pub fn drain_landscape_disturbance_queue(
                         drivers.map(Mut::into_inner),
                     );
                 }
-                DisturbanceKind::ConstructionClear => {
-                    reset_chunk_vegetation_for_clear(
-                        tick.0,
-                        succession.map(Mut::into_inner),
-                        drivers.map(Mut::into_inner),
-                    );
-                }
-                // Fire resets succession through `apply_fire_disturbance_on_heat`.
-                DisturbanceKind::Fire => {}
+                // Works clear their own cells; fire is handled by `apply_fire_disturbance_on_heat`.
+                DisturbanceKind::ConstructionClear | DisturbanceKind::Fire => {}
             }
         }
     }
@@ -456,8 +452,8 @@ pub fn derive_vegetation_population_from_graph(
     }
 }
 
-/// Age at/after which a chunk counts as an established (world-start) stand.
-pub const MATURE_STAND_AGE_TICKS: u32 = 400;
+/// Age (game days) at/after which a chunk counts as an established (world-start) stand.
+pub const MATURE_STAND_AGE_DAYS: u32 = 400;
 
 /// Once per chunk: a stand that starts mature (world-gen) begins at its population canopy
 /// instead of growing from zero — sets the one-shot `CanopyDrivers::seed_to` that the canopy
@@ -471,7 +467,7 @@ pub fn seed_mature_canopy_system(
             continue;
         }
         seeded.insert(e);
-        if succ.age_ticks >= MATURE_STAND_AGE_TICKS {
+        if succ.age_days >= MATURE_STAND_AGE_DAYS {
             drivers.seed_to = Some(pop.mean_density);
         }
     }
@@ -768,7 +764,7 @@ mod tests {
                     fuel: 0.5,
                 },
                 SuccessionState {
-                    age_ticks: 500,
+                    age_days: 500,
                     stage: SuccessionTopologyStage::OldGrowth,
                     last_disturbance_tick: None,
                 },
@@ -903,7 +899,7 @@ mod tests {
                     capacity: 8,
                 },
                 SuccessionState {
-                    age_ticks: 500,
+                    age_days: 500,
                     stage: SuccessionTopologyStage::OldGrowth,
                     last_disturbance_tick: None,
                 },
@@ -916,14 +912,14 @@ mod tests {
             .push((IVec2::ZERO, DisturbanceKind::Harvest));
         app.update();
         let succ = app.world().get::<SuccessionState>(entity).unwrap();
-        assert_eq!(succ.age_ticks, 0);
+        assert_eq!(succ.age_days, 0);
         assert_eq!(succ.stage, SuccessionTopologyStage::Grass);
         let drivers = app.world().get::<CanopyDrivers>(entity).unwrap();
         assert_eq!(drivers.clear_to, Some(CANOPY_CLEARED_DENSITY));
     }
 
     #[test]
-    fn construction_clear_resets_succession_and_requests_canopy_clear() {
+    fn new_works_leave_the_rest_of_the_chunk_standing() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<SimTick>()
@@ -942,7 +938,7 @@ mod tests {
                     capacity: 8,
                 },
                 SuccessionState {
-                    age_ticks: 500,
+                    age_days: 500,
                     stage: SuccessionTopologyStage::OldGrowth,
                     last_disturbance_tick: None,
                 },
@@ -969,13 +965,40 @@ mod tests {
         });
         app.update();
         let succ = app.world().get::<SuccessionState>(entity).unwrap();
-        assert_eq!(succ.age_ticks, 0);
-        assert_eq!(succ.stage, SuccessionTopologyStage::Grass);
-        assert_eq!(
-            app.world().get::<CanopyDrivers>(entity).unwrap().clear_to,
-            Some(CANOPY_CLEARED_DENSITY)
-        );
+        assert_eq!(succ.age_days, 500);
+        assert_eq!(succ.stage, SuccessionTopologyStage::OldGrowth);
+        assert_eq!(app.world().get::<CanopyDrivers>(entity).unwrap().clear_to, None);
     }
+
+    #[test]
+    fn stands_age_by_game_days_not_by_frames() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<SimTick>()
+            .init_resource::<SimTimeMicros>()
+            .init_resource::<LandscapeGrammarLg2Stats>()
+            .add_systems(Update, tick_succession_age_on_ecology);
+        let entity = app
+            .world_mut()
+            .spawn((
+                SuccessionState {
+                    age_days: 0,
+                    stage: SuccessionTopologyStage::Grass,
+                    last_disturbance_tick: None,
+                },
+                DisturbanceHistory::default(),
+            ))
+            .id();
+        for _ in 0..500 {
+            app.update();
+        }
+        assert_eq!(app.world().get::<SuccessionState>(entity).unwrap().age_days, 0);
+        app.world_mut().resource_mut::<SimTimeMicros>().0 = 31 * SIM_DAY_SECS * 1_000_000;
+        app.update();
+        let succ = app.world().get::<SuccessionState>(entity).unwrap();
+        assert_eq!((succ.age_days, succ.stage), (31, SuccessionTopologyStage::Shrub));
+    }
+
 
     #[test]
     fn veg_e02_instances_are_deterministic_bounded_and_skip_water() {

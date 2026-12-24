@@ -390,23 +390,27 @@ pub fn integrate_vegetation_field_step_from_aggregates(
         .clamp(0.0, 1.0);
 
     let landform = terrain.map_or(1.0, |t| t.landform_scale);
-    let canopy_target = match drivers.population_density {
-        Some(p) => p * landform,
-        None => (eco.biomass * 0.92 + eco.shade_factor * 0.35) * landform,
-    }
-    .max(drivers.succession_floor)
-    .clamp(0.0, canopy_cap);
+    // Snow thins what the stand is heading for. Thinning the canopy itself every step compounded,
+    // and a light fall stripped a forest to grass within seconds.
+    let canopy_target = canopy_after_snow(
+        match drivers.population_density {
+            Some(p) => p * landform,
+            None => (eco.biomass * 0.92 + eco.shade_factor * 0.35) * landform,
+        }
+        .max(drivers.succession_floor)
+        .clamp(0.0, canopy_cap),
+        wx.snow_depth,
+    );
     // A forest that stood before the game began starts at the cover it would grow to. Climbing there
     // in the first seconds took every tile through the size steps at the same moment.
     let ck = if drivers.seed_to.is_some() { 1.0 } else { (0.16 * dt_e * drivers.growth_scale.clamp(0.0, 1.0)).min(0.28) };
     veg.canopy_density = veg.canopy_density * (1.0 - ck) + canopy_target * ck;
-    veg.canopy_density = canopy_after_snow(veg.canopy_density, wx.snow_depth);
     veg.canopy_density = veg.canopy_density.min(canopy_cap);
 
     let understory_target = (veg.canopy_density * 0.65 * (1.0 - veg.burn_severity * 0.85) + eco.biomass * 0.15).clamp(0.0, 1.0);
-    veg.understory_density = veg.understory_density * (1.0 - ck) + understory_target * ck;
-    veg.understory_density =
-        understory_after_snow(veg.understory_density, wx.snow_depth).min(biome_cap * floor_room);
+    veg.understory_density = (veg.understory_density * (1.0 - ck)
+        + understory_after_snow(understory_target, wx.snow_depth) * ck)
+        .min(biome_cap * floor_room);
 
     veg.ground_fuel = ((veg.understory_density * 0.5 + veg.dryness * 0.45) * (1.0 + wetland_w * 0.35))
         .clamp(0.0, 1.0);
@@ -638,6 +642,17 @@ mod tests {
         // Population target pulls canopy above the biomass-only result.
         let biomass_only = run_canopy(CanopyDrivers::default(), 0.0, 40);
         assert!(a > biomass_only, "{a} vs {biomass_only}");
+    }
+
+    #[test]
+    fn light_snow_thins_a_forest_a_little_however_many_frames_pass() {
+        let drivers = CanopyDrivers { population_density: Some(0.8), ..Default::default() };
+        let (eco, wx) = (drivers_test_eco(), ChunkWeather { snow_depth: 0.1, ..ChunkWeather::default() });
+        let mut veg = VegetationField { canopy_density: 0.8, ..VegetationField::default() };
+        for _ in 0..3600 {
+            integrate_vegetation_field_step_with_drivers(1.0 / 60.0, None, &eco, &wx, 0.0, &drivers, &mut veg);
+        }
+        assert!(veg.canopy_density > 0.75 && veg.canopy_density < 0.8, "{}", veg.canopy_density);
     }
 
     /// At game start all forests climbed from the default cover together and their trees popped.

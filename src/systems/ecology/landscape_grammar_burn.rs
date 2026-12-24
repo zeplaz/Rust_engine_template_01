@@ -324,7 +324,7 @@ mod tests {
                     fuel: 0.5,
                 },
                 SuccessionState {
-                    age_ticks: 500,
+                    age_days: 500,
                     stage: SuccessionTopologyStage::OldGrowth,
                     last_disturbance_tick: None,
                 },

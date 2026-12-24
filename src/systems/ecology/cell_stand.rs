@@ -77,6 +77,14 @@ pub const CELL_DEAD: u8 = 9;
 /// Cell heat at which the stand counts as burning (the neighbour-spread source threshold).
 pub const CELL_BURN_HEAT: f32 = 0.08;
 
+/// Share of a grown forest drawn as old trees; the rest are younger, in patches.
+const OLD_PATCH_LEVEL: f32 = 0.6;
+
+/// Whether the grown tree on world tile `at` is one of the old ones. Fixed for the tile.
+fn old_patch(at: IVec2) -> bool {
+    value_noise01(at.x as f32 * 0.21 + 0.5, at.y as f32 * 0.21 + 0.5, 0x0A6E_5EED) < OLD_PATCH_LEVEL
+}
+
 /// Fraction of land cells that are Burnt or regrowing at which the chunk's succession stage becomes BurnScar.
 pub const SCAR_FRACTION: f32 = 0.5;
 
@@ -610,6 +618,7 @@ pub(crate) fn cell_stand_tick(
         &mut ChunkFireOverlay,
         &mut ChunkCellStand,
         &mut CanopyDrivers,
+        Option<&Chunk>,
     )>,
 ) {
     let _perf = crate::render::PerfScope::new("upd_eco_cell_stand_tick");
@@ -618,7 +627,7 @@ pub(crate) fn cell_stand_tick(
     let cfg = cfg.as_deref().unwrap_or(&default_cfg);
     let now = (sim_time.0 as f64 / 1_000_000.0) as f32;
 
-    for (entity, matrix, veg, suit, fire, mut ovl, mut stand, mut drivers) in &mut q {
+    for (entity, matrix, veg, suit, fire, mut ovl, mut stand, mut drivers, chunk) in &mut q {
         let n = matrix.water.len();
         if n == 0 || ovl.fuel.len() != n || ovl.heat.len() != n || ovl.burn_hold.len() != n {
             continue;
@@ -791,7 +800,8 @@ pub(crate) fn cell_stand_tick(
         let period = if hot { (cfg.snapshot_period_ticks / 4).max(3) } else { cfg.snapshot_period_ticks };
         if reseed || tick.0.wrapping_sub(stand.last_snapshot) >= period {
             stand.last_snapshot = tick.0;
-            snapshot(&mut stand, &matrix, veg, suit, &ovl, now, cfg, chunk_bits);
+            let origin = chunk.map_or(IVec2::ZERO, |c| c.coord) * matrix.size.as_ivec2();
+            snapshot(&mut stand, &matrix, veg, suit, &ovl, now, cfg, chunk_bits, origin);
         }
     }
 }
@@ -848,6 +858,7 @@ fn snapshot(
     now: f32,
     cfg: &StandBurnConfig,
     chunk_bits: u64,
+    origin: IVec2,
 ) {
     let n = matrix.water.len();
     let grid_w = matrix.size.x;
@@ -881,7 +892,8 @@ fn snapshot(
                         SuccessionTopologyStage::Shrub => CELL_SHRUB,
                         SuccessionTopologyStage::YoungForest => CELL_YOUNG,
                         _ => {
-                            if veg.old_growth >= 0.55 {
+                            let local = IVec2::new((i as u32 % grid_w) as i32, (i as u32 / grid_w) as i32);
+                            if veg.old_growth >= 0.55 && old_patch(origin + local) {
                                 CELL_OLD
                             } else {
                                 CELL_YOUNG
@@ -947,6 +959,13 @@ mod tests {
         ticks.dedup();
         assert_eq!(ticks.len() as u64, CAPACITY_REFRESH_TICKS, "one chunk a tick, not all at once");
         assert!(ticks.iter().all(|t| *t <= 1000 + CAPACITY_REFRESH_TICKS));
+    }
+
+    #[test]
+    fn a_grown_forest_mixes_old_and_younger_trees() {
+        let cells = (0..32 * 32).map(|i| IVec2::new(i % 32, i / 32));
+        let old = cells.filter(|&at| old_patch(at)).count();
+        assert!(old > 32 * 32 / 2 && old < 32 * 32 * 9 / 10, "{old}");
     }
 
     #[test]

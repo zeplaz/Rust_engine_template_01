@@ -11,7 +11,7 @@ use crate::strategic::BuildSiteTile;
 use crate::systems::fire::ChunkFireOverlay;
 use crate::terrain::generation::Chunk;
 
-use super::cell_stand::{ChunkCellStand, StandKind};
+use super::cell_stand::ChunkCellStand;
 
 /// One committed fuel-clear strip (road, rail, or player firebreak).
 #[derive(Clone, Debug)]
@@ -35,12 +35,7 @@ impl PendingFuelBreaks {
 /// Clear standing fuel along committed tiles. Single writer for this mutation path.
 pub fn apply_fuel_break_commits(
     mut pending: ResMut<PendingFuelBreaks>,
-    mut q: Query<(
-        &Chunk,
-        &mut ChunkCellStand,
-        Option<&mut ChunkFireOverlay>,
-        Option<&mut super::vegetation_field::CanopyDrivers>,
-    )>,
+    mut q: Query<(&Chunk, &mut ChunkCellStand, Option<&mut ChunkFireOverlay>)>,
 ) {
     let events = std::mem::take(&mut pending.0);
     for ev in events {
@@ -59,7 +54,7 @@ pub fn apply_fuel_break_commits(
             let idx = local_z * cw as usize + local_x;
             by_chunk.entry(cc).or_default().push(idx);
         }
-        for (chunk, mut stand, mut ovl, mut drivers) in &mut q {
+        for (chunk, mut stand, mut ovl) in &mut q {
             let Some(indices) = by_chunk.get(&chunk.coord) else {
                 continue;
             };
@@ -71,22 +66,14 @@ pub fn apply_fuel_break_commits(
                 if i >= n {
                     continue;
                 }
-                stand.kind[i] = StandKind::Bare;
-                stand.full_cap[i] = 0.0;
-                stand.fuel_cap[i] = 0.0;
-                if stand.burnt_at[i] >= 0.0 {
-                    stand.burnt_at[i] = -1.0;
-                    stand.burnt_count = stand.burnt_count.saturating_sub(1);
-                }
+                // Only the break's own cells: the trees beside it keep standing.
+                stand.clear_cell(i);
                 if let Some(ref mut ovl) = ovl {
                     if i < ovl.fuel.len() {
                         ovl.fuel[i] = 0.0;
                         ovl.heat[i] = 0.0;
                     }
                 }
-            }
-            if let Some(ref mut drivers) = drivers {
-                drivers.clear_to = Some(super::vegetation_field::CANOPY_CLEARED_DENSITY);
             }
             stand.render_rev = stand.render_rev.wrapping_add(1);
         }
@@ -138,5 +125,6 @@ mod tests {
         assert_eq!(stand.fuel_cap[1], 0.0);
         assert_eq!(ovl.fuel[1], 0.0);
         assert_eq!(stand.kind[0], StandKind::Timber);
+        assert!(stand.is_cleared(1), "the break stays when the chunk is rated again");
     }
 }
