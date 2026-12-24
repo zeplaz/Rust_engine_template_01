@@ -203,6 +203,7 @@ pub enum CorridorLinkCommand {
 pub struct CorridorLinkBook {
     pub intents: Vec<CorridorLinkIntent>,
     pub next_id: u64,
+    /// Moves only when the links really change; so does the resource's change tick.
     pub revision: u64,
     /// Last sim step a retry ran.
     pub last_retry_step: u64,
@@ -1156,9 +1157,9 @@ pub fn enqueue_link_request(book: &mut CorridorLinkBook, req: CorridorLinkReques
                 existing.phase = LinkPhase::Open;
                 existing.attempts = 0;
                 existing.gaps.clear();
+                book.bump();
             }
         }
-        book.bump();
         return book.intents[i].id;
     }
     let id = book.next_id;
@@ -1209,6 +1210,7 @@ pub fn enqueue_driveway(
         let site_moved = existing.from.distance(from) > 1.0;
         let moved = existing.to.distance(to) > 1.0;
         let shorter = from.distance(to) < 0.5 * existing.from.distance(existing.to);
+        let before = existing.clone();
         if site_moved || (moved && (existing.phase != LinkPhase::Connected || shorter)) {
             existing.from = from;
             existing.to = to;
@@ -1231,7 +1233,9 @@ pub fn enqueue_driveway(
             existing.gaps.clear();
         }
         let id = existing.id;
-        book.bump();
+        if *existing != before {
+            book.bump();
+        }
         return id;
     }
     let id = enqueue_link_request(book, CorridorLinkRequest { owner_slot, kind, from, to });
@@ -1241,20 +1245,25 @@ pub fn enqueue_driveway(
         i.driveway_box = Some(footprint);
         i.painted_approaches = painted_approaches;
     }
+    book.bump();
     id
 }
 
 /// Re-open every unfinished intent of `owner_slot` and force a retry pass next tick.
 pub fn retry_owner_links(book: &mut CorridorLinkBook, owner_slot: u8) {
+    let mut changed = false;
     for intent in book.intents.iter_mut().filter(|i| {
         i.owner_slot == owner_slot
             && matches!(i.phase, LinkPhase::Open | LinkPhase::Failed | LinkPhase::Building)
     }) {
+        changed |= intent.phase != LinkPhase::Open || intent.attempts != 0;
         intent.phase = LinkPhase::Open;
         intent.attempts = 0;
     }
     book.last_retry_step = 0;
-    book.bump();
+    if changed {
+        book.bump();
+    }
 }
 
 /// Apply one queued command (owner side).
@@ -1289,6 +1298,7 @@ pub fn apply_link_command(book: &mut CorridorLinkBook, cmd: CorridorLinkCommand)
             if let Some(intent) = book.intents.iter_mut().find(|i| i.id == id) {
                 intent.authored = Some(data);
                 intent.reach_tiles = 0.0;
+                book.bump();
             }
         }
     }
@@ -1327,7 +1337,9 @@ pub fn note_placement_gaps(
             to,
         },
     );
+    let mut changed = false;
     if let Some(i) = book.intents.iter_mut().find(|i| i.id == id) {
+        let before = i.clone();
         i.gaps = gaps;
         i.last_queued = queued;
         i.phase = if queued > 0 {
@@ -1340,6 +1352,10 @@ pub fn note_placement_gaps(
             let b = tile_xz(c.b);
             i.pending_spans.push((a.0, a.1, b.0, b.1));
         }
+        changed = *i != before;
+    }
+    if changed {
+        book.bump();
     }
 }
 
@@ -1348,11 +1364,17 @@ pub fn drain_corridor_link_requests_system(
     mut requests: MessageReader<CorridorLinkRequest>,
     mut commands: MessageReader<CorridorLinkCommand>,
 ) {
+    // Marked changed only when a request really changed the book (the revision moved).
+    let inner = book.bypass_change_detection();
+    let before = inner.revision;
     for req in requests.read() {
-        enqueue_link_request(&mut book, req.clone());
+        enqueue_link_request(inner, req.clone());
     }
     for cmd in commands.read() {
-        apply_link_command(&mut book, cmd.clone());
+        apply_link_command(inner, cmd.clone());
+    }
+    if inner.revision != before {
+        book.set_changed();
     }
 }
 
@@ -1367,6 +1389,17 @@ const SITE_KEEP_OUT_MARGIN_TILES: f32 = 1.0;
 /// Whether `p` (tile units) lies in the box `[lo, hi]` (tile edges).
 fn in_box((lo, hi): (Vec2, Vec2), p: Vec2) -> bool {
     p.cmpge(lo).all() && p.cmple(hi).all()
+}
+
+/// What a link reads from the bridges: which lines have a closed one. The bridge book itself is
+/// marked changed every frame.
+fn closed_bridges(bridges: Option<&BridgeBook>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::hash::DefaultHasher::new();
+    for bridge in bridges.into_iter().flat_map(|b| &b.bridges).filter(|b| b.closed()) {
+        bridge.segment_id.hash(&mut hash);
+    }
+    hash.finish()
 }
 
 /// Construction reads the link tick consults. Grouped so the tick system stays within the
@@ -1386,6 +1419,7 @@ pub fn tick_corridor_link_intents_system(
     params: Option<Res<WorldGenParams>>,
     heights: Option<Res<WorldGenDenseTerrainCache>>,
     water: WaterTileProbe,
+    mut seen: Local<Option<(u64, u64, u64)>>,
 ) {
     let CorridorLinkTickReads { network, bridges, reservations } = reads;
     let step = clock.as_ref().map_or(0, |c| c.steps);
@@ -1397,16 +1431,29 @@ pub fn tick_corridor_link_intents_system(
     }
     let bridges = bridges.as_deref();
     let reservations = reservations.as_deref();
-    // Always refresh connection / bind segments (cheap).
-    for intent in &mut book.intents {
-        bind_pending_segments(intent, &network);
-        refresh_intent_connection(intent, &network, bridges);
+    // Connections and segment binding depend only on the roads, closed bridges and the book itself.
+    // A pass that changes the book moves its revision, so the next frame looks once more.
+    let inputs = (network.revision, book.revision, closed_bridges(bridges));
+    if seen.replace(inputs) != Some(inputs) || book.is_added() {
+        let inner = book.bypass_change_detection();
+        let before = inner.intents.clone();
+        for intent in &mut inner.intents {
+            bind_pending_segments(intent, &network);
+            refresh_intent_connection(intent, &network, bridges);
+        }
+        if inner.intents != before {
+            book.bump();
+        }
     }
 
+    // Ground, water and reservations are read on the retry step only.
     if step < book.last_retry_step.saturating_add(LINK_RETRY_EVERY_STEPS) && book.last_retry_step > 0 {
         return;
     }
-    book.last_retry_step = step;
+    book.bypass_change_detection().last_retry_step = step;
+    if !book.intents.iter().any(|i| i.phase.needs_work() && !i.connected) {
+        return;
+    }
 
     let grid = heights.as_deref();
     let ground = |p: Vec2| sample_height_norm(p.x, p.y, params.as_ref(), grid) * params.elevation_range_m;
@@ -1417,8 +1464,12 @@ pub fn tick_corridor_link_intents_system(
     let boxes: Vec<(Vec2, Vec2)> = book.intents.iter().filter_map(|i| i.driveway_box).collect();
     let margin = Vec2::splat(SITE_KEEP_OUT_MARGIN_TILES);
 
-    let mut changed = false;
-    for intent in &mut book.intents {
+    let inner = book.bypass_change_detection();
+    let before = inner.intents.clone();
+    for intent in &mut inner.intents {
+        if !intent.phase.needs_work() || intent.connected {
+            continue;
+        }
         let keep_out: Vec<(Vec2, Vec2)> = boxes
             .iter()
             .copied()
@@ -1430,12 +1481,6 @@ pub fn tick_corridor_link_intents_system(
             let h = ground(p);
             if keep_out.iter().any(|b| in_box(*b, p)) { h + SITE_KEEP_OUT_RISE_M } else { h }
         };
-        if !matches!(intent.phase, LinkPhase::Open | LinkPhase::Building) {
-            continue;
-        }
-        if intent.connected {
-            continue;
-        }
         // Wait for previously queued stretches to land before another assist — but escape if
         // pending tiles never appear in the network (coord mismatch / cancelled works).
         if pending_spans_outstanding(intent, &network) {
@@ -1454,7 +1499,6 @@ pub fn tick_corridor_link_intents_system(
                 intent.phase = LinkPhase::Building;
             } else {
                 intent.phase = LinkPhase::Failed;
-                changed = true;
             }
             continue;
         }
@@ -1466,9 +1510,8 @@ pub fn tick_corridor_link_intents_system(
         }
         bind_pending_segments(intent, &network);
         refresh_intent_connection(intent, &network, bridges);
-        changed = true;
     }
-    if changed {
+    if inner.intents != before {
         book.bump();
     }
 }
@@ -1496,31 +1539,39 @@ pub fn rearm_corridor_links_on_loss_system(
     mut book: ResMut<CorridorLinkBook>,
     mut network: ResMut<CorridorNetwork>,
     bridges: Option<Res<BridgeBook>>,
+    mut seen: Local<Option<(u64, u64)>>,
 ) {
     if !book.replaced.is_empty() {
-        take_up_replaced_driveways(&mut book, network.bypass_change_detection()).then(|| network.set_changed());
-    }
-    if !network.is_changed() && bridges.as_ref().is_none_or(|b| !b.is_changed()) {
-        return;
+        let inner = book.bypass_change_detection();
+        let waiting = inner.replaced.len();
+        take_up_replaced_driveways(inner, network.bypass_change_detection()).then(|| network.set_changed());
+        if inner.replaced.len() != waiting {
+            book.bump();
+        }
     }
     let bridges = bridges.as_deref();
-    let mut changed = false;
-    for intent in &mut book.intents {
+    let inputs = (network.revision, closed_bridges(bridges));
+    let last = seen.replace(inputs);
+    if last == Some(inputs) {
+        return;
+    }
+    let roads_moved = last.is_none_or(|(revision, _)| revision != network.revision);
+    let inner = book.bypass_change_detection();
+    let before = inner.intents.clone();
+    for intent in &mut inner.intents {
         let was = intent.phase;
-        if network.is_changed() && intent.authored.is_some() && was == LinkPhase::Failed {
+        if roads_moved && intent.authored.is_some() && was == LinkPhase::Failed {
             intent.phase = LinkPhase::Open;
             intent.attempts = 0;
-            changed = true;
         }
         // Drop segment ids that no longer exist.
         intent.segment_ids.retain(|id| network.segment(*id).is_some());
         refresh_intent_connection(intent, &network, bridges);
         if was == LinkPhase::Connected && intent.phase == LinkPhase::Open {
             intent.attempts = intent.attempts.min(intent.max_attempts.saturating_sub(2));
-            changed = true;
         }
     }
-    if changed {
+    if inner.intents != before {
         book.bump();
     }
 }
@@ -1935,6 +1986,165 @@ mod tests {
         assert_eq!(book.intents[0].attempts, 0);
         assert_eq!(book.intents[1].phase, LinkPhase::Failed, "other factions untouched");
         assert_eq!(book.last_retry_step, 0, "retry runs on the next tick");
+    }
+
+    #[derive(Resource, Default)]
+    struct BookChanged(bool);
+
+    fn watch_book(book: Res<CorridorLinkBook>, mut changed: ResMut<BookChanged>) {
+        changed.0 = book.is_changed();
+    }
+
+    /// The three link systems on flat dry ground at sim step 100.
+    fn link_app() -> App {
+        let mut app = App::new();
+        app.add_message::<CorridorLinkRequest>()
+            .add_message::<CorridorLinkCommand>()
+            .init_resource::<CorridorLinkBook>()
+            .init_resource::<CorridorNetwork>()
+            .init_resource::<ConstructionPlanQueue>()
+            .init_resource::<BridgeBook>()
+            .init_resource::<DoorApproachBook>()
+            .init_resource::<BookChanged>()
+            .insert_resource(SimStepClock { steps: 100, ..Default::default() })
+            .insert_resource(WorldGenParams { width: 64, height: 64, ..Default::default() })
+            .insert_resource(WorldGenDenseTerrainCache {
+                width: 64,
+                height: 64,
+                elevation: vec![0.5; 64 * 64],
+                moisture: Vec::new(),
+                temperature: Vec::new(),
+                family: Vec::new(),
+                region_index: Vec::new(),
+            })
+            .insert_resource(crate::systems::water::WorldStaticWaterDepth {
+                width: 64,
+                height: 64,
+                depth_m: vec![0.0; 64 * 64],
+                stamp: 1,
+            })
+            .add_systems(
+                Update,
+                (
+                    drain_corridor_link_requests_system,
+                    rearm_corridor_links_on_loss_system,
+                    tick_corridor_link_intents_system,
+                    watch_book,
+                )
+                    .chain(),
+            );
+        app
+    }
+
+    fn ask(app: &mut App, to_x: f32) {
+        app.world_mut().write_message(CorridorLinkRequest {
+            owner_slot: 0,
+            kind: LinkKind::Road(RoadTier::Gravel),
+            from: Vec2::new(10.5, 40.5),
+            to: Vec2::new(to_x, 40.5),
+        });
+    }
+
+    fn lay_road(app: &mut App) -> u32 {
+        use crate::strategic::BuildSiteTile as T;
+        let kind = crate::construction::corridor_network::CorridorKind::Road { tier: RoadTier::Gravel, lanes: 2 };
+        app.world_mut()
+            .resource_mut::<CorridorNetwork>()
+            .add_segment(kind, T { x: 10, z: 40 }, T { x: 40, z: 40 })
+            .expect("road")
+    }
+
+    fn settle(app: &mut App) {
+        for _ in 0..4 {
+            app.update();
+        }
+        assert!(!app.world().resource::<BookChanged>().0, "the book must go quiet");
+    }
+
+    fn first(app: &App) -> &CorridorLinkIntent {
+        &app.world().resource::<CorridorLinkBook>().intents[0]
+    }
+
+    fn changed_after_update(app: &mut App) -> bool {
+        app.update();
+        app.world().resource::<BookChanged>().0
+    }
+
+    #[test]
+    fn idle_frames_leave_the_book_unchanged() {
+        let mut app = link_app();
+        lay_road(&mut app);
+        ask(&mut app, 40.5);
+        settle(&mut app);
+        let revision = app.world().resource::<CorridorLinkBook>().revision;
+        for _ in 0..3 {
+            // Writers that mark these changed without changing them, and a due retry step.
+            app.world_mut().resource_mut::<CorridorNetwork>().set_changed();
+            app.world_mut().resource_mut::<BridgeBook>().set_changed();
+            app.world_mut().resource_mut::<SimStepClock>().steps += LINK_RETRY_EVERY_STEPS;
+            assert!(!changed_after_update(&mut app));
+        }
+        assert_eq!(app.world().resource::<CorridorLinkBook>().revision, revision);
+    }
+
+    #[test]
+    fn roads_and_new_requests_wake_the_links() {
+        let mut app = link_app();
+        ask(&mut app, 40.5);
+        settle(&mut app);
+        assert_eq!(first(&app).phase, LinkPhase::Building);
+        let road = lay_road(&mut app);
+        assert!(changed_after_update(&mut app));
+        assert_eq!(first(&app).phase, LinkPhase::Connected);
+        settle(&mut app);
+        ask(&mut app, 30.5);
+        assert!(changed_after_update(&mut app));
+        assert_eq!(app.world().resource::<CorridorLinkBook>().intents[1].phase, LinkPhase::Connected);
+        settle(&mut app);
+        app.world_mut().resource_mut::<CorridorNetwork>().remove_segment(road);
+        assert!(changed_after_update(&mut app));
+        assert!(!first(&app).connected && first(&app).phase != LinkPhase::Connected);
+    }
+
+    #[test]
+    fn a_closing_and_a_reopening_bridge_wake_the_link() {
+        use crate::construction::bridges::{bridge_for_run, WetRun};
+        let mut app = link_app();
+        let road = lay_road(&mut app);
+        ask(&mut app, 40.5);
+        app.update();
+        app.world_mut().resource_mut::<CorridorLinkBook>().intents[0].segment_ids = vec![road];
+        let run = WetRun { a: Vec2::new(20.5, 40.5), b: Vec2::new(23.5, 40.5), top_m: 0.0, depth_m: 2.0, current_mps: 0.5 };
+        let kind = crate::construction::corridor_network::CorridorKind::Road { tier: RoadTier::Gravel, lanes: 2 };
+        app.world_mut().resource_mut::<BridgeBook>().bridges.push(bridge_for_run(road, &kind, run, 0.0, None));
+        settle(&mut app);
+        assert_eq!(first(&app).phase, LinkPhase::Connected);
+        app.world_mut().resource_mut::<BridgeBook>().bridges[0].overtopped = true;
+        assert!(changed_after_update(&mut app));
+        assert!(!first(&app).connected);
+        settle(&mut app);
+        app.world_mut().resource_mut::<BridgeBook>().bridges[0].overtopped = false;
+        assert!(changed_after_update(&mut app));
+        assert_eq!(first(&app).phase, LinkPhase::Connected);
+    }
+
+    #[test]
+    fn a_blocked_link_looks_again_on_the_retry_step_only() {
+        let mut app = link_app();
+        let wall: Vec<IVec2> = (24..27).flat_map(|x| (0..64).map(move |z| IVec2::new(x, z))).collect();
+        app.world_mut().resource_mut::<DoorApproachBook>().reserve(7, wall);
+        ask(&mut app, 40.5);
+        settle(&mut app);
+        assert_eq!((first(&app).attempts, first(&app).last_queued), (1, 0));
+        // The same request again changes nothing.
+        ask(&mut app, 40.5);
+        assert!(!changed_after_update(&mut app));
+        // The building goes: seen at the next retry step, not before.
+        app.world_mut().resource_mut::<DoorApproachBook>().release(7);
+        assert!(!changed_after_update(&mut app));
+        app.world_mut().resource_mut::<SimStepClock>().steps += LINK_RETRY_EVERY_STEPS;
+        assert!(changed_after_update(&mut app));
+        assert!(first(&app).last_queued > 0, "{:?}", first(&app).gaps);
     }
 
     #[test]

@@ -524,7 +524,9 @@ pub fn queue_driveways_for_new_sites_system(
     mut pending: Local<Vec<Entity>>,
     geometry: Query<(Entity, Option<&SiteFootprint>, Option<&SiteEntrances>, Option<&SiteStagingArea>),
         Or<(With<SiteFootprint>, With<SiteEntrances>, With<SiteStagingArea>)>>,
+    mut roads_seen: Local<Option<u64>>,
 ) {
+    let roads_moved = roads_seen.replace(network.revision) != Some(network.revision);
     let before = pending.len();
     for e in &added {
         let Ok((planned, site, entrances)) = sites.get(e) else { continue };
@@ -533,7 +535,7 @@ pub fn queue_driveways_for_new_sites_system(
             pending.push(e);
         }
     }
-    if pending.len() == before && added.is_empty() && !network.is_changed() {
+    if pending.len() == before && added.is_empty() && !roads_moved {
         return;
     }
     pending.retain(|&e| {
@@ -1019,6 +1021,57 @@ mod tests {
             .expect("road 2");
         app.update();
         assert!(sent(&mut app).is_empty());
+    }
+
+    #[test]
+    fn a_waiting_authored_site_asks_again_only_when_the_roads_move() {
+        use crate::construction::studio_entrance::DoorLayout;
+        use crate::strategic::{LayerType, SiteId};
+        let fp = FootprintTiles { width: 3, depth: 2 };
+        let doors = DoorLayout::parse(serde_json::json!({
+            "width": 12, "depth": 8, "cells": [{"x": 0, "y": 0}],
+            "access": {"version": 1, "lot": [0, 0, 12, 8],
+                "doors": [], "ties": [], "routes": [], "pads": [], "reserved_open": [[9, 5]]}
+        }))
+        .expect("access parses")
+        .placed(ORIGIN, fp, 0, false)
+        .expect("placed");
+        let mut app = App::new();
+        app.add_message::<CorridorLinkCommand>()
+            .init_resource::<CorridorNetwork>()
+            .add_systems(Update, queue_driveways_for_new_sites_system);
+        let owner = app.world_mut().spawn(FactionSlot(0)).id();
+        app.world_mut().spawn((
+            PlannedSite {
+                site_id: SiteId(9),
+                origin: ORIGIN,
+                footprint: fp,
+                archetype: SiteArchetype::Factory,
+                layer: LayerType::Surface,
+                catalog_id: None,
+                placement: None,
+            },
+            ConstructionSite {
+                site_id: 9,
+                owner,
+                archetype: SiteArchetype::Factory,
+                phase: SiteConstructionPhase::Planned,
+                operational_readiness: 0.0,
+            },
+            doors,
+        ));
+        let sent = |app: &mut App| {
+            app.update();
+            app.world_mut().resource_mut::<Messages<CorridorLinkCommand>>().drain().count()
+        };
+        assert_eq!(sent(&mut app), 1);
+        app.world_mut().resource_mut::<CorridorNetwork>().set_changed();
+        assert_eq!(sent(&mut app), 0, "marked changed, same roads");
+        app.world_mut()
+            .resource_mut::<CorridorNetwork>()
+            .add_segment(gravel(), BuildSiteTile { x: 30, z: 62 }, BuildSiteTile { x: 80, z: 62 })
+            .expect("road");
+        assert_eq!(sent(&mut app), 1);
     }
 
     #[test]
