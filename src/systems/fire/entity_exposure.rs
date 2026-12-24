@@ -385,6 +385,8 @@ pub fn site_fire_exposure_tick(
         &mut SiteFireState,
         Option<&mut crate::construction::DestructibleDamage>,
         Option<&mut crate::construction::SiteColumnIntegrity>,
+        // A dam's health is its `DamBody`: concrete and earth do not burn down.
+        Has<crate::construction::DamBody>,
     )>,
     mut destruction_mask: Option<ResMut<crate::render::pixel_world::DestructionMaskBook>>,
 ) {
@@ -398,7 +400,7 @@ pub fn site_fire_exposure_tick(
     stats.sites_disrupted = 0;
     stats.sites_deteriorating = 0;
 
-    for (footprint, planned, mut state, destructible, columns) in &mut sites {
+    for (footprint, planned, mut state, destructible, columns, is_dam) in &mut sites {
         state.profile = profile_for_site_archetype(planned.archetype);
         let mut flux_sum = 0.0f32;
         let mut rain_max = 0.0f32;
@@ -428,7 +430,9 @@ pub fn site_fire_exposure_tick(
 
         let mut lost = DamageRecord::default();
         // VD-3: burn individual columns from local tile heat; site integrity tracks the mean.
-        if let Some(mut cols) = columns {
+        // A dam takes no wear here; it still reads heat (flames, output derate).
+        if is_dam {
+        } else if let Some(mut cols) = columns {
             cols.ensure_len(footprint.tiles.len());
             for (i, &tile) in footprint.tiles.iter().enumerate() {
                 let local_heat = normalized_heat_from_flux_kw_m2(tile_flux.get(i).copied().unwrap_or(0.0));
@@ -638,6 +642,9 @@ pub fn sync_site_burn_wash_frame(
 mod tests {
     use super::*;
     use crate::combat::balance::UnitKind;
+    use crate::construction::{DamBody, DestructibleDamage};
+    use crate::strategic::{FootprintTiles, LayerType, SiteId};
+    use crate::systems::sim_control::SimStepClock;
     use crate::strategic::SiteArchetype;
     use crate::terrain::fire::profile_for_site_archetype;
 
@@ -654,6 +661,61 @@ mod tests {
             wood_rate > conc_rate * 1.5,
             "wood {wood_rate} concrete {conc_rate}"
         );
+    }
+
+    #[test]
+    fn fire_beside_a_dam_shows_flames_but_wears_nothing() {
+        let size = UVec2::new(4, 4);
+        let tile = IVec2::new(1, 1);
+        let mut clock = SimStepClock::default();
+        clock.due = 1;
+        let mut app = App::new();
+        app.insert_resource(clock)
+            .init_resource::<FireEntityExposureStats>()
+            .init_resource::<FireCollapseQueue>()
+            .add_systems(Update, site_fire_exposure_tick);
+        app.world_mut().spawn((
+            Chunk { coord: IVec2::ZERO },
+            ChunkCellMatrix::new(size),
+            ChunkFireOverlay {
+                heat: vec![1.0; 16],
+                fuel: vec![1.0; 16],
+                smoke: vec![0.0; 16],
+                toxic: vec![0.0; 16],
+                burn_hold: vec![0; 16],
+            },
+        ));
+        let mut spawn = |archetype| {
+            app.world_mut()
+                .spawn((
+                    SiteFootprint { tiles: vec![tile], layer: LayerType::Surface },
+                    PlannedSite {
+                        site_id: SiteId(1),
+                        origin: BuildSiteTile { x: 1, z: 1 },
+                        footprint: FootprintTiles { width: 1, depth: 1 },
+                        archetype,
+                        layer: LayerType::Surface,
+                        catalog_id: None,
+                        placement: None,
+                    },
+                    SiteFireState::default(),
+                    DestructibleDamage::default(),
+                ))
+                .id()
+        };
+        let house = spawn(SiteArchetype::CivilHousing);
+        let dam = spawn(SiteArchetype::Dam);
+        app.world_mut().entity_mut(dam).insert(DamBody::default());
+        app.update();
+        let causes = |e| app.world().get::<DestructibleDamage>(e).unwrap().causes;
+        assert!(causes(house).amount(DamageCause::Fire) > 0.0);
+        assert!(causes(dam).is_empty());
+        let fire = |e| {
+            let s = app.world().get::<SiteFireState>(e).unwrap();
+            (s.integrity, s.stage)
+        };
+        assert!(fire(house).0 < 1.0);
+        assert_eq!(fire(dam), (1.0, SiteFireStage::Disrupted));
     }
 
     #[test]

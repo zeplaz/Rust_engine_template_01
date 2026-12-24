@@ -130,6 +130,7 @@ mod tests {
             half_span: 4,
             powerhouse: false,
             powerhouse_integrity_01: 1.0,
+            powerhouse_causes: Default::default(),
             barrier_installed: true,
             integrity_01: integrity,
             damage_stage: stage,

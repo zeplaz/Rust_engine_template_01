@@ -46,6 +46,9 @@ pub struct DamBody {
     /// Powerhouse structure 1 = intact → 0 = wrecked. Flood water over the toe (a breach wave
     /// pouring out over it) batters it; the turbines trip with it. Construction is the only writer.
     pub powerhouse_integrity_01: f32,
+    /// What wore the powerhouse, apart from the dam structure's own record.
+    #[reflect(ignore)]
+    pub powerhouse_causes: DamageRecord,
     pub barrier_installed: bool,
     /// Unit map direction the river leaves the dam in (the powerhouse side). Set from the ground by
     /// [`aim_dam_at_its_river_system`]; not saved.
@@ -65,6 +68,7 @@ impl Default for DamBody {
             half_span: 6,
             powerhouse: false,
             powerhouse_integrity_01: 1.0,
+            powerhouse_causes: DamageRecord::default(),
             barrier_installed: false,
             downstream: IVec2::NEG_Y,
             integrity_01: 1.0,
@@ -78,6 +82,20 @@ impl DamBody {
     pub fn ensure_columns(&mut self, n: usize) {
         if self.column_integrity.len() != n {
             self.column_integrity = vec![1.0; n];
+        }
+    }
+
+    /// The dam card's cause line: the structure's causes (`Some` while it is damaged) and the
+    /// powerhouse's, named as such. `None` when there is neither.
+    #[must_use]
+    pub fn damage_cause_line(&self, structure: Option<DamageRecord>) -> Option<String> {
+        let house = (!self.powerhouse_causes.is_empty())
+            .then(|| format!("powerhouse {}", self.powerhouse_causes.line().to_ascii_lowercase()));
+        match (structure.map(|s| s.line()), house) {
+            (Some(dam), Some(house)) => Some(format!("{dam}; {house}")),
+            (Some(dam), None) => Some(dam),
+            (None, Some(house)) => Some(house.replacen('p', "P", 1)),
+            (None, None) => None,
         }
     }
 }
@@ -547,7 +565,9 @@ pub fn flood_damage_dam_powerhouse_system(
         let depth = dam_powerhouse_tiles(&fp.tiles, body.downstream).into_iter().map(|t| water.depth_m(t)).fold(0.0_f32, f32::max);
         let next = powerhouse_integrity_after_flood(body.powerhouse_integrity_01, depth, dt_s);
         if next < body.powerhouse_integrity_01 {
-            body.powerhouse_integrity_01 = next;
+            let body = &mut *body;
+            let house = std::slice::from_mut(&mut body.powerhouse_integrity_01);
+            body.powerhouse_causes.set(DamageCause::Flood, house, 0, next);
         }
     }
 }
@@ -1042,6 +1062,38 @@ mod tests {
             assert_eq!(def.site_archetype, SiteArchetype::Dam, "{id} is a dam");
             assert_eq!(dam_def_has_powerhouse(def), powerhouse, "{id} powerhouse");
         }
+    }
+
+    #[test]
+    fn flooded_powerhouse_is_recorded_and_named_apart_from_the_dam() {
+        let mut water = dam_field(0.0);
+        water.depth_m.fill(20.0);
+        let mut clock = crate::systems::sim_control::SimStepClock::default();
+        clock.due = 1;
+        let mut app = App::new();
+        app.insert_resource(water)
+            .insert_resource(clock)
+            .add_systems(Update, flood_damage_dam_powerhouse_system);
+        let dam = app
+            .world_mut()
+            .spawn((
+                DamBody { powerhouse: true, ..default() },
+                SiteFootprint { tiles: vec![IVec2::new(2, 2)], layer: crate::strategic::LayerType::Surface },
+            ))
+            .id();
+        app.update();
+        let body = app.world().get::<DamBody>(dam).unwrap();
+        let lost = 1.0 - body.powerhouse_integrity_01;
+        assert!(lost > 0.0);
+        assert!((body.powerhouse_causes.amount(DamageCause::Flood) - lost).abs() < 1e-6);
+        assert_eq!(body.damage_cause_line(None).unwrap(), "Powerhouse damaged by flood water");
+        let mut columns = [1.0_f32];
+        let mut structure = DamageRecord::default();
+        structure.set(DamageCause::Blast, &mut columns, 0, 0.5);
+        assert_eq!(
+            body.damage_cause_line(Some(structure)).unwrap(),
+            "Damaged by explosions; powerhouse damaged by flood water"
+        );
     }
 
     #[test]

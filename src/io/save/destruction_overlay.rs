@@ -112,6 +112,15 @@ pub struct SavedDamBody {
     /// [`DestructibleDamageStage::rank`].
     pub damage_stage: u8,
     pub column_integrity: Vec<f32>,
+    /// [`DamBody::powerhouse_integrity_01`]; saves without it load an intact powerhouse.
+    #[serde(default = "intact_01")]
+    pub powerhouse_integrity_01: f32,
+    #[serde(default)]
+    pub powerhouse_causes: DamageRecord,
+}
+
+fn intact_01() -> f32 {
+    1.0
 }
 
 /// Damage of one construction site, keyed by `site_id` (entities do not survive a load).
@@ -331,11 +340,15 @@ pub fn capture_site_destruction(
                 b.integrity_01 < COLUMN_INTACT
                     || b.damage_stage != DestructibleDamageStage::Intact
                     || columns_damaged(&b.column_integrity)
+                    || b.powerhouse_integrity_01 < COLUMN_INTACT
+                    || !b.powerhouse_causes.is_empty()
             })
             .map(|b| SavedDamBody {
                 integrity_01: b.integrity_01,
                 damage_stage: b.damage_stage.rank(),
                 column_integrity: b.column_integrity.clone(),
+                powerhouse_integrity_01: b.powerhouse_integrity_01,
+                powerhouse_causes: b.powerhouse_causes,
             });
         if damage.is_none() && columns.is_none() && dam.is_none() {
             continue;
@@ -670,6 +683,8 @@ pub fn hydrate_site_destruction_from_destruction_overlay(
             body.integrity_01 = saved.integrity_01;
             body.damage_stage = stage_from_rank(saved.damage_stage);
             body.column_integrity = saved.column_integrity.clone();
+            body.powerhouse_integrity_01 = saved.powerhouse_integrity_01;
+            body.powerhouse_causes = saved.powerhouse_causes;
             commands.entity(entity).try_insert(DamColumnsRestored);
         }
         if let Some(cols) = &row.columns {
@@ -755,6 +770,7 @@ pub fn hydrate_destruction_mask_from_destruction_overlay(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::construction::destruction::DamageCause;
     use crate::render::pixel_world::{MASK_DAMAGED, MASK_DESTROYED};
     use crate::strategic::{
         ConstructionSite, SiteArchetype, SiteConstructionPhase, SiteFootprint,
@@ -1133,6 +1149,54 @@ mod tests {
             b.world().get::<DestructibleDamage>(plant).expect("stage").stage,
             DestructibleDamageStage::Scarred
         );
+    }
+
+    #[test]
+    fn a_wrecked_powerhouse_stays_wrecked_after_a_load() {
+        let dir = temp_bundle("powerhouse");
+        let mut hurt = DamBody { powerhouse: true, ..default() };
+        let house = std::slice::from_mut(&mut hurt.powerhouse_integrity_01);
+        hurt.powerhouse_causes.set(DamageCause::Flood, house, 0, 0.3);
+
+        // Only the powerhouse is damaged: the dam still gets a row.
+        let mut a = App::new();
+        a.insert_resource(crate::io::save::WorldSaveBundleSettings { bundle_dir: dir.clone() });
+        a.insert_resource(crate::io::save::SaveFlushRequested(true));
+        a.world_mut().spawn((site(1), footprint(3), hurt.clone()));
+        a.add_systems(Update, write_destruction_overlay_on_save_flush);
+        a.update();
+
+        let mut b = App::new();
+        b.insert_resource(crate::io::save::WorldSaveBundleSettings { bundle_dir: dir.clone() });
+        b.init_resource::<DestructionOverlayHydrateState>();
+        b.insert_resource(ConstructionSitesHydrateState {
+            last_bundle_dir: Some(dir),
+            hydrate_attempted: true,
+            hydrated: true,
+        });
+        let dam = b
+            .world_mut()
+            .spawn((site(1), footprint(3), DamBody { powerhouse: true, ..default() }))
+            .id();
+        b.add_systems(
+            Update,
+            (load_destruction_overlay_on_bundle_dir, hydrate_site_destruction_from_destruction_overlay)
+                .chain(),
+        );
+        b.update();
+
+        let body = b.world().get::<DamBody>(dam).expect("dam body");
+        assert!((body.powerhouse_integrity_01 - 0.3).abs() < 1e-6);
+        assert_eq!(body.powerhouse_causes, hurt.powerhouse_causes);
+    }
+
+    #[test]
+    fn a_dam_row_saved_without_a_powerhouse_loads_it_intact() {
+        let old = "(integrity_01: 0.4, damage_stage: 2, column_integrity: [1.0, 0.1])";
+        let dam: SavedDamBody = ron::from_str(old).unwrap();
+        assert_eq!(dam.powerhouse_integrity_01, 1.0);
+        assert!(dam.powerhouse_causes.is_empty());
+        assert_eq!((dam.integrity_01, dam.damage_stage), (0.4, 2));
     }
 
     #[test]

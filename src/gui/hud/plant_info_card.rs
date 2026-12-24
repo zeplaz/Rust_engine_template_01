@@ -124,8 +124,10 @@ pub fn sync_facility_info_card_system(
             if let Some(body) = dam.filter(|_| site.phase.is_built()) {
                 let status = crate::construction::dam_structure_damage_read(body, breach);
                 lines.insert(0, crate::construction::dam_damage_card_line(body, breach));
-                if status != crate::construction::StructureDamageRead::Operational {
-                    lines.insert(1, dmg.map(|d| d.causes).unwrap_or_default().line());
+                let structure = (status != crate::construction::StructureDamageRead::Operational)
+                    .then(|| dmg.map(|d| d.causes).unwrap_or_default());
+                if let Some(line) = body.damage_cause_line(structure) {
+                    lines.insert(1, line);
                 }
                 // Don't leave a misleading "operational" tag when the dam is breached/failed.
                 if status != crate::construction::StructureDamageRead::Operational {

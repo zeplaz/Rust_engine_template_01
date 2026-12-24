@@ -762,6 +762,7 @@ pub fn complete_site_upgrades_system(
                 }
                 body.powerhouse = true;
                 body.powerhouse_integrity_01 = 1.0;
+                body.powerhouse_causes = Default::default();
                 def_ref.catalog_id.clone_from(&w.to_catalog);
                 planned.catalog_id = Some(w.to_catalog.clone());
                 // Re-run facility activation with the hydro row (PowerPlant + utility connection).

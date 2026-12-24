@@ -89,6 +89,11 @@ pub fn repair_site_columns(
             body.damage_stage = DestructibleDamageStage::Intact;
             touched = true;
         }
+        if body.powerhouse_integrity_01 < 0.999 {
+            body.powerhouse_integrity_01 = 1.0;
+            touched = true;
+        }
+        body.powerhouse_causes = Default::default();
         if touched {
             n = n.saturating_add(1);
         }
@@ -204,6 +209,18 @@ pub fn enqueue_repair_and_clear_rubble(
 mod tests {
     use super::*;
     use crate::construction::demolish::DESTRUCTIBLE_COLLAPSE_INTEGRITY;
+
+    #[test]
+    fn repair_restores_a_flooded_powerhouse_and_forgets_its_cause() {
+        use crate::construction::destruction::DamageCause;
+        let mut dam = DamBody { powerhouse: true, powerhouse_integrity_01: 1.0, ..Default::default() };
+        let house = std::slice::from_mut(&mut dam.powerhouse_integrity_01);
+        dam.powerhouse_causes.set(DamageCause::Flood, house, 0, 0.0);
+        assert!(!dam.powerhouse_causes.is_empty());
+        assert_eq!(repair_site_columns(None, None, Some(&mut dam)), 1);
+        assert_eq!(dam.powerhouse_integrity_01, 1.0);
+        assert!(dam.powerhouse_causes.is_empty());
+    }
 
     #[test]
     fn repair_restores_columns_and_damage_stage() {
