@@ -40,6 +40,15 @@ const FACTION_MIX: f32 = 0.5;
 #[derive(Component)]
 pub(crate) struct MilitaryBody;
 
+/// DR-4: whose look a body's meshes were built for, published so the dump can hold it against the
+/// member's formation. Stamped only when the meshes are built or swapped.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ShownLook {
+    pub(crate) member: Entity,
+    pub(crate) kind: UnitKind,
+    pub(crate) faction_slot: u8,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BodyPart {
     Hull,
@@ -268,10 +277,11 @@ pub(crate) fn sync_pixel_world_military(
         let pitch = if firing && f.kind == UnitKind::Artillery { ARTILLERY_PITCH } else { 0.0 };
 
         let fresh = !state.bodies.contains_key(&e);
+        let stamp = ShownLook { member: e, kind: f.kind, faction_slot: f.faction_slot };
         let body = state.bodies.entry(e).or_insert_with(|| {
             // A body that comes into view in mid-fight already points at its enemy.
             let root = commands
-                .spawn((MilitaryBody, Transform::default(), Visibility::Inherited, Name::new("formation_member_3d")))
+                .spawn((MilitaryBody, stamp, Transform::default(), Visibility::Inherited, Name::new("formation_member_3d")))
                 .id();
             let parts = look.parts.iter().map(|(part, mesh)| {
                 let id = commands
@@ -303,6 +313,7 @@ pub(crate) fn sync_pixel_world_military(
 
         if body.damage != shows {
             body.damage = shows;
+            commands.entity(body.root).insert(stamp);
             for ((_, id), (_, mesh)) in body.parts.iter().zip(&look.parts) {
                 commands.entity(*id).insert(Mesh3d(mesh.clone()));
             }

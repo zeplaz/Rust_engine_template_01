@@ -34,6 +34,7 @@ mod yards;
 mod measure;
 mod layers;
 mod military;
+pub(crate) use military::ShownLook;
 pub(crate) mod studio_package;
 pub(crate) mod equipment_kits;
 mod fire;

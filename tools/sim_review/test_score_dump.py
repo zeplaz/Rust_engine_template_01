@@ -1,10 +1,19 @@
 import json
 import unittest
 
-from score_dump import _DEFAULT_MATRIX, _html, _perf_section, score, score_multi
+from score_dump import _DEFAULT_MATRIX, _html, _perf_section, inventory_diff, score, score_multi
 
 
 class SceneScoringTests(unittest.TestCase):
+    def test_inventory_diff_reports_changes_and_missing_section(self):
+        def dump(n):
+            return {"drone_inventory": {"by_role": {"FpvStrike": n},
+                                        "by_catalog": {"fpv_g1": {"role": "FpvStrike", "count": n}}}}
+        self.assertEqual(inventory_diff(dump(2), dump(2)), [])
+        self.assertEqual(inventory_diff(dump(2), dump(1)),
+                         ["catalog fpv_g1: 2 -> 1", "role FpvStrike: 2 -> 1"])
+        self.assertIsNone(inventory_diff(dump(2), {}))
+
     def test_studio_skips_world_scenario_requirements(self):
         matrix = json.loads(_DEFAULT_MATRIX.read_text(encoding="utf-8"))
         dump = {"proof_grade": "sim_dump", "launch": {"test_scene": "StudioPlot"}}

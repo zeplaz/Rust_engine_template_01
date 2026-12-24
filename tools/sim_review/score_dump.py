@@ -856,6 +856,23 @@ td, th {{ border-bottom: 1px solid #333; padding: 6px 8px; text-align: left; }}
 """
 
 
+def inventory_diff(before: dict, after: dict) -> list[str] | None:
+    """DR-3: drone stock keys that differ between two dumps (a save and its reload).
+
+    None when either dump has no inventory section, so absent never reads as equal.
+    """
+    flat = []
+    for dump in (before, after):
+        section = dump.get("drone_inventory")
+        if not isinstance(section, dict):
+            return None
+        counts = {f"role {k}": v for k, v in section.get("by_role", {}).items()}
+        counts.update({f"catalog {k}": v.get("count") for k, v in section.get("by_catalog", {}).items()})
+        flat.append(counts)
+    a, b = flat
+    return [f"{k}: {a.get(k, 0)} -> {b.get(k, 0)}" for k in sorted(a.keys() | b.keys()) if a.get(k, 0) != b.get(k, 0)]
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Score sim_run_dump.json")
     p.add_argument("dump", nargs="?", default=str(_DEFAULT_DUMP))
@@ -866,7 +883,21 @@ def main(argv: list[str] | None = None) -> int:
         metavar="DIR",
         help="score every dump_*.json / *.json dump in DIR → matrix_multi.json",
     )
+    p.add_argument(
+        "--compare-inventory",
+        metavar="LATER",
+        help="compare drone stock of DUMP with a LATER dump (e.g. after reload); no scoring",
+    )
     args = p.parse_args(argv)
+    if args.compare_inventory:
+        before, after = (json.loads(Path(x).read_text(encoding="utf-8"))
+                         for x in (args.dump, args.compare_inventory))
+        diff = inventory_diff(before, after)
+        if diff is None:
+            print("drone_inventory missing from a dump", file=sys.stderr)
+            return 2
+        print("\n".join(diff) if diff else "drone inventory matches")
+        return 1 if diff else 0
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     matrix = json.loads(Path(args.matrix).read_text(encoding="utf-8"))

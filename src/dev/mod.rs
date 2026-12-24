@@ -21,6 +21,7 @@ pub mod sim_run_dump_quadrants;
 pub mod sim_run_dump_dam_flood;
 pub mod sim_run_dump_fire_strike;
 pub mod sim_run_dump_roads;
+pub mod sim_run_dump_evidence;
 pub mod sim_run_dump_rubble;
 pub mod sim_run_dump_power;
 pub mod sim_run_dump_power_lights;

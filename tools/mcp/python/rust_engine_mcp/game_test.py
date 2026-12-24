@@ -27,6 +27,7 @@ from pathlib import Path
 from .paths import repo_root
 from .study_plan import BAYS_PER_TILE, catalog_rows, export_plan
 from .surface_rules import generate_maps
+from . import studio_promote
 from . import study_equipment
 from . import study_export_extent
 
@@ -364,10 +365,8 @@ def prepare(study, name, *, time_of_day_secs=None, light_percent=100, quarter_tu
                     equipment_rejected=package.get("equipment_review", []), isolated=isolated)
     if linked:
         expected["placement"] = expected_plot_placement(package, plot["footprint"], quarter_turns)
-        # Unpinned default: resolve_placement keeps the id at revision 1. A pinned variant is only
-        # known to the engine, so slot comparison takes it from the plot's own requests.
+        # No revision here: an unpinned row is compared with the design's current one when scored.
         expected["placement"]["catalog_id"] = linked
-        expected["placement"]["revision"] = 1
         if "access" in package:
             expected["placement"]["authored_access"] = {
                 kind: len(package["access"][kind]) for kind in ("doors", "ties", "routes", "pads")
@@ -507,6 +506,9 @@ def clock_finding(data, requested):
                        f"{clock_text(requested)}: the lighting shown is not the requested time"), reading
 
 
+# Written by observe_studio_plot_placements_system (studio_plot.rs) when no site shows up.
+_NO_SITE_REASON = "construction funnel produced no site for this request"
+
 _IDENTITY_FIELDS = ("origin", "catalog_id", "revision", "quarter_turns", "mirror_x")
 _FIELD_WORDS = dict(origin="starting tile", catalog_id="design variant", revision="design revision",
                     quarter_turns="rotation", mirror_x="mirroring", package_id="design package",
@@ -546,26 +548,65 @@ def _placement_differences(row, declared):
     return parts
 
 
-def _as_asked(expected_slots, plot_rows, package_id):
-    """Expected slots at the variant and revision the plot asked the engine to build.
+def _design_at(catalog_id, pinned=None):
+    """(id, revision) the engine builds for a design: its current revision, or the pinned one.
 
-    The engine resolves variant pins, so the default here (the linked id at revision 1) is replaced
-    by the plot's request. Only one request shared by every copy counts; a profile of another
-    design, or copies that disagree, leave the defaults so the difference is reported.
+    Mirrors resolve_placement in building_definitions.rs from the published package, never from
+    the plot's requests, which are what is being checked. No variant package means revision 1.
     """
-    names = [r["slot"] for r in expected_slots]
-    asked = {(r.get("catalog_id"), r.get("revision")) for r in plot_rows
-             if isinstance(r, dict) and r.get("slot") in names
-             and isinstance(r.get("catalog_id"), str) and type(r.get("revision")) is int and r["revision"] > 0
-             } if isinstance(plot_rows, list) else set()
-    if len(asked) != 1:
-        return expected_slots
-    catalog_id, revision = asked.pop()
-    profile = re.fullmatch(r"(.+)-p[0-9]+", catalog_id)
-    return [dict(row, catalog_id=catalog_id, revision=revision)
-            if row.get("catalog_id") == catalog_id
-            or (row.get("catalog_id") == package_id and profile and profile.group(1) == package_id)
-            else row for row in expected_slots]
+    profile = re.fullmatch(r"(.+)-p([0-9]+)", catalog_id)
+    bare = profile.group(1) if profile else catalog_id
+    rows = []
+    if (studio_promote.package_path(bare)/"library.json").is_file():
+        try:
+            rows = [r for r in studio_promote.read_revisions(bare)
+                    if isinstance(r, dict) and type(r.get("revision")) is int]
+        except (OSError, ValueError):
+            pass  # the engine also ignores an unreadable revisions.json
+
+    def number(row):
+        digits = str(row.get("profile", 1)).removeprefix("p")
+        return int(digits) if digits.isdigit() and int(digits) else 1
+
+    wanted = [r for r in rows if (r["revision"] == pinned if pinned is not None
+                                  else not profile or number(r) == int(profile.group(2)))]
+    live = max((r for r in wanted if r.get("status", "published") == "published"),
+               key=lambda r: r["revision"], default=None)
+    live = live or max((r for r in wanted if r.get("status") != "invalid"),
+                       key=lambda r: r["revision"], default=None)
+    if live is None:
+        return catalog_id, pinned if pinned is not None else 1
+    return catalog_id if profile else f"{bare}-p{number(live)}", live["revision"]
+
+
+def _as_asked(row, catalog_id):
+    """An expected placement at the variant and revision it must be built at.
+
+    A row that carries a revision is pinned and keeps it; otherwise the current revision applies.
+    """
+    if not catalog_id or "catalog_id" not in row:  # geometry-only request: no identity to hold
+        return row
+    resolved, revision = _design_at(catalog_id, row.get("revision"))
+    if row.get("catalog_id", catalog_id) != catalog_id:
+        return dict(row, revision=revision)
+    return dict(row, catalog_id=resolved, revision=revision)
+
+
+def _placed_elsewhere(expected_slots, outcomes, sites, package_id):
+    """Slot name to the site that evidently belongs to it but stands on another starting tile.
+
+    Only an unambiguous pair counts: one copy the game saw no site for, and one site of this
+    design that no build result claims and that stands on no requested tile.
+    """
+    unseen = [r.get("slot") for r in outcomes
+              if r.get("outcome") == "rejected" and r.get("reason") == _NO_SITE_REASON]
+    claimed = [r.get("site_id") for r in outcomes]
+    requested = [list(r["origin"]) for r in expected_slots if "origin" in r]
+    strays = [r for r in sites if r.get("package_id") == package_id
+              and type(r.get("site_id")) is int and r["site_id"] not in claimed
+              and isinstance(r.get("origin"), list) and len(r["origin"]) == 2
+              and r["origin"] not in requested]
+    return {unseen[0]: strays[0]} if len(unseen) == 1 and len(strays) == 1 else {}
 
 
 def _slot_findings(expected_slots, plot_rows, placements, package_id):
@@ -575,19 +616,31 @@ def _slot_findings(expected_slots, plot_rows, placements, package_id):
     outcomes = [r for r in plot_rows if isinstance(r, dict)] if isinstance(plot_rows, list) else []
     sites = [r for r in placements if isinstance(r, dict)]
     used_ids = set()
+    readable = isinstance(plot_rows, list) and len(outcomes) == len(plot_rows)
+    elsewhere = _placed_elsewhere(expected_slots, outcomes, sites, package_id)
     for wanted in expected_slots:
         slot = wanted["slot"]
         rows = [r for r in outcomes if r.get("slot") == slot]
         status, detail = READS, ""
         if not rows:
-            status, detail = NOT_IN_DUMP, "no build result was recorded for this copy"
+            status, detail = NOT_IN_DUMP, (
+                "never asked for: the plot made no request, so there is no build result" if readable
+                else "missing, cause unknown: the capture has no readable build result for it")
         elif len(rows) != 1:
             status, detail = ERROR, f"this copy has {len(rows)} build results instead of one"
         else:
             outcome = rows[0]
             state = outcome.get("outcome")
             site_id = outcome.get("site_id")
-            if state in ("rejected", "cancelled", "fallback"):
+            if state == "rejected" and outcome.get("reason") == _NO_SITE_REASON:
+                # The game's placeholder for "no site seen": it is not a refusal.
+                status, site = ERROR, elsewhere.get(slot)
+                if site:
+                    detail = (f"placed elsewhere: site {site['site_id']} stands at "
+                              f"{_say('origin', site['origin'])}, requested {_say('origin', wanted.get('origin'))}")
+                else:
+                    detail = "missing, cause unknown: the game saw no site and recorded no refusal"
+            elif state in ("rejected", "cancelled", "fallback"):
                 status, detail = ERROR, f"the build was {state}: {outcome.get('reason') or 'no reason given'}"
             elif state != "committed":
                 status, detail = NOT_IN_DUMP, f"the build result is not known yet ({state})"
@@ -603,6 +656,8 @@ def _slot_findings(expected_slots, plot_rows, placements, package_id):
                 if len(measured) != 1:
                     status = ERROR if measured else NOT_IN_DUMP
                     detail = f"site {site_id} was measured {len(measured)} times instead of once"
+                    if not measured:
+                        detail = f"missing, cause unknown: {detail}"
                 else:
                     site = measured[0]
                     fields = _IDENTITY_FIELDS
@@ -682,6 +737,7 @@ def dump_findings(data, expected, folder):
     # ``cells == "read"`` is a loader-read inference: it only proves bay parity once a committed
     # site reproduces the requested mask, pose, variant and revision.
     declared = expected.get("placement")
+    declared = _as_asked(declared, catalog_id) if declared else declared
     reported = data.get("studio_placements")
     placements = []
     if catalog_id and isinstance(reported, list):
@@ -699,8 +755,8 @@ def dump_findings(data, expected, folder):
     if "placements" in expected:
         all_sites = reported if isinstance(reported, list) else []
         plot_rows = data.get("studio_plot_placements")
-        slot_findings, matched = _slot_findings(_as_asked(expected["placements"], plot_rows, package_id),
-                                               plot_rows, all_sites, package_id)
+        wanted = [_as_asked(row, catalog_id) for row in expected["placements"]]
+        slot_findings, matched = _slot_findings(wanted, plot_rows, all_sites, package_id)
     else:
         matched = len(placements) == 1 and placement_matches(placements[0])
 

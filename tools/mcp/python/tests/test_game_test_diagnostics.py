@@ -264,16 +264,68 @@ def _pin(rows, catalog_id, revision):
         row.update(catalog_id=catalog_id, revision=revision)
 
 
-def test_pinned_variant_is_compared_at_the_revision_the_plot_asked_for(tmp_path):
+def _publish(monkeypatch, tmp_path, *rows):
+    """A variant package for ``BASE`` under a temporary repo root, with these revision rows."""
+    monkeypatch.setattr(gt.studio_promote, "repo_root", lambda: tmp_path)
+    package = gt.studio_promote.package_path(BASE)
+    package.mkdir(parents=True)
+    (package / "library.json").write_text("{}", encoding="utf-8")
+    (package / "revisions.json").write_text(json.dumps({"revisions": list(rows)}), encoding="utf-8")
+
+
+@pytest.mark.parametrize("pin, current", [(None, 7), (6, 6)])
+def test_revision_comes_from_the_pin_or_the_design_never_the_requests(tmp_path, monkeypatch, pin, current):
+    _publish(monkeypatch, tmp_path, dict(revision=6, profile="p6"), dict(revision=7, profile="p7"),
+             dict(revision=8, profile="p8", status="withdrawn"))
     data, expected = _slot_case()
-    _pin(data["studio_plot_placements"] + data["studio_placements"], f"{BASE}-p7", 7)
-    rows, findings = _slot_rows(data, expected, tmp_path)
-    assert [r["status"] for r in rows] == [gt.READS, gt.READS]
-    assert next(f for f in findings if f["name"] == "Bay detail")["status"] == gt.READS
-    data["studio_placements"][1]["revision"] = 6
+    for row in expected["placements"]:
+        if pin is None:
+            del row["revision"]
+        else:
+            row["revision"] = pin
+    built = data["studio_plot_placements"] + data["studio_placements"]
+    _pin(built, f"{BASE}-p{current}", current)
     rows, _ = _slot_rows(data, expected, tmp_path)
-    assert [r["status"] for r in rows] == [gt.READS, gt.ERROR]
-    assert "design revision 6, requested design revision 7" in rows[1]["detail"]
+    assert [r["status"] for r in rows] == [gt.READS, gt.READS]
+    _pin(built, f"{BASE}-p5", 5)  # every copy agrees on a wrong revision
+    rows, _ = _slot_rows(data, expected, tmp_path)
+    assert [r["status"] for r in rows] == [gt.ERROR, gt.ERROR]
+    assert all(f"requested design revision {current}" in r["detail"] for r in rows)
+
+
+def test_unpinned_design_without_a_package_is_built_at_revision_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(gt.studio_promote, "repo_root", lambda: tmp_path)
+    data, expected = _slot_case()
+    for row in expected["placements"]:
+        del row["revision"]
+    _pin(data["studio_plot_placements"] + data["studio_placements"], BASE, 7)
+    rows, _ = _slot_rows(data, expected, tmp_path)
+    assert all("requested design revision 1" in r["detail"] for r in rows)
+
+
+def _unseen(data):
+    """The served copy as the game records it when it sees no site for the request."""
+    data["studio_plot_placements"][1].update(outcome="rejected", site_id=None, reason=gt._NO_SITE_REASON)
+
+
+def test_a_copy_without_a_site_is_only_called_what_the_data_shows(tmp_path):
+    source = (gt.repo_root()/"src/scenario/studio_plot.rs").read_text(encoding="utf-8")
+    assert gt._NO_SITE_REASON in source
+    data, expected = _slot_case()
+    _unseen(data)
+    data["studio_placements"].pop()
+    rows, _ = _slot_rows(data, expected, tmp_path)
+    assert rows[1]["status"] == gt.ERROR and "missing, cause unknown" in rows[1]["detail"]
+    assert "rejected" not in rows[1]["detail"]
+    data["studio_placements"].append(_placement(BASE, 1, (30, 20), [(0, 0)], 1, False, 9))
+    rows, _ = _slot_rows(data, expected, tmp_path)
+    assert "placed elsewhere: site 9 stands at starting tile (30, 20)" in rows[1]["detail"]
+    data["studio_plot_placements"].pop()
+    rows, _ = _slot_rows(data, expected, tmp_path)
+    assert "never asked for" in rows[1]["detail"]
+    del data["studio_plot_placements"]
+    rows, _ = _slot_rows(data, expected, tmp_path)
+    assert all("missing, cause unknown" in r["detail"] for r in rows[:2])
 
 
 def test_disagreeing_or_foreign_requests_are_not_adopted(tmp_path):

@@ -495,6 +495,11 @@ impl Plugin for SimRunDumpPlugin {
                     (
                         super::sim_run_dump_construction::dump_construction_sites_section,
                         super::sim_run_dump_air_defense::dump_air_defense_section,
+                        r::dump_faction_looks_section,
+                        r::dump_drone_inventory_section,
+                        super::sim_run_dump_evidence::dump_road_sections_section,
+                        super::sim_run_dump_evidence::dump_road_route_times_section,
+                        super::sim_run_dump_evidence::dump_water_release_flows_section,
                     )
                         .in_set(SimDumpSet)
                         .after(arm_sim_dump),

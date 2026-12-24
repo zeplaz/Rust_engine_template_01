@@ -9,7 +9,10 @@ use serde_json::{json, Map, Value};
 use crate::ai::faction::{
     AiOrder, FactionAiDecisionLog, FactionAiRoster, FactionHq, FactionStartConfig,
 };
-use crate::combat::{DeploymentOutcomes, Formation, TheaterBook};
+use crate::combat::{
+    AirVehicleCatalog, DeploymentOutcomes, DronePackage, DroneRole, Formation, FormationMember,
+    TheaterBook, UnitKind,
+};
 use crate::economy::logistics::orders::{
     LogisticsOrderSimRes, LogisticsOrdersSnapshotRes, OrderStatus,
 };
@@ -19,6 +22,7 @@ use crate::economy::resource_flow::{
 use crate::engine::states::BaseState;
 use crate::engine::EngineLaunchArgs;
 use crate::gui::ViewId;
+use crate::render::pixel_world::ShownLook;
 use crate::render::extraction::RenderProjectionGraph;
 use crate::render::extraction::sim_visual_extract::FIRE_VISUAL_ACTIVE_HEAT_EPS;
 use crate::render::{FrameHitchLog, WorldFireParticleFrame};
@@ -637,6 +641,129 @@ pub fn dump_combat_section(
             "territory_change_cells": changed,
         }),
     );
+}
+
+/// Mismatching bodies listed by id; the counts cover all of them.
+const FACTION_LOOK_MISMATCH_CAP: usize = 20;
+
+/// One drawn body: member id, the look it was built for, and what the simulation says now.
+type LookRow = (u64, (UnitKind, u8), Option<(UnitKind, u8)>);
+
+fn faction_looks_value(mut rows: Vec<LookRow>) -> Value {
+    rows.sort_unstable_by_key(|r| r.0);
+    let mut shown_by_slot: BTreeMap<u8, u32> = BTreeMap::new();
+    let (mut matched, mut mismatched, mut orphaned) = (0u32, 0u32, 0u32);
+    let mut mismatches = Vec::new();
+    for &(member, shown, expected) in &rows {
+        *shown_by_slot.entry(shown.1).or_default() += 1;
+        match expected {
+            None => orphaned += 1,
+            Some(e) if e == shown => matched += 1,
+            Some(e) => {
+                mismatched += 1;
+                if mismatches.len() < FACTION_LOOK_MISMATCH_CAP {
+                    mismatches.push(json!({
+                        "member": member,
+                        "shown_slot": shown.1,
+                        "expected_slot": e.1,
+                        "shown_kind": format!("{:?}", shown.0),
+                        "expected_kind": format!("{:?}", e.0),
+                    }));
+                }
+            }
+        }
+    }
+    json!({
+        "shown": rows.len(),
+        "matched": matched,
+        "mismatched": mismatched,
+        "without_formation": orphaned,
+        "shown_by_slot": shown_by_slot,
+        "mismatches": mismatches,
+    })
+}
+
+/// DR-4: faction look of each drawn formation body against its formation. Bodies exist only while
+/// the 3D view is zoomed in, so `shown: 0` means nothing was on screen, not that all matched.
+pub(crate) fn dump_faction_looks_section(
+    arm: Res<SimDumpArm>,
+    bodies: Query<&ShownLook>,
+    members: Query<&FormationMember>,
+    formations: Query<&Formation>,
+    mut dump: ResMut<SimRunDump>,
+) {
+    if !arm.due {
+        return;
+    }
+    let rows = bodies
+        .iter()
+        .map(|look| {
+            let expected = members
+                .get(look.member)
+                .and_then(|m| formations.get(m.formation))
+                .ok()
+                .map(|f| (f.kind, f.faction_slot));
+            (look.member.to_bits(), (look.kind, look.faction_slot), expected)
+        })
+        .collect();
+    dump.put_value("faction_looks", faction_looks_value(rows));
+}
+
+/// Stock of every drone package by role and by catalog id, in stable key order, so a save and its
+/// reload can be compared. `untracked` is role stock that no catalog id accounts for.
+fn drone_inventory_value<'a>(
+    packages: impl Iterator<Item = &'a DronePackage>,
+    catalog: &AirVehicleCatalog,
+) -> Value {
+    let mut by_role: BTreeMap<String, u64> =
+        DroneRole::ALL.iter().map(|r| (format!("{r:?}"), 0)).collect();
+    let mut by_catalog: BTreeMap<&str, u64> = BTreeMap::new();
+    let mut count = 0u32;
+    for package in packages {
+        count += 1;
+        for role in DroneRole::ALL {
+            *by_role.entry(format!("{role:?}")).or_default() += u64::from(package.count(role));
+        }
+        for (id, &n) in &package.by_catalog {
+            *by_catalog.entry(id.as_str()).or_default() += u64::from(n);
+        }
+    }
+    let role_total: u64 = by_role.values().sum();
+    let catalog_total: u64 = by_catalog.values().sum();
+    let rows: BTreeMap<&str, Value> = by_catalog
+        .into_iter()
+        .map(|(id, n)| {
+            // A variant row binds no role of its own; its base does.
+            let role = catalog.get(id).and_then(|d| {
+                d.drone_role.or_else(|| {
+                    d.faction_variant_of.as_deref().and_then(|b| catalog.get(b)?.drone_role)
+                })
+            });
+            (id, json!({ "role": role.map(|r| format!("{r:?}")), "count": n }))
+        })
+        .collect();
+    json!({
+        "packages": count,
+        "by_role": by_role,
+        "by_catalog": rows,
+        "role_total": role_total,
+        "catalog_total": catalog_total,
+        "untracked": role_total as i64 - catalog_total as i64,
+    })
+}
+
+/// DR-3: see [`drone_inventory_value`].
+pub fn dump_drone_inventory_section(
+    arm: Res<SimDumpArm>,
+    packages: Query<&DronePackage>,
+    catalog: Option<Res<AirVehicleCatalog>>,
+    mut dump: ResMut<SimRunDump>,
+) {
+    if !arm.due {
+        return;
+    }
+    let catalog = catalog.as_deref().unwrap_or_else(|| AirVehicleCatalog::embedded());
+    dump.put_value("drone_inventory", drone_inventory_value(packages.iter(), catalog));
 }
 
 fn fire_wind_spread_ratio(
@@ -1426,5 +1553,35 @@ mod delivered_total_tests {
         // Order 1 pruned, order 3 new.
         total.observe([(2, 5), (3, 4)].into_iter());
         assert_eq!(total.units, 39);
+    }
+}
+
+#[cfg(test)]
+mod faction_look_and_inventory_tests {
+    use super::*;
+
+    #[test]
+    fn dr4_matching_and_mismatching_looks_are_counted_apart() {
+        let v = faction_looks_value(vec![
+            (7, (UnitKind::Armor, 0), Some((UnitKind::Armor, 1))),
+            (3, (UnitKind::Armor, 1), Some((UnitKind::Armor, 1))),
+        ]);
+        assert_eq!(v["shown"], 2);
+        assert_eq!(v["matched"], 1);
+        assert_eq!(v["mismatched"], 1);
+        assert_eq!(v["mismatches"][0]["member"], 7);
+        assert_eq!(v["mismatches"][0]["expected_slot"], 1);
+    }
+
+    #[test]
+    fn dr3_inventory_counts_do_not_depend_on_package_order() {
+        let cat = AirVehicleCatalog::embedded();
+        let a = DronePackage::with_catalog("owa_prop_g1", DroneRole::AttritCruise, 3);
+        let b = DronePackage::with_count(DroneRole::FpvStrike, 2);
+        let v = drone_inventory_value([&a, &b].into_iter(), cat);
+        assert_eq!(v.to_string(), drone_inventory_value([&b, &a].into_iter(), cat).to_string());
+        assert_eq!(v["by_catalog"]["owa_prop_g1"]["role"], "AttritCruise");
+        assert_eq!(v["by_catalog"]["owa_prop_g1"]["count"], 3);
+        assert_eq!(v["untracked"], 2);
     }
 }
