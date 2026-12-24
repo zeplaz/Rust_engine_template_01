@@ -267,6 +267,12 @@ impl Leg {
             1.0 - self.remaining as f32 / self.total as f32
         }
     }
+
+    /// The same line run the other way from here: what was driven is what is left.
+    #[must_use]
+    pub(super) fn turned(self) -> Self {
+        Self { remaining: self.total.saturating_sub(self.remaining).max(1), total: self.total.max(1) }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -435,6 +441,10 @@ pub struct Vehicle {
     /// It is held with its assignment and claims; neither movement nor spatial readers may guess.
     #[serde(default)]
     pub unknown_legacy_held: bool,
+    /// The line `(from, to)` a train called back runs along. Its booking names only the yard it
+    /// goes to, so without this it would leave the track and appear there. Cleared on arrival.
+    #[serde(default)]
+    pub turned_back: Option<(SiteId, SiteId)>,
 }
 
 /// [`Vehicle::stands_away_from`] for a stopping place `stands_m`.
@@ -447,7 +457,9 @@ pub(super) fn stands_away(stands_m: Option<[f32; 2]>, site_m: [f32; 2]) -> Optio
 impl Vehicle {
     #[must_use]
     pub fn is_free(&self) -> bool {
-        !self.unknown_legacy_held && matches!(self.phase, VehiclePhase::Idle | VehiclePhase::Returning(_)) && self.assignment.is_none()
+        // A train called back is out on the line: it takes work again once it is in a yard.
+        !self.unknown_legacy_held && self.turned_back.is_none()
+            && matches!(self.phase, VehiclePhase::Idle | VehiclePhase::Returning(_)) && self.assignment.is_none()
     }
 
     /// Held where it stands without a way on being found yet, or with none because the ground
@@ -476,10 +488,16 @@ impl Vehicle {
     pub fn driving(&self) -> Option<((SiteId, SiteId), Leg)> {
         match (self.phase, &self.assignment) {
             (VehiclePhase::ToPickup(l), Some(a)) => Some(((self.at, a.source), l)),
-            (VehiclePhase::Hauling(l), Some(a)) => Some(((a.source, a.sink), l)),
-            (VehiclePhase::Returning(l), None) => Some(((self.at, self.home), l)),
+            (VehiclePhase::Hauling(l), Some(a)) => Some((self.turned_back.unwrap_or((a.source, a.sink)), l)),
+            (VehiclePhase::Returning(l), None) => Some((self.turned_back.unwrap_or((self.at, self.home)), l)),
             _ => None,
         }
+    }
+
+    /// The yard a train called back is bound for: where its load is booked, or, empty, the yard
+    /// it set out from.
+    pub(super) fn called_back_to(&self) -> SiteId {
+        self.assignment.as_ref().map_or(self.at, |a| a.sink)
     }
 
     /// End the managed trip where the truck is.

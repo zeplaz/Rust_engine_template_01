@@ -121,7 +121,7 @@ pub fn blast_road_damage(tier: RoadTier, dist_m: f32, radius_m: f32, peak: f32) 
     (falloff * (peak / t.blast_full_damage).min(1.0) * hardness).clamp(0.0, 1.0)
 }
 
-fn parse_tile(key: &str) -> Option<IVec2> {
+pub(crate) fn parse_tile(key: &str) -> Option<IVec2> {
     let (x, z) = key.strip_prefix('t')?.split_once('_')?;
     Some(IVec2::new(x.parse().ok()?, z.parse().ok()?))
 }

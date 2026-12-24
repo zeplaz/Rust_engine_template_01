@@ -257,7 +257,13 @@ pub struct LogisticsOrdersSnapshot {
     pub rejected: Vec<String>,
     /// `(order owner, site holder)` pairs that may not haul to or from each other.
     pub hostile: std::collections::BTreeSet<(OwnerId, OwnerId)>,
+    /// Orders whose Cancel the sim refuses, with the sentence the player reads.
+    pub cancel_refused: BTreeMap<OrderId, &'static str>,
 }
+
+/// Player wording for [`LogisticsOrderSim::uncancellable_orders`].
+pub const CANCEL_HELD_REASON: &str =
+    "This order cannot be cancelled, because an old save did not record where one of its trucks is.";
 
 impl LogisticsOrdersSnapshot {
     #[must_use]
@@ -351,6 +357,7 @@ pub fn build_snapshot_with_forecast(
 ) -> LogisticsOrdersSnapshot {
     let mut snap = LogisticsOrdersSnapshot {
         tick: sim.tick,
+        cancel_refused: sim.uncancellable_orders().map(|id| (id, CANCEL_HELD_REASON)).collect(),
         ..Default::default()
     };
 

@@ -737,10 +737,22 @@ impl LogisticsOrderSim {
             if goal == a.sink || hostile(goal) || !self.sites.contains_key(&goal) {
                 continue;
             }
+            let rail_way = if v.mode.is_rail() {
+                // No track there from where it is: it stays on the line it is on.
+                let Some(way) = self.rail_way_back(vid, goal, travel) else { continue };
+                Some(way)
+            } else {
+                None
+            };
             self.rebook_load(vid, goal);
             let v = self.vehicles.get_mut(&vid).expect("listed");
             v.signal_hold = false;
             v.no_route_retries = 0;
+            if let Some((line, leg)) = rail_way {
+                v.phase = VehiclePhase::Hauling(leg);
+                v.turned_back = Some(line);
+                continue;
+            }
             if let Some(trip) = v.road_trip.as_mut() {
                 // Turns round where it is on the road.
                 v.phase = VehiclePhase::Hauling(Leg::new(1));
@@ -757,6 +769,60 @@ impl LogisticsOrderSim {
             v.phase = VehiclePhase::Hauling(Leg::new(ticks));
             let _ = self.advance_road_vehicle(vid, travel, false);
         }
+    }
+
+    /// The rail line to `goal` that passes where the train is, and how far along it the train
+    /// already stands. `None`: no such line.
+    fn rail_way_back(&self, vid: VehicleId, goal: SiteId, travel: &dyn TravelModel) -> Option<((SiteId, SiteId), Leg)> {
+        let v = self.vehicles.get(&vid)?;
+        let Some((pair, leg)) = v.driving() else {
+            // Standing in a yard.
+            let ticks = travel.rail_travel_ticks(v.at, goal, v.speed_mps)?;
+            return Some(((v.at, goal), Leg::new(ticks.max(1))));
+        };
+        if goal == pair.0 {
+            return Some(((pair.1, pair.0), leg.turned()));
+        }
+        if goal == pair.1 {
+            return Some((pair, leg));
+        }
+        // Another yard: a line from either end of this one that runs through the train's block.
+        let path = self.rail_path_of(pair.0, pair.1, travel);
+        let pos = leg.fraction() * path.length_m();
+        let here = path.spans.get(path.span_at(pos).unwrap_or(0))?;
+        let into = pos - here.start_m;
+        [pair.1, pair.0].into_iter().find_map(|from| {
+            let path = travel.rail_path(from, goal)?;
+            let s = path.spans.iter().find(|s| s.block == here.block)?;
+            let at = if s.dir == here.dir { s.start_m + into } else { s.end_m - into };
+            let left = 1.0 - (at.max(s.start_m).min(s.end_m) / path.length_m().max(1e-3)).clamp(0.0, 1.0);
+            let total = travel.rail_travel_ticks(from, goal, v.speed_mps)?.max(1);
+            Some(((from, goal), Leg { remaining: ((left * total as f32).ceil() as u32).clamp(1, total), total }))
+        })
+    }
+
+    /// A train called back that meets one coming the other way on the same track can never pass
+    /// it: it clears the line to the yard at the other end and sets out again from there.
+    fn rail_give_way(&mut self, vid: VehicleId, travel: &dyn TravelModel) {
+        let Some(hold) = self.rail_board.hold_of(vid) else { return };
+        let Some(v) = self.vehicles.get(&vid) else { return };
+        let Some(line) = v.turned_back.filter(|l| l.1 == v.called_back_to()) else { return };
+        let path = self.rail_path_of(line.0, line.1, travel);
+        if !self.rail_board.head_on(vid, &path, hold.at) {
+            return;
+        }
+        let v = self.vehicles.get_mut(&vid).expect("read above");
+        let (VehiclePhase::Hauling(leg) | VehiclePhase::Returning(leg)) = &mut v.phase else { return };
+        if leg.remaining >= leg.total {
+            return; // still in the yard, in nobody's way
+        }
+        *leg = leg.turned();
+        let frac = leg.fraction();
+        v.turned_back = Some((line.1, line.0));
+        // The next train this tick must see it facing its new way.
+        let path = self.rail_path_of(line.1, line.0, travel);
+        self.rail_board.release(vid);
+        self.rail_board.claim_train(vid, &path, frac * path.length_m(), self.train_m(vid));
     }
 
     /// Book a load on board to `goal` instead. `source == sink` marks a load on its way back: no
@@ -911,6 +977,7 @@ impl LogisticsOrderSim {
                         road_trip: None,
                         stands_m: None,
                         unknown_legacy_held: false,
+                        turned_back: None,
                     },
                 );
                 CommandOutcome::CreatedVehicle(id)
@@ -1129,6 +1196,15 @@ impl LogisticsOrderSim {
         }
     }
 
+    /// Orders the sim will not cancel, because one of their trucks is held at an unknown position.
+    /// The snapshot publishes this same set, so no surface offers a command that is refused.
+    pub fn uncancellable_orders(&self) -> impl Iterator<Item = OrderId> + '_ {
+        self.vehicles
+            .values()
+            .filter(|v| v.unknown_legacy_held)
+            .filter_map(|v| v.assignment.as_ref().map(|a| a.order))
+    }
+
     /// Cancel: abort unloaded pickups (release reservations); loaded trips finish delivering.
     fn cancel(&mut self, id: OrderId) -> CommandOutcome {
         match self.orders.get(&id) {
@@ -1138,7 +1214,7 @@ impl LogisticsOrderSim {
             }
             Some(_) => {}
         }
-        if self.vehicles.values().any(|v| v.unknown_legacy_held && v.assignment.as_ref().is_some_and(|a| a.order == id)) {
+        if self.uncancellable_orders().any(|held| held == id) {
             return CommandOutcome::Rejected(format!("order {} has an unknown-position legacy trip; keep held or load a verified earlier save", id.0));
         }
         let vids: Vec<VehicleId> = self
@@ -1163,7 +1239,8 @@ impl LogisticsOrderSim {
         CommandOutcome::Ok
     }
 
-    /// Release a vehicle whose cargo is not yet on board; undo reservations.
+    /// Release a vehicle whose cargo is not yet on board; undo reservations. A train already out
+    /// on the line runs back along it to the yard it left.
     fn abort_unloaded_trip(&mut self, vid: VehicleId) {
         let Some(v) = self.vehicles.get_mut(&vid) else {
             return;
@@ -1173,7 +1250,14 @@ impl LogisticsOrderSim {
             return;
         };
         let was_loading = matches!(v.phase, VehiclePhase::Loading(_));
-        v.phase = VehiclePhase::Idle;
+        v.phase = match v.phase {
+            VehiclePhase::ToPickup(l) if v.mode.is_rail() && v.at != a.source && l.remaining < l.total => {
+                v.turned_back = Some((a.source, v.at));
+                v.signal_hold = false;
+                VehiclePhase::Returning(l.turned())
+            }
+            _ => VehiclePhase::Idle,
+        };
         v.stop_trip();
         if was_loading {
             // Loading is the pickup site; the deadhead leg already finished.
@@ -1216,7 +1300,9 @@ impl LogisticsOrderSim {
         } else {
             self.abort_unloaded_trip(vid);
         }
-        self.vehicles.get_mut(&vid).expect("listed").phase = VehiclePhase::Idle;
+        let v = self.vehicles.get_mut(&vid).expect("listed");
+        v.phase = VehiclePhase::Idle;
+        v.turned_back = None;
         true
     }
 
@@ -1289,6 +1375,7 @@ impl LogisticsOrderSim {
                     let a = v.assignment.take().expect("filtered");
                     v.phase = VehiclePhase::Idle;
                     v.stop_trip();
+                    v.turned_back = None;
                     v.at = a.source;
                     let dst = self.stock.entry_mut(a.sink, &a.cargo);
                     dst.inbound = dst.inbound.saturating_sub(a.load);
@@ -1307,7 +1394,12 @@ impl LogisticsOrderSim {
             self.push_event(Some(*id), OrderEventKind::Failed(FailReason::SiteRemoved));
         }
         for v in self.vehicles.values_mut() {
-            if v.home == site && matches!(v.phase, VehiclePhase::Returning(_)) {
+            // The line an empty train was running back along went with the yard at its end.
+            if v.assignment.is_none() && v.turned_back.is_some_and(|l| l.0 == site || l.1 == site) {
+                v.turned_back = None;
+                v.phase = VehiclePhase::Idle;
+            }
+            if v.home == site && v.turned_back.is_none() && matches!(v.phase, VehiclePhase::Returning(_)) {
                 v.phase = VehiclePhase::Idle;
                 v.stop_trip();
             }
@@ -1428,7 +1520,7 @@ impl LogisticsOrderSim {
                         | VehiclePhase::Returning(l) => Some(l.remaining),
                     };
                     let rail_travel = v.mode.is_rail()
-                        && matches!(v.phase, VehiclePhase::ToPickup(_) | VehiclePhase::Hauling(_));
+                        && matches!(v.phase, VehiclePhase::ToPickup(_) | VehiclePhase::Hauling(_) | VehiclePhase::Returning(_));
                     (remaining.is_none(), remaining.unwrap_or(0), rail_travel)
                 };
                 if idle {
@@ -1457,6 +1549,7 @@ impl LogisticsOrderSim {
                     }
                     if rail_travel && !self.rail_may_step(vid, travel) {
                         self.vehicles.get_mut(&vid).expect("listed").signal_hold = true;
+                        self.rail_give_way(vid, travel);
                         break;
                     }
                     if rail_travel {
@@ -1663,12 +1756,8 @@ impl LogisticsOrderSim {
         if !v.mode.is_rail() {
             return None;
         }
-        let a = v.assignment.as_ref()?;
-        match &v.phase {
-            VehiclePhase::ToPickup(l) => Some(((v.at, a.source), l.fraction(), l.remaining, l.total)),
-            VehiclePhase::Hauling(l) => Some(((a.source, a.sink), l.fraction(), l.remaining, l.total)),
-            _ => None,
-        }
+        let (pair, l) = v.driving()?;
+        Some((pair, l.fraction(), l.remaining, l.total))
     }
 
     /// Length of this train, metres.
@@ -1786,10 +1875,20 @@ impl LogisticsOrderSim {
         let v = self.vehicles.get_mut(&vid).expect("caller checked");
         let mode = v.mode;
         let handling = mode.handling_mul();
+        let goal = v.called_back_to();
+        if let (Some((from, to)), VehiclePhase::Hauling(l) | VehiclePhase::Returning(l)) = (v.turned_back, &mut v.phase) {
+            if to != goal {
+                // It only cleared the line for another train: back again, by the signals.
+                *l = Leg::new(l.total.max(1));
+                v.turned_back = Some((to, from));
+                return;
+            }
+        }
+        let called_back = v.turned_back.take().is_some();
         let Some(a) = v.assignment.clone() else {
             if matches!(v.phase, VehiclePhase::Returning(_)) {
                 v.stop_trip();
-                v.at = v.home;
+                v.at = if called_back { goal } else { v.home };
             }
             v.phase = VehiclePhase::Idle;
             return;

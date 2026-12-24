@@ -253,6 +253,7 @@ mod tests {
             road_trip: None,
             stands_m: None,
             unknown_legacy_held: false,
+            turned_back: None,
         };
         let name = |id: u32| if id == 1 { "HQ".to_string() } else { "Works 2".to_string() };
         let text = vehicle_card_lines(&v, &name, 3, Some(TripMotion { speed_mps: 0.0, stuck: None })).join("\n");

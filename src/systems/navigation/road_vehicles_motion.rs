@@ -425,9 +425,11 @@ fn xz_to_grid(xz: Vec2) -> (i32, i32) {
 /// Identifies the order-sim leg a truck's waypoints were planned for.
 #[must_use]
 pub fn truck_leg_key(v: &crate::economy::logistics::orders::Vehicle) -> u64 {
+    // A train called back can change direction again on the same booking.
+    let turned = v.turned_back.map_or(0, |(from, _)| (u64::from(from.0) + 1) << 48);
     let Some(a) = v.assignment.as_ref() else {
         return match v.phase {
-            VehiclePhase::Returning(_) => (u64::from(v.at.0) << 32) | (u64::from(v.home.0) << 8) | 5,
+            VehiclePhase::Returning(_) => turned ^ ((u64::from(v.at.0) << 32) | (u64::from(v.home.0) << 8) | 5),
             _ => 0,
         };
     };
@@ -439,7 +441,7 @@ pub fn truck_leg_key(v: &crate::economy::logistics::orders::Vehicle) -> u64 {
         VehiclePhase::Unloading(_) => 4,
         VehiclePhase::Returning(_) => 5,
     };
-    (u64::from(a.order.0) << 16) | (u64::from(a.sink.0) << 8) | phase
+    turned ^ ((u64::from(a.order.0) << 16) | (u64::from(a.sink.0) << 8) | phase)
 }
 
 fn concern_for_sink(

@@ -388,6 +388,21 @@ fn managed_road_legacy_unknown_hold_is_atomic_and_conserves_claims() {
 }
 
 #[test]
+fn snapshot_cancel_refusal_matches_what_the_sim_does() {
+    let (mut sim, distance) = world();
+    let vehicle = truck(&mut sim, OwnerId::PLAYER, 10);
+    stock(&mut sim, DEPOT, cement(), 20);
+    let held = run(&mut sim, cement(), SITE, 10);
+    step(&mut sim, &distance, 6);
+    let normal = run(&mut sim, cement(), SITE, 10);
+    sim.vehicles.get_mut(&vehicle).unwrap().unknown_legacy_held = true;
+    let snap = super::snapshot::build_snapshot(&sim, &BTreeMap::new(), &distance);
+    assert_eq!(snap.cancel_refused.keys().copied().collect::<Vec<_>>(), vec![held]);
+    assert!(matches!(sim.apply(LogisticsOrderCommand::Cancel { order: held }), CommandOutcome::Rejected(_)));
+    assert!(matches!(sim.apply(LogisticsOrderCommand::Cancel { order: normal }), CommandOutcome::Ok));
+}
+
+#[test]
 fn managed_road_legacy_unknown_hold_exempts_unstarted_rail_and_same_site() {
     use super::persistence::normalize_legacy_road_positions;
     let (mut sim, distance) = world();
@@ -3438,4 +3453,179 @@ fn hostility_calls_off_an_unloaded_pickup_and_releases_its_claims() {
     assert_eq!(sim.stock.get(DEPOT, &cement()), StockEntry { on_hand: 50, ..StockEntry::default() });
     assert_eq!(sim.stock.get(SITE, &cement()), StockEntry::default());
     assert_eq!(sim.orders[&id].status, OrderStatus::Waiting(WaitReason::HostileSite));
+}
+
+/// Two yards 3 km apart on one single track cut into three blocks.
+struct BlockedLine {
+    paths: BTreeMap<(SiteId, SiteId), crate::economy::logistics::rail_dispatch::RailPath>,
+}
+
+impl BlockedLine {
+    fn new() -> Self {
+        use crate::economy::logistics::rail_dispatch::{BlockId, BlockSpan, RailPath};
+        let path = |cells: [i32; 3], dir: i8| RailPath {
+            spans: cells
+                .iter()
+                .enumerate()
+                .map(|(i, &x)| BlockSpan {
+                    block: BlockId::Cell { x, z: 0, double: false },
+                    start_m: i as f32 * 1000.0,
+                    end_m: (i + 1) as f32 * 1000.0,
+                    dir,
+                    tracks: 1,
+                })
+                .collect(),
+        };
+        Self {
+            paths: BTreeMap::from([
+                ((SiteId(1), SiteId(2)), path([0, 1, 2], 1)),
+                ((SiteId(2), SiteId(1)), path([2, 1, 0], -1)),
+            ]),
+        }
+    }
+}
+
+impl TravelModel for BlockedLine {
+    fn travel_ticks(&self, from: SiteId, to: SiteId, _speed_mps: f32) -> Option<u32> {
+        (from == to).then_some(0)
+    }
+
+    fn rail_travel_ticks(&self, from: SiteId, to: SiteId, speed_mps: f32) -> Option<u32> {
+        if from == to {
+            return Some(0);
+        }
+        self.paths.get(&(from, to)).map(|p| (p.length_m() / speed_mps).ceil() as u32)
+    }
+
+    fn rail_path(&self, from: SiteId, to: SiteId) -> Option<&crate::economy::logistics::rail_dispatch::RailPath> {
+        self.paths.get(&(from, to))
+    }
+}
+
+fn cells_held_by(sim: &LogisticsOrderSim, train: VehicleId) -> Vec<i32> {
+    use crate::economy::logistics::rail_dispatch::BlockId;
+    sim.rail_board
+        .occupied()
+        .filter(|(_, t)| **t == train)
+        .filter_map(|(k, _)| match k.block {
+            BlockId::Cell { x, .. } => Some(x),
+            BlockId::Line { .. } => None,
+        })
+        .collect()
+}
+
+/// Metres from yard 1 of a train on the 3 km line.
+fn metres_from_yard_one(v: &Vehicle) -> f32 {
+    let (pair, leg) = v.driving().expect("on the line");
+    assert_ne!(pair.0, pair.1, "a train on the line runs between two yards");
+    if pair.0 == SiteId(1) { leg.fraction() * 3000.0 } else { (1.0 - leg.fraction()) * 3000.0 }
+}
+
+#[test]
+fn a_loaded_train_called_back_runs_home_over_the_real_blocks() {
+    use super::persistence::{
+        logistics_orders_save_from_ron, logistics_orders_save_to_ron, LogisticsOrdersSave,
+        LOGISTICS_ORDERS_SAVE_SCHEMA,
+    };
+    let (mut sim, _) = two_yards_with_trains(1, 0);
+    let line = BlockedLine::new();
+    let gravel = CargoKind::new("Gravel");
+    yard_run(&mut sim, 1, 2, 200);
+    let train = *sim.vehicles.keys().next().unwrap();
+    for _ in 0..500 {
+        sim.tick(&line);
+        if matches!(sim.vehicles[&train].phase, VehiclePhase::Hauling(l) if l.fraction() > 0.5) {
+            break;
+        }
+    }
+    let before = metres_from_yard_one(&sim.vehicles[&train]);
+
+    // A save from before the field existed loads with the train on its outward trip.
+    let save = LogisticsOrdersSave { schema_version: LOGISTICS_ORDERS_SAVE_SCHEMA, sim: sim.clone(), sites: vec![] };
+    let text = logistics_orders_save_to_ron(&save).unwrap();
+    let old: String = text.lines().filter(|l| !l.contains("turned_back:")).collect::<Vec<_>>().join("\n");
+    assert_ne!(old.len(), text.len(), "the field was in the new save");
+    assert_eq!(logistics_orders_save_from_ron(&old).unwrap().sim.vehicles, sim.vehicles);
+
+    sim.set_site_access(hostile_to_player(SiteId(2)));
+    sim.tick(&line);
+    let v = &sim.vehicles[&train];
+    assert_eq!(v.driving().unwrap().0, (SiteId(2), SiteId(1)));
+    let mut last = metres_from_yard_one(v);
+    assert!((before - last).abs() <= 50.0, "turned where it was: {before} -> {last}");
+    assert!(cells_held_by(&sim, train).contains(&1), "it holds the middle block it stands in");
+    for _ in 0..500 {
+        sim.tick(&line);
+        let v = &sim.vehicles[&train];
+        if !matches!(v.phase, VehiclePhase::Hauling(_)) {
+            break;
+        }
+        let now = metres_from_yard_one(v);
+        assert!(now <= last && last - now <= 50.0, "no jump: {last} -> {now}");
+        last = now;
+    }
+    for _ in 0..50 {
+        sim.tick(&line);
+    }
+    let v = &sim.vehicles[&train];
+    assert!(v.is_free() && v.at == SiteId(1) && v.turned_back.is_none());
+    assert_eq!(sim.stock.get(SiteId(1), &gravel), StockEntry { on_hand: 200, ..StockEntry::default() });
+    assert_eq!(sim.stock.get(SiteId(2), &gravel), StockEntry::default());
+}
+
+#[test]
+fn an_empty_train_called_off_runs_back_to_the_yard_it_left() {
+    let (mut sim, _) = two_yards_with_trains(1, 0);
+    let line = BlockedLine::new();
+    let gravel = CargoKind::new("Gravel");
+    yard_run(&mut sim, 2, 1, 200);
+    let train = *sim.vehicles.keys().next().unwrap();
+    for _ in 0..80 {
+        sim.tick(&line);
+    }
+    let before = metres_from_yard_one(&sim.vehicles[&train]);
+    let id = *sim.orders.keys().next().unwrap();
+    ok(sim.apply(LogisticsOrderCommand::Cancel { order: id }));
+    assert_eq!(sim.stock.get(SiteId(2), &gravel), StockEntry { on_hand: 200, ..StockEntry::default() });
+    let v = &sim.vehicles[&train];
+    assert!(!v.is_free(), "out on the line, not in a yard");
+    assert!((before - metres_from_yard_one(v)).abs() <= 1.0);
+    sim.tick(&line);
+    assert!(!cells_held_by(&sim, train).is_empty(), "other trains are kept off its track");
+    for _ in 0..200 {
+        sim.tick(&line);
+    }
+    let v = &sim.vehicles[&train];
+    assert!(v.is_free() && v.at == SiteId(1) && matches!(v.phase, VehiclePhase::Idle));
+}
+
+/// The train ahead is called back while another follows it on the single track.
+#[test]
+fn a_train_called_back_clears_the_line_for_the_one_behind_it() {
+    let (mut sim, _) = two_yards_with_trains(2, 0);
+    let line = BlockedLine::new();
+    yard_run(&mut sim, 2, 1, 200);
+    yard_run(&mut sim, 2, 1, 200);
+    ok(sim.apply(LogisticsOrderCommand::SetStock { site: SiteId(2), cargo: CargoKind::new("Gravel"), on_hand: 400 }));
+    let ids: Vec<VehicleId> = sim.vehicles.keys().copied().collect();
+    let out = |sim: &LogisticsOrderSim, id: VehicleId| matches!(sim.vehicles[&id].phase, VehiclePhase::ToPickup(l) if l.remaining < l.total);
+    // The second train is sent out once the first has cleared the first block.
+    for _ in 0..140 {
+        sim.tick(&line);
+        if ids.iter().all(|id| out(&sim, *id)) {
+            break;
+        }
+    }
+    assert!(ids.iter().all(|id| out(&sim, *id)), "both are on the line");
+    let ahead = *ids.iter().max_by(|a, b| metres_from_yard_one(&sim.vehicles[*a]).total_cmp(&metres_from_yard_one(&sim.vehicles[*b]))).unwrap();
+    let behind = *ids.iter().find(|id| **id != ahead).unwrap();
+    let order = sim.vehicles[&ahead].assignment.as_ref().unwrap().order;
+    ok(sim.apply(LogisticsOrderCommand::Cancel { order }));
+    let mut delivered = false;
+    for _ in 0..2000 {
+        sim.tick(&line);
+        delivered |= matches!(sim.vehicles[&behind].phase, VehiclePhase::Unloading(_));
+    }
+    assert!(delivered, "the train behind was not shut in");
+    assert!(sim.vehicles[&ahead].turned_back.is_none(), "and the one called back got in");
 }

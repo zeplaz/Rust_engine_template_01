@@ -533,8 +533,8 @@ pub struct YardBays<'w, 's> {
     >,
 }
 
-/// An idle truck with no free bay: it waits inside its depot's shed, out of sight (not drawn,
-/// not pickable) until it gets a job. Presentation only; the sim truck is unchanged.
+/// An idle truck with no free bay: after a short wait in sight (`SHED_AFTER_IDLE_S`) it stands
+/// inside its depot's shed (not drawn, not pickable) until it gets a job. Presentation only; the sim truck is unchanged.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct InDepotShed;
 
@@ -544,17 +544,38 @@ const YARD_DRIVE_MPS: f32 = 24.0;
 /// Farther than any yard reaches (m): a move this long is a loaded save, not a drive.
 const YARD_DRIVE_MAX_M: f32 = 500.0;
 
+/// How long an idle truck without a free bay stays in sight before it waits in the shed (sim
+/// seconds). A job given, taken back and given again within this time does not make it blink.
+const SHED_AFTER_IDLE_S: f32 = 30.0;
+
 /// Where a truck was last drawn, so it drives between bay and road instead of hopping.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct YardDrive {
     at: Vec2,
     bay: Option<Vec2>,
     driving: bool,
+    /// Stood at its site last frame (not on the way somewhere).
+    stood: bool,
+    /// Idle without a bay for this long (sim seconds).
+    bayless_s: f32,
 }
 
 impl YardDrive {
     fn start(at: Vec2, bay: Option<Vec2>) -> Self {
-        Self { at, bay, driving: false }
+        Self { at, bay, driving: false, stood: false, bayless_s: 0.0 }
+    }
+
+    /// Whether an idle truck is out of sight this frame. One already in the shed stays there; one
+    /// in sight goes in only after [`SHED_AFTER_IDLE_S`] without a job or a bay.
+    fn goes_in_shed(&mut self, idle_without_bay: bool, in_shed: bool, sim_secs: f32) -> bool {
+        self.bayless_s = if idle_without_bay { self.bayless_s + sim_secs } else { 0.0 };
+        idle_without_bay && (in_shed || self.bayless_s >= SHED_AFTER_IDLE_S)
+    }
+
+    /// Place of a truck still in sight while idle without a bay: where it already stood, so losing
+    /// a job does not move it either. `road` when it has just arrived, or after a loaded save.
+    fn lingers_at(&self, road: Vec2) -> Vec2 {
+        if self.stood && !self.driving && self.at.distance(road) <= YARD_DRIVE_MAX_M { self.at } else { road }
     }
 
     /// Where to draw a truck that belongs at `target` (its `bay`, or on the road), allowed `reach`
@@ -619,6 +640,7 @@ pub fn park_trucks_in_yard_bays(
             standing.entry(v.at).or_default().push(*id);
         }
     }
+    let parked: std::collections::HashSet<VehicleId> = standing.values().flatten().copied().collect();
     // Bay per standing truck while bays last; idle trucks past that (or at a depot whose yard is
     // not laid out yet, e.g. the first frames) wait in the shed instead of a queue into the trees.
     let mut bay_of: HashMap<VehicleId, Option<Vec2>> = HashMap::new();
@@ -655,12 +677,19 @@ pub fn park_trucks_in_yard_bays(
         let slot = bay_of.get(&tp.vehicle_id);
         // Where the truck belongs this frame: its bay, else where the road places it.
         let bay = slot.copied().flatten().map(|b| b * tm);
-        let target = bay.unwrap_or_else(|| tf.translation.truncate());
-        let (at, way) = if let Some(mut drive) = drive {
-            drive.follow(target, bay, reach)
+        let road = tf.translation.truncate();
+        let idle_without_bay = matches!(slot, Some(None));
+        let (hide, (at, way)) = if let Some(mut drive) = drive {
+            let hide = drive.goes_in_shed(idle_without_bay, in_shed, sim_secs);
+            let off_bay = if idle_without_bay && !hide { drive.lingers_at(road) } else { road };
+            let place = drive.follow(bay.unwrap_or(off_bay), bay, reach);
+            drive.stood = parked.contains(&tp.vehicle_id);
+            (hide, place)
         } else {
+            // Never drawn before: nothing in sight to keep.
+            let target = bay.unwrap_or(road);
             commands.entity(e).try_insert(YardDrive::start(target, bay));
-            (target, None)
+            (idle_without_bay, (target, None))
         };
         tf.translation.x = at.x;
         tf.translation.y = at.y;
@@ -673,22 +702,10 @@ pub fn park_trucks_in_yard_bays(
             }
             _ => {}
         }
-        match slot {
-            Some(Some(_)) => {
-                if in_shed {
-                    commands.entity(e).remove::<InDepotShed>().try_insert(Visibility::Inherited);
-                }
-            }
-            Some(None) => {
-                if !in_shed {
-                    commands.entity(e).try_insert((InDepotShed, Visibility::Hidden));
-                }
-            }
-            None => {
-                if in_shed {
-                    commands.entity(e).remove::<InDepotShed>().try_insert(Visibility::Inherited);
-                }
-            }
+        if hide && !in_shed {
+            commands.entity(e).try_insert((InDepotShed, Visibility::Hidden));
+        } else if !hide && in_shed {
+            commands.entity(e).remove::<InDepotShed>().try_insert(Visibility::Inherited);
         }
     }
 }
@@ -763,6 +780,54 @@ mod parked_tests {
         // A loaded save is not a drive.
         let far = Vec2::splat(4000.0);
         assert_eq!(drive.follow(far, None, 24.0), (far, None));
+    }
+
+    /// No free bay, and a job given and taken back every three seconds: the truck was drawn while it
+    /// had the job and hidden while it had none.
+    #[test]
+    fn a_job_given_and_taken_back_does_not_make_a_truck_blink() {
+        use crate::economy::logistics::orders::{CargoClassMask, Leg, LogisticsOrderCommand, OwnerId};
+        let depot = SiteId(1);
+        let mut app = App::new();
+        app.init_resource::<LogisticsOrderSimRes>()
+            .init_resource::<LogisticsSiteRegistry>()
+            .init_resource::<SimTimeMicros>()
+            .add_systems(Update, park_trucks_in_yard_bays);
+        app.world_mut().resource_mut::<LogisticsSiteRegistry>().travel.positions.insert(depot, [0.0, 0.0]);
+        let vehicle_id = {
+            let mut res = app.world_mut().resource_mut::<LogisticsOrderSimRes>();
+            res.sim.apply(LogisticsOrderCommand::RegisterSite { site: depot, name: "Depot".into() });
+            res.sim.apply(LogisticsOrderCommand::AddVehicle {
+                owner: OwnerId(0),
+                home: depot,
+                class_mask: CargoClassMask::FREIGHT,
+                capacity_units: 10,
+                speed_mps: 10.0,
+            });
+            let id = res.sim.vehicles.keys().next().copied();
+            id.expect("one truck")
+        };
+        let truck = app.world_mut().spawn((TruckPresentation { vehicle_id, wagons: 0 }, Transform::default())).id();
+        // One simulated second. The order view places the truck anew each frame: beside the road
+        // with a job, on the depot's point without one.
+        let beside_road = Vec2::new(10.0, 0.0);
+        let mut second = |job: bool| {
+            let world = app.world_mut();
+            world.resource_mut::<SimTimeMicros>().0 += 1_000_000;
+            world.resource_mut::<LogisticsOrderSimRes>().sim.vehicles.get_mut(&vehicle_id).expect("truck").phase =
+                if job { VehiclePhase::Loading(Leg::new(5)) } else { VehiclePhase::Idle };
+            let at = if job { beside_road } else { Vec2::ZERO };
+            world.get_mut::<Transform>(truck).expect("truck").translation = at.extend(2.0);
+            app.update();
+            let place = app.world().get::<Transform>(truck).expect("truck").translation.truncate();
+            (app.world().get::<InDepotShed>(truck).is_none(), place)
+        };
+        assert!(!second(false).0, "no job yet: in the shed from the start");
+        for s in 0..60 {
+            assert_eq!(second(s / 3 % 2 == 0), (true, beside_road), "second {s}");
+        }
+        let hidden_after = (0..60).position(|_| !second(false).0);
+        assert!(hidden_after.is_some_and(|s| s > 20), "still goes into the shed in the end: {hidden_after:?}");
     }
 
     /// Truck #1 in DamFlood: it unloaded at the paved bridge line's works (registered mid-river

@@ -334,7 +334,7 @@ mod tests {
             class_mask: super::super::model::CargoClassMask::FREIGHT, capacity_units: 10, speed_mps: 10.0,
             home: pair.0, at: pair.0, phase: VehiclePhase::Idle, assignment: None,
             mode: Default::default(), signal_hold: false, no_route_retries: 0,
-            road_trip: Some(trip), stands_m: None, unknown_legacy_held: false,
+            road_trip: Some(trip), stands_m: None, unknown_legacy_held: false, turned_back: None,
         });
         let mut app = App::new();
         app.insert_resource(sim)

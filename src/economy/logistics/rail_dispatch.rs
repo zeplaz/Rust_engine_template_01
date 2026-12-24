@@ -352,6 +352,21 @@ impl RailBoard {
         Ok(())
     }
 
+    /// Is the train holding `at` coming the other way along `path`? Signals never let two trains
+    /// into that position; a train that turned round between signals can get there.
+    #[must_use]
+    pub fn head_on(&self, train: VehicleId, path: &RailPath, at: TrackKey) -> bool {
+        let Some(mine) = path.spans.iter().find(|s| s.key() == at) else {
+            return false;
+        };
+        let Some(&other) = self.held.get(&at).filter(|t| **t != train) else {
+            return false;
+        };
+        self.locks
+            .get(&at.block)
+            .is_some_and(|l| l.iter().any(|(t, d)| *t == other && (*d != mine.dir || *d == 0)))
+    }
+
     /// Note that `train` stands at a signal this tick.
     pub fn hold(&mut self, train: VehicleId, h: RailHold) {
         self.holds.insert(train, h);

@@ -3,6 +3,9 @@
 //! hits the deck, not the riverbed behind it) and the truck layer (trucks sit on the road
 //! surface, on the deck height over water).
 
+use std::collections::HashMap;
+
+use bevy::camera::visibility::NoFrustumCulling;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
@@ -179,10 +182,16 @@ struct TruckBucketGpu {
     entity: Option<Entity>,
 }
 
+/// Family × mesh state × visible damage.
+type TruckLookKey = (String, VehicleMeshState, DamageLook);
+
 #[derive(Default)]
 pub(crate) struct TruckLayerState {
-    /// One draw entity per family × mesh state × visible damage (U-2).
-    buckets: std::collections::HashMap<(String, VehicleMeshState, DamageLook), TruckBucketGpu>,
+    /// One draw entity per look (U-2), kept while no truck has that look.
+    buckets: HashMap<TruckLookKey, TruckBucketGpu>,
+    /// Vehicle meshes with their lost parts shown, made once. Only looks that change the shape are
+    /// keys, so there are at most a few per family and state.
+    damaged: HashMap<TruckLookKey, VehicleVoxelMesh>,
     material: Option<Handle<StandardMaterial>>,
     /// Legacy single greybox entity (fallback when a family mesh is missing).
     greybox_key: Option<u64>,
@@ -344,6 +353,35 @@ fn push_greybox_box(buf: &mut MeshBuf, p: Vec2, dir: Vec2, half_len: f32, base: 
     }
 }
 
+/// The vehicle mesh of `key`, made from `whole` the first time that damage is seen.
+fn damaged_mesh<'a>(
+    made: &'a mut HashMap<TruckLookKey, VehicleVoxelMesh>,
+    whole: &VehicleVoxelMesh,
+    key: &TruckLookKey,
+) -> &'a VehicleVoxelMesh {
+    made.entry(key.clone()).or_insert_with(|| whole.damaged(key.2))
+}
+
+/// Looks no truck has this frame draw one triangle without area. Their entities stay in view, so
+/// a truck that changes its look moves between meshes and is never missing for a frame, as it
+/// could be when one entity was despawned and another spawned.
+fn blank_unused_buckets(known: &HashMap<TruckLookKey, TruckBucketGpu>, stamped: &mut HashMap<TruckLookKey, MeshBuf>) {
+    for key in known.keys() {
+        if !stamped.contains_key(key) {
+            stamped.insert(
+                key.clone(),
+                MeshBuf {
+                    positions: vec![[0.0; 3]; 3],
+                    normals: vec![[0.0, 1.0, 0.0]; 3],
+                    uvs: vec![[0.0; 2]; 3],
+                    colors: vec![[1.0; 4]; 3],
+                    indices: vec![0, 1, 2],
+                },
+            );
+        }
+    }
+}
+
 fn upload_truck_bucket(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -389,6 +427,9 @@ fn upload_truck_bucket(
                         vis,
                         layer(),
                         Pickable::IGNORE,
+                        // Trucks out of view are not stamped. Bounds left from where the last
+                        // truck with this look stood would hide the next one for a frame.
+                        NoFrustumCulling,
                     ))
                     .id(),
             );
@@ -436,8 +477,11 @@ pub(crate) fn sync_pixel_world_trucks(
     const CAR_GAP: f32 = 0.95;
 
     // family × state → stamped mesh; greybox leftovers when catalog miss.
-    let mut buckets: std::collections::HashMap<(String, VehicleMeshState, DamageLook), MeshBuf> =
-        std::collections::HashMap::new();
+    let mut buckets: HashMap<TruckLookKey, MeshBuf> = HashMap::new();
+    if ctx.catalog.is_changed() {
+        state.damaged.clear();
+    }
+    let damaged = &mut state.damaged;
     let mut greybox = MeshBuf::default();
     let colours = [
         (shade([0.78, 0.58, 0.22], 1.0, 1.0), shade([0.42, 0.32, 0.14], 1.0, 1.0)),
@@ -462,16 +506,17 @@ pub(crate) fn sync_pixel_world_trucks(
 
         let damage = voxel.map(|v| v.damage).unwrap_or_default();
 
-        let mut place = |family: &str, state: VehicleMeshState, p: Vec2, heading: Vec2, grey_idx: u8, half_len: f32, tall: f32| {
+        let mut place = |family: &str, state: VehicleMeshState, damage: DamageLook, p: Vec2, heading: Vec2, grey_idx: u8, half_len: f32, tall: f32| {
             let base_h = ctx
                 .road
                 .deck_height_at(p)
                 .unwrap_or_else(|| road_height_at(&ctx.field, p));
             if let Some(mesh) = ctx.catalog.get(family, state) {
-                let broken = damage.any().then(|| mesh.damaged(damage));
+                let key: TruckLookKey = (family.to_string(), state, damage.mesh_key());
+                let mesh = if key.2.any() { damaged_mesh(damaged, mesh, &key) } else { mesh };
                 stamp_vehicle_voxel(
-                    buckets.entry((family.to_string(), state, damage)).or_default(),
-                    broken.as_ref().unwrap_or(mesh),
+                    buckets.entry(key).or_default(),
+                    mesh,
                     p,
                     heading,
                     base_h,
@@ -485,13 +530,14 @@ pub(crate) fn sync_pixel_world_trucks(
         };
 
         if tp.wagons == 0 {
-            place(family, mesh_state, pos, dir, 0, 0.42, 0.55);
+            place(family, mesh_state, damage, pos, dir, 0, 0.42, 0.55);
             continue;
         }
         let wagons = if route.len() >= 2 { tp.wagons } else { 0 };
         place(
             voxel.map(|v| v.family_id.as_str()).unwrap_or("train_engine_01"),
             mesh_state,
+            damage,
             pos,
             dir,
             1,
@@ -501,7 +547,8 @@ pub(crate) fn sync_pixel_world_trucks(
         if wagons > 0 {
             let backs: Vec<f32> = (1..=wagons).map(|k| CAR_GAP * f32::from(k)).collect();
             for (p, h) in trail_along(&route, pos, dir, &backs) {
-                place("train_wagon_01", mesh_state, p, h, 2, 0.42, 0.42);
+                // The damage is the engine's own; what it pulls is whole.
+                place("train_wagon_01", mesh_state, DamageLook::default(), p, h, 2, 0.42, 0.42);
             }
         }
     }
@@ -519,23 +566,7 @@ pub(crate) fn sync_pixel_world_trucks(
         })
         .clone();
 
-    // Drop empty buckets' GPU entities.
-    let live: std::collections::HashSet<(String, VehicleMeshState, DamageLook)> =
-        buckets.keys().cloned().collect();
-    let stale: Vec<_> = state
-        .buckets
-        .keys()
-        .filter(|k| !live.contains(k))
-        .cloned()
-        .collect();
-    for k in stale {
-        if let Some(mut b) = state.buckets.remove(&k) {
-            if let Some(e) = b.entity.take() {
-                commands.entity(e).despawn();
-            }
-        }
-    }
-
+    blank_unused_buckets(&state.buckets, &mut buckets);
     for (key, buf) in buckets {
         let bucket = state.buckets.entry(key).or_default();
         upload_truck_bucket(&mut commands, &mut meshes, material.clone(), bucket, buf);
@@ -624,6 +655,63 @@ mod tests {
         let route = [Vec2::ZERO, Vec2::new(5.0, 0.0), Vec2::new(5.0, 5.0)];
         let h = vehicle_draw_heading(Some(&kin), &route, Vec2::new(5.1, 3.0), false);
         assert!((h - Vec2::Y).length() < 1e-4, "{h:?}");
+    }
+
+    fn vehicle(seed: u64) -> VehicleVoxelMesh {
+        VehicleVoxelMesh {
+            family_id: "t".into(),
+            state: VehicleMeshState::Empty,
+            seed,
+            positions: vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 0.0, 2.0]],
+            normals: vec![[0.0, 1.0, 0.0]; 3],
+            colors: vec![[1.0, 0.0, 0.0, 1.0]; 3],
+            indices: vec![0, 1, 2],
+            sockets: vec![],
+            groups: vec![],
+            ground_contact_y: 0.0,
+            mesh_hash: 0,
+        }
+    }
+
+    #[test]
+    fn a_damaged_mesh_is_made_once_per_look() {
+        let mut made = HashMap::new();
+        let look = |left, right| DamageLook { left, right, ..Default::default() };
+        let key = ("t".to_string(), VehicleMeshState::Empty, look(true, false));
+        assert_eq!(damaged_mesh(&mut made, &vehicle(1), &key).seed, 1);
+        // Another source mesh shows which one is returned.
+        assert_eq!(damaged_mesh(&mut made, &vehicle(2), &key).seed, 1, "reused");
+        let other = ("t".to_string(), VehicleMeshState::Empty, look(false, true));
+        assert_eq!(damaged_mesh(&mut made, &vehicle(2), &other).seed, 2);
+        assert_eq!(made.len(), 2);
+    }
+
+    /// The only truck of a look changes to another: the entity it was drawn with stays, in view.
+    #[test]
+    fn a_look_no_truck_has_keeps_its_entity() {
+        let key: TruckLookKey = ("t".into(), VehicleMeshState::Empty, DamageLook::default());
+        let mut world = World::new();
+        let mut meshes = Assets::<Mesh>::default();
+        let mut known: HashMap<TruckLookKey, TruckBucketGpu> = HashMap::new();
+        let mut buf = MeshBuf::default();
+        stamp_vehicle_voxel(&mut buf, &vehicle(1), Vec2::new(5.0, 5.0), Vec2::X, 0.0, 16.0, 1.0 / 16.0);
+        let bucket = known.entry(key.clone()).or_default();
+        upload_truck_bucket(&mut world.commands(), &mut meshes, Handle::default(), bucket, buf);
+        world.flush();
+        let drawn = known[&key].entity.expect("drawn");
+
+        let mut stamped = HashMap::new();
+        blank_unused_buckets(&known, &mut stamped);
+        for (k, buf) in stamped {
+            let bucket = known.entry(k).or_default();
+            upload_truck_bucket(&mut world.commands(), &mut meshes, Handle::default(), bucket, buf);
+        }
+        world.flush();
+        assert_eq!(known[&key].entity, Some(drawn));
+        assert_eq!(world.get::<Visibility>(drawn), Some(&Visibility::Inherited));
+        let mesh = meshes.get(known[&key].mesh.as_ref().expect("mesh")).expect("asset");
+        let shown = mesh.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|a| a.as_float3()).expect("positions");
+        assert!(shown.iter().all(|p| *p == [0.0; 3]), "the old truck is no longer in it");
     }
 
     #[test]

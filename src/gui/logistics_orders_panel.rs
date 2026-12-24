@@ -744,6 +744,7 @@ fn panel_stamp(snap: &LogisticsOrdersSnapshot, state: &LogisticsOrdersPanelState
     snap.sites.len().hash(&mut h);
     snap.events.len().hash(&mut h);
     snap.rejected.len().hash(&mut h);
+    snap.cancel_refused.hash(&mut h);
     for o in &snap.orders {
         (o.id.0, &o.status_label, o.priority, o.delivered, o.in_flight, o.trips_done, o.vehicles)
             .hash(&mut h);
@@ -850,6 +851,28 @@ fn button(
             BorderColor::all(border),
             // Inset keyboard focus ring: an outer one would be clipped by the scroll body.
             Outline::new(Val::Px(2.0), Val::Px(-2.0), Color::NONE),
+        ))
+        .with_children(|b| {
+            b.spawn((UiButtonLabel, Text::new(text), look.tf.clone(), TextColor(fg)));
+        });
+}
+
+/// A command the sim would refuse: painted disabled, and without a [`LogisticsOrdersAction`], so
+/// neither a click nor keyboard focus can land on it.
+fn refused_button(parent: &mut ChildSpawnerCommands<'_>, look: &Look, text: &str) {
+    let state = UiButton::new(UiButtonVariant::Normal).disabled(true);
+    let (bg, border, fg) = button_colors(look.p, &state, DeprecatedInteraction::None);
+    parent
+        .spawn((
+            state,
+            InteractionDisabled,
+            Node {
+                padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                ..default()
+            },
+            BackgroundColor(bg),
+            BorderColor::all(border),
         ))
         .with_children(|b| {
             b.spawn((UiButtonLabel, Text::new(text), look.tf.clone(), TextColor(fg)));
@@ -1167,6 +1190,7 @@ fn build_order_row(root: &mut ChildSpawnerCommands<'_>, look: &Look, snap: &Logi
         }
         label(c, look, info, look.status_color(row.status));
         let ctl = order_controls(row);
+        let refusal = snap.cancel_refused.get(&row.id).copied().filter(|_| ctl.cancel);
         if ctl.pause || ctl.resume || ctl.cancel || ctl.priority {
             wrap_row(c, |r| {
                 if ctl.pause {
@@ -1175,7 +1199,9 @@ fn build_order_row(root: &mut ChildSpawnerCommands<'_>, look: &Look, snap: &Logi
                 if ctl.resume {
                     button(r, look, "Resume", PanelAction::Resume(row.id), BtnStyle::Act);
                 }
-                if ctl.cancel {
+                if refusal.is_some() {
+                    refused_button(r, look, "Cancel");
+                } else if ctl.cancel {
                     button(r, look, "Cancel", PanelAction::Cancel(row.id), BtnStyle::Act);
                 }
                 if ctl.priority {
@@ -1183,6 +1209,9 @@ fn build_order_row(root: &mut ChildSpawnerCommands<'_>, look: &Look, snap: &Logi
                     button(r, look, "Prio -", PanelAction::SetOrderPriority(row.id, priority_down(row.priority)), BtnStyle::Act);
                 }
             });
+        }
+        if let Some(reason) = refusal {
+            label(c, look, reason, look.warn());
         }
     });
 }
@@ -2181,6 +2210,39 @@ mod tests {
             apply_panel_action(&mut st, &snap, PanelAction::Pause(OrderId(7))),
             vec![LogisticsOrderCommand::Pause { order: OrderId(7) }]
         );
+    }
+
+    #[test]
+    fn a_refused_cancel_is_disabled_unfocusable_and_says_why() {
+        let row = |id: u32| OrderRow {
+            id: OrderId(id), owner: OwnerId::PLAYER, standing: false, source: SiteId(1), sink: SiteId(2),
+            source_name: "S1".into(), sink_name: "S2".into(), cargo: "ammo".into(), unit: "t",
+            priority: Priority::Normal, status: OrderStatus::Pending, status_label: "pending".into(),
+            quantity: Some(10), delivered: 0, in_flight: 0, remaining: 10, trips_done: 0, trips_planned: 1,
+            vehicles: 0, vehicle_cap: None, next_eta_ticks: None, fill_ratio: None,
+            throughput_per_min: 0.0, lost: 0, created_tick: 0, finished_tick: None,
+        };
+        let reason = "cannot be cancelled, because of a test";
+        let mut snap = snap_with_sites();
+        snap.orders = vec![row(1), row(2)];
+        snap.cancel_refused.insert(OrderId(1), reason);
+        let mut app = App::new();
+        app.init_resource::<LogisticsOrdersPanelState>()
+            .init_resource::<UiPalette>()
+            .insert_resource(CmdUiMonoFont(Handle::default()))
+            .insert_resource(LogisticsOrdersSnapshotRes(snap))
+            .add_systems(Update, sync_logistics_orders_bevy_panel);
+        app.world_mut().resource_mut::<LogisticsOrdersPanelState>().toggle(Some(OrdersTab::Runs));
+        app.update();
+
+        let world = app.world_mut();
+        let mut actions = world.query::<&LogisticsOrdersAction>();
+        assert!(!actions.iter(world).any(|a| a.0 == PanelAction::Cancel(OrderId(1))));
+        assert!(actions.iter(world).any(|a| a.0 == PanelAction::Cancel(OrderId(2))));
+        let mut off = world.query_filtered::<&UiButton, With<InteractionDisabled>>();
+        assert_eq!(off.iter(world).filter(|b| b.disabled).count(), 1);
+        let mut texts = world.query::<&Text>();
+        assert!(texts.iter(world).any(|t| t.0 == reason));
     }
 
     #[test]
