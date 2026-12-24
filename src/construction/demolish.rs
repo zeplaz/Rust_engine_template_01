@@ -26,7 +26,7 @@ use crate::strategic::{
 use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
 
 use super::build_tool_authority::{ActiveBuildTool, BuildTool};
-use super::destruction::{DestroyCause, SiteDestroyed, SiteMaterial};
+use super::destruction::{DamageRecord, DestroyCause, SiteDestroyed, SiteMaterial};
 use super::pending_construction::{
     PendingBuildBlueprint, PendingConstructionQueue, PendingEntryKind,
 };
@@ -66,6 +66,17 @@ impl DestructibleDamageStage {
     #[must_use]
     pub const fn is_terminal(self) -> bool {
         matches!(self, Self::Collapsed)
+    }
+
+    /// Integrity a stage stands for when a site has no column book.
+    #[must_use]
+    pub const fn nominal_integrity(self) -> f32 {
+        match self {
+            Self::Intact => 1.0,
+            Self::Scarred => 0.85,
+            Self::Compromised => 0.55,
+            Self::Collapsed => 0.0,
+        }
     }
 
     /// 0..1 presentation wash (scar / compromise / collapse) for burn/damage overlays.
@@ -129,12 +140,14 @@ impl SiteColumnIntegrity {
 ///
 /// Sole writers: fire integrity sync + blast scar/collapse paths + flood proxy. Terminal
 /// [`DestructibleDamageStage::Collapsed`] must still despawn via [`execute_demolish_at_tile`].
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct DestructibleDamage {
     pub stage: DestructibleDamageStage,
     /// Sim time (µs) spent at `stage`, capped at [`DESTRUCTIBLE_STAGE_DWELL_MICROS`]; drives
     /// [`Self::advance_toward`] (D-8 staged collapse).
     pub held_micros: u64,
+    /// Why the standing damage is there; cleared with it on repair.
+    pub causes: DamageRecord,
 }
 
 impl Default for DestructibleDamage {
@@ -143,6 +156,7 @@ impl Default for DestructibleDamage {
             stage: DestructibleDamageStage::Intact,
             // Onset of damage shows its first stage immediately; later stages wait a dwell.
             held_micros: DESTRUCTIBLE_STAGE_DWELL_MICROS,
+            causes: DamageRecord::default(),
         }
     }
 }

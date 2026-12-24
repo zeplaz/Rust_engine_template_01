@@ -69,6 +69,9 @@ pub fn repair_site_columns(
         if dmg.stage != DestructibleDamageStage::Intact {
             *dmg = DestructibleDamage::default();
             n = n.saturating_add(1);
+        } else {
+            // Columns can be worn with the ladder still Intact: forget that cause too.
+            dmg.causes = Default::default();
         }
     }
     if let Some(body) = dam {
@@ -210,6 +213,7 @@ mod tests {
         let mut dmg = DestructibleDamage {
             stage: DestructibleDamageStage::Compromised,
             held_micros: 0,
+            ..Default::default()
         };
         let n = repair_site_columns(Some(&mut cols), Some(&mut dmg), None);
         assert!(n >= 2);
@@ -251,6 +255,7 @@ mod tests {
                 DestructibleDamage {
                     stage: DestructibleDamageStage::Scarred,
                     held_micros: 0,
+                    ..Default::default()
                 },
             ))
             .id();

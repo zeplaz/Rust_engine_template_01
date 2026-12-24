@@ -37,6 +37,7 @@ use crate::construction::ruin::{
 use crate::construction::destruction::SiteMaterial;
 use crate::economy::logistics::orders::persistence::read_logistics_orders_overlay;
 use crate::economy::logistics::orders::OwnerId;
+use crate::construction::destruction::DamageRecord;
 use crate::strategic::{BuildSiteTile, SiteArchetype};
 use crate::construction::{
     BlastCraterBook, DamBody, DestructibleDamage, DestructibleDamageStage, SiteColumnIntegrity,
@@ -120,6 +121,8 @@ pub struct SavedSiteDestruction {
     pub damage: Option<SavedDamageStage>,
     pub columns: Option<Vec<f32>>,
     pub dam: Option<SavedDamBody>,
+    #[serde(default)]
+    pub causes: DamageRecord,
 }
 
 /// One ruin (RUIN-1): footprint, what it was, rubble left, and who was clearing it.
@@ -311,6 +314,7 @@ pub fn capture_site_destruction(
 ) -> Vec<SavedSiteDestruction> {
     let mut rows: Vec<SavedSiteDestruction> = Vec::new();
     for (site, damage, columns, dam) in sites.iter() {
+        let causes = damage.map(|d| d.causes).unwrap_or_default();
         let damage = damage
             .filter(|d| d.stage != DestructibleDamageStage::Intact)
             // Mid-collapse sites leave through the demolish funnel; do not persist the zombie.
@@ -341,6 +345,7 @@ pub fn capture_site_destruction(
             damage,
             columns,
             dam,
+            causes,
         });
     }
     rows.sort_by_key(|r| r.site_id);
@@ -672,11 +677,16 @@ pub fn hydrate_site_destruction_from_destruction_overlay(
                 .entity(entity)
                 .try_insert(SiteColumnIntegrity { columns: cols.clone() });
         }
-        if let Some(d) = &row.damage {
-            commands.entity(entity).try_insert(DestructibleDamage {
-                stage: stage_from_rank(d.stage),
-                held_micros: d.held_micros,
+        if row.damage.is_some() || !row.causes.is_empty() {
+            let mut restored = row.damage.as_ref().map_or_else(DestructibleDamage::default, |d| {
+                DestructibleDamage {
+                    stage: stage_from_rank(d.stage),
+                    held_micros: d.held_micros,
+                    ..Default::default()
+                }
             });
+            restored.causes = row.causes;
+            commands.entity(entity).try_insert(restored);
         }
         pending.swap_remove(pos);
     }
@@ -923,6 +933,7 @@ mod tests {
                 damage: Some(SavedDamageStage { stage: 2, held_micros: 77 }),
                 columns: Some(vec![1.0, 0.25]),
                 dam: None,
+                causes: DamageRecord::default(),
             }],
             ruins: Vec::new(),
             clearings: Vec::new(),
@@ -982,19 +993,20 @@ mod tests {
             DestructibleDamage {
                 stage: DestructibleDamageStage::Compromised,
                 held_micros: 1234,
+                ..Default::default()
             },
         ));
         a.world_mut().spawn((
             ConstructionSite { archetype: SiteArchetype::Factory, ..site(2) },
             footprint(2),
             SiteColumnIntegrity { columns: vec![0.5, 1.0] },
-            DestructibleDamage { stage: DestructibleDamageStage::Scarred, held_micros: 5 },
+            DestructibleDamage { stage: DestructibleDamageStage::Scarred, held_micros: 5, ..Default::default() },
         ));
         // Mid-collapse site (non-dam Collapsed) and an undamaged site must NOT be saved.
         a.world_mut().spawn((
             ConstructionSite { archetype: SiteArchetype::Factory, ..site(3) },
             footprint(1),
-            DestructibleDamage { stage: DestructibleDamageStage::Collapsed, held_micros: 0 },
+            DestructibleDamage { stage: DestructibleDamageStage::Collapsed, held_micros: 0, ..Default::default() },
         ));
         a.world_mut().spawn((ConstructionSite { archetype: SiteArchetype::Factory, ..site(4) }, footprint(1)));
         // A ruin half cleared by the player's trucks (RUIN-1).

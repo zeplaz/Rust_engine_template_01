@@ -6,6 +6,7 @@ use super::demolish::{
     destructible_stage_from_integrity, execute_demolish_at_tile, DestructibleDamage,
     DestructibleDamageStage, SiteColumnIntegrity, DESTRUCTIBLE_COLLAPSE_INTEGRITY,
 };
+use super::destruction::DamageCause;
 use super::structural_role::{SiteStructuralRoles, StructuralRole};
 use crate::economy::activation::BuildingDefinitionRef;
 use crate::render::pixel_world::{DestructionMaskBook, MASK_DAMAGED, MASK_DESTROYED};
@@ -146,7 +147,8 @@ pub fn flood_foundation_integrity_proxy_system(
                     continue;
                 }
                 wet_load_bearing = wet_load_bearing.saturating_add(1);
-                cols.columns[i] = cols.columns[i].min(integrity);
+                let to = cols.columns[i].min(integrity);
+                dmg.causes.set(DamageCause::Flood, &mut cols.columns, i, to);
                 if let Some(mask) = mask.as_mut() {
                     if cols.columns[i] <= DESTRUCTIBLE_COLLAPSE_INTEGRITY {
                         mask.mark_tile(t.x, t.y, MASK_DESTROYED);
@@ -205,7 +207,10 @@ pub fn flood_foundation_integrity_proxy_system(
             }
             let integrity = flood_column_integrity(max_effective, 0.0);
             let target = destructible_stage_from_integrity(integrity, DESTRUCTIBLE_COLLAPSE_INTEGRITY);
+            let mut nominal = [dmg.stage.nominal_integrity()];
             dmg.advance_toward(target, dt_micros);
+            let to = dmg.stage.nominal_integrity();
+            dmg.causes.set(DamageCause::Flood, &mut nominal, 0, to);
             if dmg.stage.rank() >= DestructibleDamageStage::Compromised.rank() {
                 if let Some(mask) = mask.as_mut() {
                     for t in &wet_tiles {

@@ -124,6 +124,9 @@ pub fn sync_facility_info_card_system(
             if let Some(body) = dam.filter(|_| site.phase.is_built()) {
                 let status = crate::construction::dam_structure_damage_read(body, breach);
                 lines.insert(0, crate::construction::dam_damage_card_line(body, breach));
+                if status != crate::construction::StructureDamageRead::Operational {
+                    lines.insert(1, dmg.map(|d| d.causes).unwrap_or_default().line());
+                }
                 // Don't leave a misleading "operational" tag when the dam is breached/failed.
                 if status != crate::construction::StructureDamageRead::Operational {
                     for line in &mut lines {
@@ -136,8 +139,9 @@ pub fn sync_facility_info_card_system(
                 // Under construction: the facility report's phase line already says so.
             } else if let Some(line) = site_damage_card_line(dmg, cols) {
                 lines.insert(0, line);
+                lines.insert(1, dmg.map(|d| d.causes).unwrap_or_default().line());
                 if let Some(area) = cols.and_then(damaged_area_line) {
-                    lines.insert(1, area);
+                    lines.insert(2, area);
                 }
             }
             lines.extend(hazard_lines(fire, flooding.as_deref(), footprint.map_or(&[], |f| f.tiles.as_slice())));
@@ -418,8 +422,7 @@ fn hazard_lines(
 }
 
 /// Footprint tiles below full health (the threshold the building view hides equipment at, PK-0
-/// origin rule) with their area, and the cause: column integrity has one writer, the blast
-/// carve. `None` when every tile is whole.
+/// origin rule) with their area. The cause has its own line. `None` when every tile is whole.
 fn damaged_area_line(cols: &SiteColumnIntegrity) -> Option<String> {
     let hit = cols.columns.iter().filter(|c| **c < 0.999).count();
     if hit == 0 {
@@ -427,7 +430,7 @@ fn damaged_area_line(cols: &SiteColumnIntegrity) -> Option<String> {
     }
     let area_m2 = hit as f32 * TILE_AREA_M2;
     Some(format!(
-        "Affected area: {hit} of {} tiles ({area_m2:.0} m²) - blast damage; equipment anchored there is out",
+        "Affected area: {hit} of {} tiles ({area_m2:.0} m²); equipment anchored there is out",
         cols.columns.len()
     ))
 }
@@ -497,7 +500,7 @@ mod tests {
     }
 
     #[test]
-    fn damaged_area_line_counts_tiles_area_and_cause() {
+    fn damaged_area_line_counts_tiles_and_area() {
         assert_eq!(damaged_area_line(&SiteColumnIntegrity::full(12)), None);
         let mut cols = SiteColumnIntegrity::full(12);
         cols.columns[0] = 0.5;
@@ -505,6 +508,6 @@ mod tests {
         cols.columns[7] = 0.998;
         let line = damaged_area_line(&cols).unwrap();
         assert!(line.starts_with("Affected area: 3 of 12 tiles (768 m²)"), "{line}");
-        assert!(line.contains("blast damage"), "{line}");
+        assert!(!line.contains("blast"), "the cause line says why: {line}");
     }
 }

@@ -34,7 +34,9 @@ use super::demolish::{
 pub const BLAST_SITE_COLLAPSE_HIT_FRAC: f32 = 0.45;
 /// Column integrity at/below which that footprint tile is treated as broken off (mask destroyed).
 const SITE_COLUMN_GONE: f32 = 0.05;
-use super::destruction::{CollapsePending, DestroyCause, SiteDestroyed};
+use super::destruction::{
+    CollapsePending, DamageCause, DamageRecord, DestroyCause, SiteDestroyed,
+};
 use super::hydro_coupling::{emit_dam_breach_hydro_dirty, emit_site_execute_hydro_dirty};
 use crate::systems::water::{BarrierBreachRequest, BarrierBreachSpec};
 
@@ -405,21 +407,32 @@ pub fn execute_blast_intents_system(
             let hit_frac = *hit as f32 / n as f32;
             let peak_loss = ((*mean_dmg / gate) * profile.dam_peak_loss_scale).clamp(0.0, 1.0);
 
+            let mut lost = DamageRecord::default();
+            // Carve a copy, then book every column change to the blast.
+            let mut carve = |columns: &mut [f32]| {
+                let mut next = columns.to_vec();
+                let mean = carve_dam_columns(
+                    &mut next,
+                    &footprint.tiles,
+                    center,
+                    r,
+                    intent.penetration_m,
+                    peak_loss,
+                    &profile,
+                    floor,
+                );
+                for (i, to) in next.into_iter().enumerate() {
+                    lost.set(DamageCause::Blast, columns, i, to);
+                }
+                mean
+            };
+
             // Building columns (non-dam sites get SiteColumnIntegrity; dams keep DamBody).
             let is_dam = dams.get(*entity).is_ok();
             let mean_integrity = if is_dam {
                 if let Ok(mut body) = dams.get_mut(*entity) {
                     body.ensure_columns(footprint.tiles.len());
-                    let mean = carve_dam_columns(
-                        &mut body.column_integrity,
-                        &footprint.tiles,
-                        center,
-                        r,
-                        intent.penetration_m,
-                        peak_loss,
-                        &profile,
-                        floor,
-                    );
+                    let mean = carve(&mut body.column_integrity);
                     body.integrity_01 = mean;
                     body.damage_stage = destructible_stage_from_integrity(
                         body.integrity_01,
@@ -455,16 +468,7 @@ pub fn execute_blast_intents_system(
                 }
             } else if let Ok(mut cols) = columns.get_mut(*entity) {
                 cols.ensure_len(footprint.tiles.len());
-                let mean = carve_dam_columns(
-                    &mut cols.columns,
-                    &footprint.tiles,
-                    center,
-                    r,
-                    intent.penetration_m,
-                    peak_loss,
-                    &profile,
-                    floor,
-                );
+                let mean = carve(&mut cols.columns);
                 if let Some(mask) = destruction_mask.as_mut() {
                     for (t, integ) in footprint.tiles.iter().zip(cols.columns.iter()) {
                         if *integ <= SITE_COLUMN_GONE {
@@ -479,16 +483,7 @@ pub fn execute_blast_intents_system(
                 mean
             } else {
                 let mut fresh = SiteColumnIntegrity::full(footprint.tiles.len());
-                let mean = carve_dam_columns(
-                    &mut fresh.columns,
-                    &footprint.tiles,
-                    center,
-                    r,
-                    intent.penetration_m,
-                    peak_loss,
-                    &profile,
-                    floor,
-                );
+                let mean = carve(&mut fresh.columns);
                 if let Some(mask) = destruction_mask.as_mut() {
                     for (t, integ) in footprint.tiles.iter().zip(fresh.columns.iter()) {
                         if *integ <= SITE_COLUMN_GONE {
@@ -519,6 +514,7 @@ pub fn execute_blast_intents_system(
                     && destructible_catastrophic_collapse(*mean_dmg, gate));
 
             if let Ok(mut dmg) = damage.get_mut(*entity) {
+                dmg.causes.merge(&lost);
                 dmg.stage = dmg.stage.escalate(ladder);
                 if collapse {
                     dmg.stage = DestructibleDamageStage::Collapsed;
@@ -531,6 +527,7 @@ pub fn execute_blast_intents_system(
                         ladder
                     },
                     held_micros: 0,
+                    causes: lost,
                 });
             }
             if collapse && pending_now.insert(*entity) {

@@ -59,6 +59,94 @@ impl DestroyCause {
     }
 }
 
+/// What wore a standing building down. Published so the card and dump can say why.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DamageCause {
+    Fire,
+    Flood,
+    Blast,
+    /// Damage whose writer publishes no cause.
+    Unknown,
+}
+
+impl DamageCause {
+    pub const ALL: [Self; 4] = [Self::Fire, Self::Flood, Self::Blast, Self::Unknown];
+
+    /// Player wording.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Fire => "fire",
+            Self::Flood => "flood water",
+            Self::Blast => "explosions",
+            Self::Unknown => "an unknown cause",
+        }
+    }
+}
+
+/// Smallest share of a building worth naming (float noise below it).
+const DAMAGE_NAMED_MIN: f32 = 1e-4;
+
+/// Standing damage by cause, each as a share `0..1` of the whole structure.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DamageRecord {
+    amount: [f32; DamageCause::ALL.len()],
+}
+
+impl DamageRecord {
+    /// The one add path: moves `values[i]` (integrity) to `to` and books the change to `cause`,
+    /// so damage and record cannot drift apart. Healing books a negative change.
+    pub fn set(&mut self, cause: DamageCause, values: &mut [f32], i: usize, to: f32) {
+        let share = (values[i] - to) / values.len() as f32;
+        values[i] = to;
+        let slot = &mut self.amount[cause as usize];
+        *slot = (*slot + share).max(0.0);
+    }
+
+    pub fn merge(&mut self, other: &Self) {
+        for (a, b) in self.amount.iter_mut().zip(other.amount) {
+            *a += b;
+        }
+    }
+
+    #[must_use]
+    pub fn amount(&self, cause: DamageCause) -> f32 {
+        self.amount[cause as usize]
+    }
+
+    #[must_use]
+    pub fn total(&self) -> f32 {
+        self.amount.iter().sum()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.amount.iter().all(|a| *a <= DAMAGE_NAMED_MIN)
+    }
+
+    /// Causes present, largest share first.
+    #[must_use]
+    pub fn ranked(&self) -> Vec<DamageCause> {
+        let mut causes: Vec<_> = DamageCause::ALL
+            .into_iter()
+            .filter(|c| self.amount(*c) > DAMAGE_NAMED_MIN)
+            .collect();
+        causes.sort_by(|a, b| self.amount(*b).total_cmp(&self.amount(*a)));
+        causes
+    }
+
+    /// "Damaged by flood water and fire".
+    #[must_use]
+    pub fn line(&self) -> String {
+        let names: Vec<_> = self.ranked().into_iter().map(DamageCause::label).collect();
+        match names.split_last() {
+            None => format!("Damaged by {}", DamageCause::Unknown.label()),
+            Some((only, [])) => format!("Damaged by {only}"),
+            Some((last, rest)) => format!("Damaged by {} and {last}", rest.join(", ")),
+        }
+    }
+}
+
 /// What a structure is built of (drives rubble bulk and dust tint).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SiteMaterial {
@@ -257,6 +345,17 @@ mod tests {
                 SiteFootprint { tiles: vec![tile], layer: LayerType::Surface },
             ))
             .id()
+    }
+
+    #[test]
+    fn two_causes_add_up_to_the_total_and_the_line_names_the_largest_first() {
+        let mut columns = [1.0_f32, 1.0];
+        let mut record = DamageRecord::default();
+        record.set(DamageCause::Fire, &mut columns, 0, 0.8);
+        record.set(DamageCause::Flood, &mut columns, 1, 0.4);
+        let lost = 1.0 - (columns[0] + columns[1]) / 2.0;
+        assert!((record.total() - lost).abs() < 1e-6);
+        assert_eq!(record.line(), "Damaged by flood water and fire");
     }
 
     fn step_clock(micros: u64) -> SimStepClock {

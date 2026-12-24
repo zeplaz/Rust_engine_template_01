@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 
 use crate::combat::formation::Formation;
+use crate::construction::destruction::{DamageCause, DamageRecord};
 use crate::construction::execute_demolish_at_tile;
 use crate::economy::activation::BuildingDefinitionRef;
 use crate::entities::production::core::ManufacturingNode;
@@ -425,6 +426,7 @@ pub fn site_fire_exposure_tick(
         let threat_gate = 0.06 * (0.4 + ignite);
         let disrupt_gate = 0.14 * (0.5 + ignite * 0.5);
 
+        let mut lost = DamageRecord::default();
         // VD-3: burn individual columns from local tile heat; site integrity tracks the mean.
         if let Some(mut cols) = columns {
             cols.ensure_len(footprint.tiles.len());
@@ -435,7 +437,8 @@ pub fn site_fire_exposure_tick(
                         * ignite
                         * (local_heat - disrupt_gate * 0.5).max(0.0)
                         * 0.08;
-                    cols.columns[i] = (cols.columns[i] - rate * dt).clamp(0.0, 1.0);
+                    let to = (cols.columns[i] - rate * dt).clamp(0.0, 1.0);
+                    lost.set(DamageCause::Fire, &mut cols.columns, i, to);
                     if let Some(mask) = destruction_mask.as_mut() {
                         use crate::render::pixel_world::{MASK_DAMAGED, MASK_DESTROYED};
                         if cols.columns[i] <= state.profile.collapse_threshold.clamp(0.05, 0.5) {
@@ -452,11 +455,14 @@ pub fn site_fire_exposure_tick(
                 * ignite
                 * (heat - disrupt_gate * 0.5).max(0.0)
                 * 0.08;
-            state.integrity = (state.integrity - rate * dt).clamp(0.0, 1.0);
+            let to = (state.integrity - rate * dt).clamp(0.0, 1.0);
+            lost.set(DamageCause::Fire, std::slice::from_mut(&mut state.integrity), 0, to);
         } else if heat < threat_gate && state.suppression {
-            state.integrity = (state.integrity + 0.02 * dt).min(1.0);
+            let to = (state.integrity + 0.02 * dt).min(1.0);
+            lost.set(DamageCause::Fire, std::slice::from_mut(&mut state.integrity), 0, to);
         } else if heat < threat_gate * 0.5 {
-            state.integrity = (state.integrity + 0.01 * dt).min(1.0);
+            let to = (state.integrity + 0.01 * dt).min(1.0);
+            lost.set(DamageCause::Fire, std::slice::from_mut(&mut state.integrity), 0, to);
         }
 
         let collapse_bar = state.profile.collapse_threshold.clamp(0.05, 0.5);
@@ -494,6 +500,7 @@ pub fn site_fire_exposure_tick(
             collapse_bar,
         );
         if let Some(mut dmg) = destructible {
+            dmg.causes.merge(&lost);
             dmg.stage = dmg.stage.escalate(ladder);
         }
 

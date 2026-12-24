@@ -189,6 +189,13 @@ pub fn dump_construction_sites_section(
                 "progress": stage.map(|s| s.progress),
                 "readiness": site.operational_readiness,
                 "damage_stage": damage.map(|d| format!("{:?}", d.stage)),
+                "damage_causes": damage.filter(|d| !d.causes.is_empty()).map(|d| {
+                    d.causes
+                        .ranked()
+                        .into_iter()
+                        .map(|c| json!({ "cause": format!("{c:?}"), "share": d.causes.amount(c) }))
+                        .collect::<Vec<_>>()
+                }),
                 "tile": centre,
                 "footprint_tiles": fp.map_or(0, |f| f.tiles.len()),
                 "materials": materials,

@@ -106,12 +106,9 @@ pub fn site_damage_card_line(
     if read == StructureDamageRead::Operational {
         return None;
     }
-    let mean = columns.map(|c| c.mean()).unwrap_or_else(|| match dmg.map(|d| d.stage) {
-        Some(DestructibleDamageStage::Scarred) => 0.85,
-        Some(DestructibleDamageStage::Compromised) => 0.55,
-        Some(DestructibleDamageStage::Collapsed) => 0.0,
-        _ => 1.0,
-    });
+    let mean = columns
+        .map(|c| c.mean())
+        .unwrap_or_else(|| dmg.map_or(1.0, |d| d.stage.nominal_integrity()));
     let pct = (mean.clamp(0.0, 1.0) * 100.0).round() as i32;
     let broken = columns.map(|c| broken_column_count(&c.columns)).unwrap_or(0);
     let mut line = format!("Structure: {} — {}% integrity", read.label(), pct);
@@ -174,6 +171,7 @@ mod tests {
         let dmg = DestructibleDamage {
             stage: DestructibleDamageStage::Scarred,
             held_micros: 0,
+            ..Default::default()
         };
         let cols = SiteColumnIntegrity {
             columns: vec![0.9, 0.4, 1.0],
