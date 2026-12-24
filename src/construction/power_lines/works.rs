@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
 
 use crate::economy::logistics::orders::model::{OwnerId, SiteId};
 use crate::economy::logistics::orders::plugin::{
@@ -26,7 +27,7 @@ pub enum PowerWorksStage {
 }
 
 /// One committed power link waiting on materials.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PowerLineWorks {
     pub link_id: u64,
     pub owner: OwnerId,
@@ -34,8 +35,13 @@ pub struct PowerLineWorks {
     pub length_m: f32,
     pub voltage: VoltageClass,
     pub bill: Vec<WorksMaterial>,
+    /// Not saved: the order sim numbers sites anew after a load.
+    #[serde(skip)]
     pub last_source: Option<SiteId>,
+    #[serde(skip)]
     pub site: Option<SiteId>,
+    /// Not saved: only open works are.
+    #[serde(skip)]
     pub closed: bool,
 }
 
@@ -77,15 +83,32 @@ impl PowerLineWorks {
     }
 }
 
-/// Material bills for player-committed power links. Sole writers: register + supply systems.
-#[derive(Resource, Debug, Default, Clone)]
+/// Material bills for player-committed power links. Sole writers: register + supply systems,
+/// and [`Self::restore`] on a play load.
+#[derive(Resource, Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PowerLineWorksBook {
     pub works: BTreeMap<u64, PowerLineWorks>,
+    #[serde(skip)]
     pub revision: u64,
+    #[serde(skip)]
     pub ordered_total: f32,
 }
 
 impl PowerLineWorksBook {
+    /// The part a play save keeps: links still waiting for material.
+    #[must_use]
+    pub fn to_save(&self) -> Self {
+        let works = self.works.iter().filter(|(_, w)| !w.closed).map(|(id, w)| (*id, w.clone())).collect();
+        Self { works, ..Self::default() }
+    }
+
+    /// Replaces every bill by a loaded save's.
+    pub fn restore(&mut self, saved: Self) {
+        let revision = self.revision.wrapping_add(1);
+        *self = Self { revision, ..saved };
+    }
+
     /// Links that must not conduct yet (open works).
     #[must_use]
     pub fn blocked_link_ids(&self) -> HashSet<u64> {
@@ -180,25 +203,32 @@ pub struct PowerWorksSite {
     pub link_id: u64,
 }
 
+fn site_position_m(w: &PowerLineWorks) -> [f32; 2] {
+    (w.mid * TILE_METRES_GAMEPLAY).to_array()
+}
+
 pub fn sync_power_works_sites_system(
     mut commands: Commands,
     book: Res<PowerLineWorksBook>,
-    sites: Query<(Entity, &PowerWorksSite)>,
+    sites: Query<(Entity, &PowerWorksSite, &LogisticsOrderSite)>,
 ) {
     if !book.is_changed() {
         return;
     }
     let mut have = Vec::new();
-    for (entity, site) in &sites {
+    for (entity, site, order) in &sites {
         match book.works.get(&site.link_id) {
-            Some(w) if !w.closed => have.push(site.link_id),
+            // A load can reuse a link id for another span: that site is spawned anew, so the
+            // order sim finds the saved stock by owner and place.
+            Some(w) if !w.closed && w.owner == order.owner && order.position_m == Some(site_position_m(w)) => {
+                have.push(site.link_id)
+            }
             _ => {
                 commands.entity(entity).despawn();
             }
         }
     }
     for w in book.works.values().filter(|w| !w.closed && !have.contains(&w.link_id)) {
-        let mid_m = w.mid * TILE_METRES_GAMEPLAY;
         commands.spawn((
             Name::new(format!("Power works {}", w.link_id)),
             PowerWorksSite { link_id: w.link_id },
@@ -206,7 +236,7 @@ pub fn sync_power_works_sites_system(
                 name: format!("Power works {}", w.link_id),
                 owner: w.owner,
                 role: SiteRole::Construction,
-                position_m: Some([mid_m.x, mid_m.y]),
+                position_m: Some(site_position_m(w)),
             },
         ));
     }
@@ -256,6 +286,12 @@ pub fn supply_power_works_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::construction::{PowerLineDamageBook, PowerNodeDamageBook, PowerRepairQueue};
+    use crate::infrastructure::utility::UtilityGraph;
+    use crate::io::save::{
+        restore_power_damage_on_play_load, write_power_damage_overlay_on_save_flush, PlayHydrateResetRequested,
+        SaveFlushRequested, WorldSaveBundleSettings,
+    };
 
     #[test]
     fn bill_has_poles_then_cable_cargos() {
@@ -310,5 +346,95 @@ mod tests {
             m.delivered = m.needed;
         }
         assert_eq!(w.stage(), PowerWorksStage::Cable);
+    }
+
+    fn save_app(dir: &std::path::Path) -> App {
+        let mut app = App::new();
+        app.insert_resource(WorldSaveBundleSettings { bundle_dir: dir.to_path_buf() })
+            .init_resource::<SaveFlushRequested>()
+            .init_resource::<PlayHydrateResetRequested>()
+            .init_resource::<UtilityGraph>()
+            .init_resource::<PowerLineDamageBook>()
+            .init_resource::<PowerNodeDamageBook>()
+            .init_resource::<PowerRepairQueue>()
+            .init_resource::<PowerLineWorksBook>()
+            .add_systems(Update, (write_power_damage_overlay_on_save_flush, restore_power_damage_on_play_load).chain());
+        app
+    }
+
+    fn register(app: &mut App, link_id: u64, end: Vec2) {
+        let mut book = app.world_mut().resource_mut::<PowerLineWorksBook>();
+        register_power_link_works(&mut book, link_id, Vec2::ZERO, end, VoltageClass::Low, OwnerId(1));
+    }
+
+    fn load(app: &mut App) {
+        app.world_mut().resource_mut::<PlayHydrateResetRequested>().0 = true;
+        app.update();
+        app.world_mut().resource_mut::<PlayHydrateResetRequested>().0 = false;
+    }
+
+    #[test]
+    fn unfinished_bills_come_back_from_a_save_once() {
+        let dir = std::env::temp_dir().join(format!("power_works_rt_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut app = save_app(&dir);
+        register(&mut app, 7, Vec2::new(10.0, 0.0));
+        register(&mut app, 8, Vec2::new(0.0, 10.0));
+        {
+            let mut book = app.world_mut().resource_mut::<PowerLineWorksBook>();
+            book.works.get_mut(&7).unwrap().bill[0].delivered = 3.0;
+            book.works.get_mut(&8).unwrap().closed = true;
+        }
+        let bill = app.world().resource::<PowerLineWorksBook>().works[&7].clone();
+        app.world_mut().resource_mut::<SaveFlushRequested>().0 = true;
+        app.update();
+        app.world_mut().resource_mut::<SaveFlushRequested>().0 = false;
+
+        app.insert_resource(PowerLineWorksBook::default());
+        register(&mut app, 99, Vec2::new(4.0, 0.0));
+        for _ in 0..2 {
+            load(&mut app);
+            let book = app.world().resource::<PowerLineWorksBook>();
+            assert_eq!(book.works.keys().copied().collect::<Vec<_>>(), vec![7]);
+            assert_eq!(book.works[&7], bill);
+            assert!(!book.link_conducts(7));
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_save_without_bills_drops_those_of_the_last_session() {
+        let dir = std::env::temp_dir().join(format!("power_works_old_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("overlays")).unwrap();
+        // An overlay from before bills were saved.
+        std::fs::write(
+            dir.join("overlays/power_damage.ron"),
+            "(schema_version: 1, lines: [(link_id: 11, hp: 0.0, max_hp: 100.0, destroyed: true)], nodes: [], \
+             repairs: [], cuts_applied: 1, knockouts_applied: 0, next_repair_id: 0, repairs_completed: 0)",
+        )
+        .unwrap();
+        let mut app = save_app(&dir);
+        register(&mut app, 7, Vec2::new(10.0, 0.0));
+        load(&mut app);
+        assert!(app.world().resource::<PowerLineDamageBook>().destroyed_link_ids().contains(&11));
+        assert!(app.world().resource::<PowerLineWorksBook>().works.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_reused_link_id_gets_a_new_works_site() {
+        let mut app = App::new();
+        app.init_resource::<PowerLineWorksBook>().add_systems(Update, sync_power_works_sites_system);
+        register(&mut app, 7, Vec2::new(10.0, 0.0));
+        app.update();
+        let mut other = PowerLineWorksBook::default();
+        register_power_link_works(&mut other, 7, Vec2::ZERO, Vec2::new(30.0, 0.0), VoltageClass::Low, OwnerId(1));
+        let want = site_position_m(&other.works[&7]);
+        app.world_mut().resource_mut::<PowerLineWorksBook>().restore(other);
+        app.update();
+        let mut sites = app.world_mut().query::<(&PowerWorksSite, &LogisticsOrderSite)>();
+        let got: Vec<_> = sites.iter(app.world()).map(|(_, o)| o.position_m).collect();
+        assert_eq!(got, vec![Some(want)]);
     }
 }

@@ -1,6 +1,6 @@
-//! Play save: damage of power lines and grid yards, and the repairs queued for them. Lines are
-//! keyed by link id (stored in the utility network), yards by node key. Without the file the whole
-//! grid is sound.
+//! Play save: damage of power lines and grid yards, the repairs queued for them, and the material
+//! bills of unfinished lines. Lines are keyed by link id (stored in the utility network), yards by
+//! node key. Without the file the whole grid is sound and no line waits for material.
 
 use std::io::ErrorKind;
 use std::path::Path;
@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::construction::destruction::DamageRecord;
 use crate::construction::{
-    PowerLineCutToast, PowerLineDamageBook, PowerLineSegmentHealth, PowerNodeDamageBook,
+    PowerLineCutToast, PowerLineDamageBook, PowerLineSegmentHealth, PowerLineWorksBook, PowerNodeDamageBook,
     PowerNodeHealth, PowerNodeKind, PowerRepairJob, PowerRepairQueue,
 };
 use crate::infrastructure::utility::UtilityGraph;
@@ -61,6 +61,8 @@ struct PowerDamageOverlaySnapshot {
     knockouts_applied: u32,
     next_repair_id: u64,
     repairs_completed: u32,
+    #[serde(default)]
+    works: PowerLineWorksBook,
 }
 
 #[must_use]
@@ -76,6 +78,7 @@ fn capture(
     lines: &PowerLineDamageBook,
     nodes: &PowerNodeDamageBook,
     queue: &PowerRepairQueue,
+    works: Option<&PowerLineWorksBook>,
 ) -> PowerDamageOverlaySnapshot {
     let key_of = |id: u64| graph.nodes.iter().find(|n| n.id == id).map(|n| n.key.clone());
     let mut saved_lines: Vec<SavedLine> = lines
@@ -125,6 +128,7 @@ fn capture(
         knockouts_applied: nodes.knockouts_applied,
         next_repair_id: queue.next_id,
         repairs_completed: queue.completed,
+        works: works.map(PowerLineWorksBook::to_save).unwrap_or_default(),
     }
 }
 
@@ -136,6 +140,7 @@ pub fn write_power_damage_overlay_on_save_flush(
     lines: Option<Res<PowerLineDamageBook>>,
     nodes: Option<Res<PowerNodeDamageBook>>,
     queue: Option<Res<PowerRepairQueue>>,
+    works: Option<Res<PowerLineWorksBook>>,
 ) {
     if !flush.0 {
         return;
@@ -143,7 +148,7 @@ pub fn write_power_damage_overlay_on_save_flush(
     let (Some(graph), Some(lines), Some(nodes), Some(queue)) = (graph, lines, nodes, queue) else {
         return;
     };
-    let snap = capture(&graph, &lines, &nodes, &queue);
+    let snap = capture(&graph, &lines, &nodes, &queue, works.as_deref());
     let path = settings.bundle_dir.join(POWER_DAMAGE_OVERLAY_REL_PATH);
     if let Err(e) = write_ron_file(&path, &snap) {
         bevy::log::warn!(target: "save::power", "write {}: {e}", path.display());
@@ -166,7 +171,7 @@ fn read_power_damage_overlay(bundle_dir: &Path) -> Option<PowerDamageOverlaySnap
     }
 }
 
-/// Replaces the damage books and repair queue once per successful play load. Runs after the
+/// Replaces the damage books, repair queue and works bills once per successful play load. Runs after the
 /// utility network is loaded, so node keys give the loaded ids.
 pub fn restore_power_damage_on_play_load(
     flag: Res<PlayHydrateResetRequested>,
@@ -175,6 +180,7 @@ pub fn restore_power_damage_on_play_load(
     lines: Option<ResMut<PowerLineDamageBook>>,
     nodes: Option<ResMut<PowerNodeDamageBook>>,
     queue: Option<ResMut<PowerRepairQueue>>,
+    works: Option<ResMut<PowerLineWorksBook>>,
     toast: Option<ResMut<PowerLineCutToast>>,
 ) {
     if !flag.0 {
@@ -243,6 +249,9 @@ pub fn restore_power_damage_on_play_load(
                 })
             })
             .collect();
+    }
+    if let Some(mut works) = works {
+        works.restore(saved.works);
     }
     if let Some(mut toast) = toast {
         *toast = PowerLineCutToast::default();
