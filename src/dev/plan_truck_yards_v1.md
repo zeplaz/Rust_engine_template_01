@@ -43,6 +43,27 @@ Proposed 2026-12-23 at the user's request; numbers are a first pass and not yet 
   Readability: surface and buildings show the tier without opening a card.
 - Build order: gravel price (TY-LOTS), paved surface, workshop, then the others if they earn a place.
 
+### Workshop
+
+Planned 2026-12-24 from the code; not built. Numbers wait for the user's answer.
+
+- **Today** (`orders/truck_parts.rs`): repairs cost no goods and have no queue. Engine 600 s, each tyre
+  side 240 s, 300 s more for a truck stopped on the road.
+- **Size and bill:** 2 x 1 tiles inside a paved yard, covering 5 to 6 bays. 20 Cement, 10 Steel,
+  4 Machinery. One per depot, clear of the storage row and the entrance.
+- **Effect:** trucks standing at that depot repair twice as fast. Trucks stopped on the road get no bonus.
+- **Owner:** construction. A `YardWorkshop` entity; covered bays leave `DepotYard`, so readers of bays
+  stay as they are. Finished and waiting workshops are saved.
+- **Player:** a tool under Yards with ghost and price; the card removes it. Removal is immediate, no refund.
+- **AI:** with two or more damaged trucks, pave the yard, then build if it can pay and keeps enough bays.
+- **Trade-off:** Agency: which depot trades parking for repairs. Room: uses the yard's own ground.
+  Readability: a shed stands where bay lines were, and the card counts trucks in repair.
+- **Order:** repair rate; core and restore (`construction/yard_workshops.rs`); then sync, tool, card,
+  drawing, save and AI.
+- **Play check:** damage two trucks at a paved depot and place a workshop; the bays drop and an engine is
+  repaired in half the time.
+- **Not in this version:** blast damage to the workshop.
+
 ## Still open
 
 - [Truck continuity](plan_roads_v1.md#truck-continuity-and-surface-contact) at arrival, bay assignment and departure. Preserve the existing idle overflow policy. Verify a truck waits at an identifiable access point or is accounted for in the shed. The bay card must reconcile occupied, waiting and on-road counts even when actors are hidden.
