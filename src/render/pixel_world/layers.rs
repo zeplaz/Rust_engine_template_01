@@ -1538,33 +1538,25 @@ fn broken_block_top(t: IVec2, k: usize, lo: f32, h: f32) -> f32 {
 /// Downstream-toe powerhouse of a hydro dam (`dam_powerhouse_tiles`, the same cells flood damage
 /// reads): a long low hall, its back against the dam's downstream face, on the toe ground. A
 /// battered hall stands lower and darker; a wrecked one is a rubble stub.
-fn push_dam_powerhouse(buf: &mut MeshBuf, dam_tiles: &[IVec2], field: &PixelWorldTerrainField, dim: f32, integrity: f32, dam_top: f32) {
-    let tiles = crate::construction::dam_powerhouse_tiles(dam_tiles);
-    let (Some(first), Some(last)) = (tiles.first(), tiles.last()) else {
+fn push_dam_powerhouse(buf: &mut MeshBuf, dam_tiles: &[IVec2], dam: &crate::construction::DamBody, field: &PixelWorldTerrainField, dim: f32, dam_top: f32) {
+    let k = dam.powerhouse_integrity_01.clamp(0.0, 1.0);
+    let Some(f) = super::dam_look::powerhouse_frame(dam_tiles, dam.downstream, field, k) else {
         return;
     };
-    let (x0, x1) = (first.x as f32, last.x as f32 + 1.0);
-    let (y0, y1) = (first.y as f32, first.y as f32 + 1.0);
-    // Stand on the lowest ground under the hall (the channel bed at the toe), never float.
-    let ground = tiles
-        .iter()
-        .filter_map(|t| field.index(t.x, t.y).map(|i| field.ground[i]))
-        .fold(f32::INFINITY, f32::min);
-    let ground = if ground.is_finite() { ground } else { field.min_h };
-    let k = integrity.clamp(0.0, 1.0);
-    let rubble = shade([0.42, 0.38, 0.33], dim, 1.0);
+    // Drawn on the dam's own axes, then turned onto the map.
+    let mut hall_buf = MeshBuf::default();
+    let hall = &mut hall_buf;
     if k <= 0.05 {
-        column(buf, x0, y0, x1, y1, ground, ground + 0.25, rubble, rubble);
-        return;
+        let rubble = shade([0.42, 0.38, 0.33], dim, 1.0);
+        column(hall, f.x0, f.y_down, f.x1, f.y_dam, f.ground, f.ground + 0.25, rubble, rubble);
+    } else {
+        let c = 0.55 + 0.45 * k;
+        let wall = [0.58 * c, 0.62 * c, 0.66 * c];
+        column(hall, f.x0, f.y_down, f.x1, f.y_dam, f.ground, f.roof, shade(wall, dim, 1.0), shade(wall, dim * 0.88, 1.0));
+        // Round penstocks from the dam face into the hall, outlet mouths on its downstream wall.
+        super::dam_look::push_powerhouse_pipes(hall, &f, dam_top, dim, k);
     }
-    let top = ground + 1.1 * (0.35 + 0.65 * k);
-    let c = 0.55 + 0.45 * k;
-    let hall = [0.58 * c, 0.62 * c, 0.66 * c];
-    column(buf, x0, y0, x1, y1, ground, top, shade(hall, dim, 1.0), shade(hall, dim * 0.88, 1.0));
-    // Round penstocks from the dam face into the hall, outlet mouths on its downstream wall.
-    if let Some(f) = super::dam_look::powerhouse_frame(dam_tiles, field, k) {
-        super::dam_look::push_powerhouse_pipes(buf, &f, dam_top, dim, k);
-    }
+    buf.append(hall_buf.turned(crate::construction::DamTurn::new(dam.downstream)));
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -1688,13 +1680,12 @@ pub(crate) fn sync_pixel_world_sites(
             Some((scenes.as_ref(), registry.as_ref())),
         );
         // A hydro dam's powerhouse is part of the dam: drawn at its downstream toe once built.
-        if dam.is_some_and(|d| d.powerhouse) {
+        if let Some(dam) = dam.filter(|d| d.powerhouse) {
             let (frac, _, dim) = phase_look(site.phase, progress);
             if frac >= BUILD_FRAC_END && site.phase != SiteConstructionPhase::UnderConstruction {
                 let dim = dim * crate::render::site_night_dim(night_factor, supply.window_output() > 0.0);
-                let integrity = dam.map_or(1.0, |d| d.powerhouse_integrity_01);
                 let dam_top = site_vertical_extent(planned, site, progress, fp.tiles.iter(), field.as_ref()).map_or(0.0, |e| e.1);
-                push_dam_powerhouse(&mut buf, &fp.tiles, field.as_ref(), dim, integrity, dam_top);
+                push_dam_powerhouse(&mut buf, &fp.tiles, dam, field.as_ref(), dim, dam_top);
             }
         }
     }

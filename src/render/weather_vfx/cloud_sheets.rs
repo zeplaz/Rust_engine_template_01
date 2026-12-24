@@ -62,10 +62,10 @@ struct WeatherCloudSheetMaterials {
     handles: Vec<Handle<ColorMaterial>>,
 }
 
-/// Cover alpha for the whole cloud deck (0 = clear). Shared by the top-down sprites and the
-/// PixelWorld3D layer so both views read the same weather.
+/// Cover alpha for the whole top-down cloud deck (0 = clear). The voxel view draws
+/// [`super::cloud_field::CloudPopulation`] instead.
 #[must_use]
-pub(crate) fn cloud_cover_alpha(cloud: f32, tactical: bool) -> f32 {
+fn cloud_cover_alpha(cloud: f32, tactical: bool) -> f32 {
     if cloud < 0.06 {
         0.0
     } else if tactical {
@@ -77,13 +77,21 @@ pub(crate) fn cloud_cover_alpha(cloud: f32, tactical: bool) -> f32 {
 
 /// Per-puff alpha: deck cover × layer depth fade × slow flicker (view time only).
 #[must_use]
-pub(crate) fn cloud_puff_alpha(cover_alpha: f32, layer: u8, speed_mul: f32, phase: f32, t: f32) -> f32 {
+fn cloud_puff_alpha(cover_alpha: f32, layer: u8, speed_mul: f32, phase: f32, t: f32) -> f32 {
     let depth_fade = 0.55 + 0.45 * (1.0 - f32::from(layer) / 2.0);
     let flicker = 0.82
         + 0.18
             * ((t * 0.22 + phase).sin() * 0.5 + 0.5)
                 .mul_add(0.6, (t * 0.11 + phase * 1.7).cos() * 0.2 + 0.5);
     (cover_alpha * depth_fade * flicker * speed_mul.clamp(0.5, 1.1)).min(0.42)
+}
+
+/// Thickness of a soft puff at `r` (0 = centre, 1 = rim): dense core, wispy edge. The drawn puff
+/// and its shade on the ground share this curve.
+#[must_use]
+pub(crate) fn puff_falloff(r: f32) -> f32 {
+    let edge = (1.0 - r).clamp(0.0, 1.0);
+    (edge * edge * (3.0 - 2.0 * edge)).powf(1.35)
 }
 
 pub(crate) fn soft_puff_image() -> Image {
@@ -99,9 +107,7 @@ pub(crate) fn soft_puff_image() -> Image {
             let dy = y as f32 - cy;
             // Slightly elliptical falloff so a circle mesh reads softer / less disc-like.
             let r = ((dx * dx) * 0.85 + (dy * dy) * 1.15).sqrt() / r_max;
-            // Smoothstep out; denser core, wispy edge.
-            let edge = (1.0 - r).clamp(0.0, 1.0);
-            let a = (edge * edge * (3.0 - 2.0 * edge)).powf(1.35);
+            let a = puff_falloff(r);
             let i = ((y * w + x) * 4) as usize;
             data[i] = 235;
             data[i + 1] = 240;

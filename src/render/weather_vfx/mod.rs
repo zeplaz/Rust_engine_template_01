@@ -22,6 +22,8 @@
 //! *look* — not ray-marched volumes (LGT-04 remains presentation debt). Do **not**
 //! retarget `TRANSPARENT_ORDER_*` / `CLOUD_SHEET_LAYER_Z` (RND-04 locks).
 
+pub(crate) mod cloud_field;
+pub mod cloud_shade;
 pub mod cloud_sheets;
 pub mod draw;
 pub mod extract;
@@ -39,6 +41,7 @@ pub use frame::WeatherPrecipFrame;
 use bevy::prelude::*;
 
 use crate::render::particle_domains::ParticleDomainRegistry;
+use crate::render::pixel_world::PixelWorldViewSet;
 use crate::render::ClimateVisualAggregate;
 
 /// Registers [`WeatherPrecipFrame`] + climate fill + GPU draw.
@@ -52,6 +55,18 @@ impl Plugin for WeatherVfxPlugin {
         extract::register_weather_precip_extract(app);
         draw::register_weather_precip_draw(app);
         cloud_sheets::register_cloud_sheets(app);
+        app.init_resource::<cloud_field::CloudPopulation>().add_systems(
+            PostUpdate,
+            (
+                cloud_field::advance_cloud_population
+                    .after(PixelWorldViewSet::Camera)
+                    .before(PixelWorldViewSet::Layers),
+                cloud_shade::shade_sun_with_clouds
+                    .after(cloud_field::advance_cloud_population)
+                    .before(TransformSystems::Propagate),
+            )
+                .run_if(crate::gui::in_simulation_or_editor_map),
+        );
     }
 }
 
@@ -174,6 +189,8 @@ mod rnd14_card_effects_tests {
     fn rnd14_weather_vfx_rejects_raymarch_volumetric_path() {
         for rel in [
             "render/weather_vfx/mod.rs",
+            "render/weather_vfx/cloud_field.rs",
+            "render/weather_vfx/cloud_shade.rs",
             "render/weather_vfx/cloud_sheets.rs",
             "render/weather_vfx/draw.rs",
             "render/weather_vfx/extract.rs",

@@ -296,6 +296,7 @@ pub fn spawn_pixel_world_camera(
     ));
     commands.spawn((
         PixelWorldSun,
+        crate::render::weather_vfx::cloud_shade::CloudShadedSun,
         DirectionalLight {
             color: Color::srgb(1.0, 0.96, 0.88),
             // Default exposure (EV100 9.7): ~0.7 of albedo on a sunlit top face, ambient ~0.3.
