@@ -8,6 +8,7 @@
 
 use bevy::prelude::*;
 
+use crate::construction::site_staging::{choose_level_depot_yard, yard_relief_m, YARD_RELIEF_BANDS_M};
 use crate::systems::navigation::offroad_speed::tile_grade;
 use crate::systems::water::{WorldStaticWaterDepth, WET_DEPTH_M};
 use crate::terrain::family::default_terrain_families;
@@ -17,18 +18,40 @@ use crate::terrain::generation::WorldGenDenseTerrainCache;
 const DRIVE_MAX_GRADE: f32 = 0.4;
 /// Bases keep this far apart (tiles, 768 m) unless the map has no room.
 const BASE_GAP_TILES: i32 = 48;
+/// Where there is no room for that: apart enough that two start clearings do not overlap, and at
+/// the very least not on one tile.
+const TIGHT_GAPS_TILES: [i32; 2] = [BASE_GAP_TILES / 4, 1];
 /// A landmass at least this share of the largest one is big enough to start on.
 const PLAYABLE_SHARE: usize = 4;
-/// Patches tried for a base, best first: half-width in tiles, steepest grade allowed in it.
+/// Patches tried for a base, best first: half-width that must be gentle, dry and free of trees, and
+/// steepest grade allowed in it.
 const BASE_PATCHES: [(i32, f32); 4] = [(3, 0.15), (2, 0.25), (1, DRIVE_MAX_GRADE), (0, DRIVE_MAX_GRADE)];
+/// A base may go this much further (tiles, 384 m) than its nearest good patch to give its depot yard
+/// more level ground. The yard is levelled anyway, so it is never worth crossing the map for.
+const YARD_SEARCH_TILES: i32 = 24;
+/// Steps of yard relief (m) worth moving a base for: level by the yard's own rule, then doubling, so
+/// a base does not move for a trivial gain.
+const BASE_YARD_BANDS_M: [f32; 3] = [YARD_RELIEF_BANDS_M[1], YARD_RELIEF_BANDS_M[1] * 2.0, YARD_RELIEF_BANDS_M[1] * 4.0];
+/// Yard band of a tile with no room for a yard at all: worse than any relief.
+const NO_YARD: usize = usize::MAX;
 /// Landmass id of a tile that is wet or too steep.
 const NO_LAND: u32 = u32::MAX;
+
+/// What a base tile has to offer: distance to the other bases, and the patch round it.
+#[derive(Clone, Copy, Debug)]
+struct BasePatch {
+    gap: i32,
+    half: i32,
+    max_grade: f32,
+}
 
 /// Startable ground of one generated world.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StartGround {
     size: IVec2,
     grade: Vec<f32>,
+    /// Ground height (m).
+    height: Vec<f32>,
     /// Landmass of each tile (4-connected ground, forest included: a player can fell it or build a
     /// road through it), or [`NO_LAND`] for water and cliffs.
     land: Vec<u32>,
@@ -65,7 +88,8 @@ impl StartGround {
                 wood.push(wooded);
             }
         }
-        Some(Self::from_open(IVec2::new(w, h), grade, &open, wood))
+        let height = dense.elevation.iter().map(|e| e * elevation_range_m).collect();
+        Some(Self { height, ..Self::from_open(IVec2::new(w, h), grade, &open, wood) })
     }
 
     fn from_open(size: IVec2, grade: Vec<f32>, open: &[bool], wood: Vec<bool>) -> Self {
@@ -97,7 +121,7 @@ impl StartGround {
             }
             area.push(tiles);
         }
-        Self { size, grade, land, wood, area }
+        Self { size, height: vec![0.0; grade.len()], grade, land, wood, area }
     }
 
     fn index(&self, t: IVec2) -> Option<usize> {
@@ -113,14 +137,25 @@ impl StartGround {
         self.area[land as usize] * PLAYABLE_SHARE >= largest
     }
 
-    /// Every tile within `half` of `t` is on `land` and no steeper than `max_grade`.
+    /// How level the depot yard's ground beside `t` is, by the rule that will place it: index into
+    /// [`BASE_YARD_BANDS_M`] (its length when steeper than all), or [`NO_YARD`]. Trees there do not
+    /// matter: the base's own clearing fells them.
+    fn yard_band(&self, t: IVec2, land: u32) -> usize {
+        let relief = |tiles: &[IVec2]| yard_relief_m(tiles, |p| self.index(p).map(|i| self.height[i]));
+        choose_level_depot_yard(t, |p| self.land_at(p) != Some(land), relief).map_or(NO_YARD, |yard| {
+            let uneven = relief(&yard.tiles);
+            BASE_YARD_BANDS_M.iter().position(|m| uneven <= *m).unwrap_or(BASE_YARD_BANDS_M.len())
+        })
+    }
+
+    /// Every tile within `half` of `t` is on `land`, no steeper than `max_grade` and not under trees.
     fn patch_ok(&self, t: IVec2, land: u32, half: i32, max_grade: f32) -> bool {
         // The middle first: it rejects most tiles at once.
         self.land_at(t) == Some(land)
             && (-half..=half).all(|dy| {
                 (-half..=half).all(|dx| {
                     self.index(t + IVec2::new(dx, dy))
-                        .is_some_and(|i| self.land[i] == land && !self.wood[i] && self.grade[i] <= max_grade)
+                        .is_some_and(|i| self.land[i] == land && self.grade[i] <= max_grade && !self.wood[i])
                 })
             })
     }
@@ -149,17 +184,52 @@ impl StartGround {
         })
     }
 
-    fn base_near(&self, wish: IVec2, land: u32, taken: &[IVec2]) -> Option<IVec2> {
-        [BASE_GAP_TILES, 0].into_iter().find_map(|gap| {
+    fn takes_base(&self, t: IVec2, land: u32, taken: &[IVec2], patch: BasePatch) -> bool {
+        taken.iter().all(|o| t.distance_squared(*o) >= patch.gap * patch.gap)
+            && self.patch_ok(t, land, patch.half, patch.max_grade)
+    }
+
+    /// The nearest patch to `wish` of the best kind there is, whatever its yard looks like.
+    fn patch_near(&self, wish: IVec2, land: u32, taken: &[IVec2]) -> Option<(IVec2, BasePatch)> {
+        [BASE_GAP_TILES, TIGHT_GAPS_TILES[0], TIGHT_GAPS_TILES[1]].into_iter().find_map(|gap| {
             BASE_PATCHES.into_iter().find_map(|(half, max_grade)| {
-                self.nearest(wish, |t| {
-                    taken.iter().all(|o| t.distance_squared(*o) >= gap * gap)
-                        && self.patch_ok(t, land, half, max_grade)
-                })
+                let patch = BasePatch { gap, half, max_grade };
+                self.nearest(wish, |t| self.takes_base(t, land, taken, patch)).map(|t| (t, patch))
             })
         })
-        // Forest from shore to shore: under the trees then, the depot yard clears its own ground.
-        .or_else(|| self.nearest(wish, |t| self.land_at(t) == Some(land) && !taken.contains(&t)))
+    }
+
+    /// Of the patches as good as `first` within [`YARD_SEARCH_TILES`] of it, the one in the best yard
+    /// band, nearest to `wish` inside the band.
+    fn level_yard_near(&self, wish: IVec2, first: IVec2, land: u32, taken: &[IVec2], patch: BasePatch) -> IVec2 {
+        let r = YARD_SEARCH_TILES;
+        let mut patches: Vec<IVec2> = (-r..=r)
+            .flat_map(|dy| (-r..=r).map(move |dx| IVec2::new(dx, dy)))
+            .filter(|d| d.length_squared() <= r * r)
+            .map(|d| first + d)
+            .filter(|t| self.takes_base(*t, land, taken, patch))
+            .collect();
+        patches.sort_unstable_by_key(|t| (t.distance_squared(wish), t.y, t.x));
+        let mut best = (NO_YARD, first);
+        for t in patches {
+            let band = self.yard_band(t, land);
+            if band < best.0 {
+                best = (band, t);
+            }
+            // The yard check is the dear part: nothing further out can beat level ground.
+            if band == 0 {
+                break;
+            }
+        }
+        best.1
+    }
+
+    fn base_near(&self, wish: IVec2, land: u32, taken: &[IVec2]) -> Option<IVec2> {
+        let wish = wish.clamp(IVec2::ZERO, self.size - IVec2::ONE);
+        self.patch_near(wish, land, taken)
+            .map(|(first, patch)| self.level_yard_near(wish, first, land, taken, patch))
+            // Forest from shore to shore: under the trees then, the depot yard clears its own ground.
+            .or_else(|| self.nearest(wish, |t| self.land_at(t) == Some(land) && !taken.contains(&t)))
     }
 
     /// A base tile for every wish, all on the one landmass that moves them least. Empty when the
@@ -201,6 +271,8 @@ impl StartGround {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::terrain::generation::world_generator_enhanced::generated_world_for_tests;
+    use crate::terrain::world_map_scale::TileExtentPreset;
 
     const PLAYER: IVec2 = IVec2::new(24, 24);
     const RIVAL: IVec2 = IVec2::new(104, 104);
@@ -272,6 +344,121 @@ mod tests {
         let grade = (0..side * side).map(|i| if i % side < 40 { 0.3 } else { 0.0 }).collect();
         let g = StartGround::from_open(IVec2::splat(side), grade, &vec![true; (side * side) as usize], vec![false; (side * side) as usize]);
         assert!(g.place_bases(&[PLAYER, RIVAL])[0].x >= 43);
+    }
+
+    /// Gentle enough to drive all over, but a yard is only level near the foot of the slope.
+    #[test]
+    fn a_base_takes_level_yard_ground_close_by_but_never_crosses_the_map_for_it() {
+        let side = 192;
+        let n = (side * side) as usize;
+        let slope_down_to = |foot: i32| {
+            let height = (0..side * side).map(|i| (foot - i % side).max(0) as f32 * 1.25).collect();
+            StartGround { height, ..StartGround::from_open(IVec2::splat(side), vec![0.125; n], &vec![true; n], vec![false; n]) }
+        };
+        let close = slope_down_to(50);
+        let bases = close.place_bases(&[PLAYER, RIVAL]);
+        let land = close.land_at(PLAYER).unwrap();
+        assert!(close.yard_band(PLAYER, land) > 0 && close.yard_band(bases[0], land) == 0, "{bases:?}");
+        assert_eq!(bases[0].y, PLAYER.y, "no further than it has to: {bases:?}");
+        assert!(bases[0].distance_squared(PLAYER) <= YARD_SEARCH_TILES * YARD_SEARCH_TILES, "{bases:?}");
+        assert_eq!(bases[1], RIVAL, "already level");
+        assert_eq!(slope_down_to(100).place_bases(&[PLAYER, RIVAL]), vec![PLAYER, RIVAL], "level ground is too far");
+    }
+
+    /// The shipped start on a world from the real generator: each base is dry, has the most
+    /// level yard ground near its nearest good patch and mostly open land round it, and
+    /// trucks can drive from one to the other.
+    fn assert_fair_start_on_generated_world(seed: u64, extent: TileExtentPreset) {
+        let (params, _, grid, dense) = generated_world_for_tests(seed, extent);
+        let water = WorldStaticWaterDepth::from_water_grid(
+            &grid,
+            &dense.elevation,
+            params.biome_tuning.shallow_water_height_max,
+            params.elevation_range_m,
+        );
+        let g = StartGround::survey(&dense, &water, params.elevation_range_m).expect("world ready");
+        let bases = g.place_bases(&[PLAYER, RIVAL]);
+        let at = format!("seed {seed}, {} tiles, {bases:?}", extent.tiles_per_axis());
+        assert_eq!(bases.len(), 2, "{at}");
+        for (i, (&base, wish)) in bases.iter().zip([PLAYER, RIVAL]).enumerate() {
+            assert!(water.is_wet_world(base.x, base.y) == Some(false) && g.holds_base(base), "dry: {at}");
+            let land = g.land_at(base).expect("on land");
+            let taken = &bases[..i];
+            let (first, patch) = g.patch_near(wish, land, taken).expect("a clear patch");
+            let near = |t: IVec2| t.distance_squared(first) <= YARD_SEARCH_TILES * YARD_SEARCH_TILES;
+            assert!(near(base) && g.takes_base(base, land, taken, patch), "strayed from {first}: {at}");
+            let band = g.yard_band(base, land);
+            assert_ne!(band, NO_YARD, "no room for a yard: {at}");
+            let better = (0..g.size.x * g.size.y)
+                .map(|i| IVec2::new(i % g.size.x, i / g.size.x))
+                .filter(|t| near(*t) && g.takes_base(*t, land, taken, patch))
+                .find(|t| g.yard_band(*t, land) < band);
+            assert_eq!(better, None, "more level yard ground than band {band} near {first}: {at}");
+            // Room to grow: at least half the ground within 24 tiles (384 m) can be driven to.
+            let around: Vec<IVec2> = (-24..=24)
+                .flat_map(|dy| (-24..=24).map(move |dx| base + IVec2::new(dx, dy)))
+                .filter(|t| g.index(*t).is_some())
+                .collect();
+            let open = around.iter().filter(|t| g.land_at(**t) == Some(land)).count();
+            assert!(open * 2 >= around.len(), "hemmed in ({open} of {}): {at}", around.len());
+        }
+        assert_eq!(g.land_at(bases[0]), g.land_at(bases[1]), "reachable by land: {at}");
+        assert_ne!(bases[0], bases[1], "{at}");
+    }
+
+    #[test]
+    fn a_generated_small_world_gives_both_sides_a_fair_start() {
+        assert_fair_start_on_generated_world(7, TileExtentPreset::TacticalSmall);
+    }
+
+    #[test]
+    #[ignore = "generates six worlds; run: powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib faction::start_ground -- --ignored"]
+    fn generated_worlds_of_several_seeds_and_sizes_give_both_sides_a_fair_start() {
+        for extent in [TileExtentPreset::TacticalSmall, TileExtentPreset::MediumSmall] {
+            for seed in [77, 4242, 14_046_650_793_090_929_382] {
+                assert_fair_start_on_generated_world(seed, extent);
+            }
+        }
+    }
+
+    #[test]
+    fn a_lone_clearing_never_takes_both_bases_on_one_tile() {
+        let side = 192;
+        let n = (side * side) as usize;
+        let wood = (0..side * side).map(|i| (IVec2::new(i % side, i / side) - IVec2::splat(60)).abs().max_element() > 3).collect();
+        let g = StartGround::from_open(IVec2::splat(side), vec![0.0; n], &vec![true; n], wood);
+        let bases = g.place_bases(&[PLAYER, RIVAL]);
+        assert_eq!(bases.len(), 2);
+        assert_ne!(bases[0], bases[1]);
+    }
+
+    /// Harsher than most generated worlds and cheap on large maps: scattered lakes and forest, the
+    /// same for the same seed.
+    #[test]
+    fn scattered_lakes_and_forest_on_several_map_sizes_leave_every_base_dry_and_connected() {
+        for side in [64, 128, 256, 512] {
+            for seed in [77_u64, 4242, 14_046_650_793_090_929_382] {
+                let mut state = seed;
+                let mut next = |m: i32| {
+                    state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                    ((state >> 33) % m as u64) as i32
+                };
+                let mut blob = |radius: i32| (IVec2::new(next(side), next(side)), 2 + next(radius));
+                let lakes: Vec<_> = (0..6).map(|_| blob(side / 8)).collect();
+                let woods: Vec<_> = (0..12).map(|_| blob(side / 6)).collect();
+                let inside = |list: &[(IVec2, i32)], i: i32| {
+                    list.iter().any(|(c, r)| IVec2::new(i % side, i / side).distance_squared(*c) < r * r)
+                };
+                let open: Vec<bool> = (0..side * side).map(|i| !inside(&lakes, i)).collect();
+                let wood = (0..side * side).map(|i| inside(&woods, i)).collect();
+                let g = StartGround::from_open(IVec2::splat(side), vec![0.0; open.len()], &open, wood);
+                let bases = g.place_bases(&[PLAYER, RIVAL]);
+                assert_eq!(bases.len(), 2, "{side} {seed}");
+                assert!(bases.iter().all(|b| g.land_at(*b).is_some_and(|l| g.playable(l))), "{side} {seed} {bases:?}");
+                assert_eq!(g.land_at(bases[0]), g.land_at(bases[1]), "{side} {seed} {bases:?}");
+                assert_ne!(bases[0], bases[1], "{side} {seed}");
+            }
+        }
     }
 
     #[test]
