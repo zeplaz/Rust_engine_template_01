@@ -9,6 +9,8 @@ use std::time::Instant;
 
 use serde::Serialize;
 
+use crate::dev::perf_scope_frame_log::FRAME_SCOPE_SLOTS;
+
 const WINDOW: usize = 300;
 const RETAINED_WINDOWS: usize = 12;
 const PRECEDING: usize = 30;
@@ -26,6 +28,85 @@ pub struct FrameObservation {
     /// Sum of retained scope durations, which can overlap.
     pub scope_ms: f32,
     pub scope_labels: usize,
+    /// Kept in memory only; dumped as [`StallAttribution`] for the worst stall.
+    #[serde(skip)]
+    pub(super) stages: FrameStages,
+}
+
+/// What one frame measured by stage. Fixed size, so sampling does not allocate.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct FrameStages {
+    /// `upd_*` scopes only; an empty label is an unused slot.
+    upd: [(&'static str, f32); FRAME_SCOPE_SLOTS],
+    gpu_gap_ms: Option<f32>,
+}
+
+impl FrameStages {
+    /// Only `upd_*` scopes time work; other stall labels are checkpoint intervals that
+    /// include waiting for the display.
+    pub(super) fn new(scopes: &[(&'static str, f32)], gpu_gap_ms: Option<f32>) -> Self {
+        let mut upd = [("", 0.0); FRAME_SCOPE_SLOTS];
+        let measured = scopes.iter().filter(|(label, _)| label.starts_with("upd_"));
+        for (slot, scope) in upd.iter_mut().zip(measured) {
+            *slot = *scope;
+        }
+        Self { upd, gpu_gap_ms }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct StageMs {
+    pub label: &'static str,
+    pub ms: f64,
+}
+
+/// Measured stage time over some frames.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct StageTotals {
+    pub frames: usize,
+    pub wall_ms: f64,
+    /// Costliest first.
+    pub stages: Vec<StageMs>,
+    /// Per-frame wall time beyond the summed scopes. Scopes can run in parallel, so this is
+    /// a lower bound.
+    pub unattributed_ms: f64,
+    /// Wall time minus the instrumented render total. It includes display wait and can cover
+    /// the same time as the stages, so it is never added to or subtracted from them.
+    pub gpu_gap_ms: Option<f64>,
+    pub gpu_gap_frames: usize,
+}
+
+impl StageTotals {
+    fn from_frames<'a>(frames: impl IntoIterator<Item = &'a FrameObservation>) -> Self {
+        let mut totals = Self::default();
+        for frame in frames {
+            totals.frames += 1;
+            totals.wall_ms += f64::from(frame.wall_ms);
+            let mut scoped_ms = 0.0;
+            for &(label, ms) in frame.stages.upd.iter().filter(|(l, _)| !l.is_empty()) {
+                let ms = f64::from(ms);
+                scoped_ms += ms;
+                match totals.stages.iter_mut().find(|s| s.label == label) {
+                    Some(stage) => stage.ms += ms,
+                    None => totals.stages.push(StageMs { label, ms }),
+                }
+            }
+            totals.unattributed_ms += (f64::from(frame.wall_ms) - scoped_ms).max(0.0);
+            if let Some(gap) = frame.stages.gpu_gap_ms {
+                *totals.gpu_gap_ms.get_or_insert(0.0) += f64::from(gap);
+                totals.gpu_gap_frames += 1;
+            }
+        }
+        totals.stages.sort_by(|a, b| b.ms.total_cmp(&a.ms));
+        totals
+    }
+}
+
+/// The stall frame and the frames before it, kept apart so the lead-up does not dilute it.
+#[derive(Clone, Debug, Serialize)]
+pub struct StallAttribution {
+    pub stall: StageTotals,
+    pub preceding: StageTotals,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize)]
@@ -113,6 +194,7 @@ impl FrameWindow {
 pub struct StallHistory {
     pub preceding: Vec<FrameObservation>,
     pub stall: FrameObservation,
+    pub attribution: StallAttribution,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -177,6 +259,10 @@ impl FramePerformanceCapture {
             self.worst_stall = Some(StallHistory {
                 preceding: self.preceding.iter().copied().collect(),
                 stall: sample,
+                attribution: StallAttribution {
+                    stall: StageTotals::from_frames([&sample]),
+                    preceding: StageTotals::from_frames(&self.preceding),
+                },
             });
         }
         if self.preceding.len() == PRECEDING {
@@ -233,7 +319,33 @@ mod tests {
             post_egui_ms: None,
             scope_ms: 2.0,
             scope_labels: 1,
+            stages: FrameStages::new(&[], None),
         }
+    }
+
+    #[test]
+    fn worst_stall_attributes_only_upd_scopes_and_reports_the_rest() {
+        let mut capture = FramePerformanceCapture::new(Instant::now());
+        for frame in 1..=2 {
+            let mut before = sample(frame, 10.0);
+            before.stages = FrameStages::new(&[("upd_a", 4.0)], None);
+            capture.push(before);
+        }
+        let mut stall = sample(3, 1500.0);
+        stall.stages = FrameStages::new(
+            &[("upd_a", 100.0), ("view_fire", 900.0), ("upd_b", 300.0)],
+            Some(1200.0),
+        );
+        capture.push(stall);
+        let attribution = capture.snapshot().worst_stall.unwrap().attribution;
+        let stall = attribution.stall;
+        let labels: Vec<_> = stall.stages.iter().map(|s| s.label).collect();
+        assert_eq!(labels, ["upd_b", "upd_a"]);
+        assert_eq!(stall.unattributed_ms, 1100.0);
+        assert_eq!((stall.gpu_gap_ms, stall.gpu_gap_frames), (Some(1200.0), 1));
+        let preceding = attribution.preceding;
+        assert_eq!((preceding.frames, preceding.stages[0].ms), (2, 8.0));
+        assert_eq!((preceding.unattributed_ms, preceding.gpu_gap_ms), (12.0, None));
     }
 
     #[test]
@@ -275,6 +387,22 @@ mod tests {
             .snapshot()
             .windows
             .is_empty());
+    }
+
+    #[test]
+    fn windows_close_on_the_300th_sample_without_overlap() {
+        let mut capture = FramePerformanceCapture::new(Instant::now());
+        for frame in 1..WINDOW as u64 {
+            capture.push(sample(frame, 10.0));
+        }
+        assert!(capture.snapshot().windows.is_empty());
+        capture.push(sample(WINDOW as u64, 10.0));
+        let full = capture.snapshot();
+        assert!(full.current_window.is_none());
+        assert_eq!((full.windows[0].first_frame, full.windows[0].last_frame), (1, 300));
+        assert_eq!((full.windows[0].samples, full.windows[0].missing_frames), (WINDOW, 0));
+        capture.push(sample(WINDOW as u64 + 1, 10.0));
+        assert_eq!(capture.snapshot().current_window.unwrap().first_frame, 301);
     }
 
     #[test]

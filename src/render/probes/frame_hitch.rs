@@ -18,7 +18,7 @@ use crate::dev::perf_scope_frame_log::take_frame_scopes;
 use crate::systems::sim_control::SimTick;
 
 use super::frame_perf::FrameWallClock;
-use super::frame_performance::{FrameObservation, FramePerformanceCapture};
+use super::frame_performance::{FrameObservation, FramePerformanceCapture, FrameStages};
 pub use super::frame_performance::FramePerformanceSnapshot;
 
 pub const HITCH_MS_RELEASE: f32 = 50.0;
@@ -204,6 +204,10 @@ pub fn detect_frame_hitches(
                 post_egui_ms: phases.map(|p| p.2),
                 scope_ms,
                 scope_labels: scopes.len,
+                stages: FrameStages::new(
+                    &scopes.entries[..scopes.len],
+                    phases.map(|_| wall.gpu_gap_ms),
+                ),
             });
         }
     }

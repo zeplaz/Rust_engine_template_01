@@ -2,13 +2,15 @@
 //! `tools/sim_review/construction_chart.py`: one row per construction site — centre tile, phase,
 //! stage progress, per-material bill (required / delivered / consumed), damage stage, and sim
 //! ticks spent in each phase so far. `site_id` joins `logistics_legs` / `logistics` rows.
+//! `walls` is the water touching the building from outside (now and the run's peak); `destroyed`
+//! lists removed sites with the demolish funnel's cause and their wall peak.
 
 use std::collections::{BTreeMap, HashMap};
 
 use bevy::prelude::*;
 use serde_json::json;
 
-use crate::construction::{DestructibleDamage, SiteStageProgress};
+use crate::construction::{CollapsePending, DestroyCause, DestructibleDamage, SiteDestroyed, SiteStageProgress};
 use crate::dev::sim_run_dump::{SimDumpArm, SimRunDump};
 use crate::economy::logistics::orders::construction_demand::{manifest_consumed, manifest_material, CONSTRUCTION_MATERIALS};
 use crate::economy::logistics::orders::LogisticsOrderSiteId;
@@ -22,7 +24,74 @@ pub struct PhaseClock {
     ticks_by_phase: BTreeMap<String, u64>,
 }
 
+/// Sim ticks between wall-water samples.
+const WALL_SAMPLE_TICKS: u64 = 10;
+/// Destroyed sites kept (oldest dropped).
+const DESTROYED_KEPT: usize = 256;
+
+/// Deepest water (m) and fastest current (m/s); the two need not be from the same tile or tick.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct WallWater {
+    depth_m: f32,
+    speed_mps: f32,
+}
+
+impl WallWater {
+    fn max(self, o: Self) -> Self {
+        Self { depth_m: self.depth_m.max(o.depth_m), speed_mps: self.speed_mps.max(o.speed_mps) }
+    }
+}
+
+/// Water on the tiles that touch the footprint's walls from outside (4-neighbours).
+fn wall_water(tiles: &[IVec2], sample: impl Fn(IVec2) -> (f32, f32)) -> WallWater {
+    let set: std::collections::HashSet<IVec2> = tiles.iter().copied().collect();
+    tiles
+        .iter()
+        .flat_map(|t| [IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y].map(|d| *t + d))
+        .filter(|n| !set.contains(n))
+        .fold(WallWater::default(), |w, n| {
+            let (depth_m, speed_mps) = sample(n);
+            w.max(WallWater { depth_m, speed_mps })
+        })
+}
+
+fn cause_label(cause: DestroyCause) -> &'static str {
+    match cause {
+        DestroyCause::Blast { .. } => "blast",
+        DestroyCause::Fire => "fire",
+        DestroyCause::Structural => "structural",
+        DestroyCause::PlayerDemolish => "player_demolish",
+    }
+}
+
+/// Run-long wall-water peaks per standing site, and the removed sites.
+#[derive(Default)]
+pub struct WallBook {
+    last_sample: Option<u64>,
+    peaks: HashMap<Entity, WallWater>,
+    destroyed: std::collections::VecDeque<serde_json::Value>,
+    destroyed_total: u64,
+}
+
+impl WallBook {
+    fn removed(&mut self, tick: u64, ev: &SiteDestroyed, now: WallWater) {
+        let peak = self.peaks.remove(&ev.entity).unwrap_or_default().max(now);
+        self.destroyed_total += 1;
+        if self.destroyed.len() >= DESTROYED_KEPT {
+            self.destroyed.pop_front();
+        }
+        self.destroyed.push_back(json!({
+            "tick": tick,
+            "origin": [ev.origin.x, ev.origin.z],
+            "cause": cause_label(ev.cause),
+            "wall_depth_peak_m": peak.depth_m,
+            "wall_speed_peak_mps": peak.speed_mps,
+        }));
+    }
+}
+
 type SiteRow<'a> = (
+    Entity,
     &'a ConstructionSite,
     Option<&'a PlannedSite>,
     Option<&'a SiteStageProgress>,
@@ -31,6 +100,8 @@ type SiteRow<'a> = (
     Option<&'a SiteFootprint>,
     Option<&'a LogisticsOrderSiteId>,
     Has<crate::construction::SiteStructuralRoles>,
+    Option<&'a CollapsePending>,
+    Option<&'a crate::systems::fire::SiteFireState>,
 );
 
 /// Writes the `construction_sites` section.
@@ -39,10 +110,12 @@ pub fn dump_construction_sites_section(
     sites: Query<SiteRow>,
     water: crate::systems::water::WaterTileProbe,
     mut clocks: Local<HashMap<u64, PhaseClock>>,
+    mut walls: Local<WallBook>,
+    destroyed: Option<MessageReader<SiteDestroyed>>,
     mut dump: ResMut<SimRunDump>,
 ) {
     let now = arm.tick;
-    for (site, ..) in &sites {
+    for (_, site, ..) in &sites {
         let phase = format!("{:?}", site.phase);
         let c = clocks.entry(site.site_id).or_insert_with(|| PhaseClock { phase: phase.clone(), since_tick: now, ..default() });
         if c.phase != phase {
@@ -50,12 +123,28 @@ pub fn dump_construction_sites_section(
             c.since_tick = now;
         }
     }
+    let sample = |t: IVec2| (water.depth_m(t), water.flow(t).length());
+    if let Some(mut destroyed) = destroyed {
+        for ev in destroyed.read() {
+            walls.removed(now, ev, wall_water(&ev.tiles, sample));
+        }
+    }
+    if arm.due || walls.last_sample.is_none_or(|t| now >= t + WALL_SAMPLE_TICKS) {
+        walls.last_sample = Some(now);
+        for (e, _, _, _, _, _, fp, ..) in &sites {
+            if let Some(f) = fp {
+                let w = wall_water(&f.tiles, sample);
+                let peak = walls.peaks.entry(e).or_default();
+                *peak = peak.max(w);
+            }
+        }
+    }
     if !arm.due {
         return;
     }
     let rows: Vec<_> = sites
         .iter()
-        .map(|(site, planned, stage, manifest, damage, fp, sid, roles)| {
+        .map(|(e, site, planned, stage, manifest, damage, fp, sid, roles, collapsing, fire)| {
             // Flood on the footprint: deepest water (m) and fastest current (m/s) over its tiles,
             // and whether the site is wired to the flood damage check (structural roles).
             // (against its walls too: the sim flows round a standing building).
@@ -89,6 +178,8 @@ pub fn dump_construction_sites_section(
             if let Some(c) = clock {
                 *ticks_by_phase.entry(c.phase.clone()).or_default() += now.saturating_sub(c.since_tick);
             }
+            let wall = fp.map_or_else(WallWater::default, |f| wall_water(&f.tiles, sample));
+            let peak = walls.peaks.get(&e).copied().unwrap_or_default().max(wall);
             json!({
                 "construction_id": site.site_id,
                 "site_id": sid.map(|s| s.0 .0),
@@ -104,8 +195,57 @@ pub fn dump_construction_sites_section(
                 "ticks_in_phase": clock.map(|c| now.saturating_sub(c.since_tick)),
                 "ticks_by_phase": ticks_by_phase,
                 "flood": { "depth_max_m": depth, "speed_max_mps": speed, "planned": planned.is_some(), "roles": roles },
+                "walls": {
+                    "depth_m": wall.depth_m, "speed_mps": wall.speed_mps,
+                    "depth_peak_m": peak.depth_m, "speed_peak_mps": peak.speed_mps,
+                },
+                "collapse_cause": collapsing.map(|c| cause_label(c.cause)),
+                // Fire's own record. Blast and flood publish no cause for a site still standing.
+                "fire": fire.map(|f| json!({ "stage": format!("{:?}", f.stage), "integrity": f.integrity })),
             })
         })
         .collect();
-    dump.put_value("construction_sites", json!({ "tick": now, "sites": rows }));
+    dump.put_value(
+        "construction_sites",
+        json!({ "tick": now, "sites": rows, "destroyed_total": walls.destroyed_total, "destroyed": walls.destroyed }),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wall_water_reads_only_the_tiles_outside_the_walls() {
+        let tiles = [IVec2::new(1, 1), IVec2::new(2, 1)];
+        let w = wall_water(&tiles, |t| match (t.x, t.y) {
+            (1, 1) | (2, 1) => (9.0, 9.0), // own floor
+            (0, 1) => (0.4, 1.0),
+            (2, 2) => (0.1, 4.0),
+            (0, 0) => (7.0, 7.0), // diagonal: touches no wall
+            _ => (0.0, 0.0),
+        });
+        assert_eq!(w, WallWater { depth_m: 0.4, speed_mps: 4.0 });
+    }
+
+    #[test]
+    fn a_removed_site_keeps_its_cause_and_wall_peak() {
+        let mut book = WallBook::default();
+        let entity = Entity::PLACEHOLDER;
+        book.peaks.insert(entity, WallWater { depth_m: 2.0, speed_mps: 3.0 });
+        let ev = SiteDestroyed {
+            entity,
+            origin: crate::strategic::BuildSiteTile { x: 4, z: 5 },
+            tiles: vec![IVec2::new(4, 5)],
+            height_m: 6.0,
+            material: crate::construction::SiteMaterial::Timber,
+            cause: DestroyCause::Structural,
+            phase: crate::strategic::SiteConstructionPhase::default(),
+        };
+        book.removed(40, &ev, WallWater::default());
+        assert_eq!(book.destroyed[0]["cause"], "structural");
+        assert_eq!(book.destroyed[0]["wall_depth_peak_m"], 2.0);
+        assert_eq!(book.destroyed_total, 1);
+        assert!(book.peaks.is_empty());
+    }
 }

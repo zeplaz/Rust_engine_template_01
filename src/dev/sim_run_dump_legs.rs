@@ -186,6 +186,7 @@ pub fn dump_road_graph_section(
     network: Option<Res<crate::construction::CorridorNetwork>>,
     works: Option<Res<crate::construction::corridor_works::CorridorWorksBook>>,
     bridges: Option<Res<crate::construction::bridges::BridgeBook>>,
+    condition: Option<Res<crate::economy::logistics::road_condition::RoadConditionBook>>,
     mut dump: ResMut<SimRunDump>,
 ) {
     if !arm.due {
@@ -211,6 +212,8 @@ pub fn dump_road_graph_section(
                     json!({
                         "id": id.0, "profile": m.profile, "head": tile(&m.head_key), "tail": tile(&m.tail_key),
                         "trucks": trucks, "closed": closed.contains(id),
+                        "damage": condition.as_deref().map(|c| c.damage(*id)),
+                        "time_mul": condition.as_deref().map(|c| c.time_mul(*id)),
                     })
                 })
                 .collect()

@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use crate::construction::{SUBSTATION_CATALOG, TRANSFORMER_CATALOG};
 use crate::dev::sim_run_dump::{SimDumpArm, SimRunDump};
 use crate::economy::activation::BuildingDefinitionRef;
+use crate::economy::logistics::orders::FactionSlot;
 use crate::entities::production::power::{PowerFlowBook, PowerPlant};
 use crate::infrastructure::{
     footprint_attach_rects, PowerAttachBook, PowerBusRole, UtilityConnection, UtilityGraph,
@@ -39,6 +40,60 @@ fn load_service_status(demand: f32, served: f32, shed: bool, island: Option<u32>
     else if shed { "shed" }
     else if served + f32::EPSILON < demand { "unserved" }
     else { "served" }
+}
+
+/// Why each plant-less island is cut off, read from its boundary links, so a temporary
+/// protection trip is told apart from a deliberately opened switch. An island that also
+/// borders damage or works gets no entry: the cause is then not established.
+fn island_isolation(
+    utility: &UtilityGraph,
+    flow: &PowerFlowBook,
+    attach: &PowerAttachBook,
+    switches: Option<&crate::entities::production::power::PowerSwitchBook>,
+    trips: Option<&crate::entities::production::power::PowerTripBook>,
+) -> std::collections::HashMap<u32, &'static str> {
+    use crate::entities::production::power::{GridElement, PowerSwitchState};
+    let dead: std::collections::HashSet<u32> =
+        flow.islands.iter().filter(|i| i.plants == 0).map(|i| i.id).collect();
+    let (mut tripped, mut opened, mut damaged) =
+        (std::collections::HashSet::new(), std::collections::HashSet::new(), std::collections::HashSet::new());
+    for e in &utility.power_edges {
+        let state = switches.and_then(|b| b.by_link.get(&e.link_id)).map(|s| s.state);
+        let trip = matches!(state, Some(PowerSwitchState::Tripped | PowerSwitchState::LockedOut))
+            || trips.is_some_and(|t| {
+                t.tripped.keys().any(|el| match el {
+                    GridElement::Line(id) => *id == e.link_id,
+                    GridElement::Yard(yard) => attach
+                        .attach
+                        .get(yard)
+                        .is_some_and(|ns| ns.contains(&e.from) || ns.contains(&e.to)),
+                })
+            });
+        let set = if trip {
+            &mut tripped
+        } else if state == Some(PowerSwitchState::Open) {
+            &mut opened
+        } else if attach.blocked_links.contains(&e.link_id) && !attach.tripped_links.contains(&e.link_id) {
+            &mut damaged
+        } else {
+            continue;
+        };
+        for node in [e.from, e.to] {
+            if let Some(isl) = flow.island_of_node.get(&node).filter(|i| dead.contains(*i)) {
+                set.insert(*isl);
+            }
+        }
+    }
+    dead.into_iter()
+        .filter(|i| !damaged.contains(i))
+        .filter_map(|i| {
+            if tripped.contains(&i) {
+                Some((i, "protection_trip"))
+            } else {
+                opened.contains(&i).then_some((i, "open_switch"))
+            }
+        })
+        .collect()
 }
 
 /// Most buildings / nodes / edges written (keeps a big procedural world's dump small).
@@ -187,6 +242,7 @@ pub fn power_flow_value(
     power_events: Option<&crate::entities::production::power::PowerEventBook>,
     trips: Option<&crate::entities::production::power::PowerTripBook>,
     places: &Query<PowerDumpPlace>,
+    factions: &Query<&FactionSlot>,
 ) -> Value {
     use crate::entities::production::power::PowerSwitchState;
     let pos: std::collections::HashMap<u64, Vec2> = utility
@@ -267,6 +323,7 @@ pub fn power_flow_value(
             json!([n.key, p.x, p.y, island(n.id)])
         })
         .collect();
+    let isolation = island_isolation(utility, flow, attach, switches, trips);
     let mut plants = Vec::new();
     let mut loads = Vec::new();
     let mut entities: Vec<_> = flow.buildings.iter().collect();
@@ -288,12 +345,14 @@ pub fn power_flow_value(
                 "entity": entity.to_bits(),
                 "site_id": site.map(|s| s.site_id),
                 "owner_entity": site.map(|s| s.owner.to_bits()),
+                "owner_slot": site.and_then(|s| factions.get(s.owner).ok()).map(|f| f.0),
                 "phase": site.map(|s| format!("{:?}", s.phase)),
                 "catalog": def.map(|d| d.catalog_id.as_str()),
                 "eligible": true,
                 "attach_node_ids": attach.attach.get(entity).cloned().unwrap_or_default(),
                 "energized": attach.attach.get(entity).is_some_and(|ns| ns.iter().any(|n| attach.powered.contains(n))),
                 "service_status": load_service_status(state.demand_mw, state.served_mw, state.shed, state.island),
+                "isolated_by": state.island.and_then(|i| isolation.get(&i).copied()),
                 "intentional_idle": Value::Null,
                 "pending": Value::Null,
                 "x": x, "z": z, "demand_mw": state.demand_mw, "served_mw": state.served_mw,
@@ -463,6 +522,7 @@ pub fn dump_power_flow_section(
     attach: Option<Res<PowerAttachBook>>,
     protection: PowerProtectionReads,
     places: Query<PowerDumpPlace>,
+    factions: Query<&FactionSlot>,
     mut dump: ResMut<SimRunDump>,
 ) {
     if !arm.due {
@@ -482,6 +542,7 @@ pub fn dump_power_flow_section(
             protection.events.as_deref(),
             protection.trips.as_deref(),
             &places,
+            &factions,
         ),
     );
 }
@@ -494,6 +555,7 @@ pub fn snap_power_stages_on_mark_system(
     attach: Option<Res<PowerAttachBook>>,
     protection: PowerProtectionReads,
     places: Query<PowerDumpPlace>,
+    factions: Query<&FactionSlot>,
     mut book: ResMut<PowerStageSnapBook>,
 ) {
     let (Some(utility), Some(flow), Some(attach)) = (utility, flow, attach) else {
@@ -508,6 +570,7 @@ pub fn snap_power_stages_on_mark_system(
             protection.events.as_deref(),
             protection.trips.as_deref(),
             &places,
+            &factions,
         );
         if let Some(obj) = snap.as_object_mut() {
             obj.insert("stage".into(), json!(mark.name));
@@ -518,6 +581,32 @@ pub fn snap_power_stages_on_mark_system(
             book.stages.remove(0);
         }
     }
+}
+
+/// Writes the `ai_plant_spots` section (SETTLE-SPOT): how often each AI plant spot was sent and
+/// held back, so repeated refusals can be measured. The commit funnel publishes no refusal.
+pub fn dump_ai_plant_spots_section(
+    arm: Res<SimDumpArm>,
+    spots: Option<Res<crate::ai::faction::power::PlantSpotMemory>>,
+    mut dump: ResMut<SimRunDump>,
+) {
+    let Some(spots) = spots.filter(|_| arm.due) else {
+        return;
+    };
+    let tiles: Vec<_> = spots
+        .sent
+        .iter()
+        .map(|(&(slot, x, z), &sent)| {
+            let held = spots.held.get(&(slot, x, z)).copied().unwrap_or(0);
+            json!({ "slot": slot, "tile": [x, z], "sent": sent, "held": held })
+        })
+        .collect();
+    let blocked: Vec<_> = spots
+        .blocked
+        .iter()
+        .map(|(&(slot, reason), &passes)| json!({ "slot": slot, "reason": reason, "passes": passes }))
+        .collect();
+    dump.put_value("ai_plant_spots", json!({ "tiles": tiles, "blocked": blocked }));
 }
 
 /// Writes the `power_stages` section (named snaps collected during the run).
@@ -563,12 +652,40 @@ mod tests {
     }
 
     #[test]
+    fn isolation_tells_trip_from_opened_switch_and_leaves_damage_unknown() {
+        use crate::entities::production::power::flow::IslandFlow;
+        use crate::entities::production::power::{GridElement, PowerSwitchBook, PowerTripBook};
+
+        let graph = hydrate_utility_graph_from_snapshot(&line_snapshot());
+        let feeder = graph.power_edges.iter().find(|e| e.link_id == 3).expect("drop link");
+        let mut flow = PowerFlowBook::default();
+        flow.island_of_node.insert(feeder.to, 7);
+        flow.islands.push(IslandFlow { id: 7, loads: 1, ..Default::default() });
+        let mut attach = PowerAttachBook::default();
+        let mut trips = PowerTripBook::default();
+        trips.tripped.insert(GridElement::Line(3), 5.0);
+        let tripped = island_isolation(&graph, &flow, &attach, None, Some(&trips));
+        assert_eq!(tripped.get(&7), Some(&"protection_trip"));
+        let mut switches = PowerSwitchBook::default();
+        switches.ensure(3, true);
+        let opened = island_isolation(&graph, &flow, &attach, Some(&switches), None);
+        assert_eq!(opened.get(&7), Some(&"open_switch"));
+        // A second, damaged boundary link leaves the cause unestablished.
+        flow.island_of_node.insert(feeder.from, 7);
+        attach.blocked_links.insert(2);
+        flow.island_of_node.extend(
+            graph.power_edges.iter().filter(|e| e.link_id == 2).map(|e| (e.to, 7)),
+        );
+        assert!(island_isolation(&graph, &flow, &attach, Some(&switches), None).is_empty());
+    }
+
+    #[test]
     fn flow_dump_counts_disconnected_site_without_changing_dispatch_denominator() {
         use crate::entities::production::power::flow::{BuildingPowerState, IslandFlow};
         use crate::strategic::{SiteArchetype, SiteConstructionPhase};
 
         let mut app = App::new();
-        let owner = app.world_mut().spawn_empty().id();
+        let owner = app.world_mut().spawn(FactionSlot(1)).id();
         let served = app.world_mut().spawn(Transform::default()).id();
         let terminal = app.world_mut().spawn((
             Transform::from_xyz(3384.0, 0.0, 3312.0),
@@ -598,6 +715,7 @@ mod tests {
         assert_eq!(dump["load_rows_complete"], json!(true));
         let row = dump["loads"].as_array().unwrap().iter().find(|row| row["site_id"] == json!(5)).unwrap();
         assert_eq!(row["owner_entity"], json!(owner.to_bits()));
+        assert_eq!(row["owner_slot"], json!(1));
         assert_eq!(row["service_status"], json!("disconnected"));
         assert!(row["pending"].is_null());
     }

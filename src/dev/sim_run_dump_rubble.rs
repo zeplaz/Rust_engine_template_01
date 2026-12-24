@@ -49,6 +49,7 @@ pub fn dump_rubble_section(
             "tiles_lowered": lowered,
             "max_raise_m": max_raise_m,
             "max_dig_m": max_dig_m,
+            "tiles_cut_over_4_m": ground.delta_m.iter().filter(|d| **d < -4.0).count(),
             "net_volume_m3": ground.net_volume_m3(),
             "debris_blocked_tiles": debris.as_ref().map_or(0, |d| d.blocked.len()),
             "ruin_blocked_tiles": debris.as_ref().map_or(0, |d| d.ruins.len()),

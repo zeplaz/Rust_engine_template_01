@@ -24,14 +24,49 @@ def ordered_stages(d: dict) -> list[dict]:
     return sorted(stages, key=lambda s: s.get("tick") if isinstance(s.get("tick"), (int, float)) else float("inf"))
 
 
-def service_evidence(s: dict) -> str:
-    def value(v: object) -> str:
-        if v is None:
-            return "unknown"
-        if isinstance(v, bool):
-            return str(v).lower()
-        return f"{v:g}" if isinstance(v, (int, float)) else str(v)
+def value(v: object) -> str:
+    """Missing is `unknown`; ints are ids and print in full."""
+    if v is None:
+        return "unknown"
+    if isinstance(v, bool):
+        return str(v).lower()
+    return f"{v:g}" if isinstance(v, float) else str(v)
 
+
+def site_cause(r: dict) -> str:
+    """served / tripped / switch_open / intentionally_idle / disconnected / shed / unknown, from recorded evidence only."""
+    demand, served = r.get("demand_mw"), r.get("served_mw")
+    if r.get("intentional_idle") is True:
+        return "intentionally_idle"
+    if demand is not None and served is not None and demand > 0 and served + 1e-6 >= demand:
+        return "served"
+    cut = {"protection_trip": "tripped", "open_switch": "switch_open"}.get(r.get("isolated_by"))
+    if cut:
+        return cut
+    status = r.get("service_status")
+    return status if status in ("disconnected", "shed") else "unknown"
+
+
+def site_text(r: dict) -> str:
+    island = "none" if "island" in r and r["island"] is None else value(r.get("island"))
+    return (f"site:{value(r.get('site_id'))} owner_entity:{value(r.get('owner_entity'))} "
+            f"status:{value(r.get('service_status'))} nodes:{value(r.get('attach_node_ids'))} "
+            f"island:{island} pending:{value(r.get('pending'))} "
+            f"demand:{value(r.get('demand_mw'))}MW served:{value(r.get('served_mw'))}MW "
+            f"owner_slot:{value(r.get('owner_slot'))} catalog:{value(r.get('catalog'))} cause:{site_cause(r)}")
+
+
+def site_order(r: dict) -> tuple:
+    return (r.get("site_id") is None, r.get("site_id") or 0, r.get("entity") or 0)
+
+
+def site_lines(s: dict, include_served: bool = False) -> list[str]:
+    """One line per eligible load row, island or not; by default only those not fully served."""
+    loads = [r for r in s.get("loads") or [] if r.get("eligible") is True]
+    return [site_text(r) for r in sorted(loads, key=site_order) if include_served or site_cause(r) != "served"]
+
+
+def service_evidence(s: dict) -> str:
     dispatch = f"dispatch={value(s.get('served_mw'))}/{value(s.get('demand_mw'))}MW"
     loads = s.get("loads") or []
     protection = f" trips_total={value(s.get('trips_total'))} yards_tripped={value(s.get('yards_tripped'))}"
@@ -48,19 +83,14 @@ def service_evidence(s: dict) -> str:
     candidates = [r for r in loads if r.get("eligible") is True
                   and r.get("demand_mw") is not None and r.get("served_mw") is not None
                   and r["demand_mw"] > r["served_mw"] + 1e-6]
-    candidates.sort(key=lambda r: (r.get("site_id") is None, r.get("site_id") or 0, r.get("entity") or 0))
+    candidates.sort(key=site_order)
     first = candidates[0] if candidates else None
     complete = s.get("load_rows_complete") is True and all(
         r.get("eligible") is not None and (r.get("eligible") is False or
         (r.get("demand_mw") is not None and r.get("served_mw") is not None)) for r in loads)
     detail = "first_unserved=none" if complete and served + 1e-6 >= demand else "first_unserved=unknown (rows incomplete or aggregate deficit)"
     if first:
-        detail = (f"{'first_unserved' if complete else 'first_observed_unserved'}="
-                  f"site:{value(first.get('site_id'))} owner_entity:{value(first.get('owner_entity'))} "
-                  f"status:{value(first.get('service_status'))} nodes:{value(first.get('attach_node_ids'))} "
-                  f"island:{value(first.get('island')) if 'island' not in first or first['island'] is not None else 'none'} "
-                  f"pending:{value(first.get('pending'))} "
-                  f"demand:{value(first.get('demand_mw'))}MW served:{value(first.get('served_mw'))}MW")
+        detail = f"{'first_unserved' if complete else 'first_observed_unserved'}={site_text(first)}"
     return (f"{dispatch} eligible={served:g}/{demand:g}MW "
             f"disconnected={value(s.get('disconnected_demand_mw'))}MW {detail} "
             f"intentional_idle={value(s.get('intentional_idle_load_count'))} "
@@ -192,8 +222,12 @@ def main() -> int:
     for s in st:
         print(f"  tick={s.get('tick', 'unknown')} {s.get('stage'):<16} {service_evidence(s)}")
         print(f"    plants(type,island,owners,disp)={owners_of_plant_islands(s)}")
+        for line in site_lines(s):
+            print(f"    not_served {line}")
     if d.get("power_flow"):
         print(f"  final {service_evidence(d['power_flow'])}")
+        for line in site_lines(d["power_flow"], include_served=True):
+            print(f"    eligible {line}")
     return 0
 
 

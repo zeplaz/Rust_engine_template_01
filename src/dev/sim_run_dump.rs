@@ -168,6 +168,36 @@ impl SimRunDumpState {
         self.series.get(key).map_or_else(|| Series::default().json(), Series::json)
     }
 
+    /// One frame, `elapsed_secs` after the first one seen. Past [`PERF_SAMPLE_CAP`] only the
+    /// retained percentile samples stop growing; wall time, frames and hitches keep counting.
+    fn record_frame(&mut self, elapsed_secs: f32, wall_ms: f32, hitch: Option<HitchRecord>) {
+        self.frames_seen += 1;
+        if self.frames_seen <= PERF_WARMUP_FRAMES || elapsed_secs < PERF_WARMUP_SECS {
+            return;
+        }
+        self.measured_frame_count += 1;
+        self.measured_wall_ms += f64::from(wall_ms);
+        if self.frame_ms.len() < PERF_SAMPLE_CAP {
+            self.frame_ms.push(wall_ms);
+        }
+        let Some(rec) = hitch else {
+            return;
+        };
+        self.hitches += 1;
+        if rec.dt_ms >= STALL_MS {
+            self.stalls += 1;
+        }
+        let worst = &mut self.worst_hitches;
+        if worst.len() < PERF_WORST_HITCHES {
+            worst.push(rec);
+        } else if let Some(min) = worst.iter_mut().min_by(|a, b| a.dt_ms.total_cmp(&b.dt_ms)) {
+            if rec.dt_ms > min.dt_ms {
+                *min = rec;
+            }
+        }
+        worst.sort_by(|a, b| b.dt_ms.total_cmp(&a.dt_ms));
+    }
+
     /// Frame-time stats after warm-up, hitch counts (threshold from [`FrameHitchLog`]), the worst
     /// hitch frames with their top `PerfScope`s, and a downsampled series for the dashboard.
     pub(crate) fn perf_json(&self, hitch: Option<&FrameHitchLog>) -> Value {
@@ -341,32 +371,8 @@ fn sample_frame_time(hitch: Option<Res<FrameHitchLog>>, mut state: ResMut<SimRun
     let Some(hitch) = hitch else {
         return;
     };
-    state.frames_seen += 1;
-    let first = *state.first_frame_at.get_or_insert_with(std::time::Instant::now);
-    if state.frames_seen <= PERF_WARMUP_FRAMES || first.elapsed().as_secs_f32() < PERF_WARMUP_SECS {
-        return;
-    }
-    state.measured_frame_count += 1;
-    state.measured_wall_ms += f64::from(hitch.last_frame_ms);
-    if state.frame_ms.len() < PERF_SAMPLE_CAP {
-        state.frame_ms.push(hitch.last_frame_ms);
-    }
-    let Some(rec) = hitch.this_frame else {
-        return;
-    };
-    state.hitches += 1;
-    if rec.dt_ms >= STALL_MS {
-        state.stalls += 1;
-    }
-    let worst = &mut state.worst_hitches;
-    if worst.len() < PERF_WORST_HITCHES {
-        worst.push(rec);
-    } else if let Some(min) = worst.iter_mut().min_by(|a, b| a.dt_ms.total_cmp(&b.dt_ms)) {
-        if rec.dt_ms > min.dt_ms {
-            *min = rec;
-        }
-    }
-    worst.sort_by(|a, b| b.dt_ms.total_cmp(&a.dt_ms));
+    let elapsed = state.first_frame_at.get_or_insert_with(std::time::Instant::now).elapsed();
+    state.record_frame(elapsed.as_secs_f32(), hitch.last_frame_ms, hitch.this_frame);
 }
 
 fn arm_sim_dump(
@@ -479,6 +485,9 @@ impl Plugin for SimRunDumpPlugin {
                         .in_set(SimDumpSet)
                         .after(arm_sim_dump),
                     super::sim_run_dump_power::snap_power_stages_on_mark_system,
+                    super::sim_run_dump_power::dump_ai_plant_spots_section
+                        .in_set(SimDumpSet)
+                        .after(arm_sim_dump),
                     super::sim_run_dump_operations::snap_operations_stages_on_mark_system,
                     super::sim_run_dump_ecology_flood::dump_ecology_flood_section
                         .in_set(SimDumpSet)
@@ -486,6 +495,15 @@ impl Plugin for SimRunDumpPlugin {
                     (
                         super::sim_run_dump_construction::dump_construction_sites_section,
                         super::sim_run_dump_air_defense::dump_air_defense_section,
+                    )
+                        .in_set(SimDumpSet)
+                        .after(arm_sim_dump),
+                    (
+                        super::sim_run_dump_roads::dump_ai_road_actions_section,
+                        super::sim_run_dump_trucks::dump_truck_activity_section,
+                        super::sim_run_dump_trucks::dump_yard_occupancy_section,
+                        super::sim_run_dump_trucks::dump_ai_lot_requests_section,
+                        super::sim_run_dump_trucks::dump_truck_flicker_section,
                     )
                         .in_set(SimDumpSet)
                         .after(arm_sim_dump),
@@ -629,5 +647,43 @@ mod day_clock_tests {
         let v = day_clock_section(&SimDayClock::at(3_000_000_000 + 5_400_000_000, 7_200));
         assert!(v["clock_secs_of_day"].as_u64().unwrap().abs_diff(12 * 3600) <= 1);
         assert_eq!(v["day"], 2);
+    }
+}
+
+#[cfg(test)]
+mod perf_sample_tests {
+    use super::*;
+
+    fn hitch(frame: u64, dt_ms: f32) -> HitchRecord {
+        HitchRecord { frame, dt_ms, ..Default::default() }
+    }
+
+    #[test]
+    fn warmup_needs_both_frames_and_time() {
+        let mut state = SimRunDumpState::default();
+        for frame in 1..=PERF_WARMUP_FRAMES {
+            state.record_frame(PERF_WARMUP_SECS, 2000.0, Some(hitch(frame, 2000.0)));
+        }
+        state.record_frame(PERF_WARMUP_SECS - 1.0, 2000.0, Some(hitch(0, 2000.0)));
+        assert_eq!((state.measured_frame_count, state.hitches, state.stalls), (0, 0, 0));
+        assert_eq!(state.measured_wall_ms, 0.0);
+        state.record_frame(PERF_WARMUP_SECS, 10.0, None);
+        assert_eq!((state.measured_frame_count, state.frame_ms.len()), (1, 1));
+    }
+
+    #[test]
+    fn capped_samples_still_count_wall_time_and_stalls() {
+        let mut state = SimRunDumpState { frames_seen: PERF_WARMUP_FRAMES, ..Default::default() };
+        for _ in 0..PERF_SAMPLE_CAP {
+            state.record_frame(PERF_WARMUP_SECS, 10.0, None);
+        }
+        state.record_frame(PERF_WARMUP_SECS, 1500.0, Some(hitch(1, 1500.0)));
+        assert_eq!(state.frame_ms.len(), PERF_SAMPLE_CAP);
+        assert_eq!(state.measured_frame_count, PERF_SAMPLE_CAP as u64 + 1);
+        assert_eq!(state.measured_wall_ms, PERF_SAMPLE_CAP as f64 * 10.0 + 1500.0);
+        assert_eq!((state.hitches, state.stalls), (1, 1));
+        let perf = state.perf_json(None);
+        assert_eq!(perf["dropped_samples"], 1);
+        assert_eq!(perf["measured_wall_ms"], state.measured_wall_ms);
     }
 }

@@ -1,7 +1,7 @@
 """Pure diagnostic compatibility and service-denominator checks."""
 import unittest
 
-from power_town_table import eligible_share, ordered_stages, rows, service_evidence
+from power_town_table import eligible_share, ordered_stages, rows, service_evidence, site_lines
 
 
 class PowerEvidenceTests(unittest.TestCase):
@@ -90,6 +90,31 @@ class PowerEvidenceTests(unittest.TestCase):
         for sample, verdict in [(legacy, "skip"), (missed, "FAIL"), (restored, "pass")]:
             result = next(row for row in rows(dict(power_stages=dict(stages=[sample]))) if row[0] == "PG-20")
             self.assertEqual(result[2], verdict)
+
+    def test_every_eligible_site_is_listed_with_owner_and_cause(self):
+        def load(site, served, status, **extra):
+            return dict(eligible=True, site_id=site, owner_entity=4294965766, demand_mw=2.0,
+                        served_mw=served, service_status=status, **extra)
+        snap = dict(loads=[load(4, 0.0, "unserved"), load(1, 0.0, "disconnected", island=None),
+                           load(2, 0.0, "shed", owner_slot=1), load(3, 0.0, "unserved", intentional_idle=True),
+                           load(5, 2.0, "served")])
+        lines = site_lines(snap)
+        self.assertEqual([line.split()[0] for line in lines], ["site:1", "site:2", "site:3", "site:4"])
+        self.assertEqual([line.rsplit("cause:", 1)[1] for line in lines],
+                         ["disconnected", "shed", "intentionally_idle", "unknown"])
+        self.assertIn("owner_entity:4294965766", lines[0])
+        self.assertIn("island:none", lines[0])
+        self.assertIn("owner_slot:1", lines[1])
+        self.assertIn("owner_slot:unknown", lines[0])
+        self.assertEqual(len(site_lines(snap, include_served=True)), 5)
+
+    def test_trip_and_opened_switch_are_told_apart(self):
+        def load(site, isolated_by):
+            return dict(eligible=True, site_id=site, demand_mw=2.0, served_mw=0.0,
+                        service_status="unserved", isolated_by=isolated_by)
+        lines = site_lines(dict(loads=[load(1, "protection_trip"), load(2, "open_switch"), load(3, None)]))
+        self.assertEqual([line.rsplit("cause:", 1)[1] for line in lines],
+                         ["tripped", "switch_open", "unknown"])
 
 
 if __name__ == "__main__":

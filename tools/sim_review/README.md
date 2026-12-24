@@ -75,7 +75,7 @@ python tools/sim_review/playcheck.py --scene playquad --frame 2400 --ticks 4000 
 ```
 
 playcheck always sets `RUST_ENGINE_SIM_DUMP=1`, `VFX_CAPTURE=1`, `VFX_CAPTURE_FRAME` (see
-`--frame`), and `WORLD_GEN_SEED` (PlayQuad still pins world seed 8 in the harness). Outputs:
+`--frame`), and `WORLD_GEN_SEED` (PlayQuad still pins world seed 50 in the harness). Outputs:
 
 - `debug_runs/sim_run_dump.json` — inspect `launch.test_scene` (`PlayQuad`), `presentation.*`
   (`massing_columns`, `voxel_pixel_world_active`, …), `weather.*`, `atmosphere.*` (if wired).

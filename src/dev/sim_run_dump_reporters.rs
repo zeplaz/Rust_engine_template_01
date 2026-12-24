@@ -333,12 +333,34 @@ pub fn dump_economy_section(
     );
 }
 
+/// Units delivered over the run. The order sim drops finished orders, so the live sum falls; this
+/// adds each order's growth and never goes down.
+#[derive(Debug, Default)]
+pub struct DeliveredTotal {
+    seen: BTreeMap<u32, u32>,
+    units: u64,
+}
+
+impl DeliveredTotal {
+    fn observe(&mut self, orders: impl Iterator<Item = (u32, u32)>) {
+        for (id, delivered) in orders {
+            let before = self.seen.insert(id, delivered).unwrap_or(0);
+            self.units += u64::from(delivered.saturating_sub(before));
+        }
+    }
+}
+
 pub fn dump_logistics_section(
     arm: Res<SimDumpArm>,
     logistics: Option<Res<LogisticsOrdersSnapshotRes>>,
     logistics_sim: Option<Res<LogisticsOrderSimRes>>,
+    mut delivered_total: Local<DeliveredTotal>,
     mut dump: ResMut<SimRunDump>,
 ) {
+    // Every frame, so an order is seen before it is pruned.
+    if let Some(l) = logistics.as_ref() {
+        delivered_total.observe(l.0.orders.iter().map(|o| (o.id.0, o.delivered)));
+    }
     if !arm.due {
         return;
     }
@@ -385,6 +407,7 @@ pub fn dump_logistics_section(
             "one_off_completed": one_off_completed,
             "deliveries_completed": trips_done,
             "delivered_units": delivered_units,
+            "delivered_units_total": delivered_total.units,
             "draw_demands": draw_total,
             "unserved_draw_demands": unserved,
             "draw_demand_rows": snap
@@ -1388,4 +1411,20 @@ pub fn dump_voxel_camera_section(
             "valley_south_screen": proj(Vec2::new(160.0, 120.0)),
         }),
     );
+}
+
+#[cfg(test)]
+mod delivered_total_tests {
+    use super::DeliveredTotal;
+
+    #[test]
+    fn pruned_orders_stay_in_the_total() {
+        let mut total = DeliveredTotal::default();
+        total.observe([(1, 10), (2, 5)].into_iter());
+        total.observe([(1, 30), (2, 5)].into_iter());
+        assert_eq!(total.units, 35);
+        // Order 1 pruned, order 3 new.
+        total.observe([(2, 5), (3, 4)].into_iter());
+        assert_eq!(total.units, 39);
+    }
 }

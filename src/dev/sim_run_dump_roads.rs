@@ -248,3 +248,185 @@ pub fn dump_corridor_links_section(
         }),
     );
 }
+
+/// AI road asks and billed lines kept (oldest dropped).
+const AI_ROAD_ROWS_KEPT: usize = 512;
+
+/// One AI road ask or billed line: what it is and where, for spotting repeats.
+#[derive(Debug)]
+struct AiRoadRow {
+    owner: u8,
+    what: String,
+    ends: [Vec2; 2],
+    row: serde_json::Value,
+}
+
+/// Run-long log of what AI factions asked to be linked and what lines they were billed for.
+#[derive(Default)]
+pub struct AiRoadLog {
+    asks: std::collections::VecDeque<AiRoadRow>,
+    works: std::collections::VecDeque<AiRoadRow>,
+    billed: std::collections::HashSet<(u32, u8, String)>,
+    asks_total: u64,
+    ask_repeats: u64,
+    works_total: u64,
+    works_repeats: u64,
+    /// Tick each AI intent in the link book was first seen.
+    link_seen: std::collections::HashMap<u64, u64>,
+}
+
+/// One row per AI intent in the link book, with the lines billed for its segments so far.
+/// Driveways enter the book as commands, not [`CorridorLinkRequest`]s, so the asks miss them.
+///
+/// [`CorridorLinkRequest`]: crate::construction::corridor_link::CorridorLinkRequest
+fn ai_link_rows(
+    seen: &mut std::collections::HashMap<u64, u64>,
+    tick: u64,
+    links: &crate::construction::corridor_link::CorridorLinkBook,
+    works: Option<&crate::construction::corridor_works::CorridorWorksBook>,
+    ai: &dyn Fn(u8) -> bool,
+) -> Vec<serde_json::Value> {
+    links
+        .intents
+        .iter()
+        .filter(|i| ai(i.owner_slot))
+        .map(|i| {
+            let first = *seen.entry(i.id).or_insert(tick);
+            let bill: Vec<_> = i
+                .segment_ids
+                .iter()
+                .filter_map(|id| works?.works.get(id))
+                .flat_map(|w| w.bill.iter().map(move |m| json!({ "segment": w.segment_id, "cargo": m.cargo, "needed": m.needed })))
+                .collect();
+            json!({
+                "id": i.id, "first_tick": first, "owner": i.owner_slot, "kind": i.kind.label(),
+                "from": [i.from.x, i.from.y], "to": [i.to.x, i.to.y], "driveway_site": i.driveway_site,
+                "phase": i.phase.label(), "segments": i.segment_ids, "bill": bill,
+            })
+        })
+        .collect()
+}
+
+/// Keeps `row`; true when a kept row has the same owner and kind within a tile of both ends.
+fn push_ai_row(rows: &mut std::collections::VecDeque<AiRoadRow>, mut row: AiRoadRow) -> bool {
+    let repeat = rows.iter().any(|r| {
+        r.owner == row.owner && r.what == row.what && r.ends.iter().zip(row.ends).all(|(a, b)| a.distance(b) < 1.0)
+    });
+    row.row["repeat"] = json!(repeat);
+    if rows.len() >= AI_ROAD_ROWS_KEPT {
+        rows.pop_front();
+    }
+    rows.push_back(row);
+    repeat
+}
+
+impl AiRoadLog {
+    fn ask(&mut self, tick: u64, owner: u8, kind: &str, from: Vec2, to: Vec2) {
+        let row = json!({ "tick": tick, "owner": owner, "kind": kind, "from": [from.x, from.y], "to": [to.x, to.y] });
+        self.asks_total += 1;
+        if push_ai_row(&mut self.asks, AiRoadRow { owner, what: kind.to_string(), ends: [from, to], row }) {
+            self.ask_repeats += 1;
+        }
+    }
+
+    /// Records a billed line the first time it is seen.
+    fn work(&mut self, tick: u64, w: &crate::construction::corridor_works::CorridorWorks) {
+        let owner = w.owner.0;
+        if !self.billed.insert((w.segment_id, owner, w.what.clone())) {
+            return;
+        }
+        let row = json!({
+            "tick": tick, "owner": owner, "what": w.what, "segment": w.segment_id,
+            "mid": [w.mid.x, w.mid.y], "length_m": w.length_m,
+            "bill": w.bill.iter().map(|m| json!({ "cargo": m.cargo, "needed": m.needed })).collect::<Vec<_>>(),
+        });
+        self.works_total += 1;
+        if push_ai_row(&mut self.works, AiRoadRow { owner, what: w.what.clone(), ends: [w.mid, w.mid], row }) {
+            self.works_repeats += 1;
+        }
+    }
+
+    fn json(&self) -> serde_json::Value {
+        json!({
+            "asks_total": self.asks_total,
+            "ask_repeats": self.ask_repeats,
+            "asks": self.asks.iter().map(|r| &r.row).collect::<Vec<_>>(),
+            "billed_total": self.works_total,
+            "billed_repeats": self.works_repeats,
+            "billed": self.works.iter().map(|r| &r.row).collect::<Vec<_>>(),
+        })
+    }
+}
+
+/// Writes the `ai_road_actions` section (RD-8): link requests, link-book intents and billed lines
+/// of AI-run slots, stamped with the tick first seen. A slot's requests include its front-road asks, not only the
+/// infrastructure brain's; rubble clearing publishes nothing to read.
+pub fn dump_ai_road_actions_section(
+    arm: Res<SimDumpArm>,
+    requests: Option<MessageReader<crate::construction::corridor_link::CorridorLinkRequest>>,
+    works: Option<Res<crate::construction::corridor_works::CorridorWorksBook>>,
+    links: Option<Res<crate::construction::corridor_link::CorridorLinkBook>>,
+    controllers: Query<&crate::ai::faction::FactionAiController>,
+    mut log: Local<AiRoadLog>,
+    mut dump: ResMut<SimRunDump>,
+) {
+    let ai = |slot: u8| controllers.iter().any(|c| c.slot == slot);
+    if let Some(mut requests) = requests {
+        for r in requests.read().filter(|r| ai(r.owner_slot)) {
+            log.ask(arm.tick, r.owner_slot, r.kind.label(), r.from, r.to);
+        }
+    }
+    if let Some(book) = works.as_deref() {
+        for w in book.works.values().filter(|w| ai(w.owner.0)) {
+            log.work(arm.tick, w);
+        }
+    }
+    // Every tick, so a link keeps the tick it appeared, not the tick of the next dump.
+    let rows = links.map(|l| ai_link_rows(&mut log.link_seen, arm.tick, &l, works.as_deref(), &ai));
+    if !arm.due {
+        return;
+    }
+    let mut value = log.json();
+    value["links"] = json!(rows.unwrap_or_default());
+    dump.put_value("ai_road_actions", value);
+}
+
+#[cfg(test)]
+mod ai_road_tests {
+    use super::*;
+
+    #[test]
+    fn a_driveway_in_the_book_is_listed_with_the_tick_it_appeared() {
+        use crate::construction::corridor_link::{apply_link_command, CorridorLinkBook, CorridorLinkCommand, LinkKind};
+        let mut book = CorridorLinkBook::default();
+        apply_link_command(&mut book, CorridorLinkCommand::Driveway {
+            owner_slot: 1,
+            site_id: 7,
+            footprint: (Vec2::ZERO, Vec2::splat(4.0)),
+            kind: LinkKind::Road(crate::infrastructure::RoadTier::Gravel),
+            from: Vec2::new(4.5, 2.5),
+            to: Vec2::new(12.5, 2.5),
+            painted_approaches: Vec::new(),
+        });
+        let mut seen = Default::default();
+        assert!(ai_link_rows(&mut seen, 10, &book, None, &|s| s == 2).is_empty());
+        ai_link_rows(&mut seen, 10, &book, None, &|s| s == 1);
+        let rows = ai_link_rows(&mut seen, 40, &book, None, &|s| s == 1);
+        assert_eq!(rows[0]["driveway_site"], 7);
+        assert_eq!(rows[0]["first_tick"], 10);
+    }
+
+    #[test]
+    fn a_second_ask_for_the_same_link_counts_as_a_repeat() {
+        let mut log = AiRoadLog::default();
+        let to = Vec2::new(40.0, 0.0);
+        log.ask(10, 1, "Gravel", Vec2::ZERO, to);
+        log.ask(20, 1, "Gravel", Vec2::new(0.5, 0.0), to);
+        log.ask(30, 2, "Gravel", Vec2::ZERO, to);
+        log.ask(40, 1, "Rail", Vec2::ZERO, to);
+        assert_eq!((log.asks_total, log.ask_repeats), (4, 1));
+        let v = log.json();
+        assert_eq!(v["asks"][1]["repeat"], true);
+        assert_eq!(v["asks"][1]["tick"], 20);
+    }
+}

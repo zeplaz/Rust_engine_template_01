@@ -471,6 +471,9 @@ def main() -> None:
                     help="run at least this long (default 360 s: with opt-level 1 both builds reach --ticks in ~1 min, "
                          "before game-time loops such as weather solves and production have run)")
     a = ap.parse_args()
+    # Already inside heavy.ps1. Run once before any build, dump cleanup or seed loop.
+    if subprocess.run([sys.executable, "tools/quality/production.py"], cwd=_REPO).returncode:
+        raise SystemExit("Quality round failed. See debug_runs/quality/")
     min_secs = a.min_secs if a.min_secs is not None else 360
     n_seeds = max(1, int(a.seeds))
     if a.artifact_dir and n_seeds != 1:
