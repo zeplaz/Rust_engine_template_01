@@ -275,6 +275,7 @@ fn finish_builds(mut sites: Query<&mut ConstructionSite>, mut works: ResMut<Powe
 
 fn tick_clock(mut clock: ResMut<crate::systems::sim_control::SimStepClock>) {
     clock.steps += 40;
+    clock.due = 40;
 }
 
 #[test]
@@ -308,7 +309,8 @@ fn ai_faction_grows_its_grid_as_it_builds() {
     for _ in 0..100 {
         app.update();
     }
-    let plants = sites_with(&mut app, |p| p.catalog_id.as_deref() == Some(crate::ai::faction::power::AI_PLANT_CATALOG));
+    // Nobody here makes coal, so the plant is the one that needs no fuel.
+    let plants = sites_with(&mut app, |p| p.catalog_id.as_deref() == Some("solar_field_pv"));
     let subs = sites_with(&mut app, |p| p.catalog_id.as_deref() == Some(super::grid_builders::SUBSTATION_CATALOG));
     let xfmrs = sites_with(&mut app, |p| p.catalog_id.as_deref() == Some(super::grid_builders::TRANSFORMER_CATALOG));
     // 10 MVA transformers (PG-18): the steel mill alone fills one, so the oil well may get its own —
@@ -324,6 +326,20 @@ fn ai_faction_grows_its_grid_as_it_builds() {
     assert!(works.works.values().all(|w| w.owner.0 == 1));
     let site_owner = app.world().get::<ConstructionSite>(plants[0]).unwrap().owner;
     assert_eq!(site_owner, ai);
+    // A field that is still starting up feeds about a third of its output, less than this town draws.
+    let running = |app: &App| {
+        app.world().get::<PowerPlant>(plants[0]).is_some_and(|p| p.status == crate::entities::types::e_flagz::OperationalStatus::Operational)
+    };
+    for _ in 0..1_000 {
+        if running(&app) {
+            break;
+        }
+        app.update();
+    }
+    assert!(running(&app), "the plant starts up");
+    for _ in 0..5 {
+        app.update();
+    }
     for l in loads {
         assert_eq!(served(&app, l), 1.0);
         let i = app.world().get::<FacilityInputs>(l).cloned();

@@ -24,6 +24,7 @@
 
 use bevy::prelude::*;
 
+use super::super::corridor_works::is_local_works_cargo;
 use super::routing::{route_power_xz, PowerBlockRect};
 use crate::entities::production::power::line_rating_mw;
 use crate::infrastructure::VoltageClass;
@@ -152,6 +153,30 @@ pub enum HookupAction {
     Yard { origin_tile: UVec2, kind: YardKind, tiles: UVec2 },
     /// Lay a line along `points` (metres). The polyline already bends around buildings.
     Line { points: Vec<Vec2>, voltage: VoltageClass },
+}
+
+impl HookupAction {
+    /// Units of hauled material on a line's works bill (a yard is billed as a site: 0 here).
+    #[must_use]
+    pub fn material_units(&self) -> f32 {
+        let Self::Line { points, voltage } = self else {
+            return 0.0;
+        };
+        let length_m: f32 = points.windows(2).map(|w| w[0].distance(w[1])).sum();
+        super::works::power_line_materials_per_m(*voltage)
+            .iter()
+            .filter(|(cargo, _)| !is_local_works_cargo(cargo))
+            .map(|(_, per_m)| per_m * length_m)
+            .sum()
+    }
+}
+
+impl HookupView {
+    /// High-voltage line from one of the builder's footprints to another, around the rest.
+    #[must_use]
+    pub fn tie_line(&self, from: &GridSite, to: &GridSite) -> HookupAction {
+        routed_line(self, from.edge_point(to.centre()), to.edge_point(from.centre()), VoltageClass::High, &[])
+    }
 }
 
 /// How far a routed line keeps off footprints it does not land on. With none, lines graze yard
