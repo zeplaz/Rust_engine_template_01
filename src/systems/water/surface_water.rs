@@ -85,6 +85,18 @@ pub struct BarrierHydraulics {
     /// 2D through the notch, never the level pool.
     #[serde(default)]
     pub barrier_damaged: bool,
+    /// Save payload only (empty on a live field): every installed dam, broken columns included.
+    /// Filled by [`SurfaceWaterField::hydraulics_for_save`], taken by `rebuild_runtime`.
+    #[serde(default)]
+    pub barrier_sites: Vec<SavedDamSite>,
+}
+
+/// One installed dam as saved: its footprint cells and as-built numbers.
+#[derive(Clone, Debug, Default, Reflect, Serialize, Deserialize, PartialEq)]
+pub struct SavedDamSite {
+    pub cells: Vec<u32>,
+    pub invert_m: f32,
+    pub height_m: f32,
 }
 
 impl BarrierHydraulics {
@@ -102,6 +114,7 @@ impl BarrierHydraulics {
             barrier_invert_m: 0.0,
             barrier_height_m: 0.0,
             barrier_damaged: false,
+            barrier_sites: Vec::new(),
         }
     }
 
@@ -654,6 +667,15 @@ impl SurfaceWaterField {
         self.reset_rain_soil();
         self.dams.clear();
         self.pool_window = None;
+        let n = self.hydraulics.barrier_crest_m.len();
+        for saved in std::mem::take(&mut self.hydraulics.barrier_sites) {
+            let cells: Vec<usize> = saved.cells.iter().map(|&i| i as usize).filter(|&i| i < n).collect();
+            let axis = self.dam_axis_of(&cells);
+            let mut site = DamSite::new(cells, saved.invert_m, saved.height_m, axis, None);
+            site.damaged = self.below_built_crest(&site);
+            self.dams.push(site);
+        }
+        // Saves without a dam list: one dam from the standing crest cells.
         let cells: Vec<usize> = self
             .hydraulics
             .barrier_crest_m
@@ -662,7 +684,9 @@ impl SurfaceWaterField {
             .filter(|(_, c)| **c > 0.0)
             .map(|(i, _)| i)
             .collect();
-        if !cells.is_empty() {
+        if !self.dams.is_empty() {
+            self.adopt_primary_dam();
+        } else if !cells.is_empty() {
             // The river's direction is read again from the bed (it is not saved).
             let axis = self.dam_axis_of(&cells);
             let (invert_m, height_m) = (self.hydraulics.barrier_invert_m, self.hydraulics.barrier_height_m);
@@ -672,6 +696,77 @@ impl SurfaceWaterField {
         }
         self.tiles.touch_wet(&self.depth_m);
         self.mark_all_chunks_dirty();
+    }
+
+    /// The hydraulics as written to a save: with the dam list, which the crest cells alone cannot
+    /// give back (a broken column has no crest).
+    #[must_use]
+    pub fn hydraulics_for_save(&self) -> BarrierHydraulics {
+        let mut h = self.hydraulics.clone();
+        h.barrier_sites = self
+            .dams
+            .iter()
+            .map(|d| SavedDamSite {
+                cells: d.cells.iter().map(|&i| i as u32).collect(),
+                invert_m: d.invert_m,
+                height_m: d.height_m,
+            })
+            .collect();
+        h
+    }
+
+    /// Does any column of `dam` stand below the crest it was built to?
+    fn below_built_crest(&self, dam: &DamSite) -> bool {
+        let built = dam.invert_m + dam.height_m * 0.999;
+        dam.height_m > 0.0
+            && dam.cells.iter().any(|&i| self.hydraulics.barrier_crest_m.get(i).is_some_and(|c| *c < built))
+    }
+
+    /// A loaded dam has no owner yet. Its re-committed site installs again: take ownership and
+    /// keep the saved crest, so broken columns stay open. False when no loaded dam is there.
+    fn bind_loaded_dam(&mut self, cells: &[usize], owner: Option<Entity>) -> bool {
+        if owner.is_none() {
+            return false;
+        }
+        // Subset, not equality: a save without a dam list only knew the standing columns.
+        let Some(k) = self.dams.iter().position(|d| {
+            d.owner.is_none() && d.height_m > 0.0 && d.cells.iter().all(|c| cells.contains(c))
+        }) else {
+            return false;
+        };
+        self.dams[k].owner = owner;
+        self.dams[k].cells = cells.to_vec();
+        self.dams[k].damaged = self.below_built_crest(&self.dams[k]);
+        self.hydraulics.barrier_damaged = self.dams.iter().any(|d| d.damaged);
+        if k == 0 {
+            self.adopt_primary_dam();
+        }
+        true
+    }
+
+    /// The dam body is solid: water standing in `cells` moves to the first non-barrier cell
+    /// upstream (against the river), volume kept. Otherwise the crest traps it and a water
+    /// column pokes through the dam forever.
+    fn push_water_upstream(&mut self, cells: &[usize], axis: DamAxis) {
+        let (w, h) = (self.width as i32, self.height as i32);
+        let up = -axis.downstream;
+        for &i in cells {
+            let d = self.depth_m[i];
+            if d <= 0.0 {
+                continue;
+            }
+            let mut p = IVec2::new(i as i32 % w, i as i32 / w) + up;
+            while p.x >= 0 && p.y >= 0 && p.x < w && p.y < h {
+                let j = (p.y * w + p.x) as usize;
+                if self.hydraulics.barrier_crest_m[j] <= 0.0 {
+                    self.depth_m[j] += d;
+                    self.depth_m[i] = 0.0;
+                    self.tiles.touch_cell(p.x as u32, p.y as u32);
+                    break;
+                }
+                p += up;
+            }
+        }
     }
 
     /// Is any dam crest standing (> 0.5 m)?
@@ -984,34 +1079,16 @@ impl SurfaceWaterField {
         if !invert.is_finite() {
             return;
         }
+        let idxs: Vec<usize> = cells.iter().map(|&(i, _)| i).collect();
+        if self.bind_loaded_dam(&idxs, owner) {
+            return;
+        }
         let crest_abs = invert + crest_height_m.max(0.0);
-        for &(i, _) in &cells {
+        for &i in &idxs {
             self.hydraulics.barrier_crest_m[i] = crest_abs.max(self.bed_m[i]);
         }
-        let idxs: Vec<usize> = cells.iter().map(|&(i, _)| i).collect();
         let axis = self.dam_axis_of(&idxs);
-        // The dam body is solid: water standing in its cells moves to the first non-barrier cell
-        // upstream (against the river), volume kept. Otherwise the crest traps it and a water
-        // column pokes through the dam forever.
-        let (w, h) = (self.width as i32, self.height as i32);
-        let up = -axis.downstream;
-        for &i in &idxs {
-            let d = self.depth_m[i];
-            if d <= 0.0 {
-                continue;
-            }
-            let mut p = IVec2::new(i as i32 % w, i as i32 / w) + up;
-            while p.x >= 0 && p.y >= 0 && p.x < w && p.y < h {
-                let j = (p.y * w + p.x) as usize;
-                if self.hydraulics.barrier_crest_m[j] <= 0.0 {
-                    self.depth_m[j] += d;
-                    self.depth_m[i] = 0.0;
-                    self.tiles.touch_cell(p.x as u32, p.y as u32);
-                    break;
-                }
-                p += up;
-            }
-        }
+        self.push_water_upstream(&idxs, axis);
         self.register_dam(idxs, invert, crest_height_m.max(0.0), axis, owner);
         self.recompute_mass();
     }
@@ -1137,6 +1214,7 @@ impl SurfaceWaterField {
             return false;
         }
         let mut changed = false;
+        let mut raised: Vec<(usize, usize)> = Vec::new();
         for &(t, frac) in cols {
             if !self.contains_world(t.x, t.y) {
                 continue;
@@ -1150,16 +1228,26 @@ impl SurfaceWaterField {
             let f = frac.clamp(0.0, 1.0);
             let crest = if f <= 0.0 { 0.0 } else { (invert + height * f).max(self.bed_m[i]) };
             if (self.hydraulics.barrier_crest_m[i] - crest).abs() > 1e-3 {
+                if crest > self.hydraulics.barrier_crest_m[i] {
+                    raised.push((i, k));
+                }
                 self.hydraulics.barrier_crest_m[i] = crest;
                 self.tiles.touch_cell(lx, lz);
                 changed = true;
-                // Damage only grows (no repair path): any column below full makes the barrier a notch.
-                if f < 0.999 {
-                    self.dams[k].damaged = true;
-                }
             }
         }
+        // After every column of the batch stands again, so water does not stop in a gap about to close.
+        for (i, k) in raised {
+            let axis = self.dams[k].axis;
+            self.push_water_upstream(&[i], axis);
+        }
         if changed {
+            // Any column below full makes the barrier a notch; a full repair ends that.
+            for k in 0..self.dams.len() {
+                if self.dams[k].height_m > 0.0 {
+                    self.dams[k].damaged = self.below_built_crest(&self.dams[k]);
+                }
+            }
             self.hydraulics.barrier_damaged = self.dams.iter().any(|d| d.damaged);
         }
         changed
@@ -1900,6 +1988,26 @@ mod tests {
             .map(|i| field.depth_m[i])
             .fold(0.0, f32::max);
         assert_eq!(below, 0.0, "no painted depth below the dam, open or shut");
+    }
+
+    #[test]
+    fn repair_clears_the_damaged_state_and_empties_the_column() {
+        let mut f = SurfaceWaterField::default();
+        f.allocate(0, 0, 9, 9, vec![100.0; 81], 0.0);
+        let tiles: Vec<IVec2> = (0..9).map(|x| IVec2::new(x, 4)).collect();
+        f.install_barrier_tiles(&tiles, 10.0);
+        let gap = IVec2::new(4, 4);
+        assert!(f.set_barrier_column_fractions(&[(gap, 0.0)]));
+        assert!(f.hydraulics.barrier_damaged);
+        let i = f.idx(4, 4);
+        f.depth_m[i] = 3.0;
+        f.recompute_mass();
+        let mass = f.mass_m3;
+        assert!(f.set_barrier_column_fractions(&[(gap, 1.0)]));
+        assert!(!f.hydraulics.barrier_damaged && f.dams.iter().all(|d| !d.damaged));
+        assert_eq!(f.depth_m[i], 0.0, "no water left inside the restored column");
+        f.recompute_mass();
+        assert!((f.mass_m3 - mass).abs() < 1e-6, "water is moved, not removed");
     }
 
     #[test]

@@ -252,13 +252,16 @@ impl DamSite {
         if c.is_finite() { c } else { 0.0 }
     }
 
+    /// Openings of this dam while `crest_m` ([`Self::crest_m`]) stands. The spillway sill belongs to
+    /// the dam as built: a damaged column spills over its own notch and must not lower every bay.
     #[must_use]
     pub fn geometry(&self, crest_m: f32) -> DamGeometry {
+        let built_m = if self.height_m > 0.0 { self.invert_m + self.height_m } else { crest_m };
         DamGeometry {
             invert_m: self.invert_m,
             mid_sill_m: self.invert_m + MID_OUTLET_HEIGHT_FRAC * self.height_m.max(0.0),
             sill_m: if crest_m > 0.0 {
-                (crest_m - SPILLWAY_FREEBOARD_M).max(self.invert_m)
+                (built_m - SPILLWAY_FREEBOARD_M).max(self.invert_m)
             } else {
                 f32::INFINITY
             },
@@ -616,6 +619,17 @@ mod tests {
         assert_eq!(below.total(), 0.0);
         let above = h.face_flows(&shut, &geo(), 38.0, f32::NEG_INFINITY, 1.0);
         assert!(above.spill > 0.0 && above.outlet == 0.0 && above.mid == 0.0 && above.turbine == 0.0);
+    }
+
+    /// Dam run, 2026-12-24: one damaged column lowered the spillway of the whole dam, which then
+    /// spilled seven times the river before anything had broken.
+    #[test]
+    fn a_damaged_column_does_not_lower_the_spillway() {
+        let site = DamSite::new(vec![0, 1, 2], 10.0, 40.0, DamAxis::default(), None);
+        let sill = |crests: [f32; 3]| site.geometry(site.crest_m(&crests)).sill_m;
+        assert_eq!(sill([50.0; 3]), 50.0 - SPILLWAY_FREEBOARD_M);
+        assert_eq!(sill([50.0, 20.0, 50.0]), sill([50.0; 3]), "the notch spills by itself");
+        assert_eq!(sill([0.0; 3]), f32::INFINITY, "nothing stands");
     }
 
     // ---- behaviour on the 2D solver --------------------------------------------------------

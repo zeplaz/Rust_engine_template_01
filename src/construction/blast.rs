@@ -445,7 +445,7 @@ pub fn execute_blast_intents_system(
                         if let Some(req) = breach.as_mut() {
                             req.push(BarrierBreachSpec {
                                 dam: Some(*entity),
-                                clear_crest: true,
+                                clear_crest: false,
                                 breach_flow_m3s: (intent.damage * profile.breach_flow_per_damage)
                                     .clamp(profile.breach_flow_min, profile.breach_flow_max),
                             });

@@ -63,7 +63,7 @@ impl SurfaceWaterOverlaySnapshot {
             qy_m3s: field.qy_m3s.clone(),
             wet_since_s: field.wet_since_s.clone(),
             pool: field.pool.clone(),
-            hydraulics: field.hydraulics.clone(),
+            hydraulics: field.hydraulics_for_save(),
             inflow_m3s: field.inflow_m3s,
             rain_runoff_m3s: field.rain_runoff_m3s,
             outlet_flow_m3s: field.outlet_flow_m3s,
@@ -200,5 +200,34 @@ mod tests {
         assert_eq!(restored.pool.storage_m3, 999.0);
         assert_eq!(restored.pool.stage_m, 7.5);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_loaded_broken_dam_keeps_its_gap_and_can_be_repaired() {
+        let tiles: Vec<IVec2> = (0..9).map(|x| IVec2::new(x, 4)).collect();
+        let gap = IVec2::new(4, 4);
+        // With the dam list, and as an older save without it.
+        for old_save in [false, true] {
+            let mut field = SurfaceWaterField::default();
+            field.allocate(0, 0, 9, 9, vec![100.0; 81], 0.0);
+            field.install_barrier_tiles_for(&tiles, 10.0, Some(Entity::from_bits(1 << 32 | 7)));
+            assert!(field.set_barrier_column_fractions(&[(gap, 0.0)]));
+            let mut snap = SurfaceWaterOverlaySnapshot::capture(&field);
+            if old_save {
+                snap.hydraulics.barrier_sites.clear();
+            }
+            let text = ron::to_string(&snap).unwrap();
+            let loaded: SurfaceWaterOverlaySnapshot = ron::from_str(&text).unwrap();
+            let mut restored = SurfaceWaterField::default();
+            loaded.restore_into(&mut restored);
+            // The re-committed site installs its dam again under a new entity.
+            restored.install_barrier_tiles_for(&tiles, 10.0, Some(Entity::from_bits(1 << 32 | 9)));
+            let i = restored.idx(4, 4);
+            assert_eq!(restored.hydraulics.barrier_crest_m[i], 0.0, "old_save={old_save}");
+            assert!(restored.hydraulics.barrier_damaged);
+            assert!(restored.set_barrier_column_fractions(&[(gap, 1.0)]));
+            assert_eq!(restored.hydraulics.barrier_crest_m[i], 110.0, "old_save={old_save}");
+            assert!(!restored.hydraulics.barrier_damaged);
+        }
     }
 }

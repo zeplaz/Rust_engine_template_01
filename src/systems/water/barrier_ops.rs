@@ -97,6 +97,8 @@ pub struct BarrierBreachRequest {
 pub struct BarrierBreachSpec {
     /// Dam body that raised the request (`None` = scenario / script).
     pub dam: Option<Entity>,
+    /// Tear down the whole barrier (dam removed, scripted destroy). A dam that only fails
+    /// leaves this false: its broken columns open through [`BarrierColumnRequest`].
     pub clear_crest: bool,
     pub breach_flow_m3s: f32,
 }

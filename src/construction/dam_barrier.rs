@@ -641,9 +641,8 @@ pub fn dam_integrity_progress_system(
     // sheet or an open breach), from the water field. Controlled outlet / spillway releases go
     // through the outlet works and never touch the body.
     for (entity, mut body, footprint, roles, damage) in &mut dams {
-        if body.damage_stage.is_terminal() {
-            continue;
-        }
+        // A collapsed dam keeps eroding: columns still standing hold water until they fail.
+        let was_terminal = body.damage_stage.is_terminal();
         body.ensure_columns(footprint.tiles.len());
         // STRUCT-ROLE production writer: keep roles parallel to footprint / columns.
         if let Some(mut roles) = roles {
@@ -682,13 +681,20 @@ pub fn dam_integrity_progress_system(
             }
             let n = body.column_integrity.len().max(1) as f32;
             body.integrity_01 = body.column_integrity.iter().sum::<f32>() / n;
-            body.damage_stage = crate::construction::demolish::destructible_stage_from_integrity(
-                body.integrity_01,
-                crate::construction::demolish::DESTRUCTIBLE_COLLAPSE_INTEGRITY,
-            );
+            if !was_terminal {
+                body.damage_stage = crate::construction::demolish::destructible_stage_from_integrity(
+                    body.integrity_01,
+                    crate::construction::demolish::DESTRUCTIBLE_COLLAPSE_INTEGRITY,
+                );
+            }
         }
 
         let id = entity.to_bits();
+        if was_terminal {
+            // Already reported (by this system or by the blast that brought it down).
+            collapsed.insert(id);
+            continue;
+        }
         if body.damage_stage.is_terminal()
             || body.integrity_01
                 <= crate::construction::demolish::DESTRUCTIBLE_COLLAPSE_INTEGRITY
@@ -699,9 +705,10 @@ pub fn dam_integrity_progress_system(
                 if let Some(mask) = destruction_mask.as_mut() {
                     mask.mark_destroyed_tiles(footprint.tiles.iter().copied());
                 }
+                // No crest clear: the failed columns open through their own crests.
                 breach.push(crate::systems::water::BarrierBreachSpec {
                     dam: Some(entity),
-                    clear_crest: true,
+                    clear_crest: false,
                     breach_flow_m3s: leak_flow_from_integrity(0.0).max(200.0),
                 });
                 if let (Some(q), Some(stats)) = (hydro_q.as_mut(), hydro_stats.as_mut()) {
@@ -716,6 +723,13 @@ pub fn dam_integrity_progress_system(
                     }
                 }
             }
+        } else if collapsed.remove(&id) {
+            // Repaired: end the breach outflow.
+            breach.push(crate::systems::water::BarrierBreachSpec {
+                dam: Some(entity),
+                clear_crest: false,
+                breach_flow_m3s: 0.0,
+            });
         }
         // Partial damage is no global leak any more: each damaged column lowers its own crest
         // (`publish_dam_column_crests_system`), so water flows through that notch in 2D.
@@ -1193,6 +1207,89 @@ mod tests {
         assert!(lost > 0.0);
         assert!((causes.amount(DamageCause::Flood) - lost).abs() < 1e-6);
         assert_eq!(causes.line(), "Damaged by flood water");
+    }
+
+    fn breach_app(field: SurfaceWaterField, tiles: Vec<IVec2>, body: DamBody) -> (App, Entity) {
+        use crate::systems::water as water;
+        let mut app = App::new();
+        app.insert_resource(field)
+            .init_resource::<crate::systems::sim_control::SimStepClock>()
+            .init_resource::<water::BarrierBreachRequest>()
+            .init_resource::<water::BarrierColumnRequest>()
+            .add_systems(
+                Update,
+                (
+                    dam_integrity_progress_system,
+                    publish_dam_column_crests_system,
+                    water::apply_barrier_breach_request_system,
+                    water::apply_barrier_column_request_system,
+                )
+                    .chain(),
+            );
+        let layer = crate::strategic::LayerType::Surface;
+        let dam = app.world_mut().spawn((body, SiteFootprint { tiles, layer })).id();
+        (app, dam)
+    }
+
+    fn step_water_clock(app: &mut App) {
+        app.world_mut().resource_mut::<SurfaceWaterField>().flow_elapsed_s += 1.0;
+        app.update();
+    }
+
+    /// A collapse opens the failed columns only; repair closes them all again.
+    #[test]
+    fn collapse_keeps_standing_columns_and_repair_restores_all() {
+        let mut f = SurfaceWaterField::default();
+        f.allocate(0, 0, 9, 9, vec![100.0; 81], 0.0);
+        let tiles: Vec<IVec2> = (0..9).map(|x| IVec2::new(x, 4)).collect();
+        f.install_barrier_tiles(&tiles, 10.0);
+        let mut columns = vec![0.0; 9];
+        columns[0] = 1.0;
+        columns[8] = 1.0;
+        let body = DamBody { barrier_installed: true, column_integrity: columns, integrity_01: 2.0 / 9.0, ..default() };
+        let (mut app, dam) = breach_app(f, tiles.clone(), body);
+        app.update();
+        step_water_clock(&mut app);
+        let crest = |app: &App, x: usize| {
+            let f = app.world().resource::<SurfaceWaterField>();
+            f.hydraulics.barrier_crest_m[f.idx(x as u32, 4)]
+        };
+        assert!(app.world().get::<DamBody>(dam).unwrap().damage_stage.is_terminal());
+        assert_eq!((crest(&app, 0), crest(&app, 4), crest(&app, 8)), (110.0, 0.0, 110.0));
+        assert!(app.world().resource::<SurfaceWaterField>().breach_flow_m3s > 0.0);
+
+        let mut water = app.world().resource::<SurfaceWaterField>().clone();
+        for z in 5..9 {
+            for x in 0..9 {
+                let i = water.idx(x, z);
+                water.depth_m[i] = 5.0;
+            }
+        }
+        water.recompute_mass();
+        water.step_virtual_pipes_sub(0.5);
+        assert_eq!(water.depth_m[water.idx(0, 4)], 0.0, "a standing column blocks water");
+        assert!(water.depth_m[water.idx(4, 4)] > 0.0, "a failed column passes it");
+
+        let mut body = app.world_mut().get_mut::<DamBody>(dam).unwrap();
+        assert!(crate::construction::site_repair::repair_site_columns(None, None, Some(&mut body)) > 0);
+        step_water_clock(&mut app);
+        assert!((0..9).all(|x| crest(&app, x) == 110.0), "repair restores every column");
+        assert_eq!(app.world().resource::<SurfaceWaterField>().breach_flow_m3s, 0.0);
+    }
+
+    #[test]
+    fn standing_column_of_a_collapsed_dam_still_erodes() {
+        let body = DamBody {
+            barrier_installed: true,
+            damage_stage: DestructibleDamageStage::Collapsed,
+            ..default()
+        };
+        let (mut app, dam) = breach_app(dam_field(12.0), vec![IVec2::new(2, 2)], body);
+        app.update();
+        step_water_clock(&mut app);
+        let body = app.world().get::<DamBody>(dam).unwrap();
+        assert!(body.column_integrity[0] < 1.0);
+        assert!(body.damage_stage.is_terminal());
     }
 
     #[test]
