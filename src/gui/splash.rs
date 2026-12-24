@@ -10,12 +10,13 @@ use bevy::prelude::*;
 
 use bevy::ecs::message::Messages;
 use bevy::input::keyboard::KeyboardInput;
+use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseWheel};
 use bevy::input::InputSystems;
 use bevy::input_focus::InputFocusSystems;
 use bevy::render::render_resource::PipelineCache;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::ui::widget::ImageNode;
-use bevy::ui::FocusPolicy;
+use bevy::ui::{FocusPolicy, UiSystems};
 
 use crate::engine::states::{BaseState, WorldGenFlowState};
 use crate::engine::test_harness::TestWorldHarness;
@@ -109,15 +110,6 @@ fn add_loading_cover(app: &mut App) {
         .add_systems(OnEnter(BaseState::Simulation), cover_session_start)
         .add_systems(OnExit(BaseState::Simulation), end_loading_cover)
         .add_systems(
-            PreUpdate,
-            // Before focused widgets and the windows that take keys first.
-            hold_keys_under_cover
-                .in_set(LoadingCoverSet)
-                .after(InputSystems)
-                .before(InputFocusSystems::Dispatch)
-                .before(sim_library_keyboard),
-        )
-        .add_systems(
             Update,
             (
                 // The load flag is up between these two.
@@ -130,6 +122,26 @@ fn add_loading_cover(app: &mut App) {
                 .chain()
                 .in_set(LoadingCoverSet),
         );
+    add_input_hold(app);
+}
+
+/// Keys and mouse are emptied before anything in the game reads them.
+fn add_input_hold(app: &mut App) {
+    app.add_systems(
+        PreUpdate,
+        (
+            // Before focused widgets and the windows that take keys first.
+            hold_keys_under_cover
+                .after(InputSystems)
+                .before(InputFocusSystems::Dispatch)
+                .before(sim_library_keyboard),
+            // Before UI focus, so it sees the button let go and frees its node.
+            hold_mouse_under_cover
+                .after(InputSystems)
+                .before(UiSystems::Focus),
+        )
+            .in_set(LoadingCoverSet),
+    );
 }
 
 fn count_waiting_pipelines(cache: Option<Res<PipelineCache>>, waiting: Res<PipelinesWaiting>) {
@@ -172,6 +184,26 @@ fn hold_keys_under_cover(
     if cover.0.is_some() {
         keys.reset_all();
         typed.clear();
+    }
+}
+
+/// The camera does not move under the cover. A button held through it stays let go
+/// until it is pressed again, so an old drag cannot jump the view afterwards.
+fn hold_mouse_under_cover(
+    cover: Res<LoadingCoverState>,
+    mut buttons: ResMut<ButtonInput<MouseButton>>,
+    mut scroll: ResMut<AccumulatedMouseScroll>,
+    mut motion: ResMut<AccumulatedMouseMotion>,
+    mut wheel: ResMut<Messages<MouseWheel>>,
+) {
+    if cover.0.is_some() {
+        buttons.release_all();
+        for button in [MouseButton::Left, MouseButton::Right, MouseButton::Middle] {
+            buttons.clear_just_pressed(button);
+        }
+        *scroll = default();
+        *motion = default();
+        wheel.clear();
     }
 }
 
@@ -360,6 +392,39 @@ mod tests {
         world.resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Space);
         world.run_system_once(hold_keys_under_cover).expect("hold");
         assert!(world.resource::<ButtonInput<KeyCode>>().just_pressed(KeyCode::Space));
+    }
+
+    #[test]
+    fn the_camera_gets_no_drag_or_wheel_under_the_cover() {
+        use crate::gui::{InputFrame, InputFramePlugin};
+
+        let mut app = App::new();
+        app.add_plugins(InputFramePlugin)
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<AccumulatedMouseScroll>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<Messages<MouseWheel>>()
+            .init_resource::<Messages<KeyboardInput>>()
+            .insert_resource(LoadingCoverState(Some(CoverClock::default())));
+        add_input_hold(&mut app);
+
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Right);
+        app.world_mut().resource_mut::<AccumulatedMouseMotion>().delta = Vec2::new(40.0, 10.0);
+        app.world_mut().resource_mut::<AccumulatedMouseScroll>().delta = Vec2::new(0.0, 2.0);
+        app.update();
+        let frame = *app.world().resource::<InputFrame>();
+        assert_eq!((frame.pointer_delta, frame.scroll_delta), (Vec2::ZERO, 0.0));
+        assert_eq!(app.world().resource::<AccumulatedMouseScroll>().delta, Vec2::ZERO);
+        let buttons = app.world().resource::<ButtonInput<MouseButton>>();
+        assert!(buttons.just_released(MouseButton::Right) && !buttons.just_pressed(MouseButton::Right));
+
+        // The button is still down on the desk, but no new press arrives.
+        app.world_mut().resource_mut::<LoadingCoverState>().0 = None;
+        app.world_mut().resource_mut::<AccumulatedMouseMotion>().delta = Vec2::new(5.0, 0.0);
+        app.update();
+        assert!(!app.world().resource::<ButtonInput<MouseButton>>().pressed(MouseButton::Right));
+        assert_eq!(app.world().resource::<InputFrame>().pointer_delta, Vec2::new(5.0, 0.0));
     }
 
     #[test]

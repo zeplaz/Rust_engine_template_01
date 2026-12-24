@@ -26,7 +26,10 @@ impl Plugin for InputFramePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<InputFrame>().add_systems(
             PreUpdate,
-            capture_input_frame_from_accumulators,
+            // The loading cover empties the mouse first.
+            capture_input_frame_from_accumulators
+                .after(bevy::input::InputSystems)
+                .after(crate::gui::splash::LoadingCoverSet),
         );
     }
 }
