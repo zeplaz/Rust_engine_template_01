@@ -32,6 +32,7 @@ pub mod vehicle_blast;
 pub mod vehicle_fire;
 pub mod vehicle_flood;
 pub mod weather_haul;
+pub mod yard_surface;
 
 #[cfg(test)]
 mod tests;

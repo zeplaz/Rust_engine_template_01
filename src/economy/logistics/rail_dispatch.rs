@@ -29,7 +29,7 @@ use std::collections::BTreeMap;
 use bevy::math::{IVec2, Vec2};
 use serde::{Deserialize, Serialize};
 
-use super::orders::model::VehicleId;
+use super::orders::model::{SiteId, VehicleId};
 
 /// Length of the locomotive or of one wagon, metres (the spacing the look draws).
 pub const CAR_M: f32 = 15.2;
@@ -255,6 +255,9 @@ pub struct RailBoard {
     holds: BTreeMap<VehicleId, RailHold>,
     /// Ticks trains spent held, by signal and cause (cumulative; dump).
     pub held_ticks: BTreeMap<(TrackKey, HoldCause), u64>,
+    /// Own yards joined by rail to the one each train was last in: `(ticks, yard)`, nearest
+    /// first. Kept across ticks.
+    pub reach: BTreeMap<VehicleId, Vec<(u32, SiteId)>>,
 }
 
 impl RailBoard {

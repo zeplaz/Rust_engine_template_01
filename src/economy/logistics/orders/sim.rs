@@ -454,6 +454,9 @@ pub struct OrderEvent {
     pub kind: OrderEventKind,
 }
 
+#[path = "train_care.rs"]
+mod train_care;
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct LogisticsOrderSim {
     pub config: SimConfig,
@@ -526,6 +529,10 @@ pub struct LogisticsOrderSim {
     /// one after another instead of driving the whole way inside each other. Not persisted.
     #[serde(skip)]
     road_exit_free: BTreeMap<SiteId, Tick>,
+    /// Sites whose truck yard is paved, published by
+    /// [`super::yard_surface::sync_paved_yards_system`]. Not persisted.
+    #[serde(skip)]
+    pub paved_yards: BTreeSet<SiteId>,
     /// Trucks on each stretch of road as this tick began: a truck slows for the one ahead of it.
     /// Not persisted.
     #[serde(skip)]
@@ -1482,6 +1489,7 @@ impl LogisticsOrderSim {
         if std::mem::take(&mut self.access_changed) {
             self.recheck_access(travel);
         }
+        self.care_for_trains(travel);
         self.advance_vehicles(travel);
         self.repair_trucks(travel);
         self.consume_demands();
@@ -1547,7 +1555,7 @@ impl LogisticsOrderSim {
         let ids: Vec<VehicleId> = self.vehicles.keys().copied().collect();
         for vid in ids {
             // A stopped truck keeps its phase, load and claims until it is repaired.
-            if self.truck_stopped(vid) {
+            if self.truck_stopped(vid) || self.train_stranded(vid) {
                 continue;
             }
             // Zero-length legs chain within the same tick (bounded: four phases).
@@ -1923,7 +1931,6 @@ impl LogisticsOrderSim {
         }
         let v = self.vehicles.get_mut(&vid).expect("caller checked");
         let mode = v.mode;
-        let handling = mode.handling_mul();
         let goal = v.called_back_to();
         if let (Some((from, to)), VehiclePhase::Hauling(l) | VehiclePhase::Returning(l)) = (v.turned_back, &mut v.phase) {
             if to != goal {
@@ -1942,11 +1949,15 @@ impl LogisticsOrderSim {
             v.phase = VehiclePhase::Idle;
             return;
         };
+        // A paved yard is quicker at either end of the trip.
+        let load_ticks = self.handling_ticks(a.source, mode, load_ticks);
+        let unload_ticks = self.handling_ticks(a.sink, mode, unload_ticks);
+        let v = self.vehicles.get_mut(&vid).expect("listed");
         match v.phase {
             VehiclePhase::ToPickup(_) => {
                 v.stop_trip();
                 v.at = a.source;
-                v.phase = VehiclePhase::Loading(Leg::new(load_ticks * handling));
+                v.phase = VehiclePhase::Loading(Leg::new(load_ticks));
             }
             VehiclePhase::Loading(_) => {
                 // A loaded train already cleared the first block above, or it is a truck.
@@ -2022,7 +2033,7 @@ impl LogisticsOrderSim {
             VehiclePhase::Hauling(_) => {
                 v.stop_trip();
                 v.at = a.sink;
-                v.phase = VehiclePhase::Unloading(Leg::new(unload_ticks * handling));
+                v.phase = VehiclePhase::Unloading(Leg::new(unload_ticks));
             }
             VehiclePhase::Unloading(_) => {
                 v.phase = VehiclePhase::Idle;

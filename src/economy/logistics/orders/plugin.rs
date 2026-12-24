@@ -504,6 +504,7 @@ impl Plugin for LogisticsOrdersPlugin {
                         apply_logistics_order_requests_system,
                         super::fleet_arrival::arrive_waiting_fleets_system,
                         super::fleet_arrival::report_waiting_trucks_system,
+                        super::yard_surface::sync_paved_yards_system,
                         step_logistics_orders_system,
                         super::stuck_watchdog::truck_stuck_watchdog_system,
                     )

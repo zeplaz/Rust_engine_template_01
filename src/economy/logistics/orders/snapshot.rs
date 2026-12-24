@@ -330,7 +330,8 @@ fn vehicle_eta(sim: &LogisticsOrderSim, v: &Vehicle, travel: &dyn TravelModel) -
         return None;
     }
     let a = v.assignment.as_ref()?;
-    let (load, unload) = (sim.config.load_ticks, sim.config.unload_ticks);
+    let load = sim.handling_ticks(a.source, v.mode, sim.config.load_ticks);
+    let unload = sim.handling_ticks(a.sink, v.mode, sim.config.unload_ticks);
     let haul = || travel.travel_ticks(a.source, a.sink, v.speed_mps).unwrap_or(0);
     Some(match v.phase {
         VehiclePhase::Idle | VehiclePhase::Returning(_) => return None,
@@ -438,6 +439,8 @@ pub fn build_snapshot_with_forecast(
             capacity_units: v.capacity_units,
             phase: if v.unknown_legacy_held {
                 if v.phase.is_loaded() { "Position unknown · legacy save (loaded)" } else { "Position unknown · legacy save (pickup)" }
+            } else if let Some(reason) = sim.train_hold(v.id) {
+                reason
             } else if let Some(d) = sim.truck_damage.get(&v.id) {
                 d.label()
             } else if v.road_trip.as_ref().is_some_and(|t| t.is_held()) {
