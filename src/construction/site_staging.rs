@@ -800,9 +800,10 @@ pub fn level_yard(tiles: &[IVec2], ground: impl Fn(IVec2) -> Option<f32>) -> Vec
 
 /// Steepest a yard's own driveway climbs from the road to the levelled yard (rise / run).
 const YARD_DRIVE_GRADE: f32 = 0.08;
-/// Tallest step (m) from one tile to the next on the slope round a yard, and how far it may run.
-const YARD_BANK_STEP_M: f32 = 1.0;
-const YARD_BANK_RINGS: (i32, i32) = (2, 6);
+/// Tallest step (m) from one tile to the next on the slope round a yard, and the most tiles it may
+/// run. Every graded tile loses its trees, so a wider slope leaves bare strips; a narrower one a ledge.
+const YARD_BANK_STEP_M: f32 = 2.0;
+const YARD_BANK_MAX_RINGS: i32 = 2;
 
 /// Total cut / fill (m, from the ground as it was before this yard) that levels the yard box
 /// `[lo, hi)`, ramps its `way_in` down to the road and slopes its edges back to the ground.
@@ -836,7 +837,8 @@ pub fn yard_earthworks(
         }
     }
     let drop = hs.iter().map(|h| (bed - h).abs()).fold(0.0, f32::max).min(YARD_MAX_GRADE_M);
-    let rings = ((drop / YARD_BANK_STEP_M).ceil() as i32).clamp(YARD_BANK_RINGS.0, YARD_BANK_RINGS.1);
+    // `n` sloped tiles make `n + 1` steps.
+    let rings = ((drop / YARD_BANK_STEP_M).ceil() as i32 - 1).clamp(1, YARD_BANK_MAX_RINGS);
     for (t, d) in batter_cells(lo, hi, bed, rings, &before, |t| is_road(t) || out.contains_key(&t)) {
         out.insert(t, d);
     }
@@ -1210,6 +1212,16 @@ mod tests {
         assert!(relief(&further.tiles) <= 1.5 && further.centre.x > 56.0, "{:?}", further.centre);
         // Slopes on all sides: still a yard, the least uneven one.
         assert!(choose_level_depot_yard(depot, |_| false, |t| yard_relief_m(t, |p| Some(p.x as f32 * 3.0))).is_some());
+    }
+
+    /// A yard on a slope graded up to six tiles round it, and every graded tile lost its trees.
+    #[test]
+    fn a_yard_on_a_slope_grades_two_tiles_round_it_at_most() {
+        let (lo, hi) = (IVec2::new(20, 20), IVec2::new(28, 23));
+        let cells = yard_earthworks((lo, hi), None, None, |t| Some(100.0 + t.x as f32 * 1.5), |_| false);
+        let (a, b) = (lo - IVec2::splat(2), hi + IVec2::splat(2));
+        assert!(cells.keys().any(|t| t.x == a.x), "a shoulder slopes back");
+        assert!(cells.keys().all(|t| t.x >= a.x && t.y >= a.y && t.x < b.x && t.y < b.y), "{cells:?}");
     }
 
     /// Each road change levelled the yard on top of the last time and pushed the bank outward.
