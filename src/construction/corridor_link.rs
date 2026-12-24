@@ -1420,6 +1420,7 @@ pub fn tick_corridor_link_intents_system(
     heights: Option<Res<WorldGenDenseTerrainCache>>,
     water: WaterTileProbe,
     mut seen: Local<Option<(u64, u64, u64)>>,
+    mut turn: Local<VecDeque<u64>>,
 ) {
     let CorridorLinkTickReads { network, bridges, reservations } = reads;
     let step = clock.as_ref().map_or(0, |c| c.steps);
@@ -1446,14 +1447,19 @@ pub fn tick_corridor_link_intents_system(
         }
     }
 
-    // Ground, water and reservations are read on the retry step only.
-    if step < book.last_retry_step.saturating_add(LINK_RETRY_EVERY_STEPS) && book.last_retry_step > 0 {
-        return;
+    // Ground, water and reservations are read for a link's retry only. Links take turns, one per
+    // pass: a link with no way uses up every search it is allowed, and all of them at once froze play.
+    if step >= book.last_retry_step.saturating_add(LINK_RETRY_EVERY_STEPS) || book.last_retry_step == 0 {
+        book.bypass_change_detection().last_retry_step = step;
+        for i in book.intents.iter().filter(|i| i.phase.needs_work() && !i.connected) {
+            if !turn.contains(&i.id) {
+                turn.push_back(i.id);
+            }
+        }
     }
-    book.bypass_change_detection().last_retry_step = step;
-    if !book.intents.iter().any(|i| i.phase.needs_work() && !i.connected) {
+    let Some(next) = turn.pop_front() else {
         return;
-    }
+    };
 
     let grid = heights.as_deref();
     let ground = |p: Vec2| sample_height_norm(p.x, p.y, params.as_ref(), grid) * params.elevation_range_m;
@@ -1466,7 +1472,7 @@ pub fn tick_corridor_link_intents_system(
 
     let inner = book.bypass_change_detection();
     let before = inner.intents.clone();
-    for intent in &mut inner.intents {
+    for intent in inner.intents.iter_mut().filter(|i| i.id == next) {
         if !intent.phase.needs_work() || intent.connected {
             continue;
         }
@@ -2145,6 +2151,24 @@ mod tests {
         app.world_mut().resource_mut::<SimStepClock>().steps += LINK_RETRY_EVERY_STEPS;
         assert!(changed_after_update(&mut app));
         assert!(first(&app).last_queued > 0, "{:?}", first(&app).gaps);
+    }
+
+    #[test]
+    fn blocked_links_take_turns_instead_of_sharing_one_frame() {
+        let mut app = link_app();
+        let wall: Vec<IVec2> = (24..27).flat_map(|x| (0..64).map(move |z| IVec2::new(x, z))).collect();
+        app.world_mut().resource_mut::<DoorApproachBook>().reserve(7, wall);
+        ask(&mut app, 40.5);
+        ask(&mut app, 50.5);
+        let attempts = |app: &App| -> Vec<u32> {
+            app.world().resource::<CorridorLinkBook>().intents.iter().map(|i| i.attempts).collect()
+        };
+        app.update();
+        assert_eq!(attempts(&app), [1, 0]);
+        app.update();
+        assert_eq!(attempts(&app), [1, 1]);
+        app.update();
+        assert_eq!(attempts(&app), [1, 1], "the next turn waits for the retry step");
     }
 
     #[test]

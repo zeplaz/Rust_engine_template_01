@@ -599,6 +599,53 @@ fn cutting_cost(spec: &CorridorModeSpec, a: Vec2, b: Vec2, ground_m: &dyn Fn(Vec
     Some(dist_m * (1.0 + grade / spec.max_grade.max(1e-3) + 2.0 * deepest / spec.max_cut_m.max(1e-3)))
 }
 
+/// What the route search knows of one grid cell.
+#[derive(Clone, Copy)]
+struct RouteNode {
+    height_m: f32,
+    /// Cheapest way here so far (m); infinite until reached.
+    cost: f32,
+    came: Option<IVec2>,
+    refused: Option<RouteBlock>,
+}
+
+/// The cells one route search has touched. A flat table finds a cell's node, so a search that uses
+/// up all the ground in reach spends its time on ground and not on hashing.
+struct RouteCells<'a> {
+    width: i32,
+    /// Node number + 1 per cell, 0 while untouched.
+    slot: Vec<u32>,
+    nodes: Vec<(IVec2, RouteNode)>,
+    height_m: &'a dyn Fn(IVec2) -> f32,
+}
+
+impl<'a> RouteCells<'a> {
+    fn new(width: i32, height: i32, height_m: &'a dyn Fn(IVec2) -> f32) -> Self {
+        Self { width, slot: vec![0; (width * height) as usize], nodes: Vec::new(), height_m }
+    }
+
+    fn at(&mut self, c: IVec2) -> &mut RouteNode {
+        let i = (c.y * self.width + c.x) as usize;
+        if self.slot[i] == 0 {
+            let height_m = (self.height_m)(c);
+            self.nodes.push((c, RouteNode { height_m, cost: f32::INFINITY, came: None, refused: None }));
+            self.slot[i] = self.nodes.len() as u32;
+        }
+        &mut self.nodes[self.slot[i] as usize - 1].1
+    }
+
+    /// Takes the way `from → c` when it is cheaper than the best so far.
+    fn reach(&mut self, c: IVec2, from: IVec2, cost: f32) -> bool {
+        let node = self.at(c);
+        let better = cost < node.cost;
+        if better {
+            node.cost = cost;
+            node.came = Some(from);
+        }
+        better
+    }
+}
+
 /// One pass of [`assist_route_checked`]; `cuttings` also allows stretches dug through steep ground.
 #[allow(clippy::too_many_arguments)]
 fn search_route(
@@ -612,7 +659,7 @@ fn search_route(
     cuttings: bool,
 ) -> Result<Vec<Vec2>, RouteBlock> {
     use std::cmp::Reverse;
-    use std::collections::{BinaryHeap, HashMap};
+    use std::collections::BinaryHeap;
     let spec = mode_spec(kind);
     if kind == CorridorToolKind::Firebreak || from.distance(to) < ASSIST_STEP_TILES {
         return Ok(vec![to]);
@@ -629,22 +676,19 @@ fn search_route(
     let cell = |p: Vec2| ((p - lo) / s).round().as_ivec2().clamp(IVec2::ZERO, IVec2::new(gw - 1, gh - 1));
     let (start, goal) = (cell(from), cell(to));
     let wet = |p: Vec2| water_m(IVec2::new(p.x.floor() as i32, p.y.floor() as i32)) > BRIDGE_DEPTH_M;
-    let mut height: HashMap<IVec2, f32> = HashMap::new();
-    let mut h_at = |c: IVec2| *height.entry(c).or_insert_with(|| ground_m(pos(c)));
+    let height_m = |c: IVec2| ground_m(pos(c));
+    let mut cells = RouteCells::new(gw, gh, &height_m);
     const DIRS: [(i32, i32); 16] = [
         (1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1),
         (2, 1), (2, -1), (-2, 1), (-2, -1), (1, 2), (1, -2), (-1, 2), (-1, -2),
     ];
     let key = |c: f32| (c * 16.0) as u64;
     let mut open = BinaryHeap::new();
-    let mut best: HashMap<IVec2, f32> = HashMap::new();
-    let mut came: HashMap<IVec2, IVec2> = HashMap::new();
-    best.insert(start, 0.0);
+    cells.at(start).cost = 0.0;
     open.push(Reverse((0_u64, start.x, start.y)));
     let mut expanded = 0;
     let mut found = false;
     let mut capped = false;
-    let mut refused: HashMap<IVec2, RouteBlock> = HashMap::new();
     while let Some(Reverse((_, x, y))) = open.pop() {
         let c = IVec2::new(x, y);
         if c == goal {
@@ -656,8 +700,7 @@ fn search_route(
             capped = true;
             break;
         }
-        let g = best[&c];
-        let hc = h_at(c);
+        let RouteNode { height_m: hc, cost: g, .. } = *cells.at(c);
         for (dx, dy) in DIRS {
             let n = c + IVec2::new(dx, dy);
             if n.x < 0 || n.y < 0 || n.x >= gw || n.y >= gh {
@@ -667,18 +710,18 @@ fn search_route(
             let p = pos(n);
             let water = wet(p) || wet((pos(c) + p) * 0.5);
             if water && spec.max_bridge_m <= 0.0 {
-                refused.insert(n, RouteBlock::Water);
+                cells.at(n).refused = Some(RouteBlock::Water);
                 continue;
             }
             // Over water the deck is level; on land hold the grade with a little slack for cut/fill.
             let cost = if water {
                 dist_m * ASSIST_WATER_MUL
             } else {
-                let hn = h_at(n);
+                let hn = cells.at(n).height_m;
                 let grade = (hn - hc).abs() / dist_m;
                 if grade > spec.max_grade * 0.95 {
                     let wall = (hn - hc).abs() >= WALL_RISE_M;
-                    refused.insert(n, if wall { RouteBlock::Taken } else { RouteBlock::Slope });
+                    cells.at(n).refused = Some(if wall { RouteBlock::Taken } else { RouteBlock::Slope });
                     if cuttings && !wall {
                         for far in CUTTING_STEPS.map(|k| c + IVec2::new(dx, dy) * k) {
                             if far.x < 0 || far.y < 0 || far.x >= gw || far.y >= gh {
@@ -686,9 +729,7 @@ fn search_route(
                             }
                             if let Some(cost) = cutting_cost(&spec, pos(c), pos(far), ground_m, &wet) {
                                 let ng = g + cost;
-                                if best.get(&far).is_none_or(|&b| ng < b) {
-                                    best.insert(far, ng);
-                                    came.insert(far, c);
+                                if cells.reach(far, c, ng) {
                                     let f = ng + pos(far).distance(pos(goal)) * TILE_METRES_GAMEPLAY;
                                     open.push(Reverse((key(f), far.x, far.y)));
                                 }
@@ -703,34 +744,34 @@ fn search_route(
                 let hm = ground_m(mid);
                 let h_chord = (hc + hn) * 0.5;
                 if (hm - h_chord).abs() > spec.max_cut_m {
-                    refused.insert(n, RouteBlock::CutFill);
+                    cells.at(n).refused = Some(RouteBlock::CutFill);
                     continue;
                 }
                 dist_m * (1.0 + grade / spec.max_grade.max(1e-3))
             };
             let ng = g + cost;
-            if best.get(&n).is_none_or(|&b| ng < b) {
-                best.insert(n, ng);
-                came.insert(n, c);
+            if cells.reach(n, c, ng) {
                 let f = ng + pos(n).distance(pos(goal)) * TILE_METRES_GAMEPLAY;
                 open.push(Reverse((key(f), n.x, n.y)));
             }
         }
     }
     if !found {
-        let nearest = refused
+        let nearest = cells
+            .nodes
             .iter()
-            .filter(|(c, _)| !best.contains_key(*c))
-            .min_by_key(|(c, _)| ((**c - goal).length_squared(), c.x, c.y))
-            .map(|(_, &why)| why);
+            .filter(|(_, n)| n.cost.is_infinite())
+            .filter_map(|(c, n)| Some((*c, n.refused?)))
+            .min_by_key(|(c, _)| ((*c - goal).length_squared(), c.x, c.y))
+            .map(|(_, why)| why);
         return Err(nearest.filter(|_| !capped).unwrap_or(RouteBlock::SearchLimit));
     }
-    let mut cells = vec![goal];
-    while let Some(&p) = came.get(cells.last().expect("non-empty")) {
-        cells.push(p);
+    let mut way = vec![goal];
+    while let Some(p) = cells.at(*way.last().expect("non-empty")).came {
+        way.push(p);
     }
-    cells.reverse();
-    let mut raw: Vec<Vec2> = cells.iter().map(|&c| pos(c)).collect();
+    way.reverse();
+    let mut raw: Vec<Vec2> = way.iter().map(|&c| pos(c)).collect();
     raw[0] = from;
     *raw.last_mut().expect("non-empty") = to;
     // Simplify: from each kept point reach as far along the raw path as one buildable stretch
