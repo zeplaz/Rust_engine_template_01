@@ -13,11 +13,13 @@ use bevy::prelude::*;
 use super::building_definitions::BuildingDefinitionRegistry;
 use super::preview_commit_guard::{
     apply_dam_banks_reject, apply_rect_occupancy_reject, apply_water_footprint_reject,
-    apply_weighted_overlap_reject, stamp_empty_footprint,
+    apply_weighted_overlap_reject, stamp_empty_footprint, FOOTPRINT_OCCUPIED_ERROR,
+    WATER_FOOTPRINT_ERROR,
 };
 use super::CorridorNetwork;
 use crate::strategic::{
-    CommitConstructionSiteEvent, SitePlacementValidation, TileOccupationBook,
+    CommitConstructionSiteEvent, EarlySiteRefusal, SitePlacementValidation, SiteRefusalReason,
+    TileOccupationBook,
 };
 use crate::systems::water::WaterTileProbe;
 use crate::terrain::generation::WorldGenDenseTerrainCache;
@@ -114,6 +116,25 @@ pub fn placement_report_for_commit(
     report
 }
 
+/// Where a checked request goes: on to the funnel, or back to it as a refusal to record.
+#[derive(SystemParam)]
+pub struct CheckedCommitOutputs<'w> {
+    commit: MessageWriter<'w, CommitConstructionSiteEvent>,
+    refused: MessageWriter<'w, EarlySiteRefusal>,
+}
+
+/// The funnel's wording for gate errors it names itself; the rest read as placement errors.
+fn refusal_reason(errors: &[String]) -> SiteRefusalReason {
+    let has = |token: &str| errors.iter().any(|e| e == token);
+    if has(WATER_FOOTPRINT_ERROR) {
+        SiteRefusalReason::OnWater
+    } else if has(FOOTPRINT_OCCUPIED_ERROR) || has("weighted_overlap") {
+        SiteRefusalReason::Overlap
+    } else {
+        SiteRefusalReason::Placement(errors.to_vec())
+    }
+}
+
 /// Sole drain of [`PlacementCheckedCommitRequest`]: passes accepted commits to the funnel.
 pub fn commit_placement_checked_sites_system(
     mut requests: MessageReader<PlacementCheckedCommitRequest>,
@@ -122,7 +143,7 @@ pub fn commit_placement_checked_sites_system(
     corridors: Option<Res<CorridorNetwork>>,
     water: WaterTileProbe,
     occupation: Option<Res<TileOccupationBook>>,
-    mut commit: MessageWriter<CommitConstructionSiteEvent>,
+    mut out: CheckedCommitOutputs,
     mut book: ResMut<PlacementCheckedCommitBook>,
 ) {
     book.waiting.extend(requests.read().map(|r| r.0.clone()));
@@ -142,7 +163,7 @@ pub fn commit_placement_checked_sites_system(
             catalog.approaches.as_deref(),
         );
         if report.allows_commit {
-            commit.write(ev);
+            out.commit.write(ev);
         } else {
             error!(
                 target: "construction::placement",
@@ -150,7 +171,8 @@ pub fn commit_placement_checked_sites_system(
                 ev.catalog_id, ev.origin.x, ev.origin.z, ev.footprint.width, ev.footprint.depth,
                 report.errors
             );
-            book.rejected.push((ev.catalog_id.clone(), report.errors));
+            book.rejected.push((ev.catalog_id.clone(), report.errors.clone()));
+            out.refused.write(EarlySiteRefusal { reason: refusal_reason(&report.errors), commit: ev });
         }
     }
 }

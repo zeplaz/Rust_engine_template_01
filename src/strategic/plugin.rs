@@ -196,6 +196,7 @@ impl Plugin for StrategicFieldsPlugin {
             .add_plugins(super::settlement::SettlementPlugin)
             .add_systems(Startup, startup_spawn_operational_causality_anchors)
             .add_message::<super::CommitConstructionSiteEvent>()
+            .add_message::<super::EarlySiteRefusal>()
             .configure_sets(
                 Update,
                 (

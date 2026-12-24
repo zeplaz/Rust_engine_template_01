@@ -12,7 +12,9 @@ use super::components::{
 };
 use super::tile_occupation::TileOccupationBook;
 use super::events::CommitConstructionSiteEvent;
-use super::refusal::{SiteCommitRefusal, SiteCommitRefusals, SiteRefusalReason};
+use super::refusal::{
+    EarlySiteRefusal, SiteCommitRefusal, SiteCommitRefusals, SiteRefusalReason,
+};
 use crate::economy::activation::BuildingDefinitionRef;
 use crate::economy::logistics::orders::FactionSlot;
 
@@ -68,6 +70,8 @@ pub struct SiteCommitSideEffects<'w, 's> {
         Option<ResMut<'w, crate::substrate::hydrology::HydrologyConstructionCouplingStats>>,
     /// Read only, to name the slot on a refusal record.
     owners: Query<'w, 's, &'static FactionSlot>,
+    /// Refusals from gates ahead of the funnel, recorded here with its own.
+    early: Option<MessageReader<'w, 's, EarlySiteRefusal>>,
 }
 
 /// Settlement / building / water reads for site commit.
@@ -106,6 +110,7 @@ pub fn commit_construction_site_system(
         mut hydro_queue,
         mut hydro_coupling,
         owners,
+        early,
     } = side;
     let SiteCommitSettlement {
         district_book,
@@ -127,6 +132,12 @@ pub fn commit_construction_site_system(
             });
         }
     };
+
+    if let Some(mut early) = early {
+        for refused in early.read() {
+            refuse(&refused.commit, refused.reason.clone());
+        }
+    }
 
     for incoming in reader.read() {
         let mut ev = incoming.clone();

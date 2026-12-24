@@ -1,12 +1,14 @@
 //! Refused site commits: the funnel records why, and the player's own refusals reach the event log.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 use bevy::prelude::*;
 
+use super::events::CommitConstructionSiteEvent;
 use super::resources::SiteId;
 use crate::sim::effects::{
     push_player_event_row, PlayerEventCategory, PlayerEventLog, PlayerEventRow, PlayerEventSeverity,
+    PLAYER_EVENT_DEDUPE_TICKS,
 };
 use crate::strategic::build_order::BuildSiteTile;
 use crate::systems::sim_control::SimTick;
@@ -77,6 +79,14 @@ pub struct SiteCommitRefusal {
     pub reason: SiteRefusalReason,
 }
 
+/// A commit turned down before it reached the funnel. The funnel drains these and records them,
+/// so [`SiteCommitRefusals`] keeps one writer.
+#[derive(Message, Clone, Debug)]
+pub struct EarlySiteRefusal {
+    pub commit: CommitConstructionSiteEvent,
+    pub reason: SiteRefusalReason,
+}
+
 /// Recent refusals, written only by the commit funnel. Readers keep their own cursor.
 #[derive(Resource, Debug, Default)]
 pub struct SiteCommitRefusals {
@@ -112,19 +122,30 @@ pub fn report_site_refusals_system(
     tick: Option<Res<SimTick>>,
     log: Option<ResMut<PlayerEventLog>>,
     mut seen: Local<u64>,
+    // Tick each tile and sentence was last told, so a re-asked spot does not flood the log.
+    mut told: Local<HashMap<(u32, u32, String), u64>>,
 ) {
     let (Some(refusals), Some(mut log)) = (refusals, log) else {
         return;
     };
+    let now = tick.as_ref().map_or(0, |t| t.0);
+    // `abs_diff`: a loaded save can move the tick backwards.
+    told.retain(|_, at| now.abs_diff(*at) < PLAYER_EVENT_DEDUPE_TICKS);
     for refusal in refusals.since(*seen).filter(|r| r.owner_slot == PLAYER_SLOT) {
+        let label = refusal.reason.player_sentence();
+        let key = (refusal.origin.x, refusal.origin.z, label.clone());
+        if told.contains_key(&key) {
+            continue;
+        }
+        told.insert(key, now);
         push_player_event_row(
             &mut log,
             PlayerEventRow {
-                tick: tick.as_ref().map_or(0, |t| t.0),
+                tick: now,
                 category: PlayerEventCategory::Build,
                 severity: PlayerEventSeverity::Warn,
                 target_ref: format!("tile({},{})", refusal.origin.x, refusal.origin.z),
-                label: refusal.reason.player_sentence(),
+                label,
                 effect_id: 0,
                 parent_id: None,
                 dispatch_ok: true,
@@ -139,8 +160,8 @@ mod tests {
     use super::*;
     use crate::economy::logistics::orders::FactionSlot;
     use crate::strategic::{
-        commit_construction_site_system, CommitConstructionSiteEvent, FootprintTiles, LayerType,
-        SiteArchetype, SiteConstructionBook, SiteIdIssuer,
+        commit_construction_site_system, FootprintTiles, LayerType, SiteArchetype,
+        SiteConstructionBook, SiteIdIssuer,
     };
 
     fn funnel() -> App {
@@ -150,6 +171,7 @@ mod tests {
             .init_resource::<SiteCommitRefusals>()
             .init_resource::<PlayerEventLog>()
             .add_message::<CommitConstructionSiteEvent>()
+            .add_message::<EarlySiteRefusal>()
             .add_systems(
                 Update,
                 (commit_construction_site_system, report_site_refusals_system).chain(),
@@ -175,6 +197,39 @@ mod tests {
             equipment_state: None,
         });
         app.update();
+    }
+
+    #[test]
+    fn an_early_refusal_is_told_once_and_a_repeat_is_quiet() {
+        let mut app = funnel();
+        let owner = app.world_mut().spawn(FactionSlot(0)).id();
+        let early = EarlySiteRefusal {
+            commit: CommitConstructionSiteEvent {
+                site_id: SiteId::UNASSIGNED,
+                owner,
+                archetype: SiteArchetype::Factory,
+                origin: BuildSiteTile { x: 4, z: 7 },
+                footprint: FootprintTiles { width: 1, depth: 1 },
+                layer: LayerType::Surface,
+                catalog_id: None,
+                placement: None,
+                start_built: false,
+                package_revision: 0,
+                recall_from: None,
+                recall_reason: None,
+                equipment_state: None,
+            },
+            reason: SiteRefusalReason::OnWater,
+        };
+        app.world_mut().write_message(early.clone());
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<SiteCommitRefusals>().total(), 1);
+        assert_eq!(app.world().resource::<PlayerEventLog>().rows.len(), 1);
+        app.world_mut().write_message(early);
+        app.update();
+        assert_eq!(app.world().resource::<SiteCommitRefusals>().total(), 2);
+        assert_eq!(app.world().resource::<PlayerEventLog>().rows.len(), 1);
     }
 
     #[test]
