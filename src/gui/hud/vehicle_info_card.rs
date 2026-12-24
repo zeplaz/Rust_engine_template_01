@@ -181,6 +181,9 @@ pub fn sync_vehicle_info_card_system(
             lines.push("Reason:    its job was called off".to_string());
         }
     }
+    if let Some(why) = sim.as_ref().and_then(|s| s.sim.vehicle_hold(v.id)) {
+        lines.push(format!("Status:    {why}"));
+    }
     if let Some(wear) = sim.as_ref().and_then(|s| s.sim.vehicle_flood_wear.get(&v.id)) {
         lines.push(format!("Flood damage: {:.0} % · slower; repaired while parked at a stop", wear * 100.0));
     }

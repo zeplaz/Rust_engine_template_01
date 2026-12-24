@@ -114,7 +114,9 @@ pub fn build_orders_overlay(snap: &LogisticsOrdersSnapshot, with_sites: bool) ->
         };
         frame.vehicles.push(VehicleDot {
             at,
-            loaded: matches!(v.phase, "hauling" | "unloading" | "hauling (road held)"),
+            // One that is held on an order stands with its load (`LogisticsOrderSim::vehicle_hold`).
+            loaded: matches!(v.phase, "hauling" | "unloading" | "hauling (road held)")
+                || v.phase.starts_with("held:"),
         });
     }
     if with_sites {

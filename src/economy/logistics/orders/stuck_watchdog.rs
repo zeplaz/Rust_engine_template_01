@@ -217,8 +217,8 @@ pub fn truck_stuck_watchdog_system(
     let mut actions: Vec<(VehicleId, (SiteId, SiteId), f32, StuckRung)> = Vec::new();
     let mut on_trip = Vec::new();
     for (vid, v) in &sim.sim.vehicles {
-        // A truck stopped by damage is not stuck: recalling it would drop its job.
-        if v.mode.is_rail() || sim.sim.truck_stopped(*vid) {
+        // A truck stopped by damage, or held with its load, is not stuck: recalling it would drop its job.
+        if v.mode.is_rail() || sim.sim.truck_stopped(*vid) || sim.sim.load_stranded(*vid) {
             continue;
         }
         let Some((pair, _)) = trip_of(v) else {

@@ -741,8 +741,9 @@ impl LogisticsOrderSim {
         [o.source, o.sink].iter().any(|&s| self.site_access.hostile_holder(o.owner, s).is_some())
     }
 
-    /// Call off pickups to or from a hostile site, and bring home loads bound for one.
-    fn recheck_access(&mut self, travel: &dyn TravelModel) {
+    /// Call off pickups to or from a hostile site. Loads on board are turned by
+    /// [`Self::care_for_vehicles`].
+    fn recheck_access(&mut self) {
         let ids: Vec<VehicleId> = self.vehicles.keys().copied().collect();
         for vid in ids {
             let v = &self.vehicles[&vid];
@@ -750,51 +751,9 @@ impl LogisticsOrderSim {
                 continue;
             };
             let hostile = |site| self.site_access.hostile_holder(v.owner, site).is_some();
-            if !v.phase.is_loaded() {
-                if hostile(a.source) || hostile(a.sink) {
-                    self.abort_unloaded_trip(vid);
-                }
-                continue;
+            if !v.phase.is_loaded() && (hostile(a.source) || hostile(a.sink)) {
+                self.abort_unloaded_trip(vid);
             }
-            if !hostile(a.sink) {
-                // A load leaving a hostile site is already on its way to safety.
-                continue;
-            }
-            let goal = if hostile(a.source) { v.home } else { a.source };
-            if goal == a.sink || hostile(goal) || !self.sites.contains_key(&goal) {
-                continue;
-            }
-            let rail_way = if v.mode.is_rail() {
-                // No track there from where it is: it stays on the line it is on.
-                let Some(way) = self.rail_way_back(vid, goal, travel) else { continue };
-                Some(way)
-            } else {
-                None
-            };
-            self.rebook_load(vid, goal);
-            let v = self.vehicles.get_mut(&vid).expect("listed");
-            v.signal_hold = false;
-            v.no_route_retries = 0;
-            if let Some((line, leg)) = rail_way {
-                v.phase = VehiclePhase::Hauling(leg);
-                v.turned_back = Some(line);
-                continue;
-            }
-            if let Some(trip) = v.road_trip.as_mut() {
-                // Turns round where it is on the road.
-                v.phase = VehiclePhase::Hauling(Leg::new(1));
-                trip.pair = (goal, goal);
-                trip.accepted_revision = 0;
-                trip.held = true;
-                trip.hold_reason = None;
-                continue;
-            }
-            let ticks = match v.phase {
-                VehiclePhase::Hauling(l) => l.total.saturating_sub(l.remaining).max(1),
-                _ => mode_travel_ticks(travel, v.mode, v.at, goal, v.speed_mps).unwrap_or(UNREACHABLE_RETRY_TICKS),
-            };
-            v.phase = VehiclePhase::Hauling(Leg::new(ticks));
-            let _ = self.advance_road_vehicle(vid, travel, false);
         }
     }
 
@@ -1487,9 +1446,9 @@ impl LogisticsOrderSim {
     /// Advance one sim tick: trips → consumption → order closure → allocation → prune.
     pub fn tick(&mut self, travel: &dyn TravelModel) {
         if std::mem::take(&mut self.access_changed) {
-            self.recheck_access(travel);
+            self.recheck_access();
         }
-        self.care_for_trains(travel);
+        self.care_for_vehicles(travel);
         self.advance_vehicles(travel);
         self.repair_trucks(travel);
         self.consume_demands();
@@ -1550,12 +1509,15 @@ impl LogisticsOrderSim {
 
     fn advance_vehicles(&mut self, travel: &dyn TravelModel) {
         self.claim_rail_positions(travel);
-        // A stopped truck is off the carriageway: nobody queues behind it.
-        self.road_queue.rebuild(self.vehicles.iter().filter(|(id, _)| !self.truck_damage.get(*id).is_some_and(TruckDamage::stopped)));
+        // A stopped truck, or one with nowhere to take its load, is off the carriageway: nobody
+        // queues behind it.
+        let parked: BTreeSet<VehicleId> =
+            self.vehicles.keys().copied().filter(|&v| self.truck_stopped(v) || self.load_stranded(v)).collect();
+        self.road_queue.rebuild(self.vehicles.iter().filter(|(id, _)| !parked.contains(id)));
         let ids: Vec<VehicleId> = self.vehicles.keys().copied().collect();
         for vid in ids {
-            // A stopped truck keeps its phase, load and claims until it is repaired.
-            if self.truck_stopped(vid) || self.train_stranded(vid) {
+            // It keeps its phase, load and claims until it is repaired or a way opens.
+            if parked.contains(&vid) {
                 continue;
             }
             // Zero-length legs chain within the same tick (bounded: four phases).

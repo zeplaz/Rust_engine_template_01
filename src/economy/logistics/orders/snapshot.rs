@@ -326,7 +326,7 @@ pub fn held_claim_line(load: u32, loaded: bool) -> String {
 
 /// Remaining ticks until this busy vehicle finishes unloading.
 fn vehicle_eta(sim: &LogisticsOrderSim, v: &Vehicle, travel: &dyn TravelModel) -> Option<u32> {
-    if v.unknown_legacy_held || v.road_trip.as_ref().is_some_and(|t| t.is_held()) {
+    if v.unknown_legacy_held || sim.load_stranded(v.id) || v.road_trip.as_ref().is_some_and(|t| t.is_held()) {
         return None;
     }
     let a = v.assignment.as_ref()?;
@@ -439,7 +439,7 @@ pub fn build_snapshot_with_forecast(
             capacity_units: v.capacity_units,
             phase: if v.unknown_legacy_held {
                 if v.phase.is_loaded() { "Position unknown · legacy save (loaded)" } else { "Position unknown · legacy save (pickup)" }
-            } else if let Some(reason) = sim.train_hold(v.id) {
+            } else if let Some(reason) = sim.vehicle_hold(v.id) {
                 reason
             } else if let Some(d) = sim.truck_damage.get(&v.id) {
                 d.label()
