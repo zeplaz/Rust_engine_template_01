@@ -394,8 +394,8 @@ impl RailBoard {
     }
 }
 
-/// Signal aspect for the look.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Signal aspect for the look, most restrictive first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum SignalAspect {
     /// The block it protects is closed.
     Red,
@@ -440,7 +440,8 @@ fn point_along(points: &[Vec2], tile_m: f32, m: f32) -> (Vec2, Vec2) {
 }
 
 /// Build the signal frame: a signal at the start of every block of every planned leg (one per
-/// block track and direction), red when the block is closed, yellow before a red one.
+/// block track and direction), red when the block is closed, yellow before a red one. Where legs
+/// share a signal it shows the most restrictive of their aspects.
 #[must_use]
 pub fn signal_frame<'a>(
     board: &RailBoard,
@@ -448,14 +449,11 @@ pub fn signal_frame<'a>(
     tile_m: f32,
     revision: u64,
 ) -> RailSignalFrame {
-    let mut seen = std::collections::BTreeSet::new();
-    let mut signals = Vec::new();
+    let mut at_signal = BTreeMap::new();
+    let mut signals: Vec<RailSignal> = Vec::new();
     for (path, points) in legs {
         let closed: Vec<bool> = (0..path.spans.len()).map(|i| board.closed(path, i)).collect();
         for (i, s) in path.spans.iter().enumerate() {
-            if !seen.insert((s.key(), s.dir)) {
-                continue;
-            }
             let aspect = if closed[i] {
                 SignalAspect::Red
             } else if closed.get(i + 1).copied().unwrap_or(false) {
@@ -463,8 +461,13 @@ pub fn signal_frame<'a>(
             } else {
                 SignalAspect::Green
             };
-            let (at_tile, dir_xz) = point_along(points, tile_m, s.start_m);
-            signals.push(RailSignal { at_tile, dir_xz, protects: s.key(), aspect });
+            let n = *at_signal.entry((s.key(), s.dir)).or_insert(signals.len());
+            if let Some(signal) = signals.get_mut(n) {
+                signal.aspect = signal.aspect.min(aspect);
+            } else {
+                let (at_tile, dir_xz) = point_along(points, tile_m, s.start_m);
+                signals.push(RailSignal { at_tile, dir_xz, protects: s.key(), aspect });
+            }
         }
     }
     RailSignalFrame { signals, occupied: board.occupied().map(|(k, t)| (*k, *t)).collect(), revision }
@@ -556,5 +559,124 @@ mod tests {
         let i = back.span_at(600.0).expect("on line");
         assert!(board.check_enter(VehicleId(2), &back, i).is_ok());
         assert!(board.check_enter(VehicleId(2), &back, 0).is_ok());
+    }
+
+    /// Run a train out from each end of `out`/`back`, the second called `delay` ticks later, by
+    /// the order sim's rules. Returns the holds and whether both once stood in passing track.
+    fn run_opposing(out: &RailPath, back: &RailPath, delay: usize) -> (Vec<(VehicleId, HoldCause)>, bool) {
+        const STEP_M: f32 = 50.0;
+        const TRAIN_M: f32 = 200.0;
+        let paths = [out, back];
+        let mut pos = [0.0_f32; 2];
+        let mut board = RailBoard::default();
+        let mut holds = Vec::new();
+        let mut met = false;
+        let running = |p: f32, path: &RailPath| p > 0.0 && p < path.length_m();
+        for tick in 0..300 {
+            board.begin_tick();
+            for n in 0..2 {
+                if running(pos[n], paths[n]) {
+                    board.claim_train(VehicleId(n as u32), paths[n], pos[n], TRAIN_M);
+                }
+            }
+            for n in 0..2 {
+                let (id, path) = (VehicleId(n as u32), paths[n]);
+                if pos[n] >= path.length_m() || (n == 1 && tick < delay) {
+                    continue;
+                }
+                let to = (pos[n] + STEP_M).min(path.length_m());
+                let first = path.span_at(pos[n]).unwrap_or(0);
+                let last = path.span_at(to).expect("on the line");
+                if let Some(h) = (first..=last).find_map(|i| board.check_enter(id, path, i).err()) {
+                    holds.push((id, h.cause));
+                    continue;
+                }
+                pos[n] = to;
+                board.release(id);
+                if running(to, path) {
+                    assert!(board.claim_train(id, path, to, TRAIN_M), "tick {tick}: track shared");
+                }
+            }
+            // No single-track block ever has both trains on it.
+            let on = |n: usize| {
+                let (p, path) = (pos[n], paths[n]);
+                path.spans
+                    .iter()
+                    .filter(move |s| running(p, path) && s.start_m < p && s.end_m > p - TRAIN_M)
+            };
+            for a in on(0).filter(|s| !s.passing()) {
+                assert!(on(1).all(|b| b.block != a.block), "tick {tick}: both on {:?}", a.block);
+            }
+            met |= (0..2).all(|n| on(n).any(BlockSpan::passing));
+        }
+        for n in 0..2 {
+            assert!(pos[n] >= paths[n].length_m(), "train {n} stuck at {} m: {holds:?}", pos[n]);
+        }
+        (holds, met)
+    }
+
+    /// The 1.6 km line and its way back; double track between tiles `from` and `to`.
+    fn both_ways(from: i32, to: i32) -> (RailPath, RailPath) {
+        let mut points: Vec<Vec2> =
+            [0, from, to, 100].iter().map(|&x| Vec2::new(x as f32 + 0.5, 0.5)).collect();
+        let tracks = move |a: IVec2, b: IVec2| if a.x.min(b.x) >= from && a.x.max(b.x) <= to { 2u8 } else { 1 };
+        let out = RailPath::from_points(&points, 16.0, 400.0, &tracks);
+        points.reverse();
+        (out, RailPath::from_points(&points, 16.0, 400.0, &tracks))
+    }
+
+    #[test]
+    fn one_shared_track_makes_the_second_train_wait_and_two_tracks_do_not() {
+        let back = RailPath::from_points(&[Vec2::new(100.5, 0.5), Vec2::new(0.5, 0.5)], 16.0, 400.0, &single);
+        let (holds, met) = run_opposing(&line(), &back, 0);
+        assert!(!met);
+        // Held from the start until the first train is in, about 32 ticks of 50 m.
+        assert!((30..=33).contains(&holds.len()), "{holds:?}");
+        assert!(holds.iter().all(|h| *h == (VehicleId(1), HoldCause::OpposingTrain)));
+        let (out, back) = both_ways(0, 100);
+        let (holds, met) = run_opposing(&out, &back, 0);
+        assert!(holds.is_empty() && met, "{holds:?}");
+    }
+
+    #[test]
+    fn opposing_trains_meet_at_a_passing_loop_and_both_get_through() {
+        // A 320 m loop in the middle, over two blocks, for a 200 m train.
+        let (out, back) = both_ways(40, 60);
+        assert_eq!(out.spans.iter().filter(|s| s.passing()).count(), 2);
+        let (holds, met) = run_opposing(&out, &back, 0);
+        assert!(met, "they crossed in the loop");
+        assert!(holds.len() < 8, "a short wait for the tail, not for the line: {holds:?}");
+        // Whenever the other train is called, both still arrive.
+        for delay in 1..40 {
+            run_opposing(&out, &back, delay);
+        }
+    }
+
+    #[test]
+    fn a_signal_shared_by_two_routes_shows_the_more_restrictive_aspect() {
+        let route = |branch: i32| RailPath {
+            spans: [0, branch]
+                .iter()
+                .enumerate()
+                .map(|(i, &x)| BlockSpan {
+                    block: BlockId::Cell { x, z: 0, double: false },
+                    start_m: i as f32 * 1000.0,
+                    end_m: (i + 1) as f32 * 1000.0,
+                    dir: 1,
+                    tracks: 1,
+                })
+                .collect(),
+        };
+        let (open, taken) = (route(1), route(2));
+        let mut board = RailBoard::default();
+        board.claim_train(VehicleId(1), &taken, 1500.0, 200.0);
+        let points = [Vec2::new(0.5, 0.5), Vec2::new(125.5, 0.5)];
+        let shared = TrackKey { block: open.spans[0].block, track: 0 };
+        for legs in [[&open, &taken], [&taken, &open]] {
+            let frame = signal_frame(&board, legs.into_iter().map(|p| (p, &points[..])), 16.0, 1);
+            let at: Vec<_> = frame.signals.iter().filter(|s| s.protects == shared).collect();
+            assert_eq!(at.len(), 1);
+            assert_eq!(at[0].aspect, SignalAspect::Yellow);
+        }
     }
 }
