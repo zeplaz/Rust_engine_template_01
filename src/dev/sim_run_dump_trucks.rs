@@ -3,7 +3,7 @@
 //! that stands still while it "has a speed" can be charted (`tools/sim_review/chart_trucks.py`).
 //! Presentation domain only: reads truck proxies and the order sim, writes its own series.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 
 use bevy::prelude::*;
 use serde_json::{json, Value};
@@ -14,8 +14,7 @@ use crate::construction::site_staging::{
 };
 use crate::dev::sim_run_dump::{SimDumpArm, SimRunDump};
 use crate::economy::logistics::orders::plugin::LogisticsOrderSimRes;
-use crate::economy::logistics::orders::model::{Vehicle, VehiclePhase};
-use crate::economy::logistics::orders::suffix::SuffixFailure;
+use crate::economy::logistics::orders::model::VehiclePhase;
 use crate::economy::logistics::orders::{FactionSlot, LogisticsOrderSim, LogisticsSiteRegistry};
 use crate::entities::components::Waypoints;
 use crate::presentation::{InDepotShed, TruckPresentation};
@@ -333,35 +332,6 @@ pub fn dump_yard_occupancy_section(arm: Res<SimDumpArm>, book: Res<YardOccupancy
     );
 }
 
-/// Why a road truck stands, in the order sim's own words; `None` while it is not standing. An
-/// order's reason is published per order, so an idle truck gets one only when every open order it
-/// could carry reads the same.
-fn standing_reason(sim: &LogisticsOrderSim, v: &Vehicle) -> Option<String> {
-    if let Some(damage) = sim.truck_damage.get(&v.id).filter(|d| d.stopped()) {
-        return Some(damage.label().into());
-    }
-    if let Some(trip) = v.road_trip.as_ref().filter(|t| t.is_held()) {
-        return Some(format!("held: {}", trip.hold_reason.map_or("waiting for a route", |r| r.label())));
-    }
-    if v.unknown_legacy_held {
-        return Some(format!("held: {}", SuffixFailure::UnknownProvenance.label()));
-    }
-    if !matches!(v.phase, VehiclePhase::Idle) {
-        return None;
-    }
-    let mut open = sim.orders.values().filter(|o| o.owner == v.owner && o.status.accepts_trips()).peekable();
-    if open.peek().is_none() {
-        return Some("no open order".into());
-    }
-    let labels: BTreeSet<String> =
-        open.filter(|o| v.class_mask.accepts(o.cargo.class())).map(|o| o.status.label()).collect();
-    Some(match labels.len() {
-        0 => "cargo class does not fit".into(),
-        1 => labels.into_iter().collect(),
-        _ => "open orders disagree".into(),
-    })
-}
-
 /// One faction's road trucks now.
 #[derive(Debug, Default)]
 struct FactionStanding {
@@ -376,8 +346,8 @@ fn faction_standing(sim: &LogisticsOrderSim) -> BTreeMap<u8, FactionStanding> {
     for v in sim.vehicles.values().filter(|v| !v.mode.is_rail()) {
         let f = out.entry(v.owner.0).or_default();
         f.trucks += 1;
-        if let Some(reason) = standing_reason(sim, v) {
-            *f.standing.entry(reason).or_default() += 1;
+        if let Some(reason) = sim.idle_reason(v.id) {
+            *f.standing.entry(reason.label()).or_default() += 1;
         }
     }
     for w in sim.waiting_fleets.values().flatten() {
@@ -605,7 +575,7 @@ mod tests {
         for o in sim.orders.values_mut() {
             o.status = OrderStatus::Waiting(WaitReason::SourceEmpty);
         }
-        assert_eq!(count(&sim, "waiting: source empty"), Some(1));
+        assert_eq!(count(&sim, "waiting for stock: Gravel"), Some(1));
         assert_eq!(count(&sim, "cargo class does not fit"), Some(1));
         assert_eq!(faction_standing(&sim)[&1].open_orders.get("waiting: source empty"), Some(&1));
     }

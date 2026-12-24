@@ -7,6 +7,7 @@ use bevy::ui::FocusPolicy;
 
 use crate::economy::logistics::orders::model::{Vehicle, VehiclePhase};
 use crate::economy::logistics::orders::plugin::LogisticsOrderSimRes;
+use crate::economy::logistics::orders::sim::IdleReason;
 use crate::economy::logistics::orders::snapshot::held_claim_line;
 use crate::economy::logistics::orders::TruckDamage;
 use crate::gui::hud::panel_drag::HudCardPlacements;
@@ -130,6 +131,22 @@ pub fn truck_damage_lines(damage: Option<&TruckDamage>, owner_has_depot: bool) -
     lines
 }
 
+/// Why an idle truck waits for work. Holds, road cuts and repairs already have their own lines.
+#[must_use]
+pub fn idle_line(why: Option<IdleReason>) -> Option<String> {
+    let why = why.filter(|r| {
+        matches!(
+            r,
+            IdleReason::NoOpenOrder
+                | IdleReason::WaitingForStock(_)
+                | IdleReason::OrdersWait(_)
+                | IdleReason::NoFittingCargo
+                | IdleReason::OrdersDisagree
+        )
+    })?;
+    Some(format!("Why idle:  {}", why.label()))
+}
+
 /// The logistics surfaces the card reads (one domain: the order sim and its stuck-truck watch).
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct VehicleCardSources<'w> {
@@ -184,6 +201,7 @@ pub fn sync_vehicle_info_card_system(
     if let Some(why) = sim.as_ref().and_then(|s| s.sim.vehicle_hold(v.id)) {
         lines.push(format!("Status:    {why}"));
     }
+    lines.extend(idle_line(sim.as_ref().and_then(|s| s.sim.idle_reason(v.id))));
     if let Some(wear) = sim.as_ref().and_then(|s| s.sim.vehicle_flood_wear.get(&v.id)) {
         lines.push(format!("Flood damage: {:.0} % · slower; repaired while parked at a stop", wear * 100.0));
     }
@@ -253,6 +271,16 @@ mod tests {
         let flat = TruckDamage { right_tyres: true, ..Default::default() };
         assert!(truck_damage_lines(Some(&flat), true)[0].contains("slower driving. Repair: park at your depot."));
         assert_eq!(truck_damage_lines(Some(&flat), false), vec![lost_part_line("right tyres", "slower driving", "needs a depot you hold")]);
+    }
+
+    #[test]
+    fn the_card_says_why_an_idle_truck_waits_but_not_twice() {
+        let stock = IdleReason::WaitingForStock(vec![CargoKind::new("Gravel")]);
+        assert_eq!(idle_line(Some(stock)).as_deref(), Some("Why idle:  waiting for stock: Gravel"));
+        assert_eq!(idle_line(Some(IdleReason::NoOpenOrder)).as_deref(), Some("Why idle:  no open order"));
+        assert_eq!(idle_line(Some(IdleReason::Held("held: x"))), None);
+        assert_eq!(idle_line(Some(IdleReason::BeingRepaired)), None);
+        assert_eq!(idle_line(None), None);
     }
 
     #[test]

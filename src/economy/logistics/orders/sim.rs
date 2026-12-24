@@ -456,6 +456,7 @@ pub struct OrderEvent {
 
 #[path = "train_care.rs"]
 mod train_care;
+pub use train_care::IdleReason;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct LogisticsOrderSim {

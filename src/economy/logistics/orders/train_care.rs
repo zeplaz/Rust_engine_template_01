@@ -1,8 +1,12 @@
 //! Loads that may no longer go where they are booked (trucks and trains), and trains whose yards
 //! were removed (RD-7). A child of the order sim, so it rebooks with the sim's own helpers.
 
+use std::collections::BTreeSet;
+
 use super::{LogisticsOrderSim, TravelModel, UNREACHABLE_RETRY_TICKS};
-use crate::economy::logistics::orders::model::{CargoKind, Leg, OwnerId, SiteId, VehicleId, VehiclePhase};
+use crate::economy::logistics::orders::model::{
+    CargoKind, Leg, OrderStatus, OwnerId, SiteId, VehicleId, VehiclePhase, WaitReason,
+};
 
 impl LogisticsOrderSim {
     /// Before vehicles move: a train whose home yard is gone gets a new one, and a load bound for
@@ -164,6 +168,91 @@ impl LogisticsOrderSim {
         (v.mode.is_rail() && matches!(v.phase, VehiclePhase::Idle) && !self.sites.contains_key(&v.home))
             .then_some("held: home yard gone, no other on its line")
     }
+
+    /// Why a vehicle stands, `None` while it is at work. An order's wait is published per order,
+    /// so an idle vehicle gets it only when every open order it could carry reads the same.
+    #[must_use]
+    pub fn idle_reason(&self, vid: VehicleId) -> Option<IdleReason> {
+        let v = self.vehicles.get(&vid)?;
+        let damage = self.truck_damage.get(&vid).filter(|d| d.stopped());
+        let owner_has_depot =
+            || self.site_access.depots.iter().any(|d| self.site_access.holders.get(d) == Some(&v.owner));
+        if self.in_workshop.contains(&vid) || (damage.is_some() && owner_has_depot()) {
+            return Some(IdleReason::BeingRepaired);
+        }
+        if let Some(d) = damage {
+            return Some(IdleReason::Broken(d.label()));
+        }
+        if let Some(why) = self.vehicle_hold(vid) {
+            return Some(IdleReason::Held(why));
+        }
+        if let Some(trip) = v.road_trip.as_ref().filter(|t| t.is_held()) {
+            return Some(IdleReason::RoadCut(trip.hold_reason.map_or("waiting for a route", |r| r.label())));
+        }
+        if v.unknown_legacy_held {
+            return Some(IdleReason::PositionUnknown);
+        }
+        if !matches!(v.phase, VehiclePhase::Idle) {
+            return None;
+        }
+        let mut open = self.orders.values().filter(|o| o.owner == v.owner && o.status.accepts_trips()).peekable();
+        if open.peek().is_none() {
+            return Some(IdleReason::NoOpenOrder);
+        }
+        let fitting: Vec<_> = open.filter(|o| v.class_mask.accepts(o.cargo.class())).collect();
+        let Some(first) = fitting.first() else {
+            return Some(IdleReason::NoFittingCargo);
+        };
+        if fitting.iter().any(|o| o.status != first.status) {
+            return Some(IdleReason::OrdersDisagree);
+        }
+        Some(match first.status {
+            OrderStatus::Waiting(WaitReason::SourceEmpty) => {
+                let cargo: BTreeSet<CargoKind> = fitting.iter().map(|o| o.cargo.clone()).collect();
+                IdleReason::WaitingForStock(cargo.into_iter().collect())
+            }
+            status => IdleReason::OrdersWait(status.label()),
+        })
+    }
+}
+
+/// Why a vehicle stands, derived from what the sim holds now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IdleReason {
+    /// Stopped by lost parts with no depot to repair it.
+    Broken(&'static str),
+    BeingRepaired,
+    /// [`LogisticsOrderSim::vehicle_hold`].
+    Held(&'static str),
+    RoadCut(&'static str),
+    PositionUnknown,
+    NoOpenOrder,
+    /// Every order it could carry finds its source empty.
+    WaitingForStock(Vec<CargoKind>),
+    /// Every order it could carry reads this same status.
+    OrdersWait(String),
+    NoFittingCargo,
+    OrdersDisagree,
+}
+
+impl IdleReason {
+    #[must_use]
+    pub fn label(&self) -> String {
+        match self {
+            Self::Broken(why) | Self::Held(why) => (*why).into(),
+            Self::BeingRepaired => "being repaired".into(),
+            Self::RoadCut(why) => format!("road cut: {why}"),
+            Self::PositionUnknown => "held: position unknown".into(),
+            Self::NoOpenOrder => "no open order".into(),
+            Self::WaitingForStock(cargo) => format!(
+                "waiting for stock: {}",
+                cargo.iter().map(CargoKind::as_str).collect::<Vec<_>>().join(", ")
+            ),
+            Self::OrdersWait(status) => status.clone(),
+            Self::NoFittingCargo => "cargo class does not fit".into(),
+            Self::OrdersDisagree => "open orders disagree".into(),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -251,6 +340,43 @@ mod tests {
             sim.tick(&Rails);
         }
         panic!("phase never reached: {:?}", sim.vehicles[&train].phase);
+    }
+
+    #[test]
+    fn an_idle_truck_says_why_it_stands() {
+        let owner = OwnerId::PLAYER;
+        let mut sim = LogisticsOrderSim::new(SimConfig::default());
+        for site in [A, B] {
+            apply(&mut sim, LogisticsOrderCommand::RegisterSite { site, name: "yard".into() });
+        }
+        let add = LogisticsOrderCommand::AddVehicle {
+            owner,
+            home: A,
+            class_mask: CargoClassMask::BULK,
+            capacity_units: 10,
+            speed_mps: 10.0,
+        };
+        let CommandOutcome::CreatedVehicle(id) = apply(&mut sim, add) else { panic!("truck") };
+        assert_eq!(sim.idle_reason(id), Some(IdleReason::NoOpenOrder));
+        apply(&mut sim, LogisticsOrderCommand::CreateStandingLine {
+            owner,
+            source: A,
+            sink: B,
+            cargo: gravel(),
+            priority: Priority::Normal,
+            vehicle_cap: None,
+        });
+        for o in sim.orders.values_mut() {
+            o.status = OrderStatus::Waiting(WaitReason::SourceEmpty);
+        }
+        let why = sim.idle_reason(id).expect("stands");
+        assert_eq!(why.label(), format!("waiting for stock: {}", gravel().as_str()));
+
+        sim.truck_damage.entry(id).or_default().engine = true;
+        assert_eq!(sim.idle_reason(id), Some(IdleReason::Broken("stopped: engine destroyed")));
+        sim.site_access.depots.insert(A);
+        sim.site_access.holders.insert(A, owner);
+        assert_eq!(sim.idle_reason(id), Some(IdleReason::BeingRepaired));
     }
 
     #[test]
