@@ -2,7 +2,8 @@
 //!
 //! When a depot registers, its [`super::DepotStartingFleet`] is written down as waiting
 //! ([`LogisticsOrderSim::waiting_fleets`], saved with the vehicles). Once the depot has a
-//! [`DepotYard`], [`arrive_waiting_fleets_system`] brings the trucks in one after another.
+//! [`DepotYard`], [`arrive_waiting_fleets_system`] brings the trucks in one after another, one per
+//! bay; the rest wait until the yard is bigger or a truck is gone.
 
 use std::collections::BTreeMap;
 
@@ -13,7 +14,7 @@ use super::model::{CargoClassMask, OwnerId, SiteId};
 use super::plugin::{LogisticsOrderSimRes, LogisticsSiteRegistry};
 use super::sim::{CommandOutcome, LogisticsOrderCommand, LogisticsOrderSim};
 use super::snapshot::METRES_PER_TILE;
-use crate::construction::site_staging::DepotYard;
+use crate::construction::site_staging::{site_bays, DepotYard, TruckLot};
 use crate::sim::effects::{
     push_player_event_row, PlayerEventCategory, PlayerEventLog, PlayerEventRow, PlayerEventSeverity,
 };
@@ -24,8 +25,8 @@ pub const TRUCK_ARRIVAL_STEPS: u64 = 4;
 /// Sim steps a depot that lays its own yard may be without one. Then its trucks come anyway: a
 /// base with no room for a yard must not stay without trucks for ever.
 pub const FLEET_WITHOUT_YARD_STEPS: u64 = 300;
-/// Sim steps between two reminders that the player's first yard is missing.
-const FIRST_YARD_REMINDER_STEPS: u64 = 600;
+/// Sim steps between two reminders of what the player's waiting trucks need.
+const WAITING_REMINDER_STEPS: u64 = 600;
 
 /// This depot's owner lays its first yard by hand; without the component the yard lays itself.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,6 +72,12 @@ impl LogisticsOrderSim {
         self.waiting_fleets.get(&home).map_or(0, |rows| rows.iter().map(|w| w.count).sum())
     }
 
+    /// Road trucks based at `home`, wherever they are now: each has a claim on a bay.
+    #[must_use]
+    pub fn trucks_based_at(&self, home: SiteId) -> usize {
+        self.vehicles.values().filter(|v| v.home == home && !v.mode.is_rail()).count()
+    }
+
     /// Bring in the next waiting truck of `home`. `false` when none came.
     pub fn admit_waiting_truck(&mut self, home: SiteId) -> bool {
         if !self.sites.contains_key(&home) {
@@ -97,12 +104,13 @@ impl LogisticsOrderSim {
     }
 }
 
-/// Sole owner of arrivals: one truck every [`TRUCK_ARRIVAL_STEPS`] at each depot that has its
-/// yard. Counts sim steps, so it stands still in a pause and follows the time scale.
+/// Sole owner of arrivals: one truck every [`TRUCK_ARRIVAL_STEPS`] at each depot whose yard (with
+/// the lots touching it) has a bay for it. Counts sim steps, so it stands still in a pause and follows the time scale.
 pub fn arrive_waiting_fleets_system(
     mut res: ResMut<LogisticsOrderSimRes>,
     registry: Res<LogisticsSiteRegistry>,
-    depots: Query<(Has<DepotYard>, Option<&HandLaidFirstYard>)>,
+    depots: Query<(Option<&DepotYard>, Option<&HandLaidFirstYard>)>,
+    lots: Query<&DepotYard, With<TruckLot>>,
     clock: Res<SimStepClock>,
     mut no_yard_since: Local<BTreeMap<SiteId, u64>>,
 ) {
@@ -114,10 +122,10 @@ pub fn arrive_waiting_fleets_system(
     let homes: Vec<SiteId> = res.sim.waiting_fleets.keys().copied().collect();
     for home in homes {
         // A loaded depot that has not registered again yet is not here.
-        let Some((has_yard, by_hand)) = registry.entity_of.get(&home).and_then(|e| depots.get(*e).ok()) else {
+        let Some((yard, by_hand)) = registry.entity_of.get(&home).and_then(|e| depots.get(*e).ok()) else {
             continue;
         };
-        if has_yard {
+        if yard.is_some() {
             no_yard_since.remove(&home);
         } else {
             if by_hand.is_some_and(|h| h.needed) {
@@ -128,7 +136,8 @@ pub fn arrive_waiting_fleets_system(
                 continue;
             }
         }
-        for _ in 0..arrivals {
+        let free = yard.map_or(usize::MAX, |y| site_bays(y, lots.iter()).len().saturating_sub(res.sim.trucks_based_at(home)));
+        for _ in 0..arrivals.min(free as u64) {
             if !res.sim.admit_waiting_truck(home) {
                 break;
             }
@@ -147,26 +156,44 @@ pub fn missing_first_yard_text(trucks: u32) -> String {
     )
 }
 
-/// Tells the player what the waiting trucks need (alert strip and Events tab), at the start and
-/// again now and then while the yard is missing.
-pub fn report_missing_first_yard_system(
+/// What the player reads while `trucks` wait because every bay is taken.
+#[must_use]
+pub fn yard_full_text(trucks: u32) -> String {
+    let (noun, verb) = if trucks == 1 { ("truck", "waits") } else { ("trucks", "wait") };
+    format!(
+        "Truck yard full: {trucks} {noun} {verb} for a free bay. \
+         Make the yard bigger with the Truck lot tool, or lay a lot against it."
+    )
+}
+
+/// Tells the player what the waiting trucks need (alert strip and Events tab): a first yard, or
+/// more bays. Said when it starts and again now and then while it lasts.
+pub fn report_waiting_trucks_system(
     res: Res<LogisticsOrderSimRes>,
     registry: Res<LogisticsSiteRegistry>,
-    depots: Query<&HandLaidFirstYard, Without<DepotYard>>,
+    depots: Query<(Option<&DepotYard>, Option<&HandLaidFirstYard>)>,
+    lots: Query<&DepotYard, With<TruckLot>>,
     clock: Res<SimStepClock>,
     tick: Option<Res<SimTick>>,
     log: Option<ResMut<PlayerEventLog>>,
-    mut told: Local<BTreeMap<SiteId, u64>>,
+    mut told: Local<BTreeMap<(SiteId, bool), u64>>,
 ) {
     let Some(mut log) = log else { return };
     for (home, rows) in &res.sim.waiting_fleets {
         let trucks: u32 = rows.iter().filter(|w| w.owner == OwnerId::PLAYER).map(|w| w.count).sum();
-        let missing = registry.entity_of.get(home).and_then(|e| depots.get(*e).ok()).is_some_and(|h| h.needed);
-        let recent = told.get(home).is_some_and(|at| clock.steps.saturating_sub(*at) < FIRST_YARD_REMINDER_STEPS);
-        let Some(meta) = registry.meta.get(home).filter(|_| trucks > 0 && missing && !recent) else {
+        let Some((yard, by_hand)) = registry.entity_of.get(home).and_then(|e| depots.get(*e).ok()) else {
             continue;
         };
-        told.insert(*home, clock.steps);
+        let stuck = match yard {
+            Some(y) => site_bays(y, lots.iter()).len() <= res.sim.trucks_based_at(*home),
+            None => by_hand.is_some_and(|h| h.needed),
+        };
+        let subject = (*home, yard.is_some());
+        let recent = told.get(&subject).is_some_and(|at| clock.steps.saturating_sub(*at) < WAITING_REMINDER_STEPS);
+        let Some(meta) = registry.meta.get(home).filter(|_| trucks > 0 && stuck && !recent) else {
+            continue;
+        };
+        told.insert(subject, clock.steps);
         let [x, z] = meta.world_xz.map(|m| (m / METRES_PER_TILE).floor() as i32);
         push_player_event_row(
             &mut log,
@@ -175,7 +202,7 @@ pub fn report_missing_first_yard_system(
                 category: PlayerEventCategory::Build,
                 severity: PlayerEventSeverity::Warn,
                 target_ref: format!("tile({x},{z})"),
-                label: missing_first_yard_text(trucks),
+                label: if yard.is_some() { yard_full_text(trucks) } else { missing_first_yard_text(trucks) },
                 effect_id: 0,
                 parent_id: None,
                 dispatch_ok: true,
@@ -228,7 +255,7 @@ mod tests {
             .init_resource::<PlayerEventLog>()
             .add_systems(
                 Update,
-                (sync_logistics_order_sites_system, arrive_waiting_fleets_system, report_missing_first_yard_system)
+                (sync_logistics_order_sites_system, arrive_waiting_fleets_system, report_waiting_trucks_system)
                     .chain(),
             );
         let hq = app.world_mut().spawn(depot()).id();
@@ -271,6 +298,23 @@ mod tests {
             app.update();
         }
         assert_eq!(trucks(&app), (1, 2), "paused");
+        steps(&mut app, 20);
+        assert_eq!(trucks(&app), (3, 0));
+    }
+
+    #[test]
+    fn only_as_many_trucks_come_as_there_are_bays_and_a_bigger_yard_lets_the_rest_in() {
+        let (mut app, hq) = game();
+        lay(&mut app, hq);
+        let all = app.world().get::<DepotYard>(hq).expect("yard").bays.clone();
+        app.world_mut().get_mut::<DepotYard>(hq).expect("yard").bays.truncate(1);
+        steps(&mut app, 40);
+        assert_eq!(trucks(&app), (1, 2), "one bay, one truck");
+        let log = app.world().resource::<PlayerEventLog>();
+        assert_eq!(log.rows.len(), 1, "told once");
+        assert!(log.rows[0].label.starts_with("Truck yard full: 2 trucks wait for a free bay."));
+
+        app.world_mut().get_mut::<DepotYard>(hq).expect("yard").bays = all;
         steps(&mut app, 20);
         assert_eq!(trucks(&app), (3, 0));
     }

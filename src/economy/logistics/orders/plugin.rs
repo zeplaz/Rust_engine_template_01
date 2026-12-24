@@ -503,7 +503,7 @@ impl Plugin for LogisticsOrdersPlugin {
                         drop_queued_requests_on_play_load_system,
                         apply_logistics_order_requests_system,
                         super::fleet_arrival::arrive_waiting_fleets_system,
-                        super::fleet_arrival::report_missing_first_yard_system,
+                        super::fleet_arrival::report_waiting_trucks_system,
                         step_logistics_orders_system,
                         super::stuck_watchdog::truck_stuck_watchdog_system,
                     )
