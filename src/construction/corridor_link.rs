@@ -466,6 +466,8 @@ pub struct LinkTurns {
     waiting: VecDeque<u64>,
     search: LinkSearch,
     searching: Option<u64>,
+    /// Ends `(from, to)` each link had when it last got a turn outside the retry step.
+    asked: HashMap<u64, (Vec2, Vec2)>,
 }
 
 /// Build a candidate path: start, then each via in order, then assist to `to`.
@@ -1585,6 +1587,14 @@ pub fn tick_corridor_link_intents_system(
             }
         }
     }
+    // A new link, or one moved to new ends, takes its turn now: a yard's trucks set off long
+    // before the next retry step, and until its driveway is laid they cut over the grass.
+    for i in book.intents.iter().filter(|i| i.phase == LinkPhase::Open && !i.connected) {
+        let ends = (i.from, i.to);
+        if turns.asked.insert(i.id, ends) != Some(ends) && !turns.waiting.contains(&i.id) {
+            turns.waiting.push_back(i.id);
+        }
+    }
     let turns = &mut *turns;
     let Some(next) = turns.waiting.pop_front() else {
         return;
@@ -1654,6 +1664,8 @@ pub fn tick_corridor_link_intents_system(
         }
         bind_pending_segments(intent, &network);
         refresh_intent_connection(intent, &network, bridges);
+        // Ends the search itself moved wait for the retry step like any other try.
+        turns.asked.insert(intent.id, (intent.from, intent.to));
     }
     if unfinished {
         turns.waiting.push_front(next);
@@ -2279,6 +2291,16 @@ mod tests {
         app.world_mut().resource_mut::<BridgeBook>().bridges[0].overtopped = false;
         assert!(changed_after_update(&mut app));
         assert_eq!(first(&app).phase, LinkPhase::Connected);
+    }
+
+    #[test]
+    fn a_new_link_is_laid_without_waiting_for_the_retry_step() {
+        let mut app = link_app();
+        // The retry pass of this step has been and gone; the clock stays put.
+        settle(&mut app);
+        ask(&mut app, 40.5);
+        settle(&mut app);
+        assert!(first(&app).last_queued > 0, "{:?}", first(&app));
     }
 
     #[test]
