@@ -207,6 +207,16 @@ impl ArtilleryMagazine {
         self.he.saturating_add(self.smoke).saturating_add(self.dpicm)
     }
 
+    /// Shells left of the kind a target row asks for.
+    #[must_use]
+    pub fn count(&self, tag: &str) -> u32 {
+        match tag.to_ascii_uppercase().as_str() {
+            "SMOKE" => self.smoke,
+            "DPICM" => self.dpicm,
+            _ => self.he,
+        }
+    }
+
     pub fn take_shell(&mut self, tag: &str) -> bool {
         match tag.to_ascii_uppercase().as_str() {
             "SMOKE" => {

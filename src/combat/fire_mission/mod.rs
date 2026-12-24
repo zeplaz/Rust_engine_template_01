@@ -10,6 +10,7 @@ pub mod gc;
 pub mod persistence;
 pub mod runtime;
 pub mod snapshot;
+pub mod stuck;
 pub mod types;
 pub mod weather;
 
@@ -68,7 +69,9 @@ impl Plugin for FireMissionPlugin {
                     ensure_fire_platform_transforms_system
                         .after(ensure_fire_capable_platforms_system),
                     apply_strike_package_intents_system.after(ensure_fire_platform_transforms_system),
-                    step_fire_mission_weather_system.after(apply_strike_package_intents_system),
+                    stuck::end_impossible_strikes_system.after(apply_strike_package_intents_system),
+                    stuck::release_ended_fire_tasks_system.after(stuck::end_impossible_strikes_system),
+                    step_fire_mission_weather_system.after(stuck::release_ended_fire_tasks_system),
                     dispatch_strike_packages_system.after(step_fire_mission_weather_system),
                     activate_queued_missions_system.after(dispatch_strike_packages_system),
                     tick_fire_platform_timers_system.after(activate_queued_missions_system),

@@ -100,18 +100,75 @@ pub fn ensure_fire_capable_platforms_system(
     }
 }
 
-/// Formations are tile-authoritative and often lack [`Transform`]. Dispatch / emit require
-/// world XZ metres — seed once from `Formation.tile` so Fire Control can see the TEL.
+/// The tile a platform and its world position last agreed on.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct FirePlatformStand(IVec2);
+
+/// Keep a formation platform in one place. Formations are tile-authoritative and fire control
+/// works in world XZ metres ([`Transform`]): a march moves the position to the new tile, and a
+/// fire-control move (to range, shoot-and-scoot) moves the formation, so supply and launches are
+/// served where the unit stands.
 pub fn ensure_fire_platform_transforms_system(
     mut commands: Commands,
-    q: Query<(Entity, &Formation), (With<FireCapable>, Without<Transform>)>,
+    mut q: Query<
+        (Entity, &mut Formation, Option<&mut Transform>, Option<&mut FirePlatformStand>),
+        With<FireCapable>,
+    >,
 ) {
     let tm = TILE_METRES_GAMEPLAY;
-    for (entity, form) in q.iter() {
-        let x = (form.tile.x as f32 + 0.5) * tm;
-        let z = (form.tile.y as f32 + 0.5) * tm;
-        commands
-            .entity(entity)
-            .insert(Transform::from_xyz(x, 0.0, z));
+    let centre = |tile: IVec2| (tile.as_vec2() + Vec2::splat(0.5)) * tm;
+    for (entity, mut form, xf, stand) in &mut q {
+        let (Some(mut xf), Some(mut stand)) = (xf, stand) else {
+            let c = centre(form.tile);
+            commands
+                .entity(entity)
+                .insert((Transform::from_xyz(c.x, 0.0, c.y), FirePlatformStand(form.tile)));
+            continue;
+        };
+        if form.tile != stand.0 {
+            let c = centre(form.tile);
+            xf.translation.x = c.x;
+            xf.translation.z = c.y;
+            stand.0 = form.tile;
+            continue;
+        }
+        let at = (Vec2::new(xf.translation.x, xf.translation.z) / tm).floor().as_ivec2();
+        if at != stand.0 {
+            form.tile = at;
+            form.dug_in = 0.0;
+            stand.0 = at;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::combat::balance::UnitKind;
+
+    #[test]
+    fn a_battery_is_served_where_it_stands() {
+        let mut app = App::new();
+        app.add_systems(Update, ensure_fire_platform_transforms_system);
+        let gun = app
+            .world_mut()
+            .spawn((
+                Formation::new(0, UnitKind::Artillery, IVec2::new(10, 10)),
+                FireCapable::artillery_spg("SPG-1"),
+            ))
+            .id();
+        app.update();
+
+        // It marches: fire control launches from the new tile.
+        app.world_mut().get_mut::<Formation>(gun).expect("formation").tile = IVec2::new(40, 10);
+        app.update();
+        let xf = app.world().get::<Transform>(gun).expect("position");
+        assert_eq!(xf.translation.x, 40.5 * TILE_METRES_GAMEPLAY);
+
+        // It scoots: the formation is there too.
+        app.world_mut().get_mut::<Transform>(gun).expect("position").translation.x += 220.0;
+        app.update();
+        let tile = app.world().get::<Formation>(gun).expect("formation").tile;
+        assert_eq!(tile, IVec2::new(54, 10));
     }
 }

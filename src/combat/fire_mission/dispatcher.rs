@@ -82,10 +82,7 @@ pub fn dispatch_strike_packages_system(
                             ) {
                                 let origin = Vec2::new(xf.translation.x, xf.translation.z);
                                 if !fc.in_range(origin, target) {
-                                    // Move to a point just inside max range toward the target.
-                                    let dir = (target - origin).normalize_or_zero();
-                                    let goal = target
-                                        - dir * (fc.max_range_m * 0.85).min(origin.distance(target));
+                                    let goal = firing_goal(&fc, origin, target);
                                     fc.move_goal_xz = Some(goal);
                                     fc.deploy_state = DeployState::MovingToRange;
                                     fc.deploy_timer_sec = (origin.distance(goal) / 12.0)
@@ -118,11 +115,13 @@ pub fn dispatch_strike_packages_system(
             let target = t.pos_vec2();
             let mut any_in = false;
             let mut any_fixed_oor = false;
+            let mut any_mobile = false;
             for key in &pkg.assigned_assets {
                 if let Some((_, origin, meta)) = platform_meta
                     .iter()
                     .find(|(e, _, _)| e.to_bits() == *key)
                 {
+                    any_mobile |= !matches!(meta.mobility, PlatformMobility::Fixed);
                     let d = origin.distance(target);
                     let in_r = d >= meta.min_range_m && d <= meta.max_range_m;
                     if in_r {
@@ -132,7 +131,7 @@ pub fn dispatch_strike_packages_system(
                     }
                 }
             }
-            if !any_in && any_fixed_oor {
+            if !any_in && any_fixed_oor && !any_mobile {
                 t.row_status = RowStatus::OutOfRange;
             } else if any_in && matches!(t.row_status, RowStatus::OutOfRange) {
                 t.row_status = RowStatus::Waiting;
@@ -213,6 +212,16 @@ pub fn dispatch_strike_packages_system(
     }
 }
 
+/// Where a mobile platform goes to reach a target: inside max range, and backed off a target
+/// that is closer than its minimum range.
+fn firing_goal(fc: &FireCapable, origin: Vec2, target: Vec2) -> Vec2 {
+    let standoff = origin
+        .distance(target)
+        .min(fc.max_range_m * 0.85)
+        .max(fc.min_range_m * 1.1);
+    target - (target - origin).try_normalize().unwrap_or(Vec2::X) * standoff
+}
+
 struct FireDomainMobility {
     mobility: PlatformMobility,
     min_range_m: f32,
@@ -258,15 +267,13 @@ fn try_assign_task(
                 *row_status = RowStatus::OutOfRange;
                 return;
             }
-            // Same goal math as the Pending kick: crawl inside max range, then deploy.
+            // Same goal as the Pending kick: crawl into range, then deploy.
             // Do not reset an in-progress move/setup every dispatch tick (that froze Waiting).
             if !matches!(
                 fc.deploy_state,
                 DeployState::MovingToRange | DeployState::Deploying | DeployState::Displacing
             ) {
-                let dir = (pos - origin).normalize_or_zero();
-                let goal =
-                    pos - dir * (fc.max_range_m * 0.85).min(origin.distance(pos).max(1.0));
+                let goal = firing_goal(&fc, origin, pos);
                 fc.move_goal_xz = Some(goal);
                 fc.deploy_state = DeployState::MovingToRange;
                 fc.deploy_timer_sec = (origin.distance(goal) / 12.0).clamp(5.0, 120.0);
@@ -468,5 +475,19 @@ pub fn tick_fire_platform_timers_system(
             && max_busy.is_none_or(|m| p.queue_priority >= m) {
                 p.status = PackageStatus::Active;
             }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_target_inside_minimum_range_is_backed_off_from() {
+        let gun = FireCapable::artillery_spg("SPG-1");
+        let target = Vec2::new(500.0, 0.0);
+        let goal = firing_goal(&gun, Vec2::ZERO, target);
+        assert!(gun.in_range(goal, target), "goal {goal}");
+        assert!(gun.in_range(firing_goal(&gun, target, target), target));
     }
 }
