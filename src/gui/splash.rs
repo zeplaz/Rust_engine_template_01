@@ -8,6 +8,10 @@ use std::sync::Arc;
 
 use bevy::prelude::*;
 
+use bevy::ecs::message::Messages;
+use bevy::input::keyboard::KeyboardInput;
+use bevy::input::InputSystems;
+use bevy::input_focus::InputFocusSystems;
 use bevy::render::render_resource::PipelineCache;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::ui::widget::ImageNode;
@@ -17,7 +21,11 @@ use crate::engine::states::{BaseState, WorldGenFlowState};
 use crate::engine::test_harness::TestWorldHarness;
 use crate::engine::{ActiveTestScene, DebugManeuver, EngineLaunchArgs};
 use crate::gui::gui_assets::SplashMenuAssets;
+use crate::gui::hud::sim_build_picker_panel::sim_library_keyboard;
 use crate::gui::{UiPalette, WorldPresentationMode};
+use crate::io::save::{
+    apply_play_hydrate_reset_b_system, drain_play_load_pending_system, PlayHydrateResetRequested,
+};
 use crate::render::pixel_world::PixelWorldMeasure;
 use crate::render::probes::vfx_capture_env::vfx_capture_enabled;
 
@@ -99,9 +107,29 @@ fn add_loading_cover(app: &mut App) {
         .init_resource::<LoadingCoverState>()
         .add_systems(Startup, cover_direct_start)
         .add_systems(OnEnter(BaseState::Simulation), cover_session_start)
-        .add_systems(OnEnter(WorldGenFlowState::LoadingSave), cover_session_start)
         .add_systems(OnExit(BaseState::Simulation), end_loading_cover)
-        .add_systems(Update, (read_world_built, drive_loading_cover).chain().in_set(LoadingCoverSet));
+        .add_systems(
+            PreUpdate,
+            // Before focused widgets and the windows that take keys first.
+            hold_keys_under_cover
+                .in_set(LoadingCoverSet)
+                .after(InputSystems)
+                .before(InputFocusSystems::Dispatch)
+                .before(sim_library_keyboard),
+        )
+        .add_systems(
+            Update,
+            (
+                // The load flag is up between these two.
+                cover_play_load
+                    .after(drain_play_load_pending_system)
+                    .before(apply_play_hydrate_reset_b_system),
+                read_world_built,
+                drive_loading_cover,
+            )
+                .chain()
+                .in_set(LoadingCoverSet),
+        );
 }
 
 fn count_waiting_pipelines(cache: Option<Res<PipelineCache>>, waiting: Res<PipelinesWaiting>) {
@@ -120,6 +148,31 @@ fn cover_direct_start(launch: Option<Res<EngineLaunchArgs>>, mut cover: ResMut<L
 fn cover_session_start(mut cover: ResMut<LoadingCoverState>) {
     // A cover already up keeps its time limit running.
     cover.0.get_or_insert_with(CoverClock::default);
+}
+
+/// A save loaded while already in play never re-enters the state, so cover it from the load flag.
+/// From a menu the state entry covers it.
+fn cover_play_load(
+    base: Option<Res<State<BaseState>>>,
+    loaded: Option<Res<PlayHydrateResetRequested>>,
+    mut cover: ResMut<LoadingCoverState>,
+) {
+    if loaded.is_some_and(|f| f.0) && base.is_some_and(|b| *b.get() == BaseState::Simulation) {
+        // The new world gets the whole time limit.
+        cover.0 = Some(CoverClock::default());
+    }
+}
+
+/// Game shortcuts do nothing under the cover.
+fn hold_keys_under_cover(
+    cover: Res<LoadingCoverState>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut typed: ResMut<Messages<KeyboardInput>>,
+) {
+    if cover.0.is_some() {
+        keys.reset_all();
+        typed.clear();
+    }
 }
 
 fn end_loading_cover(
@@ -290,6 +343,34 @@ mod tests {
     fn one_long_frame_does_not_lift_the_cover() {
         let mut clock = CoverClock { world_built: true, ..default() };
         assert!(!clock.tick(2.0));
+    }
+
+    #[test]
+    fn keys_are_held_back_only_under_the_cover() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        world.init_resource::<Messages<KeyboardInput>>();
+        world.init_resource::<ButtonInput<KeyCode>>();
+        world.insert_resource(LoadingCoverState(Some(CoverClock::default())));
+        world.resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Space);
+        world.run_system_once(hold_keys_under_cover).expect("hold");
+        assert!(!world.resource::<ButtonInput<KeyCode>>().just_pressed(KeyCode::Space));
+
+        world.resource_mut::<LoadingCoverState>().0 = None;
+        world.resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Space);
+        world.run_system_once(hold_keys_under_cover).expect("hold");
+        assert!(world.resource::<ButtonInput<KeyCode>>().just_pressed(KeyCode::Space));
+    }
+
+    #[test]
+    fn a_save_loaded_in_play_is_covered() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        world.init_resource::<LoadingCoverState>();
+        world.insert_resource(PlayHydrateResetRequested(true));
+        world.insert_resource(State::new(BaseState::Simulation));
+        world.run_system_once(cover_play_load).expect("cover");
+        assert!(world.resource::<LoadingCoverState>().0.is_some());
     }
 
     #[test]

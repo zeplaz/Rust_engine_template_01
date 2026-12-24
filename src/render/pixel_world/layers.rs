@@ -305,7 +305,7 @@ pub(crate) fn sync_pixel_world_trees(
 ) {
     measure.tree_rebuild_chunks_frame = 0;
     measure.tree_rebuild_ms_frame = 0.0;
-    measure.tree_chunks_pending = 0;
+    measure.tree_chunks_pending = None;
     let cam = &*view.frame;
     if !pixel_world_on(&mode, cam, &field) {
         return;
@@ -313,6 +313,7 @@ pub(crate) fn sync_pixel_world_trees(
     let Some(veg) = veg else {
         return;
     };
+    let mut pending = 0;
     if table.is_changed() {
         // New species table: every chunk mesh is stale.
         for (_, slot) in state.chunks.drain() {
@@ -371,7 +372,7 @@ pub(crate) fn sync_pixel_world_trees(
             continue;
         }
         if budget == 0 {
-            measure.tree_chunks_pending += 1;
+            pending += 1;
             continue;
         }
         budget -= 1;
@@ -390,6 +391,7 @@ pub(crate) fn sync_pixel_world_trees(
         let slot = publish_tree_chunk(&mut commands, &mut meshes, &material, prev, buf, (key, band));
         state.chunks.insert(row.coord, slot);
     }
+    measure.tree_chunks_pending = Some(pending);
     for slot in state.chunks.values_mut() {
         let tag = slot.band.tag(shown);
         if slot.tag != Some(tag) {

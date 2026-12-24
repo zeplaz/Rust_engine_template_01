@@ -25,8 +25,9 @@ pub struct PixelWorldMeasure {
     pub tree_rebuild_chunks_frame: u32,
     /// Wall ms spent generating CPU tree chunk geometry this frame (0 if none).
     pub tree_rebuild_ms_frame: f32,
-    /// Wanted tree chunks still unbuilt after this frame's budget.
-    pub tree_chunks_pending: u32,
+    /// Wanted tree chunks still unbuilt after this frame's budget; `None` when the tree pass
+    /// did not run this frame.
+    pub tree_chunks_pending: Option<u32>,
     pub ground_chunks_live: u32,
     pub tree_chunks_live: u32,
     pub site_roots_live: u32,
@@ -111,14 +112,14 @@ pub fn measure_water_view_system(
 }
 
 impl PixelWorldMeasure {
-    /// The voxel view has its ground and trees built, with no chunk build outstanding.
+    /// The voxel view has its ground built and the tree pass has run, with no chunk build
+    /// outstanding. A view with no trees to draw counts as built.
     #[must_use]
     pub fn visible_world_built(&self) -> bool {
         self.pixel_world_active
             && self.ground_chunks_live > 0
             && self.remesh_pending == 0
-            && self.tree_chunks_live > 0
-            && self.tree_chunks_pending == 0
+            && self.tree_chunks_pending == Some(0)
     }
 
     /// Called from terrain sync when a chunk is rebuilt.
@@ -187,16 +188,19 @@ mod ready_tests {
     use super::*;
 
     #[test]
-    fn world_is_built_only_with_ground_trees_and_nothing_pending() {
+    fn world_is_built_only_with_ground_a_tree_pass_and_nothing_pending() {
         let built = PixelWorldMeasure {
             pixel_world_active: true,
             ground_chunks_live: 4,
             tree_chunks_live: 4,
+            tree_chunks_pending: Some(0),
             ..Default::default()
         };
         assert!(built.visible_world_built());
-        assert!(!PixelWorldMeasure { tree_chunks_live: 0, ..built.clone() }.visible_world_built());
-        assert!(!PixelWorldMeasure { tree_chunks_pending: 1, ..built.clone() }.visible_world_built());
+        // No trees on the map, or none drawn at this zoom.
+        assert!(PixelWorldMeasure { tree_chunks_live: 0, ..built.clone() }.visible_world_built());
+        assert!(!PixelWorldMeasure { tree_chunks_pending: None, ..built.clone() }.visible_world_built());
+        assert!(!PixelWorldMeasure { tree_chunks_pending: Some(1), ..built.clone() }.visible_world_built());
         assert!(!PixelWorldMeasure { remesh_pending: 1, ..built }.visible_world_built());
     }
 }
