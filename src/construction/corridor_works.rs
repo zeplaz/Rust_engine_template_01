@@ -38,8 +38,8 @@ use self::road_repair::{is_road_repair_works, RoadRepairQueue};
 use super::bridges::BridgeBook;
 use super::corridor_network::{CorridorKind, CorridorNetwork, CorridorSegment};
 use super::site_staging::{
-    choose_depot_yard, choose_staging_area, is_lot_works, road_and_verge_tiles, LotPlanQueue, SiteAccessTrack,
-    SiteStagingArea, WaitingLot,
+    choose_depot_yard, choose_staging_area, is_lot_works, road_and_verge_tiles, staging_candidates, LotPlanQueue,
+    SiteAccessTrack, SiteStagingArea, WaitingLot,
 };
 use crate::economy::logistics::orders::model::{CargoKind, OrderStatus, OwnerId, Priority, SiteId, WaitReason};
 use crate::economy::logistics::orders::plugin::{
@@ -713,10 +713,25 @@ pub struct CorridorWorksSite {
 /// quite clear, the best ground beside it. Never the road itself while there is any ground.
 fn drop_off_yard(anchor: Vec2, taken: &dyn Fn(IVec2) -> bool) -> Option<SiteStagingArea> {
     let at = anchor.floor().as_ivec2();
-    choose_depot_yard(at, taken).or_else(|| {
+    yard_beside_verge(at, taken).or_else(|| choose_depot_yard(at, taken)).or_else(|| {
         let ring: Vec<IVec2> = (-2..=2).flat_map(|z| (-2..=2).map(move |x| at + IVec2::new(x, z))).collect();
         choose_staging_area(&ring, Some(anchor), taken)
     })
+}
+
+/// A clear yard that starts where the road's verge ends, leaving no grass to cross: beside `at`
+/// along one of the four sides.
+fn yard_beside_verge(at: IVec2, taken: &dyn Fn(IVec2) -> bool) -> Option<SiteStagingArea> {
+    // Pads beside a block one tile deep towards them and five long.
+    let block = |half: IVec2| -> Vec<IVec2> {
+        (-half.y..=half.y).flat_map(|z| (-half.x..=half.x).map(move |x| at + IVec2::new(x, z))).collect()
+    };
+    let along_z = staging_candidates(&block(IVec2::new(2, 1))).into_iter().take(2);
+    let along_x = staging_candidates(&block(IVec2::new(1, 2))).into_iter().skip(2);
+    along_z
+        .chain(along_x)
+        .find(|(tiles, _)| !tiles.iter().any(|t| taken(*t)))
+        .map(|(tiles, centre)| SiteStagingArea { tiles, centre })
 }
 
 /// Takes the old world's works sites away on a play load, before the order sim gives its saved sites
@@ -1515,6 +1530,8 @@ mod tests {
             assert!(yard.tiles.iter().all(|t| !roads.contains(t)), "{:?}", yard.tiles);
             assert!((yard.centre.y - 40.5).abs() >= 3.0 && (yard.centre.y - 40.5).abs() <= 8.0, "{}", yard.centre);
             assert!(!lake || yard.centre.y > 40.5);
+            // The road is tile row 40 and its verge one row either side: no grass row between.
+            assert_eq!(yard.tiles.iter().map(|t| (t.y - 40).abs()).min(), Some(2), "{:?}", yard.tiles);
         }
         assert!(drop_off_yard(Vec2::new(40.5, 40.5), &|_| true).is_none(), "no ground at all");
     }

@@ -372,13 +372,73 @@ pub fn choose_level_depot_yard(
     unusable: impl Fn(IVec2) -> bool,
     relief: impl Fn(&[IVec2]) -> f32,
 ) -> Option<SiteStagingArea> {
+    ranked_depot_yards(depot, unusable, relief).into_iter().next().map(|(_, area)| area)
+}
+
+/// Sides of a depot whose best yard is tried for a way in (each try is a whole route search).
+const YARD_WAY_IN_CANDIDATES: usize = 4;
+
+/// [`choose_level_depot_yard`], but the best yard of each side is asked `joins` in rank order and
+/// the first that can get a way in wins. With none, the best yard as before.
+#[must_use]
+pub fn choose_joined_depot_yard(
+    depot: IVec2,
+    unusable: impl Fn(IVec2) -> bool,
+    relief: impl Fn(&[IVec2]) -> f32,
+    joins: impl Fn(&SiteStagingArea) -> bool,
+) -> Option<SiteStagingArea> {
+    let ranked = ranked_depot_yards(depot, unusable, relief);
+    let mut tried = Vec::new();
+    for (side, area) in &ranked {
+        if tried.len() < YARD_WAY_IN_CANDIDATES && !tried.contains(side) {
+            tried.push(*side);
+            if joins(area) {
+                return Some(area.clone());
+            }
+        }
+    }
+    ranked.into_iter().next().map(|(_, area)| area)
+}
+
+/// Whether the driveway request for the yard `[lo, hi]` would find a way: the route search and
+/// checks of the link book, run on a throwaway request.
+#[must_use]
+fn driveway_can_be_laid(
+    lo: Vec2,
+    hi: Vec2,
+    network: &CorridorNetwork,
+    ground_m: &dyn Fn(Vec2) -> f32,
+    water_m: &dyn Fn(IVec2) -> f32,
+    map_tiles: UVec2,
+) -> bool {
+    use super::corridor_link::{attempt_link_commit, enqueue_driveway, CorridorLinkBook, LinkKind};
+    let Some((from, to)) = yard_way_in(lo, hi, network) else {
+        return false;
+    };
+    let mut book = CorridorLinkBook::default();
+    let kind = LinkKind::Road(crate::infrastructure::RoadTier::Gravel);
+    enqueue_driveway(&mut book, 0, 0, (lo, hi), kind, from, to, Vec::new());
+    let Some(intent) = book.intents.first_mut() else {
+        return false;
+    };
+    let mut queue = super::ConstructionPlanQueue::default();
+    attempt_link_commit(intent, network, &mut queue, ground_m, water_m, map_tiles);
+    intent.gaps.is_empty()
+}
+
+/// Every yard a depot could take, best first, each with the side of the depot it is on.
+fn ranked_depot_yards(
+    depot: IVec2,
+    unusable: impl Fn(IVec2) -> bool,
+    relief: impl Fn(&[IVec2]) -> f32,
+) -> Vec<(usize, SiteStagingArea)> {
     let at = depot.as_vec2() + Vec2::splat(0.5);
     let r = DEPOT_RING_TILES;
     let ring: Vec<IVec2> = (-r..=r).flat_map(|dz| (-r..=r).map(move |dx| depot + IVec2::new(dx, dz))).collect();
     let near = staging_candidates(&ring);
-    let mut best: Option<((usize, f32, i32, f32), SiteStagingArea)> = None;
+    let mut ranked: Vec<((usize, f32, i32, f32), usize, SiteStagingArea)> = Vec::new();
     for k in 0..=YARD_SLIDE_STEPS {
-        for (tiles, centre) in &near {
+        for (side, (tiles, centre)) in near.iter().enumerate() {
             // Same yard, slid `2k` tiles further out on its side of the depot.
             let away = *centre - at;
             let step = if away.x.abs() >= away.y.abs() {
@@ -395,12 +455,11 @@ pub fn choose_level_depot_yard(
             let band = YARD_RELIEF_BANDS_M.iter().position(|m| uneven <= *m).unwrap_or(YARD_RELIEF_BANDS_M.len());
             let worst = if band == YARD_RELIEF_BANDS_M.len() { uneven } else { 0.0 };
             let key = (band, worst, k, centre.distance_squared(at));
-            if best.as_ref().is_none_or(|(b, _)| key.partial_cmp(b) == Some(std::cmp::Ordering::Less)) {
-                best = Some((key, SiteStagingArea { tiles, centre }));
-            }
+            ranked.push((key, side, SiteStagingArea { tiles, centre }));
         }
     }
-    best.map(|(_, area)| area)
+    ranked.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    ranked.into_iter().map(|(_, side, area)| (side, area)).collect()
 }
 
 /// Live terrain heights (read only).
@@ -424,6 +483,17 @@ impl GroundHeights<'_> {
         let (w, h) = (dense.width as i32, dense.height as i32);
         let inside = t.x >= 0 && t.y >= 0 && t.x < w && t.y < h;
         inside.then(|| dense.elevation.get((t.y * w + t.x) as usize).map(|e| e * params.elevation_range_m))?
+    }
+
+    /// What a road route is checked on: the height (m) at any point, and the map size (tiles).
+    #[must_use]
+    fn route_ground(&self) -> Option<(impl Fn(Vec2) -> f32 + '_, UVec2)> {
+        let params = self.params.as_deref()?;
+        let dense = self.dense.as_deref().filter(|d| !d.elevation.is_empty())?;
+        let height = move |p: Vec2| {
+            super::terrain_conform::sample_height_norm(p.x, p.y, params, Some(dense)) * params.elevation_range_m
+        };
+        Some((height, UVec2::new(params.width, params.height)))
     }
 }
 
@@ -566,7 +636,16 @@ pub fn attach_depot_yard_system(
             !flooded && !over_road
         });
         let area = if keep { yard.cloned() } else {
-            choose_level_depot_yard(depot, &unusable, |tiles| yard_relief_m(tiles, |t| heights.at(t)))
+            // A yard no road can be laid to is no use: ask the driveway search first.
+            let joins = |area: &SiteStagingArea| {
+                let Some(((n, lot), (ground, map))) =
+                    network.as_deref().zip(DepotYard::over(&area.tiles)).zip(heights.route_ground())
+                else {
+                    return false;
+                };
+                driveway_can_be_laid(lot.lo, lot.hi, n, &ground, &|t| water.depth_m(t), map)
+            };
+            choose_joined_depot_yard(depot, &unusable, |tiles| yard_relief_m(tiles, |t| heights.at(t)), joins)
         };
         let Some(area) = area else { continue };
         if yard != Some(&area) {
@@ -871,7 +950,7 @@ impl AuthoredStagingInputs<'_, '_> {
     /// at once a sim step (every frame without a clock).
     fn take_changed(&mut self, revision: u64, water_ready: bool) -> bool {
         use std::hash::{Hash, Hasher};
-        // The link book is written every frame: compare what is read from it.
+        // The link book also changes in ways that do not matter here: compare what is read from it.
         let mut links = std::hash::DefaultHasher::new();
         if let Some(book) = self.links.as_deref() {
             book.revision.hash(&mut links);
@@ -889,11 +968,41 @@ impl AuthoredStagingInputs<'_, '_> {
     }
 }
 
+/// The cleared track of a temporary yard, as a truck drives it: from the road, square through the
+/// pad edge facing it, to the unload point. Returns its tiles and waypoints (both empty without a
+/// road in reach, or with water or a building in the way).
+#[must_use]
+pub fn yard_track(
+    area: &SiteStagingArea,
+    network: &CorridorNetwork,
+    blocked: impl Fn(IVec2) -> bool,
+) -> (Vec<IVec2>, Vec<Vec2>) {
+    let lo = area.tiles.iter().copied().reduce(IVec2::min);
+    let hi = area.tiles.iter().copied().reduce(IVec2::max);
+    let way_in = lo.zip(hi).and_then(|(lo, hi)| yard_way_in(lo.as_vec2(), (hi + IVec2::ONE).as_vec2(), network));
+    let Some((inside, road)) = way_in else {
+        return Default::default();
+    };
+    let mut waypoints = vec![road, inside, area.centre];
+    waypoints.dedup();
+    if !access_path_clear(&waypoints, blocked) {
+        return Default::default();
+    }
+    let mut tiles: Vec<IVec2> = waypoints.windows(2).flat_map(|w| track_tiles(w[0], w[1])).collect();
+    tiles.dedup();
+    (tiles, waypoints)
+}
+
 /// Cut / re-cut access tracks when roads change or a site gets its staging area.
 pub fn link_staging_to_roads_system(
     mut commands: Commands,
     network: Option<Res<CorridorNetwork>>,
-    mut legacy: Query<(&SiteStagingArea, &mut SiteAccessTrack, Option<&SiteEntrances>)>,
+    mut legacy: Query<(
+        &SiteStagingArea,
+        &mut SiteAccessTrack,
+        Option<&SiteEntrances>,
+        Has<super::corridor_works::CorridorWorksSite>,
+    )>,
     authored: Query<(Entity, &crate::strategic::PlannedSite, &SiteEntrances, Option<&SiteStagingArea>)>,
     water: WaterTileProbe,
     mut inputs: AuthoredStagingInputs,
@@ -901,19 +1010,29 @@ pub fn link_staging_to_roads_system(
     let Some(network) = network.as_deref() else {
         return;
     };
-    for (area, mut track, entrances) in &mut legacy {
+    for (area, mut track, entrances, works_yard) in &mut legacy {
         if entrances.and_then(SiteEntrances::authored_access).is_some() {
             continue;
         }
         if track.network_revision == network.revision && (network.revision != 0 || !track.tiles.is_empty()) {
             continue;
         }
-        let tiles = nearest_road_node(network, area.centre)
-            .filter(|node| node.distance(area.centre) <= ACCESS_TRACK_MAX_TILES)
-            .map(|node| track_tiles(area.centre, node))
-            .unwrap_or_default();
-        if track.tiles != tiles || track.network_revision != network.revision {
-            *track = SiteAccessTrack { tiles, network_revision: network.revision, waypoints: Vec::new() };
+        // A works yard's track is also its trucks' route; other pads only clear the ground.
+        let (tiles, waypoints) = if works_yard {
+            yard_track(area, network, |t| {
+                t.cmplt(IVec2::ZERO).any()
+                    || water.is_water(t.x, t.y)
+                    || inputs.footprints.iter().any(|fp| fp.tiles.contains(&t))
+            })
+        } else {
+            let tiles = nearest_road_node(network, area.centre)
+                .filter(|node| node.distance(area.centre) <= ACCESS_TRACK_MAX_TILES)
+                .map(|node| track_tiles(area.centre, node))
+                .unwrap_or_default();
+            (tiles, Vec::new())
+        };
+        if track.tiles != tiles || track.waypoints != waypoints || track.network_revision != network.revision {
+            *track = SiteAccessTrack { tiles, network_revision: network.revision, waypoints };
         }
     }
     let mut authored = authored.iter().filter_map(|(e, site, entrances, area)| {
@@ -946,7 +1065,7 @@ pub fn link_staging_to_roads_system(
         tiles.dedup();
         let next = SiteStagingArea { tiles: path.pad_tiles.clone(), centre };
         let track = SiteAccessTrack { tiles, network_revision: network.revision, waypoints: path.waypoints.clone() };
-        if area != Some(&next) || legacy.get(e).map_or(true, |(_, old, _)| *old != track) {
+        if area != Some(&next) || legacy.get(e).map_or(true, |(_, old, _, _)| *old != track) {
             commands.entity(e).try_insert((next, track));
         }
     }
@@ -1117,6 +1236,53 @@ mod tests {
             }
         }
         assert!(first.keys().all(|t| !is_road(*t)), "the road keeps its ground");
+    }
+
+    #[test]
+    fn a_works_yard_track_runs_from_the_road_through_the_pad_edge() {
+        use crate::construction::corridor_works::CorridorWorksSite;
+        use crate::economy::logistics::orders::OwnerId;
+        let mut net = CorridorNetwork::default();
+        let gravel = CorridorKind::Road { tier: crate::infrastructure::RoadTier::Gravel, lanes: 1 };
+        let tile = |x, z| crate::strategic::BuildSiteTile { x, z };
+        net.add_segment(gravel, tile(10, 40), tile(60, 40)).expect("road");
+        let area = SiteStagingArea { tiles: rect(30, 36, 5, 3), centre: Vec2::new(32.5, 37.5) };
+        let mut app = App::new();
+        app.insert_resource(net)
+            .add_systems(Update, link_staging_to_roads_system);
+        let anchor = Vec2::new(32.5, 40.5);
+        let site = app
+            .world_mut()
+            .spawn((CorridorWorksSite { owner: OwnerId(0), anchor }, area.clone(), SiteAccessTrack::default()))
+            .id();
+        app.update();
+        let track = app.world().get::<SiteAccessTrack>(site).expect("track");
+        assert_eq!(track.waypoints, vec![anchor, Vec2::new(32.5, 38.5), area.centre]);
+        assert!(track.tiles.contains(&IVec2::new(32, 39)), "the verge is cleared: {:?}", track.tiles);
+    }
+
+    #[test]
+    fn a_depot_takes_a_yard_a_road_can_reach_over_a_nearer_one() {
+        let depot = IVec2::new(50, 50);
+        let flat = |_: &[IVec2]| 0.0;
+        let first = choose_level_depot_yard(depot, |_| false, flat).expect("yard");
+        let east = |a: &SiteStagingArea| a.centre.x > 53.0;
+        assert!(!east(&first));
+        assert!(east(&choose_joined_depot_yard(depot, |_| false, flat, east).expect("yard")));
+        assert_eq!(choose_joined_depot_yard(depot, |_| false, flat, |_| false), Some(first), "none can: as before");
+    }
+
+    #[test]
+    fn a_yard_behind_a_wall_of_ground_has_no_way_in() {
+        let mut net = CorridorNetwork::default();
+        let gravel = CorridorKind::Road { tier: crate::infrastructure::RoadTier::Gravel, lanes: 1 };
+        let tile = |x, z| crate::strategic::BuildSiteTile { x, z };
+        net.add_segment(gravel, tile(25, 20), tile(25, 45)).expect("road");
+        let (lo, hi) = (Vec2::new(12.0, 30.0), Vec2::new(17.0, 33.0));
+        let map = UVec2::new(128, 128);
+        assert!(driveway_can_be_laid(lo, hi, &net, &|_| 100.0, &|_| 0.0, map));
+        let cliff = |p: Vec2| if (19.0..23.0).contains(&p.x) { 1100.0 } else { 100.0 };
+        assert!(!driveway_can_be_laid(lo, hi, &net, &cliff, &|_| 0.0, map));
     }
 
     #[test]

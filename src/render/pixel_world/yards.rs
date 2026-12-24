@@ -13,7 +13,7 @@ use super::layers::{drape, layer, mix64, pixel_world_on, road_height_at, LayerAs
 use super::road_mesh::FlatTris;
 use crate::construction::corridor_works::{CorridorWorksBook, CorridorWorksSite};
 use crate::construction::lots::LotPaintGhost;
-use crate::construction::site_staging::{DepotYard, LotPlan, SiteStagingArea, YardTier, YARD_BAY_L, YARD_BAY_W};
+use crate::construction::site_staging::{DepotYard, LotPlan, SiteAccessTrack, SiteStagingArea, YardTier, YARD_BAY_L, YARD_BAY_W};
 use crate::strategic::SiteFootprint;
 use crate::gui::WorldPresentationMode;
 
@@ -122,6 +122,13 @@ pub(crate) fn pad_tris(pad: &SiteStagingArea, flat: &mut FlatTris) {
     }
 }
 
+/// The cleared track from the road to a works yard: bare gravel tiles up to the pad's edge.
+pub(crate) fn track_tris(track: &SiteAccessTrack, pad: &SiteStagingArea, flat: &mut FlatTris) {
+    for t in track.tiles.iter().filter(|t| !pad.tiles.contains(t)) {
+        quad(flat, t.as_vec2(), t.as_vec2() + Vec2::ONE, LOT_Z, PAD_RGBA);
+    }
+}
+
 /// What the yard layer draws (truck-yard presentation reads only).
 #[derive(SystemParam)]
 pub(crate) struct YardLayerReads<'w, 's> {
@@ -131,7 +138,12 @@ pub(crate) struct YardLayerReads<'w, 's> {
     pads: Query<
         'w,
         's,
-        (&'static SiteStagingArea, Option<&'static crate::strategic::ConstructionSite>),
+        (
+            &'static SiteStagingArea,
+            Option<&'static crate::strategic::ConstructionSite>,
+            Option<&'static SiteAccessTrack>,
+            Has<CorridorWorksSite>,
+        ),
         (Or<(With<SiteFootprint>, With<CorridorWorksSite>)>, Without<DepotYard>),
     >,
     ghost: Option<Res<'w, LotPaintGhost>>,
@@ -171,17 +183,26 @@ pub(crate) fn sync_pixel_world_yards(
         key = mix64(key ^ 0x6057 ^ (p.lo.x as u64) << 8 ^ (p.lo.y as u64) << 20 ^ (p.hi.x as u64) << 32 ^ (p.hi.y as u64) << 44 ^ u64::from(fits) << 60 ^ (tier as u64) << 61);
     }
     // A finished building's pad is gone (built over / tidied); only works in progress show one.
-    let pads: Vec<&SiteStagingArea> =
-        pads.iter().filter(|(_, site)| !site.is_some_and(|s| s.phase.is_built())).map(|(pad, _)| pad).collect();
-    for pad in &pads {
+    let pads: Vec<(&SiteStagingArea, Option<&SiteAccessTrack>)> = pads
+        .iter()
+        .filter(|(_, site, ..)| !site.is_some_and(|s| s.phase.is_built()))
+        .map(|(pad, _, track, works)| (pad, track.filter(|_| works)))
+        .collect();
+    for (pad, track) in &pads {
         key = mix64(key ^ q(pad.centre.x) << 4 ^ q(pad.centre.y) << 28 ^ pad.tiles.len() as u64);
+        for t in track.iter().flat_map(|t| &t.tiles) {
+            key = mix64(key ^ (t.x as u32 as u64) << 32 ^ t.y as u32 as u64);
+        }
     }
     if state.key == Some(key) {
         return;
     }
     state.key = Some(key);
     let mut flat = FlatTris::default();
-    for pad in pads {
+    for (pad, track) in pads {
+        if let Some(track) = track {
+            track_tris(track, pad, &mut flat);
+        }
         pad_tris(pad, &mut flat);
     }
     for (sel, l, tier) in lots {

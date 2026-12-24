@@ -804,7 +804,8 @@ pub fn plan_site_leg_routes_system(
     let site_of = |site: SiteId| registry.entity_of.get(&site).and_then(|e| footprints.get(*e).ok());
     // None is legacy access. An empty authored approach is a disconnected vehicle endpoint.
     let approach = |id| site_of(id).and_then(|(_, _, doors, track)| {
-        doors?.authored_access()?;
+        // A works yard's track has waypoints too.
+        doors.and_then(|d| d.authored_access()).map(|_| ()).or_else(|| track.filter(|t| !t.waypoints.is_empty()).map(|_| ()))?;
         Some(track.map_or(&[][..], |track| track.waypoints.as_slice()))
     });
     // Re-plan when roads change, or when off-road walls move onto a leg (water seeded, reservoir
