@@ -2888,8 +2888,8 @@ fn bridge_deck(
 
 /// The decks on a committed road piece `a → b`, in order along it: each bridge it runs on, with its
 /// part of that bridge's whole deck ([`BridgeRecord::stretch_on`] decides, as for routing). The road
-/// between them stays a draped ribbon. A piece over deep water whose bridge is not registered yet
-/// gets a provisional deck.
+/// between them stays a draped ribbon, also where a flood covers it: the book holds every crossing
+/// from the moment its road is built. Without a book, a piece over deep water gets a provisional deck.
 ///
 /// [`BridgeRecord::stretch_on`]: crate::construction::bridges::BridgeRecord::stretch_on
 pub(crate) fn committed_decks(
@@ -2924,9 +2924,7 @@ pub(crate) fn committed_decks(
             let span = DeckSpan { a: pa, b: pb, profile: deck.profile.window(u(pa), u(pb)) };
             out.push(DeckPiece { bridge: Some(i), span });
         }
-        if !out.is_empty() {
-            return out;
-        }
+        return out;
     }
     // Shallows beside a bridge are a ford, not a second bridge.
     let ford = crate::construction::bridges::BRIDGE_WATER_DEPTH_M * field.units_per_metre;
@@ -3665,6 +3663,15 @@ mod whole_deck_tests {
             }
             assert!(deck.iter().filter(|(x, _)| (15.0..=25.0).contains(x)).all(|(_, h)| (h - 4.0).abs() < 1e-3));
         }
+    }
+
+    /// Dam breach, 2026-12-24: flooded roads were drawn as a row of humped bridges.
+    #[test]
+    fn a_flooded_road_beside_the_bridge_gets_no_deck() {
+        let (mut f, book) = river(BridgeType::Bailey);
+        f.water.fill(6.0);
+        let pieces = pieces_of(&[0.5, 5.0, 10.0, 30.0, 37.5], &f, &book);
+        assert_eq!(pieces.iter().map(Vec::len).collect::<Vec<_>>(), [0, 0, 1, 0]);
     }
 
     /// A pontoon rides the water, with its ramps down from the shore, as one deck over two pieces.
