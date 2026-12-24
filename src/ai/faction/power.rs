@@ -372,6 +372,8 @@ pub struct PlantSpotMemory {
     lines_asked: BTreeSet<(u8, u64, u64)>,
     /// Each slot's latest choice of source, with its reason (dump, AI explanation).
     pub choice: BTreeMap<u8, SourceChoice>,
+    /// Sim step of each slot's latest choice.
+    pub choice_step: BTreeMap<u8, u64>,
 }
 
 impl PlantSpotMemory {
@@ -839,6 +841,7 @@ pub fn ai_power_grid_system(
                     }
                 }
                 spots.choice.insert(c.slot, choice);
+                spots.choice_step.insert(c.slot, clock.steps);
             }
             PowerStep::Hookup(action) => {
                 let (sites, reqs) = hookup_commands(&[action], owner, c.slot, PowerLineSource::Ai, |id| inputs.archetype_of(id));

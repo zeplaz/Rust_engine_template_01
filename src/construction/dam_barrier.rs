@@ -9,7 +9,8 @@ use bevy::prelude::*;
 use crate::strategic::{
     ConstructionSite, SiteArchetype, SiteConstructionPhase, SiteFootprint,
 };
-use crate::construction::demolish::DestructibleDamageStage;
+use crate::construction::demolish::{DestructibleDamage, DestructibleDamageStage};
+use crate::construction::destruction::{DamageCause, DamageRecord};
 use crate::systems::water::{BarrierInstallRequest, BarrierInstallSpec, SurfaceWaterField};
 use bevy::math::UVec2;
 
@@ -594,6 +595,7 @@ pub fn dam_integrity_progress_system(
         &mut DamBody,
         &SiteFootprint,
         Option<&mut super::SiteStructuralRoles>,
+        Option<&mut DestructibleDamage>,
     )>,
     field: Option<Res<crate::systems::water::SurfaceWaterField>>,
     clock: Res<crate::systems::sim_control::SimStepClock>,
@@ -618,7 +620,7 @@ pub fn dam_integrity_progress_system(
     // DF-8 erosion input: the real velocity of water passing each dam column (overtopping
     // sheet or an open breach), from the water field. Controlled outlet / spillway releases go
     // through the outlet works and never touch the body.
-    for (entity, mut body, footprint, roles) in &mut dams {
+    for (entity, mut body, footprint, roles, damage) in &mut dams {
         if body.damage_stage.is_terminal() {
             continue;
         }
@@ -636,19 +638,28 @@ pub fn dam_integrity_progress_system(
             .unwrap_or_default();
         if speeds.iter().any(|v| *v > 0.0) && body.column_integrity.len() == speeds.len() {
             let kind = body.kind;
-            for (col, v) in body.column_integrity.iter_mut().zip(&speeds) {
+            let mut next = body.column_integrity.clone();
+            for (col, v) in next.iter_mut().zip(&speeds) {
                 let _ = erode_dam_columns_by_flow(std::slice::from_mut(col), kind, *v, dt);
             }
             // VD-D3: flow through the notch undercuts adjacent columns → breach widens.
             let downstream = field.as_deref().map_or(IVec2::NEG_Y, |f| f.dam_downstream_of_tiles(&footprint.tiles));
             let _widened = widen_breach_notch_along_span(
-                &mut body.column_integrity,
+                &mut next,
                 &speeds,
                 &footprint.tiles,
                 downstream,
                 kind,
                 dt,
             );
+            // Book what the water wore off, so the card and dump can say why.
+            let mut lost = DamageRecord::default();
+            for (i, to) in next.into_iter().enumerate() {
+                lost.set(DamageCause::Flood, &mut body.column_integrity, i, to);
+            }
+            if let Some(mut damage) = damage.filter(|_| lost.total() > 0.0) {
+                damage.causes.merge(&lost);
+            }
             let n = body.column_integrity.len().max(1) as f32;
             body.integrity_01 = body.column_integrity.iter().sum::<f32>() / n;
             body.damage_stage = crate::construction::demolish::destructible_stage_from_integrity(
@@ -1104,6 +1115,32 @@ mod tests {
         let mut cols = [1.0_f32];
         let mean = erode_dam_columns_by_flow(&mut cols, DamKind::Embankment, v, 10.0);
         assert!(mean < 1.0);
+    }
+
+    #[test]
+    fn overtopping_wear_on_a_dam_is_recorded_as_flood_water() {
+        let mut app = App::new();
+        app.insert_resource(dam_field(12.0))
+            .init_resource::<crate::systems::sim_control::SimStepClock>()
+            .init_resource::<crate::systems::water::BarrierBreachRequest>()
+            .add_systems(Update, dam_integrity_progress_system);
+        let dam = app
+            .world_mut()
+            .spawn((
+                DamBody { barrier_installed: true, ..default() },
+                SiteFootprint { tiles: vec![IVec2::new(2, 2)], layer: crate::strategic::LayerType::Surface },
+                DestructibleDamage::default(),
+            ))
+            .id();
+        app.update();
+        app.world_mut().resource_mut::<SurfaceWaterField>().flow_elapsed_s += 10.0;
+        app.update();
+        let world = app.world();
+        let lost = 1.0 - world.get::<DamBody>(dam).unwrap().integrity_01;
+        let causes = world.get::<DestructibleDamage>(dam).unwrap().causes;
+        assert!(lost > 0.0);
+        assert!((causes.amount(DamageCause::Flood) - lost).abs() < 1e-6);
+        assert_eq!(causes.line(), "Damaged by flood water");
     }
 
     #[test]

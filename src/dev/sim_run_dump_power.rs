@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use bevy::ecs::system::SystemParam;
 use serde_json::{json, Value};
 
+use crate::ai::faction::power::{PowerSource, SourceChoice};
 use crate::construction::{SUBSTATION_CATALOG, TRANSFORMER_CATALOG};
 use crate::dev::sim_run_dump::{SimDumpArm, SimRunDump};
 use crate::economy::activation::BuildingDefinitionRef;
@@ -606,7 +607,26 @@ pub fn dump_ai_plant_spots_section(
         .iter()
         .map(|(&(slot, reason), &passes)| json!({ "slot": slot, "reason": reason, "passes": passes }))
         .collect();
-    dump.put_value("ai_plant_spots", json!({ "tiles": tiles, "blocked": blocked }));
+    let choices = ai_power_choice_rows(&spots.choice, &spots.choice_step);
+    dump.put_value("ai_plant_spots", json!({ "tiles": tiles, "blocked": blocked, "choices": choices }));
+}
+
+/// Each faction slot's latest power source: plant kind (none for a line from its own grid) and reason.
+fn ai_power_choice_rows(
+    choice: &std::collections::BTreeMap<u8, SourceChoice>,
+    step: &std::collections::BTreeMap<u8, u64>,
+) -> Vec<Value> {
+    choice
+        .iter()
+        .map(|(&slot, c)| {
+            let plant = match &c.source {
+                PowerSource::Plant { catalog_id, .. } => Some(catalog_id.as_str()),
+                PowerSource::OwnGrid { .. } => None,
+            };
+            let reason = format!("{:?}", c.reason);
+            json!({ "slot": slot, "plant": plant, "reason": reason, "mw": c.mw, "tick": step.get(&slot) })
+        })
+        .collect()
 }
 
 /// Writes the `power_stages` section (named snaps collected during the run).
@@ -641,6 +661,20 @@ mod tests {
     use std::collections::HashSet;
 
     use super::*;
+
+    #[test]
+    fn ai_power_choice_rows_name_the_plant_and_reason_per_slot() {
+        use crate::ai::faction::power::SourceReason;
+        let choice = SourceChoice {
+            source: PowerSource::Plant { catalog_id: "coal".into(), origin_tile: UVec2::ZERO, tiles: UVec2::ONE },
+            mw: 40.0,
+            units: 100.0,
+            reason: SourceReason::FuelByRoad,
+            ruled_out: Vec::new(),
+        };
+        let rows = ai_power_choice_rows(&[(2, choice)].into(), &[(2, 90)].into());
+        assert_eq!(rows, vec![json!({ "slot": 2, "plant": "coal", "reason": "FuelByRoad", "mw": 40.0, "tick": 90 })]);
+    }
 
     #[test]
     fn service_status_preserves_missing_demand_and_trip_distinctions() {
