@@ -1,5 +1,13 @@
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from art_pipeline_suite.plan_canvas import PlanCanvas
 from rust_engine_mcp.design_study import Study
-from rust_engine_mcp.study_plan import export_outlets, outlet_note
+from rust_engine_mcp.study_plan import export_outlets, outlet_note, plume_puffs
 
 
 def test_outlet_anchor_uses_ground_pivot_and_metric_y_up() -> None:
@@ -40,9 +48,33 @@ def test_tank_and_transformer_export_storey_height_anchors() -> None:
     ]
 
 
-def test_lighting_note_follows_the_chosen_load() -> None:
+def test_lighting_plume_follows_the_chosen_load() -> None:
     study = Study(width=8, depth=8, floors=2,
                   edits=((2, 3, 2),), features=((2, 3, "Smokestack"),))
-    assert "100%" in outlet_note(study, 1.0)
-    assert "quiet" in outlet_note(study, 0.0)
-    assert "empty" in outlet_note(Study(width=8, depth=8, floors=1), 1.0)
+    full, low = plume_puffs(study, 1.0), plume_puffs(study, 0.25)
+    assert len(full) > len(low) > 0
+    assert full[-1][2] > low[-1][2]
+    assert full[-1][1] < low[-1][1] < 3.5, "the plume rises from the bay centre"
+    assert plume_puffs(study, 0.0) == []
+    assert outlet_note(study) == ""
+    assert "empty" in outlet_note(Study(width=8, depth=8, floors=1))
+
+
+def test_lighting_step_draws_the_plume_on_the_plan() -> None:
+    tkinter = pytest.importorskip("tkinter")
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    try:
+        study = Study(width=8, depth=8, floors=2,
+                      edits=((2, 3, 2),), features=((2, 3, "Smokestack"),))
+        canvas = PlanCanvas(root, lambda *a: None)
+        canvas.lighting_mode, canvas.plume_load = True, 1.0
+        canvas.update_plan(study, "")
+        assert len(canvas.find_withtag("plume")) == len(plume_puffs(study, 1.0))
+        canvas.plume_load = 0.0
+        canvas.draw()
+        assert not canvas.find_withtag("plume")
+    finally:
+        root.destroy()

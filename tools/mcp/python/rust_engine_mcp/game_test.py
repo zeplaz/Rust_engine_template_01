@@ -364,9 +364,8 @@ def prepare(study, name, *, time_of_day_secs=None, light_percent=100, quarter_tu
                     equipment_rejected=package.get("equipment_review", []), isolated=isolated)
     if linked:
         expected["placement"] = expected_plot_placement(package, plot["footprint"], quarter_turns)
-        # A bare catalog id resolves to itself at revision 1 (building_definitions::resolve_placement
-        # returns the id unchanged when no variant pin matches). The placement comparison below flags
-        # any derived profile or revision the engine committed instead.
+        # Unpinned default: resolve_placement keeps the id at revision 1. A pinned variant is only
+        # known to the engine, so slot comparison takes it from the plot's own requests.
         expected["placement"]["catalog_id"] = linked
         expected["placement"]["revision"] = 1
         if "access" in package:
@@ -508,27 +507,65 @@ def clock_finding(data, requested):
                        f"{clock_text(requested)}: the lighting shown is not the requested time"), reading
 
 
+_IDENTITY_FIELDS = ("origin", "catalog_id", "revision", "quarter_turns", "mirror_x")
+_FIELD_WORDS = dict(origin="starting tile", catalog_id="design variant", revision="design revision",
+                    quarter_turns="rotation", mirror_x="mirroring", package_id="design package",
+                    occupied_tiles="covered tiles", authored_access="doors and routes")
+
+
+def _say(field, value):
+    """One identity or pose value in the words shown to a player."""
+    if field == "origin" and isinstance(value, (list, tuple)) and len(value) == 2:
+        return f"starting tile ({value[0]}, {value[1]})"
+    if field == "quarter_turns" and type(value) is int:
+        return f"turned {value % 4 * 90} degrees"
+    if field == "mirror_x" and isinstance(value, bool):
+        return "mirrored" if value else "not mirrored"
+    return f"{_FIELD_WORDS[field]} {value}"
+
+
 def _placement_differences(row, declared):
     """Compare a site's local geometry and identity with the requested placement."""
-    parts = []
-    for field, label in (("origin", "origin"), ("catalog_id", "variant"), ("revision", "revision"),
-                         ("quarter_turns", "turns"), ("mirror_x", "mirror")):
-        if field in declared and row.get(field) != declared[field]:
-            parts.append(f"{label} {declared[field]}, reported {row.get(field)}")
+    parts = [f"{_say(field, row.get(field))}, requested {_say(field, declared[field])}"
+             for field in _IDENTITY_FIELDS if field in declared and row.get(field) != declared[field]]
     try:
         x, z = row["origin"]
         actual = [(tx - x, tz - z) for tx, tz in row["occupied_tiles"]]
         wanted = list(map(tuple, declared["occupied_tiles"]))
     except (KeyError, TypeError, ValueError):
         return parts + ["placement geometry unavailable"]
-    missing, extra = sorted(set(wanted) - set(actual)), sorted(set(actual) - set(wanted))
-    if missing or extra or len(actual) != len(set(actual)):
-        first = min(missing + extra) if missing or extra else None
-        parts.append(f"missing {len(missing)}, extra {len(extra)}, first differing local tile {first}"
-                     f", duplicate tiles {len(actual) - len(set(actual))}")
+    differing = sorted(set(wanted) ^ set(actual))
+    if differing:
+        dx, dz = differing[0]
+        state = "should be covered but is empty" if differing[0] in wanted else "is covered but should be empty"
+        parts.append(f"map tile ({x + dx}, {z + dz}) {state} ({len(differing)} tile(s) differ)")
+    if len(actual) != len(set(actual)):
+        parts.append(f"{len(actual) - len(set(actual))} tile(s) listed twice")
     if "authored_access" in declared and row.get("authored_access") != declared["authored_access"]:
-        parts.append(f"access {declared['authored_access']}, reported {row.get('authored_access')}")
+        parts.append(f"doors and routes {row.get('authored_access')}, requested {declared['authored_access']}")
     return parts
+
+
+def _as_asked(expected_slots, plot_rows, package_id):
+    """Expected slots at the variant and revision the plot asked the engine to build.
+
+    The engine resolves variant pins, so the default here (the linked id at revision 1) is replaced
+    by the plot's request. Only one request shared by every copy counts; a profile of another
+    design, or copies that disagree, leave the defaults so the difference is reported.
+    """
+    names = [r["slot"] for r in expected_slots]
+    asked = {(r.get("catalog_id"), r.get("revision")) for r in plot_rows
+             if isinstance(r, dict) and r.get("slot") in names
+             and isinstance(r.get("catalog_id"), str) and type(r.get("revision")) is int and r["revision"] > 0
+             } if isinstance(plot_rows, list) else set()
+    if len(asked) != 1:
+        return expected_slots
+    catalog_id, revision = asked.pop()
+    profile = re.fullmatch(r"(.+)-p[0-9]+", catalog_id)
+    return [dict(row, catalog_id=catalog_id, revision=revision)
+            if row.get("catalog_id") == catalog_id
+            or (row.get("catalog_id") == package_id and profile and profile.group(1) == package_id)
+            else row for row in expected_slots]
 
 
 def _slot_findings(expected_slots, plot_rows, placements, package_id):
@@ -543,41 +580,41 @@ def _slot_findings(expected_slots, plot_rows, placements, package_id):
         rows = [r for r in outcomes if r.get("slot") == slot]
         status, detail = READS, ""
         if not rows:
-            status, detail = NOT_IN_DUMP, "requested slot outcome missing"
+            status, detail = NOT_IN_DUMP, "no build result was recorded for this copy"
         elif len(rows) != 1:
-            status, detail = ERROR, f"duplicate slot outcomes ({len(rows)})"
+            status, detail = ERROR, f"this copy has {len(rows)} build results instead of one"
         else:
             outcome = rows[0]
             state = outcome.get("outcome")
             site_id = outcome.get("site_id")
             if state in ("rejected", "cancelled", "fallback"):
-                status, detail = ERROR, f"{state}: {outcome.get('reason') or 'reason unavailable'}"
+                status, detail = ERROR, f"the build was {state}: {outcome.get('reason') or 'no reason given'}"
             elif state != "committed":
-                status, detail = NOT_IN_DUMP, f"commit outcome unavailable ({state})"
+                status, detail = NOT_IN_DUMP, f"the build result is not known yet ({state})"
             elif site_id is None:
-                status, detail = NOT_IN_DUMP, "committed outcome has no site ID"
+                status, detail = NOT_IN_DUMP, "the build finished but did not say which site it made"
             elif type(site_id) is not int or not 0 < site_id < 2**64:
-                status, detail = ERROR, f"invalid committed site ID {site_id!r} (expected assigned u64)"
+                status, detail = ERROR, f"the build reported an unusable site number {site_id!r}"
             elif site_id in used_ids or sum(r.get("site_id") == site_id for r in outcomes) != 1:
-                status, detail = ERROR, f"duplicate site ID {site_id}"
+                status, detail = ERROR, f"another copy claims the same site number {site_id}"
             else:
                 used_ids.add(site_id)
                 measured = [r for r in sites if type(r.get("site_id")) is int and r["site_id"] == site_id]
                 if len(measured) != 1:
                     status = ERROR if measured else NOT_IN_DUMP
-                    detail = f"site {site_id}: {len(measured)} measured rows"
+                    detail = f"site {site_id} was measured {len(measured)} times instead of once"
                 else:
                     site = measured[0]
-                    fields = ("origin", "catalog_id", "revision", "quarter_turns", "mirror_x")
+                    fields = _IDENTITY_FIELDS
                     missing_fields = [k for k in (*fields, "package_id") if outcome.get(k) is None]
                     missing_site_fields = [k for k in (*fields, "package_id", "occupied_tiles") if site.get(k) is None]
                     if "authored_access" in wanted and site.get("authored_access") is None:
                         missing_site_fields.append("authored_access")
-                    differences = [f"request {k} {wanted[k]}, reported {outcome.get(k)}"
+                    differences = [f"build result says {_say(k, outcome[k])}, requested {_say(k, wanted[k])}"
                                    for k in fields if k in wanted and outcome.get(k) is not None and outcome.get(k) != wanted[k]]
                     if any(r.get("package_id") is not None and r["package_id"] != package_id for r in (outcome, site)):
-                        differences.append(f"package {package_id}, reported "
-                                           f"{outcome.get('package_id')}/{site.get('package_id')}")
+                        differences.append(f"design package {outcome.get('package_id')} (build result) and "
+                                           f"{site.get('package_id')} (site), requested {package_id}")
                     comparable = {k: v for k, v in wanted.items() if k not in missing_site_fields}
                     site_differences = _placement_differences(site, comparable)
                     if "placement geometry unavailable" in site_differences:
@@ -587,24 +624,19 @@ def _slot_findings(expected_slots, plot_rows, placements, package_id):
                     differences.extend(site_differences)
                     missing = []
                     if missing_fields:
-                        missing.append(f"outcome fields missing {missing_fields}")
+                        missing.append("build result lacks " + ", ".join(_FIELD_WORDS.get(k, k) for k in missing_fields))
                     if missing_site_fields:
-                        missing.append(f"site fields missing {missing_site_fields}")
+                        missing.append("measured site lacks " + ", ".join(_FIELD_WORDS.get(k, k) for k in missing_site_fields))
                     if differences:
-                        status, detail = ERROR, (f"site {site_id}: expected {wanted.get('catalog_id')} "
-                                                 f"revision {wanted.get('revision')} turns {wanted.get('quarter_turns')} "
-                                                 f"mirror {wanted.get('mirror_x')}, actual {site.get('catalog_id')} "
-                                                 f"revision {site.get('revision')} turns {site.get('quarter_turns')} "
-                                                 f"mirror {site.get('mirror_x')}; " + "; ".join(differences + missing))
+                        status, detail = ERROR, f"site {site_id} does not match: " + "; ".join(differences + missing)
                     elif missing:
-                        status, detail = NOT_IN_DUMP, f"site {site_id}: " + "; ".join(missing)
+                        status, detail = NOT_IN_DUMP, f"site {site_id} cannot be confirmed: " + "; ".join(missing)
                     else:
-                        detail = (f"site {site_id} at {site.get('origin')}, {site.get('catalog_id')} "
-                                  f"revision {site.get('revision')}, turns {site.get('quarter_turns')}, "
-                                  f"mirror {site.get('mirror_x')}")
+                        detail = f"site {site_id} matches: " + ", ".join(
+                            _say(k, site.get(k)) for k in fields)
         valid = valid and status == READS
-        findings.append(dict(status=status, name="Studio placement", detail=f"{slot} {wanted.get('origin')}: {detail}"))
-    expected_names = {r["slot"] for r in expected_slots}
+        findings.append(dict(status=status, name="Studio placement", detail=f"The {slot} copy: {detail}"))
+    expected_names = [r["slot"] for r in expected_slots]
     extra_slots = [r.get("slot") for r in outcomes if r.get("slot") not in expected_names]
     extra_sites = [r.get("site_id") for r in sites
                    if r.get("package_id") == package_id and
@@ -614,22 +646,21 @@ def _slot_findings(expected_slots, plot_rows, placements, package_id):
     if malformed_outcomes or malformed_sites:
         valid = False
         findings.append(dict(status=ERROR, name="Studio placement",
-                             detail=f"Malformed outcome rows {malformed_outcomes}, "
-                                    f"malformed measured rows {malformed_sites}"))
+                             detail=f"Unreadable entries: {malformed_outcomes} build result(s), "
+                                    f"{malformed_sites} measured site(s)"))
     if extra_slots or extra_sites:
         valid = False
         findings.append(dict(status=ERROR, name="Studio placement",
-                             detail=f"Extra slot outcomes {len(extra_slots)} {extra_slots}, "
-                                    f"unmatched sites {len(extra_sites)} {extra_sites}"))
+                             detail=f"Not requested: build results for {extra_slots}; "
+                                    f"sites matching no copy {extra_sites}"))
     if expected_slots and not valid:
         missing = [r["slot"] for r in expected_slots if not any(o.get("slot") == r["slot"] for o in outcomes)]
         findings.append(dict(status=NOT_IN_DUMP if missing and not extra_slots and not extra_sites
                              and not malformed_outcomes and not malformed_sites else ERROR,
                              name="Studio placement counts",
-                             detail=f"Requested {len(expected_slots)}, outcomes {len(outcomes)}, "
-                                    f"measured sites {sum(r.get('package_id') == package_id for r in sites)}, "
-                                    f"missing slots {len(missing)} {missing}, extra slots {len(extra_slots)}, "
-                                    f"unmatched sites {len(extra_sites)}"))
+                             detail=f"Asked for {len(expected_slots)} copies; {len(outcomes)} build result(s), "
+                                    f"{sum(r.get('package_id') == package_id for r in sites)} measured site(s). "
+                                    f"Copies with no result: {len(missing)} {missing}"))
     if not expected_slots:
         findings.append(dict(status=NOT_IN_DUMP, name="Studio placement",
                              detail="Plot has no requested construction copies"))
@@ -667,8 +698,9 @@ def dump_findings(data, expected, folder):
     slot_findings = []
     if "placements" in expected:
         all_sites = reported if isinstance(reported, list) else []
-        slot_findings, matched = _slot_findings(expected["placements"], data.get("studio_plot_placements"),
-                                               all_sites, package_id)
+        plot_rows = data.get("studio_plot_placements")
+        slot_findings, matched = _slot_findings(_as_asked(expected["placements"], plot_rows, package_id),
+                                               plot_rows, all_sites, package_id)
     else:
         matched = len(placements) == 1 and placement_matches(placements[0])
 

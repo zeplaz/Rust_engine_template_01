@@ -128,7 +128,7 @@ def test_slots_require_distinct_matching_sites(tmp_path):
     data["studio_plot_placements"][0]["site_id"] = 2
     rows, _ = _slot_rows(data, expected, tmp_path)
     assert all(r["status"] == gt.ERROR for r in rows[:2])
-    assert all("duplicate site ID" in r["detail"] for r in rows[:2])
+    assert all("same site number" in r["detail"] for r in rows[:2])
 
 
 def test_valid_sibling_does_not_hide_stale_revision_or_mask(tmp_path):
@@ -137,8 +137,8 @@ def test_valid_sibling_does_not_hide_stale_revision_or_mask(tmp_path):
     data["studio_placements"][1]["occupied_tiles"].pop()
     rows, findings = _slot_rows(data, expected, tmp_path)
     assert [r["status"] for r in rows] == [gt.READS, gt.ERROR]
-    assert "revision 1, reported 7" in rows[1]["detail"]
-    assert "missing 1, extra 0, first differing local tile" in rows[1]["detail"]
+    assert "design revision 7, requested design revision 1" in rows[1]["detail"]
+    assert "map tile (20, 21) should be covered but is empty (1 tile(s) differ)" in rows[1]["detail"]
     assert next(f for f in findings if f["name"] == "Bay detail")["status"] == gt.NOT_IN_DUMP
 
 
@@ -148,7 +148,7 @@ def test_malformed_extra_row_cannot_report_complete_parity(tmp_path, key):
     data[key].append(None)
     rows, findings = _slot_rows(data, expected, tmp_path)
     assert [r["status"] for r in rows] == [gt.READS, gt.READS, gt.ERROR]
-    assert "Malformed" in rows[-1]["detail"]
+    assert "Unreadable" in rows[-1]["detail"]
     assert next(f for f in findings if f["name"] == "Bay detail")["status"] == gt.NOT_IN_DUMP
 
 
@@ -158,7 +158,36 @@ def test_swapped_slot_ids_fail_even_with_identical_geometry(tmp_path):
     data["studio_plot_placements"][1]["site_id"] = 1
     rows, _ = _slot_rows(data, expected, tmp_path)
     assert [r["status"] for r in rows] == [gt.ERROR, gt.ERROR]
-    assert all("origin" in r["detail"] for r in rows)
+    assert all("starting tile" in r["detail"] for r in rows)
+
+
+def test_duplicate_and_swapped_slot_names_fail(tmp_path):
+    data, expected = _slot_case()
+    data["studio_plot_placements"].append(dict(data["studio_plot_placements"][1]))
+    rows, _ = _slot_rows(data, expected, tmp_path)
+    assert rows[1]["status"] == gt.ERROR and "2 build results" in rows[1]["detail"]
+    data, expected = _slot_case()
+    first, second = data["studio_plot_placements"]
+    first["slot"], second["slot"] = second["slot"], first["slot"]
+    rows, _ = _slot_rows(data, expected, tmp_path)
+    assert [r["status"] for r in rows] == [gt.ERROR, gt.ERROR]
+
+
+def test_pose_mismatch_is_reported_in_player_words(tmp_path):
+    data, expected = _slot_case()
+    data["studio_placements"][1].update(quarter_turns=3, mirror_x=True)
+    rows, _ = _slot_rows(data, expected, tmp_path)
+    assert "turned 270 degrees, requested turned 90 degrees" in rows[1]["detail"]
+    assert "mirrored, requested not mirrored" in rows[1]["detail"]
+
+
+def test_legacy_single_copy_request_ignores_slot_evidence(tmp_path):
+    data, expected = _slot_case()
+    del expected["placements"], data["studio_plot_placements"]
+    data["studio_placements"].pop()
+    rows, findings = _slot_rows(data, expected, tmp_path)
+    assert [r["status"] for r in rows] == [gt.READS]
+    assert next(f for f in findings if f["name"] == "Bay detail")["status"] == gt.READS
 
 
 def test_missing_outcome_site_and_rejected_commit_are_distinct(tmp_path):
@@ -166,14 +195,14 @@ def test_missing_outcome_site_and_rejected_commit_are_distinct(tmp_path):
     data["studio_plot_placements"].pop()
     rows, findings = _slot_rows(data, expected, tmp_path)
     assert rows[1]["status"] == gt.NOT_IN_DUMP
-    assert "outcome missing" in rows[1]["detail"]
-    assert "missing slots 1" in next(f for f in findings if f["name"] == "Studio placement counts")["detail"]
+    assert "no build result" in rows[1]["detail"]
+    assert "Copies with no result: 1" in next(f for f in findings if f["name"] == "Studio placement counts")["detail"]
     data["studio_plot_placements"].append(dict(slot="served", outcome="rejected", reason="blocked"))
     rows, _ = _slot_rows(data, expected, tmp_path)
-    assert rows[1]["status"] == gt.ERROR and "rejected: blocked" in rows[1]["detail"]
+    assert rows[1]["status"] == gt.ERROR and "was rejected: blocked" in rows[1]["detail"]
     data["studio_plot_placements"][1] = dict(slot="served", outcome="committed", site_id=99)
     rows, _ = _slot_rows(data, expected, tmp_path)
-    assert rows[1]["status"] == gt.NOT_IN_DUMP and "0 measured rows" in rows[1]["detail"]
+    assert rows[1]["status"] == gt.NOT_IN_DUMP and "measured 0 times" in rows[1]["detail"]
 
 
 @pytest.mark.parametrize("invalid_id", [0, -1, True, "2", [2], 2**64])
@@ -183,7 +212,7 @@ def test_unassigned_or_invalid_site_id_never_matches(tmp_path, invalid_id):
     data["studio_placements"][1]["site_id"] = invalid_id
     rows, findings = _slot_rows(data, expected, tmp_path)
     assert rows[1]["status"] == gt.ERROR
-    assert "invalid committed site ID" in rows[1]["detail"]
+    assert "unusable site number" in rows[1]["detail"]
     assert next(f for f in findings if f["name"] == "Bay detail")["status"] == gt.NOT_IN_DUMP
 
 
@@ -195,9 +224,9 @@ def test_partial_outcome_does_not_hide_known_stale_revision(tmp_path):
     rows, _ = _slot_rows(data, expected, tmp_path)
     assert rows[0]["status"] == gt.READS
     assert rows[1]["status"] == gt.ERROR
-    assert "revision 1, reported 7" in rows[1]["detail"]
-    assert "outcome fields missing ['mirror_x']" in rows[1]["detail"]
-    assert "site fields missing ['occupied_tiles']" in rows[1]["detail"]
+    assert "design revision 7, requested design revision 1" in rows[1]["detail"]
+    assert "build result lacks mirroring" in rows[1]["detail"]
+    assert "measured site lacks covered tiles" in rows[1]["detail"]
 
 
 def test_missing_geometry_and_duplicate_measured_site_are_distinct(tmp_path):
@@ -207,7 +236,7 @@ def test_missing_geometry_and_duplicate_measured_site_are_distinct(tmp_path):
     assert rows[1]["status"] == gt.NOT_IN_DUMP
     data["studio_placements"].append(dict(data["studio_placements"][1]))
     rows, _ = _slot_rows(data, expected, tmp_path)
-    assert rows[1]["status"] == gt.ERROR and "2 measured rows" in rows[1]["detail"]
+    assert rows[1]["status"] == gt.ERROR and "measured 2 times" in rows[1]["detail"]
 
 
 def test_plot_slot_layout_uses_rotated_footprint_and_clearance():
@@ -228,6 +257,34 @@ def test_profile_uses_base_package_but_checks_variant_identity(tmp_path):
     rows, findings = _slot_rows(data, expected, tmp_path)
     assert [r["status"] for r in rows] == [gt.READS, gt.READS]
     assert next(f for f in findings if f["name"] == "Bay detail")["status"] == gt.READS
+
+
+def _pin(rows, catalog_id, revision):
+    for row in rows:
+        row.update(catalog_id=catalog_id, revision=revision)
+
+
+def test_pinned_variant_is_compared_at_the_revision_the_plot_asked_for(tmp_path):
+    data, expected = _slot_case()
+    _pin(data["studio_plot_placements"] + data["studio_placements"], f"{BASE}-p7", 7)
+    rows, findings = _slot_rows(data, expected, tmp_path)
+    assert [r["status"] for r in rows] == [gt.READS, gt.READS]
+    assert next(f for f in findings if f["name"] == "Bay detail")["status"] == gt.READS
+    data["studio_placements"][1]["revision"] = 6
+    rows, _ = _slot_rows(data, expected, tmp_path)
+    assert [r["status"] for r in rows] == [gt.READS, gt.ERROR]
+    assert "design revision 6, requested design revision 7" in rows[1]["detail"]
+
+
+def test_disagreeing_or_foreign_requests_are_not_adopted(tmp_path):
+    data, expected = _slot_case()
+    _pin([data["studio_plot_placements"][1], data["studio_placements"][1]], f"{BASE}-p7", 7)
+    rows, _ = _slot_rows(data, expected, tmp_path)
+    assert [r["status"] for r in rows] == [gt.READS, gt.ERROR]
+    data, expected = _slot_case()
+    _pin(data["studio_plot_placements"] + data["studio_placements"], "another_design-p2", 2)
+    rows, _ = _slot_rows(data, expected, tmp_path)
+    assert [r["status"] for r in rows[:2]] == [gt.ERROR, gt.ERROR]
 
 
 def test_environment_preserves_log_filters_and_enables_plot(tmp_path):

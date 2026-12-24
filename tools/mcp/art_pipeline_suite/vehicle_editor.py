@@ -5,6 +5,7 @@ undo survive a visit to another page. Only ``publish`` writes the file the game 
 """
 from __future__ import annotations
 
+import math
 import re
 import tkinter as tk
 from tkinter import colorchooser, messagebox, ttk
@@ -24,6 +25,9 @@ STATES = {"Empty": "empty", "Loaded": "full", "Night": "night", "Night, loaded":
 SIZES = (("length_m", "Length (m)"), ("width_m", "Width (m)"), ("height_m", "Height (m)"))
 AXES = ("Forward (m)", "Up (m)", "Right (m)")
 BOX_SIZE = ("Length (m)", "Height (m)", "Width (m)")
+PIVOTS = {"turret": "pivot_m", "barrel": "elevation_pivot_m"}
+# Preview only: part, label, lowest and highest degrees.
+POSES = (("turret", "Turret, + left (°)", -180, 180), ("barrel", "Gun raise (°)", -10, 45))
 GEAR = {"wheels": (("count", "Wheels", int), ("diameter_m", "Diameter (m)", float),
                    ("axle_spacing_m", "Axle spacing (m)", float), ("track_width_m", "From middle (m)", float)),
         "tracks": (("run_length_m", "Length (m)", float), ("height_m", "Height (m)", float),
@@ -121,6 +125,7 @@ class VehiclePage(FieldPage):
         self.state = tk.StringVar(self, "Empty")
         self.view = tk.StringVar(self, "3D shape")
         self.sheet = tk.StringVar(self)
+        self.poses = {part: tk.DoubleVar(self, 0) for part, *_ in POSES}
         self._build()
         self.open(self.family)
 
@@ -164,6 +169,16 @@ class VehiclePage(FieldPage):
         self.state_box.bind("<<ComboboxSelected>>", lambda _e: self.draw())
         self.sheet_box = ttk.Combobox(bar, textvariable=self.sheet, state="readonly", width=30)
         self.sheet_box.bind("<<ComboboxSelected>>", lambda _e: self.draw())
+        self.pose_bar = tk.Frame(center, bg=ui.BG)
+        self.pose_bar.pack(fill="x")
+        self.sliders = {}
+        for part, title, low, high in POSES:
+            self.sliders[part] = tk.Scale(self.pose_bar, label=title, variable=self.poses[part], from_=low, to=high,
+                                          orient="horizontal", length=180, takefocus=1, bg=ui.BG, fg=ui.INK,
+                                          troughcolor=ui.CARD, activebackground=ui.ACCENT, highlightthickness=1,
+                                          highlightbackground=ui.BG, highlightcolor=ui.ACCENT,
+                                          command=lambda _v: self.draw())
+        ui.button(self.pose_bar, "Rest pose", self.rest, pady=2).pack(side="right")
         self.message = ui.label(center, "", color=ui.WARN, justify="left", wraplength=620)
         self.message.pack(side="bottom", fill="x", pady=(6, 0))
         self.note = ui.label(center, "", color=ui.MUTED, size=9, justify="left", wraplength=620)
@@ -186,6 +201,8 @@ class VehiclePage(FieldPage):
 
     def open(self, family):
         self.family = self.lab.vehicle_picked = family
+        for value in self.poses.values():
+            value.set(0)
         self.message.configure(text="")
         self.doc = self.docs.get(family)
         if self.doc is None:
@@ -283,6 +300,11 @@ class VehiclePage(FieldPage):
         else:
             for key, title, kind in GEAR[name]:
                 self._entry(self.fields, title, part[key], lambda v, key=key: doc.set_part(name, key, v), kind=kind)
+        if name in PIVOTS:
+            key = PIVOTS[name]
+            for axis, title in enumerate(AXES):
+                self._entry(self.fields, f"Pivot {title.lower()}", part[key][axis],
+                            lambda v, key=key, axis=axis: doc.set_part(name, key, v, axis))
         self._choice(self.fields, "Painted with", part.get("color_slot", "body"),
                      [(vd.label(s), s) for s in vd.SLOTS], lambda v: doc.set_part(name, "color_slot", v))
         row = tk.Frame(self.fields, bg=ui.CARD)
@@ -394,6 +416,18 @@ class VehiclePage(FieldPage):
         (self.state_box if shape else self.sheet_box).pack(side="left")
         self.draw()
 
+    def rest(self):
+        for value in self.poses.values():
+            value.set(0)
+        self.draw()
+
+    def posed(self):
+        """The preview's quads at rest and as posed. The pose never reaches the document."""
+        data = self.doc.value
+        quads = vd.mesh(data, STATES[self.state.get()])
+        yaw, pitch = (math.radians(self.poses[part].get()) for part, *_ in POSES)
+        return quads, vd.pose(data, quads, yaw, pitch)
+
     def turn(self, by):
         self.facing = (self.facing + by) % 8
         self.draw()
@@ -418,6 +452,7 @@ class VehiclePage(FieldPage):
         for canvas in (self.canvas, self.strip):
             canvas.delete("all")
         self.photos = []
+        self.show_sliders()
         if self.view.get() == "3D shape":
             self.draw_shape()
         else:
@@ -426,11 +461,37 @@ class VehiclePage(FieldPage):
         self.strip.create_rectangle(self.facing * cell + 2, 2, (self.facing + 1) * cell - 2,
                                     self.strip.winfo_height() - 3, outline=self.ui.ACCENT, width=2)
 
+    def show_sliders(self):
+        """A slider for each moving part the vehicle has, on the 3D shape only."""
+        shape = self.view.get() == "3D shape" and self.doc is not None
+        have = [part for part, *_ in POSES if shape and self.doc.value.get(part)]
+        for part, slider in self.sliders.items():
+            if part in have:
+                slider.pack(side="left", padx=(0, 8))
+            else:
+                slider.pack_forget()
+        if have:
+            self.pose_bar.pack(fill="x", before=self.canvas)
+        else:
+            self.pose_bar.pack_forget()
+
+    def draw_pivot(self, scale, origin):
+        """A cross where the picked turret or gun turns."""
+        data = self.doc.value
+        if self.part not in PIVOTS or not data.get(self.part):
+            return
+        at = np.array([data[self.part][PIVOTS[self.part]]] * 4, float)
+        if self.part == "barrel" and data.get("turret"):  # The gun's pivot rides on the turret.
+            at = vd.pose(data, [(at, (0, 1, 0), (0, 0, 0), "turret")], math.radians(self.poses["turret"].get()))[0][0]
+        x, y = vd.project([(at, (0, 1, 0), (0, 0, 0), self.part)], self.facing)[0][0][0][:2] * scale + origin
+        for line in ((x - 8, y, x + 8, y), (x, y - 8, x, y + 8)):
+            self.canvas.create_line(*line, fill=self.ui.WARN, width=2, tags="pivot")
+
     def draw_shape(self):
         if self.doc is None:
             return
         try:
-            quads = vd.mesh(self.doc.value, STATES[self.state.get()])
+            rest, quads = self.posed()
         except (KeyError, TypeError, ValueError, IndexError) as err:
             self.note.configure(text=f"No picture: {err}")
             return
@@ -438,7 +499,11 @@ class VehiclePage(FieldPage):
             return
         shapes = [vd.project(quads, f) for f in range(8)]
         # One scale for all angles, so turning never changes the vehicle's size.
-        points = np.concatenate([face[0][:, :2] for faces in shapes for face in faces])
+        # The frame covers the rest shape and the sliders' reach, so posing never changes the size either.
+        reach = [
+            [vd.project(vd.pose(self.doc.value, rest, *angles), f) for f in range(8)]
+            for angles in ((0, 0), (math.pi / 2, 0), (math.pi, 0), (-math.pi / 2, 0), (0, math.pi / 4))]
+        points = np.concatenate([face[0][:, :2] for view in reach for faces in view for face in faces])
         low, high = points.min(0), points.max(0)
         middle, span = (low + high) / 2, high - low
 
@@ -449,16 +514,19 @@ class VehiclePage(FieldPage):
                                       scale, picked)
             self.photos.append(ImageTk.PhotoImage(Image.fromarray(pixels), master=self))
             canvas.create_image(x, 0, image=self.photos[-1], anchor="nw")
-            return scale, parts
+            return scale, parts, (wide / 2 - middle[0] * scale, tall / 2 - middle[1] * scale)
 
         wide, tall = self.canvas.winfo_width(), self.canvas.winfo_height()
-        scale, self.part_at = place(self.canvas, shapes[self.facing], 0, wide, tall, self.part)
+        scale, self.part_at, origin = place(self.canvas, shapes[self.facing], 0, wide, tall, self.part)
+        self.draw_pivot(scale, origin)
         self.canvas.create_line(16, tall - 14, 16 + scale, tall - 14, fill=self.ui.INK, width=2)
         self.canvas.create_text(16, tall - 18, text="1 m", anchor="sw", fill=self.ui.INK, font=("Segoe UI", 9))
         cell = self.strip.winfo_width() / 8
         for f, faces in enumerate(shapes):
             place(self.strip, faces, f * cell, cell, self.strip.winfo_height())
-        self.note.configure(text=f"{FACINGS[self.facing]}. Click a part to edit it, or an angle below to turn the vehicle.")
+        hit = " The gun is inside the hull in this pose." if vd.gun_in_hull(quads) else ""
+        self.note.configure(
+            text=f"{FACINGS[self.facing]}. Click a part to edit it, or an angle below to turn the vehicle.{hit}")
 
     def draw_sheet(self):
         index = self.sheet_box.current()

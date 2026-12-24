@@ -1155,18 +1155,32 @@ def export_outlets(study):
     return outlets
 
 
-def outlet_note(study, load):
-    """Lighting-step text: exported anchors and the operating plume at the chosen load."""
-    outlets = export_outlets(study)
-    if not outlets:
-        return ("No painted stack, vent, tank, transformer or AC. Export writes an empty "
-                "outlet list, so the game will not invent a roof plume.")
-    kinds = ", ".join(sorted({row["kind"].replace("_", " ") for row in outlets}))
-    if load <= 0:
-        return (f"{len(outlets)} emitter anchor{'s' if len(outlets) != 1 else ''} ({kinds}). "
-                "Chosen load is 0, so the Lighting preview keeps the outlets quiet.")
-    return (f"{len(outlets)} emitter anchor{'s' if len(outlets) != 1 else ''} ({kinds}). "
-            f"Operating plume follows the chosen load at {round(load * 100)}%.")
+def plume_puffs(study, load):
+    """Operating plume of every exported outlet at ``load``, as plan puffs in bays.
+
+    Each puff is ``(x, y, radius, colour)``, oldest and widest last. The share follows the
+    game: the square root of the load, so low fire still smokes plainly.
+    """
+    share = max(0.0, min(1.0, load)) ** 0.5
+    if not share:
+        return []
+    count = max(1, round(5 * share))
+    puffs = []
+    for row in export_outlets(study) + study_equipment.export_outlets(study):
+        x, y = row["local_m"][0] / 4, row["local_m"][2] / 4
+        colour = "#" + "".join(f"{round(255 * c):02x}" for c in row["color_srgba"][:3])
+        for i in range(1, count + 1):
+            rise = i / count * share
+            puffs.append((x + 0.45 * rise, y - 0.9 * rise, 0.09 + 0.2 * rise, colour))
+    return puffs
+
+
+def outlet_note(study):
+    """Lighting-step warning when the design exports no outlet; the plume itself is drawn."""
+    if export_outlets(study) or study_equipment.export_outlets(study):
+        return ""
+    return ("No painted stack, vent, tank, transformer or AC, and no equipment outlet. Export writes "
+            "an empty outlet list, so the game will not invent a roof plume.")
 
 
 # A raw Studio plot does not promote the draft's tag shares into the catalogue.

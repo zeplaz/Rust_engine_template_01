@@ -37,7 +37,36 @@ def test_shipped_vehicles_round_trip_and_have_no_problems(garage):
     for family in vd.families():
         doc = vd.VehicleDocument.open(family)
         assert vd.to_ron(doc.value) == doc.path.read_text(encoding="utf-8"), family
-        assert doc.problems() == [] and doc.changes() == [], family
+        assert [p for p in doc.problems() if p.blocks] == [] and doc.changes() == [], family
+
+
+def test_posing_follows_the_game_and_leaves_the_vehicle_alone(garage):
+    doc = vd.VehicleDocument.open("mbt_01")
+    before = json.dumps(doc.value)
+    rest = vd.mesh(doc.value, "empty")
+    quarter = vd.pose(doc.value, rest, np.pi / 2, 0)
+    raised = vd.pose(doc.value, rest, 0, .3)
+    pivot = doc.value["turret"]["pivot_m"]
+    tip = lambda quads, axis, pick: pick(q[0][:, axis].max() if pick is max else q[0][:, axis].min()
+                                         for q in quads if q[3] == "barrel")
+    reach = tip(rest, 0, max) - pivot[0]
+    assert tip(quarter, 2, min) == pytest.approx(pivot[2] - reach, abs=1e-3)  # Left is -Z.
+    assert tip(raised, 1, max) > tip(rest, 1, max) + .5
+    for posed in (quarter, raised):
+        for old, new in zip(rest, posed):
+            if old[3] not in ("turret", "barrel"):
+                assert np.array_equal(old[0], new[0])
+    assert all(np.array_equal(o[0], n[0]) for o, n in zip(rest, raised) if o[3] == "turret")
+    assert json.dumps(doc.value) == before and not doc.dirty
+
+
+def test_a_gun_through_the_hull_is_warned_and_raising_it_clears_the_warning(garage):
+    doc = vd.VehicleDocument.open("ifv_01")
+    warned = lambda: [p for p in doc.problems() if "passes through the hull" in p.text]
+    assert warned() and not warned()[0].blocks
+    doc.set_part("barrel", "center_m", 2.4, 1)
+    assert not warned()
+    assert doc.undo() and warned()
 
 
 def test_the_preview_mesh_matches_the_shared_fixture():

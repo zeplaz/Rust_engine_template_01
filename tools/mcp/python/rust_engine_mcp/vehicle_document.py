@@ -232,6 +232,64 @@ def mesh(data: dict, state: str) -> list[tuple]:
     return out
 
 
+# ---- pose ----------------------------------------------------------------------------------
+
+
+def _about(points, pivot, axis: int, angle: float):
+    """Turn points about ``pivot``: axis 1 is Bevy's ``from_rotation_y``, axis 2 ``from_rotation_z``."""
+    i, j = (2, 0) if axis == 1 else (0, 1)
+    cos, sin = math.cos(angle), math.sin(angle)
+    at = np.asarray(points, float) - pivot
+    out = at.copy()
+    out[..., i] = at[..., i] * cos - at[..., j] * sin
+    out[..., j] = at[..., i] * sin + at[..., j] * cos
+    return out + pivot
+
+
+def pose(data: dict, quads: list[tuple], yaw: float = 0.0, pitch: float = 0.0) -> list[tuple]:
+    """``part_pose``: the turret turned ``yaw`` (+ is left) and the gun raised ``pitch``, in radians.
+
+    Returns new quads and leaves ``data`` and ``quads`` alone. The gun turns with the turret.
+    """
+    turns = any(q[3] == "turret" for q in quads)
+    out = []
+    for corners, normal, colour, part in quads:
+        moves = []
+        if part == "barrel":
+            moves.append((data["barrel"]["elevation_pivot_m"], 2, pitch))
+        if part in ("turret", "barrel") and turns:
+            moves.append((data["turret"]["pivot_m"], 1, yaw))
+        for pivot, axis, angle in moves:
+            if angle:
+                corners = _about(corners, pivot, axis, angle)
+                normal = _about(normal, 0, axis, angle)
+        out.append((corners, normal, colour, part))
+    return out
+
+
+def gun_in_hull(quads: list[tuple]) -> bool:
+    """Whether the gun's box cuts into a hull box. Touching faces do not count."""
+    def boxes(*names):
+        for name in names:
+            own = [q for q in quads if q[3] == name]
+            yield from (own[i:i + 6] for i in range(0, len(own), 6))
+
+    def shape(box):
+        points = np.concatenate([q[0] for q in box]).astype(float)
+        edges = [q[0][i] - q[0][0] for q in box for i in (1, 3)]
+        return points, np.array([q[1] for q in box], float), np.array(edges, float)
+
+    def cut(a, b):
+        (p, p_faces, p_edges), (q, q_faces, q_edges) = shape(a), shape(b)
+        axes = np.concatenate([p_faces, q_faces, np.cross(p_edges[:, None], q_edges[None]).reshape(-1, 3)])
+        length = np.linalg.norm(axes, axis=1)
+        axes = axes[length > 1e-6] / length[length > 1e-6, None]
+        s, t = p @ axes.T, q @ axes.T
+        return bool(np.all(np.minimum(s.max(0), t.max(0)) - np.maximum(s.min(0), t.min(0)) > 1e-3))
+
+    return any(cut(gun, hull) for gun in boxes("barrel") for hull in boxes("chassis", "cab", "bed_or_hull"))
+
+
 # ---- document ------------------------------------------------------------------------------
 
 
@@ -380,7 +438,11 @@ class VehicleDocument(UndoDocument):
                 "headlights" if front <= 0 else "taillights")
         if data.get("cab") and data["cab"]["center_m"][0] < 0 and front > 0:
             add("The cab is behind the middle.", "cab", False)
-        points = np.concatenate([q[0] for q in mesh(data, "empty")])
+        quads = mesh(data, "empty")
+        turns = range(0, 360, 5) if data.get("turret") else (0,)
+        if any(gun_in_hull(pose(data, quads, math.radians(yaw))) for yaw in turns):
+            add("The level gun passes through the hull. Raise the gun or lower the hull.", "barrel", False)
+        points = np.concatenate([q[0] for q in quads])
         if abs(float(points[:, 1].min()) - data["ground_contact_y"]) > data["voxel_resolution_m"] * 1.5:
             add("The lowest part does not touch the ground.", "wheels" if data.get("wheels") else "tracks")
         real = points.max(0) - points.min(0)

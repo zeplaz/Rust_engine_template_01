@@ -107,3 +107,26 @@ def test_closing_offers_to_keep_a_draft(page, monkeypatch):
         assert ve.confirm_leave(page.lab) is leaves
         assert page.doc.draft_path.is_file() is kept
     assert json.loads(page.doc.draft_path.read_text(encoding="utf-8"))["vehicle"]["cab"]["size_m"][1] == 2.0
+
+
+def test_sliders_pose_the_preview_only_and_pivots_move_with_undo(page):
+    page.open("ifv_01")
+    page.part = "turret"
+    page.refresh()
+    page.update()
+    assert page.canvas.find_withtag("pivot")
+    before = vd.to_ron(page.doc.value)
+    for part, angle in (("turret", 90), ("barrel", 20)):
+        page.sliders[part].set(angle)
+    page.draw()
+    rest, posed = page.posed()
+    assert any((a[0] != b[0]).any() for a, b in zip(rest, posed))
+    assert vd.to_ron(page.doc.value) == before and not page.doc.dirty
+    type_in(page, "Pivot forward (m)", "0.4")
+    assert page.doc.value["turret"]["pivot_m"][0] == 0.4
+    page.travel(False)
+    page.update()
+    assert vd.to_ron(page.doc.value) == before
+    page.open("bus_01")
+    page.update()
+    assert not page.pose_bar.winfo_ismapped() and page.poses["turret"].get() == 0

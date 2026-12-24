@@ -105,6 +105,8 @@ class PlanCanvas(tk.Canvas):
         self.on_rotate = None
         self.on_finish = None
         self.lighting_mode = False
+        # Operating load whose plume the Lighting step draws.
+        self.plume_load = 0.0
         self.on_inspect = None
         self.equip_color = None
         self.picked = None
@@ -306,6 +308,8 @@ class PlanCanvas(tk.Canvas):
             self.create_line(cx,cy-8,cx,cy+8,fill=STRIKE,width=3)
         self.draw_equipment(ox,oy,p)
         self.draw_connectors(ox,oy,p)
+        if self.lighting_mode:
+            self.draw_plume(ox,oy,p)
         # Draw last so the neighbouring bay and its equipment cannot cover the arrow.
         for (x, y), side in self.entries.items():
             sx, sy = ((1,0),(0,1),(-1,0),(0,-1))[side]
@@ -328,6 +332,12 @@ class PlanCanvas(tk.Canvas):
                 if self.strike_mode else (self.brush+" brush" if self.brush else "Inspect   ·   click a piece to edit")) + (
                 "" if self.damage=="Intact" else f"   ·   {self.damage} preview, red = floors lost")
         self.create_text(12,h-18,anchor="w",fill="#c7d9ef",text=info,tags="info")
+
+    def draw_plume(self, ox, oy, p):
+        from rust_engine_mcp.study_plan import plume_puffs
+        for x, y, radius, colour in plume_puffs(self.study, self.plume_load):
+            cx, cy, r = ox+x*p, oy+y*p, max(2, radius*p)
+            self.create_oval(cx-r,cy-r,cx+r,cy+r,fill=colour,outline=colour,stipple="gray50",tags="plume")
 
     def held_reasons(self, study):
         return held_reasons(study, self.heights)

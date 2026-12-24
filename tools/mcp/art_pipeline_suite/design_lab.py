@@ -24,7 +24,8 @@ from .shape_library import list_shapes, open_shape_editor
 from .plan_canvas import PlanCanvas, ZONE as ZONE_COLOURS, held_reasons, CONNECT
 from .studio_shell import CONTROL_EDGE
 from .studio_shell import (BRUSH_KEYS, CENTER_MODES, Inspector, StatusLine, StudioShell, ViewNav,
-                           brush_caption, brush_key, coalesce, explain_disabled, group_of)
+                           brush_caption, brush_key, coalesce, explain_disabled, group_of,
+                           remember_place, return_to_place)
 from .study_damage import (STAGES, breaking_offset, damage_note, tile_fractions, strike_fractions,
                            strike_note, warheads)
 from .aps_tooltips import bind_aps_tooltip
@@ -36,7 +37,7 @@ from rust_engine_mcp.study_geometry import DOOR_STYLES, CONNECTOR_KINDS
 from rust_engine_mcp import study_equipment
 from rust_engine_mcp.study_plan import (resize_lot, protect_equipment, lot_clips, clip_summary, crop_lot,
                                         reposition_offset, toggle_lock, place_connector)
-from rust_engine_mcp.design_study import ZONES, YARD_FILLS
+from rust_engine_mcp.design_study import ZONES, YARD_FILLS, HOME_STARTERS, home_starter, home_hints
 
 CHANNELS = ("Lit", "Albedo", "Normal", "Height", "Depth", "Bump", "Roughness", "Metallic", "AO", "ORM")
 SURFACES = {
@@ -45,6 +46,12 @@ SURFACES = {
     "Painted steel": (3, 3, 3, 0), "Bare alloy": (4, 2, 4, 0),
 }
 GAME = "Role & Game Link"
+OPEN_PLAN = "Open plan"
+
+
+def home_advice(study):
+    hints = home_hints(study)
+    return "Home advice (saving is never blocked)\n" + ("\n".join(hints) if hints else "Nothing to flag.")
 
 
 def surface_choices():
@@ -174,10 +181,12 @@ class DesignLab(tk.Frame):
         self.channel = tk.StringVar(self, "Lit")
         self.repeat = tk.StringVar(self, "1 × 1")
         self.size = tk.StringVar(self, "512")
+        self.start_from = tk.StringVar(self, OPEN_PLAN)
         self.valid = True
         self.defaults = self.drafts.copy()
         self.saved = self.drafts.copy()
         self.paths = {}
+        self.places = {}
         self.names = {}
         self.section = ""
         self._design_query = ""
@@ -597,6 +606,8 @@ class DesignLab(tk.Frame):
         if self.on_plan():
             self.page_brushes[self.step] = self.brush.get()
             self.shell.remember_toolbox(self.step)
+        if kind != self.kind:
+            remember_place(self)
         self.kind = kind
         self.step = step or FLOW[kind][0]
         if self.on_plan():
@@ -1058,6 +1069,8 @@ class DesignLab(tk.Frame):
         if self.step==PLAN:
             self.note("Pick a brush in the left toolbox. Left click paints, right click removes. Each square is 4 × 4 m. Gold edges mark entrances.")
             self.panel_group("Shape")
+            if self.draft.shape_name in HOME_STARTERS:
+                self.home_label = self.note(home_advice(self.draft))
             saved = list_shapes()
             # Separate commands: Generate shape, Apply saved shape, Generate complete design, Resize lot.
             label(self.host, "Generate shape", size=9, color=MUTED).pack(anchor="w")
@@ -1227,7 +1240,9 @@ class DesignLab(tk.Frame):
                 self.field("Lit rooms %","occupancy",(0,100))
                 self.note("Paint lights on the plan with the brushes above. Right click removes that type. "
                           "Use Operating below the preview to see each light by state. Sky is for preview; the game moves the sun.")
-                self.note(outlet_note(self.draft, OPERATING[self.operating.get()].load))
+                self.note("The plan draws each outlet's plume at the Operating load.")
+                if outlet_note(self.draft):
+                    self.note(outlet_note(self.draft))
                 self.light_panel()
             else:
                 self.note("Inspect the sky and passenger windows at different times of day.")
@@ -1592,6 +1607,7 @@ class DesignLab(tk.Frame):
         self.plan.strike_mode, self.plan.on_strike = striking, self.strike
         self.plan.lighting_mode = self.step == LIGHTING
         self.plan.turn = self.equip_turn
+        self.plan.plume_load = OPERATING[self.operating.get()].load
         self.refresh_equipment_note()
         self.plan.update_plan(self.draft,self.brush.get(),self.damage.get(),self.damage_offset,light,
                               fracs=(self.damage_fracs() or {}) if striking else None,
@@ -2311,6 +2327,9 @@ class DesignLab(tk.Frame):
         tags = getattr(self,"tag_label",None)
         if tags is not None and tags.winfo_exists():
             tags.configure(text=tag_note(self.draft))
+        advice = getattr(self,"home_label",None)
+        if advice is not None and advice.winfo_exists():
+            advice.configure(text=home_advice(self.draft))
         if self.kind=="Building":
             state = OPERATING[self.operating.get()]
             stage = self.damage.get()
@@ -2611,6 +2630,12 @@ class DesignLab(tk.Frame):
             hint = label(box,desc,color=MUTED,wraplength=245,justify="left")
             hint.pack(fill="x",pady=(6,12))
             button(box,"+  New "+kind.lower(),lambda k=kind:self.new_design(k),primary=True).pack(side="bottom",fill="x")
+            if kind=="Building":
+                row = tk.Frame(box,bg=CARD)
+                row.pack(side="bottom",fill="x",pady=(0,6))
+                label(row,"Start from").pack(side="left")
+                ttk.Combobox(row,state="readonly",textvariable=self.start_from,
+                             values=(OPEN_PLAN,*HOME_STARTERS),width=16).pack(side="right")
         self._library_art_requests()
         game = tk.Frame(self.page,bg=CARD,padx=16,pady=10)
         game.pack(fill="x",pady=(14,0))
@@ -2911,6 +2936,8 @@ class DesignLab(tk.Frame):
                 and material_workspace.confirm_leave(self) and vehicle_editor.confirm_leave(self))
 
     def activate(self,kind,study,path,name):
+        if kind==self.kind:
+            remember_place(self)
         self.drafts[kind] = self.saved[kind] = study
         self.names[kind],self.paths[kind] = name,path
         self.history[kind].clear()
@@ -2929,6 +2956,7 @@ class DesignLab(tk.Frame):
                     pass
         self.select(kind)
         self.editor()
+        return_to_place(self)
 
     def new_design(self,kind):
         name = self.ask_name(kind)
@@ -2937,6 +2965,12 @@ class DesignLab(tk.Frame):
         try:
             path = new_project(kind,name,self.defaults[kind])
             self.activate(kind,self.defaults[kind],path,name.strip())
+            starter = self.start_from.get()
+            if kind=="Building" and starter in HOME_STARTERS:
+                # A separate step on the new design, so Undo returns to the open plan.
+                self.commit(home_starter(starter,self.defaults[kind]),True)
+                self.start_from.set(OPEN_PLAN)
+                self.status.set(f"Started from {starter} · Undo returns to the open plan")
         except (OSError,ValueError) as exc:
             messagebox.showerror("Could not create design",str(exc),parent=self)
 
@@ -2944,8 +2978,11 @@ class DesignLab(tk.Frame):
         try:
             study,kind = read_project(path)
             if name is not None and self.paths.get(kind)==path:
+                if kind==self.kind:
+                    remember_place(self)
                 self.select(kind)
                 self.editor()
+                return_to_place(self)
                 return
             if not self.confirm_replace(kind):
                 return

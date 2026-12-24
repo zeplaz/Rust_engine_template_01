@@ -1059,6 +1059,88 @@ def vehicle_image(s, maps):
     return img
 
 
+# ---- PK-8 house, flat and shop starters -----------------------------------------------------
+# Plan north (y = 0) is the back of the lot; the street runs along the bottom (door face 1).
+# Each starter is an ordinary editable plan. Export refuses anything in front of the street face,
+# so the building front is the last row: porches, awnings and hedges go to the sides and back.
+# Pieces are (piece, x, y, quarter turns) with (x, y) the corner bay.
+
+def _row(piece, y, xs, turn=0):
+    return tuple((piece, x, y, turn) for x in xs)
+
+
+HOME_STARTERS = {
+    # Six 4 x 8 m houses, two storeys, front doors on the street and a shared back yard.
+    "Terrace": dict(
+        lot=(8, 5), block=(1, 3, 6, 2), floors=2, doors=tuple((x, 4) for x in range(1, 7)), door="Residential",
+        pieces=(*_row("dormer", 4, (1, 3, 5)), *_row("fence_panel", 0, range(8)), *_row("garden_shed", 1, (1, 4)),
+                *_row("garden_bed", 2, (2, 5)), *_row("rain_tank", 2, (6,)),
+                ("hedge", 0, 3, 3), ("hedge", 0, 4, 3), ("hedge", 7, 3, 1), ("hedge", 7, 4, 1))),
+    # One 12 x 8 m house: side veranda, back porch, side bay window and a double garage.
+    "Detached house": dict(
+        lot=(8, 6), block=(2, 4, 3, 2), floors=2, doors=((3, 5),), door="Residential",
+        pieces=(("dormer", 3, 5, 0), ("porch", 2, 3, 2), ("veranda", 1, 3, 0), ("bay_window", 5, 4, 3),
+                ("garage", 6, 4, 0), *_row("fence_panel", 0, range(8)), ("garden_shed", 0, 1, 0),
+                ("garden_bed", 2, 1, 0), ("garden_tree", 5, 1, 0), ("rain_tank", 5, 3, 0),
+                *(("hedge", 0, y, 3) for y in range(2, 6))),
+        paved=((6, 2), (7, 2), (6, 3), (7, 3))),
+    # 16 x 12 m block, four storeys, one stair core beside it, rear balconies and roof plant.
+    "Flat": dict(
+        lot=(8, 6), block=(1, 3, 4, 3), floors=4, doors=((2, 5),), door="Residential",
+        pieces=(("stair_core", 5, 4, 3), *_row("balcony_stack_4", 2, (1, 3, 4), 2), ("lift_overrun", 2, 3, 0),
+                ("roof_water_tank", 3, 3, 0), *_row("fence_panel", 0, range(8)), *_row("garden_bed", 1, (1, 2)),
+                ("garden_tree", 4, 1, 0), ("rain_tank", 6, 1, 0)),
+        features=((1, 4, "AC"), (4, 4, "AC"))),
+    # 12 x 12 m shop with a home above; the side street runs down the right edge.
+    "Corner shop": dict(
+        lot=(6, 5), block=(2, 2, 3, 3), floors=2, doors=((4, 4),), door="Shop",
+        pieces=(("awning", 5, 4, 3), ("sign_band", 5, 3, 3), ("awning", 5, 2, 3),
+                *_row("fence_panel", 0, range(6)), ("garden_shed", 1, 1, 0), ("rain_tank", 4, 1, 0)),
+        features=((2, 2, "AC"), (3, 2, "Vent")),
+        paved=tuple((5, y) for y in range(5))),
+}
+
+
+def home_starter(name: str, base: Study | None = None) -> Study:
+    """The named house, flat or shop plan. Keeps the look and catalog link of ``base``."""
+    from .study_equipment import place
+
+    spec = HOME_STARTERS.get(name)
+    if spec is None:
+        raise ValueError(f"No home starter called {name}")
+    base = base or Study()
+    width, depth = spec["lot"]
+    left, top, wide, deep = spec["block"]
+    edits = tuple((x, y, spec["floors"] if left <= x < left + wide and top <= y < top + deep else 0)
+                  for y in range(depth) for x in range(width))
+    plan = Study(surface=base.surface, shape="Custom", shape_name=name, width=width, depth=depth,
+                 floors=spec["floors"], facade="Arcade" if spec["door"] == "Shop" else "Loft", door=spec["door"],
+                 sky=base.sky, azimuth=base.azimuth, detail_seed=base.detail_seed, density=0, edits=edits,
+                 courtyard="Grass", yard=tuple((x, y, "Paved") for x, y in spec.get("paved", ())),
+                 features=spec.get("features", ()), catalog_id=base.catalog_id, forked_from=base.forked_from,
+                 doors=tuple((x, y, 1) for x, y in spec["doors"]), primary_door=spec["doors"][0])
+    for piece, x, y, turn in spec["pieces"]:
+        plan = place(plan, x, y, piece, turn)
+    return plan
+
+
+def home_hints(study: Study) -> list[str]:
+    """Soft advice for homes and shops. It never blocks saving, export or placement."""
+    heights = study.heights()
+    if not heights:
+        return []
+    doors = entrance_sides(heights, asdict(study))
+    hints = []
+    if 1 not in doors.values():
+        hints.append("No door faces the street (the bottom of the plan).")
+    if not any((x, y + 1) not in heights and (floors > 1 or doors.get((x, y)) != 1)
+               for (x, y), floors in heights.items()):
+        hints.append("The street face has no room for windows.")
+    if min(y for _, y in heights) == 0:
+        hints.append("No back yard: the building reaches the back of the lot.")
+    return hints
+
+
 def read_project(path: Path):
     raw = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict) or raw.get("schema") != "artist_study_v1":

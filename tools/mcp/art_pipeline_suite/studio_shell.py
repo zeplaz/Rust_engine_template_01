@@ -773,6 +773,31 @@ class StudioShell:
         return self.overflowed
 
 
+def remember_place(lab):
+    """Note where the author is in the open design, for this session only; never saved with it."""
+    path = lab.paths.get(lab.kind)
+    if path is not None:
+        lab.places[path] = (lab.step, lab.brush.get(), lab.plan.cursor, lab.plan_nav.state(),
+                            lab.draft_nav.state(), dict(lab.view_angles))
+
+
+def return_to_place(lab):
+    """Reopening a design returns to its step, tool, bay and views instead of the first step."""
+    place = lab.places.get(lab.paths.get(lab.kind))
+    if place is None:
+        return
+    step, brush, cursor, plan_view, draft_view, turns = place
+    lab.view_angles = dict(turns)
+    lab.plan_nav.zoom, lab.plan_nav.pan = plan_view
+    lab.draft_nav.zoom, lab.draft_nav.pan = draft_view
+    if step != lab.step:
+        lab.select(lab.kind, step)
+    if lab.on_plan():
+        lab.plan.cursor = cursor
+        lab.set_brush(brush)
+    lab.refresh()
+
+
 def snapshot(lab):
     """What a production route must hand back unchanged."""
     return dict(kind=lab.kind, step=lab.step, brush=lab.brush.get(), draft=lab.draft,
