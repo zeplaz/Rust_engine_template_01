@@ -3211,6 +3211,7 @@ mod tests {
             extract_glyph: '#',
             modifiers: VegExtractModifiers { burn_active: false, mean_density: 0.9 },
             variant_key: "veg_topo_patch".to_owned(),
+            topology_key: "veg_topo_patch".to_owned(),
             succession_stage: SuccessionTopologyStage::OldGrowth,
             burn_active: false,
             frame_index: 0,

@@ -849,6 +849,20 @@ fn refresh_capacity(
     }
 }
 
+/// The least a live cell shows while its chunk carries burnt ground: what it showed before, or what it
+/// was rated as when it showed no live stand (first look after a load, or a cell that was on fire).
+fn standing_code(shown: u8, kind: StandKind) -> u8 {
+    if (CELL_GRASS..=CELL_OLD).contains(&shown) {
+        return shown;
+    }
+    match kind {
+        StandKind::Bare => CELL_NONE,
+        StandKind::Grass => CELL_GRASS,
+        StandKind::Brush => CELL_SHRUB,
+        StandKind::Timber => CELL_YOUNG,
+    }
+}
+
 fn snapshot(
     stand: &mut ChunkCellStand,
     matrix: &ChunkCellMatrix,
@@ -887,7 +901,7 @@ fn snapshot(
                     let d = suit
                         .map(|s| s.cell_density(veg.canopy_density, i))
                         .unwrap_or(veg.canopy_density);
-                    match max_stage_for_canopy_cap(d) {
+                    let graded = match max_stage_for_canopy_cap(d) {
                         SuccessionTopologyStage::Grass => CELL_GRASS,
                         SuccessionTopologyStage::Shrub => CELL_SHRUB,
                         SuccessionTopologyStage::YoungForest => CELL_YOUNG,
@@ -899,6 +913,12 @@ fn snapshot(
                                 CELL_YOUNG
                             }
                         }
+                    };
+                    // Burnt cells pull down the chunk's canopy. That must not shrink the trees beside them.
+                    if stand.burnt_count > 0 {
+                        graded.max(standing_code(stand.render[i], stand.kind[i]))
+                    } else {
+                        graded
                     }
                 }
             }
@@ -959,6 +979,36 @@ mod tests {
         ticks.dedup();
         assert_eq!(ticks.len() as u64, CAPACITY_REFRESH_TICKS, "one chunk a tick, not all at once");
         assert!(ticks.iter().all(|t| *t <= 1000 + CAPACITY_REFRESH_TICKS));
+    }
+
+    #[test]
+    fn burnt_ground_does_not_shrink_the_stand_beside_it() {
+        let matrix = ChunkCellMatrix::new(UVec2::new(4, 1));
+        let ovl = ChunkFireOverlay {
+            heat: vec![0.0; 4],
+            fuel: vec![0.0; 4],
+            smoke: vec![0.0; 4],
+            toxic: vec![0.0; 4],
+            burn_hold: vec![0; 4],
+        };
+        let cfg = StandBurnConfig::default();
+        let grown = VegetationField { canopy_density: 0.9, old_growth: 0.85, ..Default::default() };
+        let thinned = VegetationField { canopy_density: 0.05, old_growth: 0.02, ..Default::default() };
+        let mut stand = ChunkCellStand::new(4);
+        stand.kind = vec![StandKind::Timber; 4];
+        let draw = |stand: &mut ChunkCellStand, veg: &VegetationField| {
+            snapshot(stand, &matrix, veg, None, &ovl, 0.0, &cfg, 0, IVec2::ZERO);
+            stand.render.to_vec()
+        };
+        let before = draw(&mut stand, &grown);
+        stand.burnt_at[3] = 0.0;
+        stand.burnt_count = 1;
+        let after = draw(&mut stand, &thinned);
+        assert_eq!(after[..3], before[..3]);
+        assert_eq!(after[3], CELL_BURNT);
+        // A stand with no earlier look (just loaded) is drawn as rated, not as the thinned canopy.
+        stand.render = vec![CELL_NONE; 4].into();
+        assert_eq!(draw(&mut stand, &thinned)[0], CELL_YOUNG);
     }
 
     #[test]

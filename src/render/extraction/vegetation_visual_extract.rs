@@ -30,6 +30,8 @@ pub struct VegExtractRow {
     pub extract_glyph: char,
     pub modifiers: VegExtractModifiers,
     pub variant_key: String,
+    /// The program's `veg_topo_*` key. Fire never changes it, so layout does not move plants.
+    pub topology_key: String,
     pub succession_stage: SuccessionTopologyStage,
     pub burn_active: bool,
     pub frame_index: u8,
@@ -216,6 +218,7 @@ pub fn build_vegetation_extract_frame(
         let planning_glyph = planning_glyph_for_burn(burn, succ.stage);
         let extract_glyph = extract_glyph_for_burn(burn, succ.stage);
         let variant_key = variant_key_for_extract_row(program, burn, succ.stage);
+        let topology_key = variant_key_for_extract_row(program, None, succ.stage);
         let base_density = pop.map(|p| p.mean_density).unwrap_or(0.0);
         let base_density = vegetation_density_on_centre_cell(base_density, matrix, suitability);
         // The centre-cell cover scale needs full-chunk slope + curvature passes; the matrix only
@@ -261,6 +264,7 @@ pub fn build_vegetation_extract_frame(
                 ),
             },
             variant_key,
+            topology_key,
             succession_stage: succ.stage,
             burn_active,
             frame_index: if burn_active { burn_frame } else { 0 },
@@ -341,6 +345,7 @@ pub fn build_harness_topo_extract_frame(world: &mut World) -> VegetationExtractF
                     weather.map(|wx| wx.snow_depth).unwrap_or(0.0),
                 ),
             },
+            topology_key: variant_key.clone(),
             variant_key,
             succession_stage: stage,
             burn_active: false,

@@ -235,7 +235,7 @@ pub(crate) fn classify_row(row: &VegExtractRow) -> (Cover, Layout) {
             SuccessionTopologyStage::BurnScar => Cover::Burnt,
         }
     };
-    let layout = match key.strip_prefix("veg_topo_") {
+    let layout = match row.topology_key.strip_prefix("veg_topo_") {
         Some("patch") => Layout::Patch,
         Some("corridor") => Layout::Corridor,
         Some("ring") => Layout::Ring,
@@ -412,15 +412,25 @@ pub(crate) fn cover_for_code(code: u8) -> Option<Cover> {
     }
 }
 
+/// Cover of one stand cell, from its own stage. The chunk's mean density is not used for per-cell
+/// stands: it moves with fire elsewhere in the chunk. Young and old match, so ageing moves no tree.
+pub(crate) fn cell_cover_density(cover: Cover) -> f32 {
+    match cover {
+        Cover::Grass => 0.35,
+        Cover::Shrub => 0.5,
+        _ => 0.85,
+    }
+}
+
 /// Chance a site on a cell of this cover holds a symbol. Fire states are literal: a burning cell is
 /// drawn burning, snags stand thick, regrowth is a thin seedling carpet.
-pub(crate) fn cell_probability(cover: Cover, density: f32) -> f32 {
+pub(crate) fn cell_probability(cover: Cover) -> f32 {
     match cover {
         Cover::Burning => 0.85,
         Cover::Burnt => 0.55,
         Cover::Dead => 0.5,
         Cover::Regrowth => 0.5,
-        live => base_probability(live, density),
+        live => base_probability(live, cell_cover_density(live)),
     }
 }
 
@@ -645,7 +655,7 @@ fn sample_sites(
                         continue;
                     }
                     let live = matches!(c, Cover::Grass | Cover::Shrub | Cover::YoungForest | Cover::OldGrowth);
-                    (c, cell_probability(c, density), live)
+                    (c, cell_probability(c), live)
                 }
                 None => (cover, base_probability(cover, density), true),
             };
@@ -892,8 +902,13 @@ fn estimate_symbols(rows: &[&VegExtractRow], chunk: UVec2, lod: VegLod) -> usize
     let sites = (nx * ny) as f32;
     rows.iter()
         .map(|r| {
-            let (cover, _) = classify_row(r);
-            (sites * base_probability(cover, r.modifiers.mean_density)) as usize
+            // Per-cell stands: a fixed estimate, so a fire cannot change the band and move every tree.
+            let p = if r.cells.is_some() {
+                cell_probability(Cover::OldGrowth)
+            } else {
+                base_probability(classify_row(r).0, r.modifiers.mean_density)
+            };
+            (sites * p) as usize
         })
         .sum()
 }
@@ -1026,7 +1041,8 @@ fn build_vegetation_geometry_impl(
                     let y0 = origin.y + by as f32 * blk;
                     let x1 = (x0 + blk).min(origin.x + chunk.x as f32);
                     let y1 = (y0 + blk).min(origin.y + chunk.y as f32);
-                    g.rect(x0 + 0.3, y0 + 0.3, x1 - 0.3, y1 - 0.3, wash_color(block_cover, density));
+                    let shown = if view.is_some() { cell_cover_density(block_cover) } else { density };
+                    g.rect(x0 + 0.3, y0 + 0.3, x1 - 0.3, y1 - 0.3, wash_color(block_cover, shown));
                     g.symbols += 1;
                 }
             }
@@ -1514,6 +1530,7 @@ mod tests {
                 mean_density: density,
             },
             variant_key: key.to_owned(),
+            topology_key: key.to_owned(),
             succession_stage: stage,
             burn_active: burn,
             frame_index: 0,
@@ -1722,6 +1739,32 @@ mod tests {
         )];
         let (c, _) = build(&calm, chunk, VegLod::Fine, None);
         assert!(!c.colors.iter().any(|col| is_ember(col) || charred(col)));
+    }
+
+    #[test]
+    fn a_fire_in_the_chunk_leaves_unburnt_plants_where_they_are() {
+        use crate::systems::ecology::{CELL_BURNING, CELL_OLD};
+        let chunk = UVec2::splat(32);
+        let stand = |key: &str, density: f32, burning: bool| {
+            let mut r = with_cells(
+                row(IVec2::ZERO, SuccessionTopologyStage::OldGrowth, "veg_topo_patch", density, burning),
+                32,
+                |x, y| if burning && x < 8 && y < 8 { CELL_BURNING } else { CELL_OLD },
+            );
+            r.variant_key = key.to_owned();
+            r
+        };
+        let unburnt = |r: &VegExtractRow| {
+            let mut out = Vec::new();
+            sample_row_instances_thinned(r, chunk, 1.0, &mut out);
+            out.retain(|(i, _)| i.pos.x >= 8.0 || i.pos.y >= 8.0);
+            out
+        };
+        let calm = unburnt(&stand("veg_topo_patch", 0.9, false));
+        let mut fire = stand("veg_burn_02", 0.05, true);
+        fire.succession_stage = SuccessionTopologyStage::BurnScar;
+        assert!(calm.len() > 300);
+        assert_eq!(calm, unburnt(&fire));
     }
 
     #[test]
