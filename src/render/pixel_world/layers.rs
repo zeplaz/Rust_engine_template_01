@@ -305,6 +305,7 @@ pub(crate) fn sync_pixel_world_trees(
 ) {
     measure.tree_rebuild_chunks_frame = 0;
     measure.tree_rebuild_ms_frame = 0.0;
+    measure.tree_chunks_pending = 0;
     let cam = &*view.frame;
     if !pixel_world_on(&mode, cam, &field) {
         return;
@@ -370,7 +371,8 @@ pub(crate) fn sync_pixel_world_trees(
             continue;
         }
         if budget == 0 {
-            break;
+            measure.tree_chunks_pending += 1;
+            continue;
         }
         budget -= 1;
         let started = Instant::now();

@@ -25,6 +25,8 @@ pub struct PixelWorldMeasure {
     pub tree_rebuild_chunks_frame: u32,
     /// Wall ms spent generating CPU tree chunk geometry this frame (0 if none).
     pub tree_rebuild_ms_frame: f32,
+    /// Wanted tree chunks still unbuilt after this frame's budget.
+    pub tree_chunks_pending: u32,
     pub ground_chunks_live: u32,
     pub tree_chunks_live: u32,
     pub site_roots_live: u32,
@@ -109,6 +111,16 @@ pub fn measure_water_view_system(
 }
 
 impl PixelWorldMeasure {
+    /// The voxel view has its ground and trees built, with no chunk build outstanding.
+    #[must_use]
+    pub fn visible_world_built(&self) -> bool {
+        self.pixel_world_active
+            && self.ground_chunks_live > 0
+            && self.remesh_pending == 0
+            && self.tree_chunks_live > 0
+            && self.tree_chunks_pending == 0
+    }
+
     /// Called from terrain sync when a chunk is rebuilt.
     pub fn note_remesh(&mut self, chunks: u32, ms: f32, pending_after: u32) {
         self.remesh_chunks_frame = chunks;
@@ -168,4 +180,23 @@ fn gpu_vs_sim(
     worst.sort_by(|a, b| (b.1 - b.2).abs().total_cmp(&(a.1 - a.2).abs()));
     worst.truncate(24);
     (n, worst)
+}
+
+#[cfg(test)]
+mod ready_tests {
+    use super::*;
+
+    #[test]
+    fn world_is_built_only_with_ground_trees_and_nothing_pending() {
+        let built = PixelWorldMeasure {
+            pixel_world_active: true,
+            ground_chunks_live: 4,
+            tree_chunks_live: 4,
+            ..Default::default()
+        };
+        assert!(built.visible_world_built());
+        assert!(!PixelWorldMeasure { tree_chunks_live: 0, ..built.clone() }.visible_world_built());
+        assert!(!PixelWorldMeasure { tree_chunks_pending: 1, ..built.clone() }.visible_world_built());
+        assert!(!PixelWorldMeasure { remesh_pending: 1, ..built }.visible_world_built());
+    }
 }

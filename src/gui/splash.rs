@@ -1,14 +1,25 @@
-// Canonical Bevy native UI: splash screen.
+// Canonical Bevy native UI: splash screen and the loading cover of a starting play session.
 // Uses Node + required components pattern (Bevy 0.15+).
 // No egui here — this is in-game rendering, not tooling.
 // Backdrop: [`crate::gui::UiPalette::bevy_bg_deep`] (`ui_design_language_plan_v1.md`).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
 use bevy::prelude::*;
 
+use bevy::render::render_resource::PipelineCache;
+use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::ui::widget::ImageNode;
+use bevy::ui::FocusPolicy;
 
+use crate::engine::states::{BaseState, WorldGenFlowState};
+use crate::engine::test_harness::TestWorldHarness;
+use crate::engine::{ActiveTestScene, DebugManeuver, EngineLaunchArgs};
 use crate::gui::gui_assets::SplashMenuAssets;
-use crate::gui::UiPalette;
+use crate::gui::{UiPalette, WorldPresentationMode};
+use crate::render::pixel_world::PixelWorldMeasure;
+use crate::render::probes::vfx_capture_env::vfx_capture_enabled;
 
 // Tag component marking entities spawned for the splash screen.
 #[derive(Component)]
@@ -26,7 +37,170 @@ impl Plugin for SplashPlugin {
             .add_systems(OnEnter(AppStartState::Splash), splash_setup)
             .add_systems(Update, countdown.run_if(in_state(AppStartState::Splash)))
             .add_systems(OnExit(AppStartState::Splash), despawn_splash);
+        // Captures see the world as it is.
+        if !vfx_capture_enabled() {
+            add_loading_cover(app);
+        }
     }
+}
+
+/// Longest the cover stays, so a missed signal never locks the player out (s).
+const COVER_MAX_SECS: f32 = 10.0;
+/// The world must stay built this long, and this many frames, before the cover lifts.
+const COVER_CALM_SECS: f32 = 0.75;
+const COVER_CALM_FRAMES: u32 = 5;
+
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct LoadingCoverSet;
+
+/// Full-window cover over the map and HUD while a play session builds its first picture.
+#[derive(Component)]
+pub struct LoadingCover;
+
+/// `Some` while a session start is covered.
+#[derive(Resource, Default)]
+struct LoadingCoverState(Option<CoverClock>);
+
+#[derive(Default)]
+struct CoverClock {
+    age: f32,
+    calm: f32,
+    calm_frames: u32,
+    world_built: bool,
+}
+
+impl CoverClock {
+    /// Advance one frame; true when the cover should lift.
+    fn tick(&mut self, dt: f32) -> bool {
+        self.age += dt;
+        if self.world_built {
+            self.calm += dt;
+            self.calm_frames += 1;
+        } else {
+            self.calm = 0.0;
+            self.calm_frames = 0;
+        }
+        self.age >= COVER_MAX_SECS || (self.calm >= COVER_CALM_SECS && self.calm_frames >= COVER_CALM_FRAMES)
+    }
+}
+
+/// Render pipelines still compiling: meshes drawn by them are not on screen yet.
+#[derive(Resource, Clone, Default)]
+struct PipelinesWaiting(Arc<AtomicUsize>);
+
+fn add_loading_cover(app: &mut App) {
+    let waiting = PipelinesWaiting::default();
+    if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+        render_app
+            .insert_resource(waiting.clone())
+            .add_systems(Render, count_waiting_pipelines.in_set(RenderSystems::Cleanup));
+    }
+    app.insert_resource(waiting)
+        .init_resource::<LoadingCoverState>()
+        .add_systems(Startup, cover_direct_start)
+        .add_systems(OnEnter(BaseState::Simulation), cover_session_start)
+        .add_systems(OnEnter(WorldGenFlowState::LoadingSave), cover_session_start)
+        .add_systems(OnExit(BaseState::Simulation), end_loading_cover)
+        .add_systems(Update, (read_world_built, drive_loading_cover).chain().in_set(LoadingCoverSet));
+}
+
+fn count_waiting_pipelines(cache: Option<Res<PipelineCache>>, waiting: Res<PipelinesWaiting>) {
+    let n = cache.map_or(0, |c| c.waiting_pipelines().count());
+    waiting.0.store(n, Ordering::Relaxed);
+}
+
+/// A scene started from the command line is covered from the first frame.
+fn cover_direct_start(launch: Option<Res<EngineLaunchArgs>>, mut cover: ResMut<LoadingCoverState>) {
+    // The frame-screen check wants the generator visible.
+    if launch.is_some_and(|l| l.test_mode() && l.maneuver != DebugManeuver::FrameScreen) {
+        cover.0 = Some(CoverClock::default());
+    }
+}
+
+fn cover_session_start(mut cover: ResMut<LoadingCoverState>) {
+    // A cover already up keeps its time limit running.
+    cover.0.get_or_insert_with(CoverClock::default);
+}
+
+fn end_loading_cover(
+    mut commands: Commands,
+    mut cover: ResMut<LoadingCoverState>,
+    shown: Query<Entity, With<LoadingCover>>,
+) {
+    cover.0 = None;
+    for entity in &shown {
+        commands.entity(entity).try_despawn();
+    }
+}
+
+/// Is the world on screen the final one? Read-only; the simulation is not held back.
+#[allow(clippy::too_many_arguments)]
+fn read_world_built(
+    base: Option<Res<State<BaseState>>>,
+    launch: Option<Res<EngineLaunchArgs>>,
+    harness: Option<Res<TestWorldHarness>>,
+    scene: Option<Res<ActiveTestScene>>,
+    mode: Option<Res<WorldPresentationMode>>,
+    measure: Option<Res<PixelWorldMeasure>>,
+    waiting: Res<PipelinesWaiting>,
+    mut cover: ResMut<LoadingCoverState>,
+) {
+    let Some(clock) = cover.0.as_mut() else {
+        return;
+    };
+    let in_sim = base.is_some_and(|b| *b.get() == BaseState::Simulation);
+    // A test scene authors its world over the first frames after entry.
+    let scene_pending = harness.is_some_and(|h| {
+        (launch.is_some_and(|l| l.test_mode()) && !h.finished)
+            || scene.is_some_and(|s| !h.defaults_applied || (s.0.is_dam_flood() && !h.dam_flood_play_props))
+    });
+    // The top-down view has no chunk builds to wait for: the calm time covers its first raster.
+    let view_built = !mode.is_some_and(|m| m.is_pixel_world())
+        || measure.is_some_and(|m| m.visible_world_built());
+    clock.world_built = in_sim && !scene_pending && view_built && waiting.0.load(Ordering::Relaxed) == 0;
+}
+
+fn drive_loading_cover(
+    mut commands: Commands,
+    mut cover: ResMut<LoadingCoverState>,
+    shown: Query<Entity, With<LoadingCover>>,
+    time: Res<Time<Real>>,
+    palette: Res<UiPalette>,
+) {
+    let Some(clock) = cover.0.as_mut() else {
+        return;
+    };
+    if clock.tick(time.delta_secs()) {
+        cover.0 = None;
+        for entity in &shown {
+            commands.entity(entity).try_despawn();
+        }
+        return;
+    }
+    if !shown.is_empty() {
+        return;
+    }
+    commands
+        .spawn((
+            LoadingCover,
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            BackgroundColor(palette.bevy_bg_deep().with_alpha(1.0)),
+            GlobalZIndex(3000),
+            // Clicks stop here; map picks are held by the pointer gate.
+            FocusPolicy::Block,
+        ))
+        .with_child((
+            Text::new("Loading"),
+            TextFont::from_font_size(20.0),
+            TextColor(palette.bevy_accent_terminal()),
+        ));
 }
 
 /// Game-start state enum used only by the splash flow.
@@ -88,5 +262,40 @@ fn despawn_splash(
 ) {
     for entity in &splash_query {
         commands.entity(entity).try_despawn();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(clock: &mut CoverClock, secs: f32) -> bool {
+        (0..(secs * 20.0) as u32).any(|_| clock.tick(0.05))
+    }
+
+    #[test]
+    fn cover_lifts_only_after_the_world_stays_built() {
+        let mut clock = CoverClock::default();
+        assert!(!run(&mut clock, 3.0));
+        clock.world_built = true;
+        assert!(!run(&mut clock, 0.5));
+        clock.world_built = false;
+        assert!(!clock.tick(0.05));
+        clock.world_built = true;
+        assert!(!run(&mut clock, 0.5));
+        assert!(run(&mut clock, 0.5));
+    }
+
+    #[test]
+    fn one_long_frame_does_not_lift_the_cover() {
+        let mut clock = CoverClock { world_built: true, ..default() };
+        assert!(!clock.tick(2.0));
+    }
+
+    #[test]
+    fn cover_lifts_at_the_time_limit_without_a_signal() {
+        let mut clock = CoverClock::default();
+        assert!(!run(&mut clock, COVER_MAX_SECS - 0.5));
+        assert!(run(&mut clock, 1.0));
     }
 }

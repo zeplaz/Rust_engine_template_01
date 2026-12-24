@@ -245,6 +245,7 @@ pub fn resolve_map_world_pick_system(
 /// (editor dock / toolbox / map-editor shell / road popup, floating dev panels, F1 / F3 and
 /// logistics panels). Presence alone never blocks (R-H4).
 type PointerBlockingPanelRoots = Or<(
+    With<crate::gui::splash::LoadingCover>,
     With<crate::construction::BuildToolboxBevyRoot>,
     With<crate::gui::editor::map_editor::MapEditorBevyShell>,
     With<crate::construction::RoadToolPopupBevyRoot>,
