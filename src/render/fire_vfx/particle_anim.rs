@@ -68,7 +68,12 @@ pub struct FireAnim {
     pub time_s: f32,
     /// Fallback / mean wind (m/s) when an emitter has no local sample.
     pub wind_mps: Vec2,
+    /// Reduced motion: flames, embers and smoke hold one pose; heat, density and wind still shape it.
+    pub still: bool,
 }
+
+/// Where in its cycle a resting smoke puff is drawn, by slot.
+const SMOKE_REST_PHASE: [f32; 2] = [0.2, 0.45];
 
 #[inline]
 fn emitter_seed(xy: Vec2) -> u32 {
@@ -112,7 +117,7 @@ pub fn particle_ground_and_height_m(row: &GpuParticleInstance) -> (Vec2, f32) {
 
 /// Append every particle row for `e` at `anim.time_s`.
 pub fn animate_emitter(e: &FireEmitter, anim: &FireAnim, out: &mut Vec<GpuParticleInstance>) {
-    let t = anim.time_s;
+    let t = if anim.still { 0.0 } else { anim.time_s };
     let seed = emitter_seed(e.xy);
     let heat = e.heat.clamp(0.0, 1.0);
 
@@ -120,7 +125,7 @@ pub fn animate_emitter(e: &FireEmitter, anim: &FireAnim, out: &mut Vec<GpuPartic
     if e.flame_amp > 0.01 && heat > 0.0 {
         let loop_ph = flame_loop_phase(t, e.xy, FLAME_LOOP_PERIOD_S);
         let loop_wobble = (loop_ph * std::f32::consts::TAU).sin();
-        let fl = flame_flicker(t, seed) * 0.55 + loop_wobble * 0.45;
+        let fl = if anim.still { 0.0 } else { flame_flicker(t, seed) * 0.55 + loop_wobble * 0.45 };
         let h = (heat * (1.0 + 0.22 * fl)).clamp(0.0, 1.0);
         let half = (0.10 + 0.22 * heat) * (1.0 + 0.14 * fl);
         let pos = project(e.xy, Vec2::ZERO, 0.8);
@@ -207,7 +212,7 @@ pub fn smoke_puff(
 ) -> Option<GpuParticleInstance> {
     let cyc = SMOKE_CYCLE_S.0 + (SMOKE_CYCLE_S.1 - SMOKE_CYCLE_S.0) * hash01(seed, 400 + slot);
     let ph = anim.time_s / cyc + hash01(seed, 500 + slot);
-    let f = ph - ph.floor();
+    let f = if anim.still { SMOKE_REST_PHASE[slot as usize % 2] } else { ph - ph.floor() };
     let age = f * cyc;
     let sm = |x: f32| x * x * (3.0 - 2.0 * x);
     let env = sm((f / 0.12).clamp(0.0, 1.0)) * (1.0 - f).powf(1.6);
@@ -263,10 +268,26 @@ mod tests {
             &FireAnim {
                 time_s: 3.0,
                 wind_mps: Vec2::new(8.0, 0.0),
+                still: false,
             },
             &mut out,
         );
         assert!(out.is_empty());
+    }
+
+    #[test]
+    fn a_resting_fire_holds_one_pose_and_still_grows_with_heat() {
+        let rows = |heat: f32, time_s: f32| {
+            let mut out = Vec::new();
+            let anim = FireAnim { time_s, wind_mps: Vec2::ZERO, still: true };
+            animate_emitter(&emitter(heat, 1.0, 0.8), &anim, &mut out);
+            out
+        };
+        assert_eq!(rows(0.9, 1.0), rows(0.9, 7.3), "nothing moves or flickers");
+        let (low, high) = (rows(0.3, 1.0), rows(0.9, 1.0));
+        assert!(high[0].ember_class_radius_smoke.z > low[0].ember_class_radius_smoke.z, "hotter is bigger");
+        assert!(high[0].ember_class_radius_smoke.x > low[0].ember_class_radius_smoke.x, "and brighter");
+        assert!(high.iter().any(|r| r.ember_class_radius_smoke.y == ParticleClass::Smoke.as_f32()));
     }
 
     #[test]
@@ -290,6 +311,7 @@ mod tests {
         let anim = FireAnim {
             time_s: t,
             wind_mps: Vec2::ZERO,
+            still: false,
         };
         let mut full = Vec::new();
         let mut low = Vec::new();
@@ -317,6 +339,7 @@ mod tests {
                 &FireAnim {
                     time_s: i as f32 * 0.17,
                     wind_mps: Vec2::new(6.0, 0.0),
+                    still: false,
                 },
                 &mut out,
             );

@@ -19,6 +19,7 @@ use bevy::prelude::*;
 
 use crate::construction::world_map_tile_center;
 use crate::gui::GPU_FIRE_INSTANCE_BUDGET_CEILING;
+use crate::render::pixel_world::motion_still;
 use crate::render::extraction::RenderProjectionGraph;
 use crate::render::extraction::sim_visual_extract::{
     ClimateVisualAggregate, FireVisualGpuInstance, FIRE_VISUAL_ACTIVE_HEAT_EPS,
@@ -245,6 +246,7 @@ pub struct FireParticleEmitProjection<'w> {
     chunk_lod: Res<'w, FireChunkLodState>,
     cam: Res<'w, ExtractedCameraMetrics>,
     view_manager: Option<Res<'w, crate::gui::ViewManager>>,
+    motion: Option<Res<'w, crate::gui::ReducedMotionSettings>>,
 }
 
 /// Smoke / overlay / climate / consumable surfaces for particle emit.
@@ -285,6 +287,7 @@ pub fn emit_world_fire_particles_from_projection(
         chunk_lod,
         cam,
         view_manager,
+        motion,
     } = proj;
     let FireParticleEmitEnvironment {
         smoke_extract,
@@ -305,6 +308,7 @@ pub fn emit_world_fire_particles_from_projection(
     let anim = FireAnim {
         time_s: time.elapsed_secs(),
         wind_mps: climate.as_deref().map_or(Vec2::ZERO, |c| c.mean_wind_mps),
+        still: motion_still(motion.as_deref()),
     };
     let wind_by_chunk: HashMap<IVec2, Vec2> = wx.iter().map(|(c, w)| (c.coord, w.wind_mps)).collect();
     update_world_fire_particles_animated(
@@ -334,7 +338,8 @@ pub fn emit_world_fire_particles_from_projection(
             *cam,
         );
     }
-    frame.anim_time_secs = anim.time_s;
+    // The shader pulses on this clock.
+    frame.anim_time_secs = if anim.still { 0.0 } else { anim.time_s };
     if let Some(cfg) = cfg.as_deref() {
         if cfg.particle_routing_trace {
             *last_trace = last_trace.wrapping_add(1);
@@ -363,6 +368,7 @@ pub fn update_world_fire_particles_from_projection(
     let anim = FireAnim {
         time_s: frame.anim_time_secs,
         wind_mps: Vec2::new(5.0, 0.0),
+        still: false,
     };
     update_world_fire_particles_animated(
         graph,
@@ -988,7 +994,7 @@ mod tests {
     }
 
     fn at(time_s: f32) -> FireAnim {
-        FireAnim { time_s, wind_mps: Vec2::ZERO }
+        FireAnim { time_s, wind_mps: Vec2::ZERO, still: false }
     }
 
     #[test]

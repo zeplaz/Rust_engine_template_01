@@ -38,6 +38,7 @@ use bevy::prelude::*;
 use super::camera::PixelWorldCameraFrame;
 use super::field::PixelWorldTerrainField;
 use super::layers::{layer, mix64, p3, pixel_world_on};
+use super::motion_still;
 use super::roads::{PixelWorldRoadSurface, RoadSurfaceSeg};
 use super::instance_cull::GroundCullRect;
 use super::street_lamps::{
@@ -50,7 +51,7 @@ use super::studio_package::{StudioPackage, StudioPackageBook};
 use super::terrain::MeshBuf;
 use crate::construction::SiteStageProgress;
 use crate::economy::facility_inputs::{FacilityInputs, PowerState};
-use crate::gui::{StreetLightSettings, WorldPresentationMode};
+use crate::gui::{ReducedMotionSettings, StreetLightSettings, WorldPresentationMode};
 use crate::infrastructure::utility::utility_node_cell;
 use crate::entities::production::power::flow::{BuildingPowerState, PowerFlowBook};
 use crate::infrastructure::{PowerAttachBook, UtilityConnection, UtilityGraph, UtilityNetworkKind};
@@ -601,6 +602,11 @@ pub fn warning_blink_on(t: f32) -> bool {
     (t / WARNING_BLINK_PERIOD_S).rem_euclid(1.0) < 0.5
 }
 
+/// Whether the red warning lamps are lit at `t`; under Reduced motion they stay lit.
+fn warning_lit(t: f32, still: bool) -> bool {
+    still || warning_blink_on(t)
+}
+
 /// Glow / point-light strength from the night factor: faint by day, full after dusk.
 #[must_use]
 pub fn lamp_night_strength(night_factor: f32) -> f32 {
@@ -722,7 +728,12 @@ fn authored_lamp_on(
 }
 
 impl AuthoredLight {
-    fn level(self, seconds: f32) -> f32 {
+    /// Output share at `seconds`. A resting lamp holds its full supplied output: no blink, pulse
+    /// or flicker, while off, short and powered still read apart.
+    fn level(self, seconds: f32, still: bool) -> f32 {
+        if still {
+            return authored_lamp_on(self.state, self.active_when, LightBehaviour::Steady, 0.0);
+        }
         let cycle = seconds * self.hz;
         let sample = |step: f32, salt: u64| {
             (mix64(self.seed ^ step as u64 ^ salt) >> 40) as f32 / 16_777_215.0
@@ -1253,6 +1264,7 @@ pub(crate) fn sync_pixel_world_power_lights(
 /// remesh: the lamp meshes only rebuild when a lamp changes).
 pub(crate) fn animate_power_lamp_materials(
     time: Option<Res<SimVisualTime>>,
+    motion: Option<Res<ReducedMotionSettings>>,
     night: Option<Res<crate::render::PowerNightDistrictPresentation>>,
     materials: Res<PowerLampMaterials>,
     mut assets: ResMut<Assets<StandardMaterial>>,
@@ -1260,7 +1272,7 @@ pub(crate) fn animate_power_lamp_materials(
 ) {
     let strength = lamp_night_strength(night.as_deref().map_or(0.0, |n| n.night_factor));
     let step = (strength * 20.0).round() as u8;
-    let blink = warning_blink_on(time.as_deref().map_or(0.0, |time| time.secs));
+    let blink = warning_lit(time.as_deref().map_or(0.0, |time| time.secs), motion_still(motion.as_deref()));
     if *last == Some((step, blink)) {
         return;
     }
@@ -1277,12 +1289,14 @@ pub(crate) fn animate_power_lamp_materials(
 
 fn animate_authored_light_glow(
     time: Option<Res<SimVisualTime>>,
+    motion: Option<Res<ReducedMotionSettings>>,
     cam: Res<PixelWorldCameraFrame>,
     mut fixtures: Query<(&AuthoredLightGlow, &mut Transform, &mut Visibility)>,
 ) {
     let seconds = time.as_deref().map_or(0.0, |time| time.secs);
+    let still = motion_still(motion.as_deref());
     for (fixture, mut transform, mut visible) in &mut fixtures {
-        let level = fixture.light.level(seconds);
+        let level = fixture.light.level(seconds, still);
         let visibility = if level > 0.01 { Visibility::Inherited } else { Visibility::Hidden };
         visible.set_if_neq(visibility);
         transform.set_if_neq(Transform {
@@ -1308,6 +1322,7 @@ pub(crate) fn sync_power_lamp_point_lights(
     anchors: Res<PowerLampAnchors>,
     night: Option<Res<crate::render::PowerNightDistrictPresentation>>,
     time: Option<Res<SimVisualTime>>,
+    motion: Option<Res<ReducedMotionSettings>>,
     mut slots: Query<(
         Entity,
         &PowerLampLightSlot,
@@ -1345,7 +1360,8 @@ pub(crate) fn sync_power_lamp_point_lights(
         picked.1 = nearest_lit_lamps(&anchors.lit, focus, LAMP_LIGHT_POOL);
     }
     let seconds = time.as_deref().map_or(0.0, |time| time.secs);
-    let blink = warning_blink_on(seconds);
+    let still = motion_still(motion.as_deref());
+    let blink = warning_lit(seconds, still);
     for (entity, slot, point, spot, mut tf, mut vis) in &mut slots {
         let Some(a) = picked.1.get(slot.0 as usize).filter(|_| on) else {
             if *vis != Visibility::Hidden {
@@ -1360,7 +1376,7 @@ pub(crate) fn sync_power_lamp_point_lights(
         };
         let (colour, lumens, range) = a.authored.map_or((colour, lumens, range), |light| {
             let (lumens, range) = if light.aim.is_some() { (3_500.0, 2.6) } else { (1_800.0, 1.6) };
-            (light.colour, lumens * light.level(seconds), range)
+            (light.colour, lumens * light.level(seconds, still), range)
         });
         // Many windows light one yard together, so each throws little.
         let lumens = if a.facing.is_some() && a.authored.is_none() { lumens * 0.35 } else { lumens };
@@ -1485,7 +1501,43 @@ mod tests {
             colour: Color::WHITE, state: Powered, active_when: Running,
             behaviour: Flicker, hz: 1.0, irregularity: 1.0, seed: 5, aim: None,
         };
-        assert!((0..120).any(|step| flicker.level(step as f32 / 12.0) < 1.0));
+        assert!((0..120).any(|step| flicker.level(step as f32 / 12.0, false) < 1.0));
+    }
+
+    #[test]
+    fn reduced_motion_holds_the_warning_lamps_lit() {
+        let mut app = App::new();
+        app.init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<PowerLampMaterials>()
+            // A moment in the dark half of the blink.
+            .insert_resource(SimVisualTime { secs: WARNING_BLINK_PERIOD_S * 0.75 })
+            .add_systems(Update, animate_power_lamp_materials);
+        let shine = |app: &mut App, enabled| {
+            app.insert_resource(ReducedMotionSettings { enabled });
+            app.update();
+            let handle = app.world().resource::<PowerLampMaterials>().warning.clone();
+            app.world().resource::<Assets<StandardMaterial>>().get(&handle).map(|m| m.base_color.to_linear().red)
+        };
+        assert!(shine(&mut app, true).is_some_and(|r| r > 0.5), "lit at rest");
+        assert_eq!(shine(&mut app, false), Some(0.0), "blinking again with the option off");
+    }
+
+    #[test]
+    fn reduced_motion_holds_authored_lamps_at_their_supplied_output() {
+        use LightBehaviour::*;
+        use PowerLightState::*;
+        for behaviour in [Blink, Pulse, Flicker] {
+            let lamp = |state| AuthoredLight {
+                colour: Color::WHITE, state, active_when: LightWhen::Running,
+                behaviour, hz: 1.0, irregularity: 1.0, seed: 5, aim: None,
+            };
+            for step in 0..120 {
+                let t = step as f32 / 12.0;
+                assert_eq!(lamp(Powered).level(t, true), 1.0);
+                assert_eq!(lamp(Short).level(t, true), 0.35);
+                assert_eq!(lamp(Unpowered).level(t, true), 0.0);
+            }
+        }
     }
 
     #[test]

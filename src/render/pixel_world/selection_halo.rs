@@ -4,7 +4,8 @@
 //!
 //! Presentation only: reads the focus resources, the truck presentation entities and site
 //! footprints; never writes either. The mesh is rebuilt when the halo moves (quantised); the gentle
-//! pulse is the material's alpha, so a parked selection costs no remesh.
+//! pulse is the material's alpha, so a parked selection costs no remesh. Under Reduced motion the
+//! halo holds its brightest alpha.
 
 use bevy::ecs::system::SystemParam;
 use bevy::picking::Pickable;
@@ -13,12 +14,13 @@ use bevy::prelude::*;
 use super::camera::PixelWorldCameraFrame;
 use super::field::PixelWorldTerrainField;
 use super::layers::{layer, mix64, p3, pixel_world_on};
+use super::motion_still;
 use super::terrain::MeshBuf;
 use crate::construction::corridor_works::CorridorWorksSite;
 use crate::construction::site_staging::SiteStagingArea;
 use crate::gui::HudLogisticsFocus;
 use crate::gui::selection_filter::HudVehicleFocus;
-use crate::gui::WorldPresentationMode;
+use crate::gui::{ReducedMotionSettings, WorldPresentationMode};
 use crate::presentation::truck_view::TruckPresentationIndex;
 use crate::strategic::SiteFootprint;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
@@ -45,6 +47,7 @@ pub(crate) struct HaloView<'w> {
     cam: Res<'w, PixelWorldCameraFrame>,
     field: Res<'w, PixelWorldTerrainField>,
     time: Res<'w, Time>,
+    motion: Option<Res<'w, ReducedMotionSettings>>,
 }
 
 /// What is selected (selection domain, read only).
@@ -64,6 +67,15 @@ pub(crate) struct HaloState {
     mesh: Option<Handle<Mesh>>,
     material: Option<Handle<StandardMaterial>>,
     key: Option<u64>,
+}
+
+/// Halo alpha at `secs`; a resting halo stays at the top of its pulse.
+fn pulse_alpha(secs: f32, still: bool) -> f32 {
+    if still {
+        return PULSE_ALPHA.1;
+    }
+    let s = (secs * PULSE_HZ * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+    PULSE_ALPHA.0 + (PULSE_ALPHA.1 - PULSE_ALPHA.0) * s
 }
 
 /// Annulus between radii `r0..r1` around `c` (tiles) at height `h`, alpha fading `a0 -> a1`.
@@ -179,9 +191,9 @@ pub(crate) fn sync_pixel_world_selection_halo(
         })
         .clone();
     // Gentle pulse: alpha only (no remesh).
-    let s = (view.time.elapsed_secs() * PULSE_HZ * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+    let alpha = pulse_alpha(view.time.elapsed_secs(), motion_still(view.motion.as_deref()));
     if let Some(mut m) = materials.get_mut(&material) {
-        m.base_color.set_alpha(PULSE_ALPHA.0 + (PULSE_ALPHA.1 - PULSE_ALPHA.0) * s);
+        m.base_color.set_alpha(alpha);
     }
 
     if state.key == Some(key) {
@@ -227,6 +239,13 @@ pub(crate) fn sync_pixel_world_selection_halo(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reduced_motion_holds_the_halo_at_full_brightness() {
+        let samples = |still| (0..100).map(move |i| pulse_alpha(i as f32 * 0.05, still));
+        assert!(samples(true).all(|a| a == PULSE_ALPHA.1));
+        assert!(samples(false).any(|a| a < PULSE_ALPHA.0 + 0.05), "it still pulses with the option off");
+    }
 
     #[test]
     fn a_ring_is_a_closed_band_fading_outward() {

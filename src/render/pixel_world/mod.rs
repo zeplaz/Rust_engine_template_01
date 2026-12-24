@@ -57,6 +57,11 @@ pub(crate) use water_gpu::{
     probe_water_sheet, PixelWorldGpuWater, PixelWorldWaterBed, PixelWorldWaterSheet,
 };
 
+/// The player's Reduced motion option, read by every view effect that rests under it.
+pub(crate) fn motion_still(motion: Option<&crate::gui::ReducedMotionSettings>) -> bool {
+    motion.is_some_and(|m| m.enabled)
+}
+
 pub use destruction_mask::{
     DestructionMaskBook, DestructionMaskGpu, PresentationUploadRing, MASK_DAMAGED, MASK_DESTROYED,
     MASK_INTACT, PRESENTATION_TIER2_BYTES_BUDGET,

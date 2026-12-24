@@ -10,6 +10,7 @@ use bevy::prelude::*;
 
 use super::emit::fire_particle_scatter_count;
 use super::particle_anim::{animate_emitter, FireAnim, FireEmitter};
+use crate::render::pixel_world::motion_still;
 use crate::render::{ParticleClass, WorldFireParticleFrame};
 use crate::strategic::SiteFootprint;
 use crate::systems::fire::{SiteFireStage, SiteFireState};
@@ -66,12 +67,14 @@ fn emitting_cells(tiles: &[IVec2]) -> impl Iterator<Item = IVec2> + '_ {
 pub fn append_site_fire_particles(
     time: Res<Time>,
     climate: Option<Res<crate::render::ClimateVisualAggregate>>,
+    motion: Option<Res<crate::gui::ReducedMotionSettings>>,
     sites: Query<(&SiteFootprint, &SiteFireState)>,
     mut frame: ResMut<WorldFireParticleFrame>,
 ) {
     let anim = FireAnim {
         time_s: time.elapsed_secs(),
         wind_mps: climate.as_deref().map_or(Vec2::ZERO, |c| c.mean_wind_mps),
+        still: motion_still(motion.as_deref()),
     };
     let cap = frame.gpu_capacity.max(frame.instances.len());
     let mut rows = Vec::new();
@@ -159,6 +162,27 @@ mod tests {
             let (ground, _h) = particle_ground_and_height_m(row);
             assert!((9.0..13.5).contains(&ground.x) && (19.0..22.5).contains(&ground.y), "{ground:?}");
         }
+    }
+
+    #[test]
+    fn reduced_motion_rests_a_burning_site_without_putting_it_out() {
+        let rows = |t: f32| {
+            let mut app = App::new();
+            app.init_resource::<Time>()
+                .init_resource::<WorldFireParticleFrame>()
+                .insert_resource(crate::gui::ReducedMotionSettings { enabled: true })
+                .add_systems(Update, append_site_fire_particles);
+            app.world_mut().resource_mut::<Time>().advance_to(std::time::Duration::from_secs_f32(t));
+            app.world_mut().spawn((
+                SiteFootprint { tiles: vec![IVec2::new(10, 20)], layer: crate::strategic::LayerType::Surface },
+                state(SiteFireStage::Deteriorating, 0.7, false),
+            ));
+            app.update();
+            app.world_mut().remove_resource::<WorldFireParticleFrame>().unwrap().instances
+        };
+        let first = rows(1.0);
+        assert!(first.iter().any(|r| r.ember_class_radius_smoke.y == ParticleClass::Spark.as_f32()));
+        assert_eq!(first, rows(4.7));
     }
 
     #[test]

@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use super::ParticleDomainId;
 use crate::construction::dam_powerhouse_tiles;
 use crate::gui::{MapCameraDesiredRes, ReducedMotionSettings};
+use crate::render::pixel_world::motion_still;
 use crate::presentation::{BackupRun, SiteOperatingFrame, SiteOperatingRow, VisualActionPhase};
 use crate::render::fire_vfx::pack::encode_smoke_tint;
 use crate::render::fire_vfx::{GpuParticleInstance, ParticleClass, WorldFireParticleFrame};
@@ -371,7 +372,7 @@ pub fn publish_plant_outlets(
     mut seen: Local<Option<u64>>,
 ) {
     // Ahead of the early return: the option can change while no plant does.
-    out.still = motion.is_some_and(|m| m.enabled);
+    out.still = motion_still(motion.as_deref());
     if *seen == Some(frame.revision) && !packages.as_ref().is_some_and(|p| p.is_changed()) {
         return;
     }
@@ -584,7 +585,7 @@ pub fn tick_exhaust_particles(
     motion: Option<Res<ReducedMotionSettings>>,
     mut book: ResMut<ExhaustParticleBook>,
 ) {
-    let still = motion.is_some_and(|m| m.enabled);
+    let still = motion_still(motion.as_deref());
     // The still mark never moves, so it may follow the option and the plants while paused.
     if paused(ctrl.as_deref()) && !still {
         return;

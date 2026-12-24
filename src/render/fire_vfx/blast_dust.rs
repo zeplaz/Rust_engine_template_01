@@ -235,7 +235,7 @@ fn engine_anim(sim_time: Option<&SimTimeMicros>, motion: Option<&ReducedMotionSe
     let still = motion.is_some_and(|m| m.enabled);
     // Wrapped hourly to keep f32 precision.
     let micros = if still { 0 } else { sim_time.map_or(0, |t| t.0 % 3_600_000_000) };
-    FireAnim { time_s: micros as f32 / 1_000_000.0, wind_mps: Vec2::ZERO }
+    FireAnim { time_s: micros as f32 / 1_000_000.0, wind_mps: Vec2::ZERO, still: false }
 }
 
 /// Smoke over the exhaust of every living vehicle with a lost engine. The puffs run on sim time,
@@ -352,7 +352,7 @@ pub fn append_blast_dust_particles(
     if book.live.is_empty() {
         return;
     }
-    let anim = FireAnim { time_s: now, wind_mps: Vec2::ZERO };
+    let anim = FireAnim { time_s: now, wind_mps: Vec2::ZERO, still: false };
     let cap = frame.gpu_capacity.max(frame.instances.len());
     let mut pushed = false;
     for b in &book.live {

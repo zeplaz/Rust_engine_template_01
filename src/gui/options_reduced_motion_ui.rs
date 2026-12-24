@@ -1,8 +1,8 @@
 //! **Options → Reduced motion** — the player's choice to keep plant plumes still, shown as a section
 //! inside the Options panel ([`super::options_toggle_section`]).
 //!
-//! [`ReducedMotionSettings`] is a stored per-user view option (sole writer: its section). The
-//! exhaust domain reads it and draws the static operating mark at every zoom; it has no gameplay effect.
+//! [`ReducedMotionSettings`] is a stored per-user view option (sole writer: its section). Views
+//! read it to hold moving or blinking effects still at every zoom; it has no gameplay effect.
 
 use std::path::{Path, PathBuf};
 
@@ -16,7 +16,7 @@ use super::options_toggle_section::{add_option_toggle, OptionToggle};
 #[derive(Resource, Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReducedMotionSettings {
-    /// A working plant shows a still mark instead of a moving plume.
+    /// Moving and blinking effects rest; what they show stays on screen.
     pub enabled: bool,
 }
 
@@ -36,7 +36,8 @@ impl ReducedMotionSettings {
 }
 
 impl OptionToggle for ReducedMotionSettings {
-    const NOTE: &'static str = "A working plant shows a still mark instead of a moving plume";
+    const NOTE: &'static str =
+        "Holds plant plumes and fans, flames, engine smoke, flare light, warning blinks and the selection pulse still";
 
     fn label(&self) -> &'static str {
         if self.enabled { "Reduced motion: on" } else { "Reduced motion: off" }
