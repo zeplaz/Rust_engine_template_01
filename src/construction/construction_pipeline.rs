@@ -447,6 +447,14 @@ pub fn execute_construction_plans_system(
             plan.status = ConstructionStatus::Failed;
         }
     }
+    // A line ordered over a standing road, or one whose works just finished, changes which of them
+    // a shared section is.
+    if roads.graph_is_stale()
+        && rebuild_corridor_transport(&roads, &mut topology, &mut fields, &mut directory, &mut corridor_book, &mut overlays)
+    {
+        roads.graph_rebuilt();
+        executed = true;
+    }
     if executed {
         revision.revision = revision.revision.wrapping_add(1);
     }
@@ -616,8 +624,8 @@ fn apply_road_segment_to_world<M: Component + Copy>(
         roads.remove_segment(segment_id);
         return None;
     }
-    let spans: Vec<(BuildSiteTile, BuildSiteTile)> =
-        roads.segment(segment_id).map(|s| s.spans().collect()).unwrap_or_default();
+    // Only what is new waits to be built: a road that already stood there stays open.
+    let spans = roads.sections_of_its_own(segment_id);
     let edges: Vec<TransportEdgeId> =
         spans.iter().filter_map(|(a, b)| find_edge_id_for_segment(directory, *a, *b)).collect();
     for &e in &edges {

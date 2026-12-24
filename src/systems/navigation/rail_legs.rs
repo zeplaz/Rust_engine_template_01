@@ -98,7 +98,8 @@ pub fn publish_rail_signal_frame_system(
         TILE_METRES_GAMEPLAY,
         book.revision,
     );
-    if next.revision != frame.revision || next.signals.len() != frame.signals.len() {
+    // Aspects and occupancy follow the trains, not only the planned lines.
+    if *frame != next {
         *frame = next;
     }
 }
@@ -114,5 +115,45 @@ mod tests {
         assert_eq!(b.points, vec![Vec2::new(1.0, 5.0), Vec2::X, Vec2::ZERO]);
         assert_eq!(b.caps_mps, vec![22.0, 4.0]);
         assert!((b.time_s(30.0) - r.time_s(30.0)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn signals_follow_a_train_while_the_lines_stay_the_same() {
+        use crate::economy::logistics::orders::model::VehicleId;
+        use crate::economy::logistics::orders::LogisticsOrderSimRes;
+        use crate::economy::logistics::rail_dispatch::{RailSignalFrame, SignalAspect};
+
+        let points = vec![Vec2::new(0.5, 0.5), Vec2::new(100.5, 0.5)];
+        let path = RailPath::from_points(&points, TILE_METRES_GAMEPLAY, 400.0, &|_, _| 1);
+        let pair = (SiteId(1), SiteId(2));
+        let mut book = SiteRailLegBook::default();
+        book.paths.insert(pair, path.clone());
+        let route = TruckRoute { points, caps_mps: vec![20.0], provenance: Vec::new() };
+        book.legs.insert(pair, PlannedLeg { route, ..Default::default() });
+
+        let mut app = App::new();
+        app.insert_resource(book)
+            .init_resource::<LogisticsOrderSimRes>()
+            .init_resource::<RailSignalFrame>()
+            .add_systems(Update, publish_rail_signal_frame_system);
+        let step = |app: &mut App, at_m: Option<f32>| {
+            let board = &mut app.world_mut().resource_mut::<LogisticsOrderSimRes>().sim.rail_board;
+            board.begin_tick();
+            if let Some(m) = at_m {
+                board.claim(VehicleId(1), &path, m);
+            }
+            app.update();
+            app.world().resource::<RailSignalFrame>().clone()
+        };
+        let red = |f: &RailSignalFrame| f.signals.iter().filter(|s| s.aspect == SignalAspect::Red).count();
+
+        let first = step(&mut app, Some(100.0));
+        let second = step(&mut app, Some(1100.0));
+        let clear = step(&mut app, None);
+        assert_eq!(first.revision, second.revision, "the planned lines did not change");
+        assert_eq!((first.occupied.len(), second.occupied.len()), (1, 1));
+        assert_ne!(first.occupied, second.occupied, "the train moved to another block");
+        assert!(red(&first) > 0);
+        assert_eq!((red(&clear), clear.occupied.len()), (0, 0), "an empty line shows no red");
     }
 }

@@ -276,13 +276,13 @@ fn build_candidate(
     // did, it drives to the nearest open ground and plans from there. The same goes for a road
     // that is gone (removed, or redrawn by a new junction) where dry ground is left under the
     // truck. A closed road or a yard connector still holds it. A lost bridge does too, unless the
-    // deck still leads back to a bank.
+    // deck still leads back to a bank. So does a sound bridge whose road was redrawn over water.
     let under = planner.offroad.as_deref().is_none_or(|f| f.mul_at(origin.floor().as_ivec2()) <= 0.0);
     let road_gone = matches!(occupied, RoadSpan::Edge { .. }) && !under
         && planner.roads.edge_span_state(occupied) == RoadSpanState::Gone;
     let bank = matches!(occupied, RoadSpan::Edge { .. })
         .then(|| planner.roads.edge_span_state(occupied))
-        .filter(|state| *state == RoadSpanState::Blocked)
+        .filter(|state| *state == RoadSpanState::Blocked || (under && *state == RoadSpanState::Gone))
         .and_then(|_| planner.roads.bridge_way_off(origin))
         .and_then(|bank| Some((bank, forward_offroad_cap(planner, origin, bank)?)));
     let (b, cap, first) = if let Some((bank, cap)) = bank {

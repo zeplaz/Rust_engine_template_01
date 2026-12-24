@@ -23,15 +23,18 @@ use crate::systems::sim_control::SimTimeMicros;
 const TRUCK_LANE_OFFSET_M: f32 = 2.8;
 /// Nose-to-nose spacing (m) of trucks drawn on the same leg: one truck (~8 m) plus a gap.
 const TRUCK_FOLLOW_GAP_M: f32 = 13.0;
-/// Parking grid (m) for trucks standing at the same site: across and back.
+/// Parking spacing (m) for trucks standing at the same spot: across and back.
 const PARK_SLOT_ACROSS_M: f32 = 6.0;
 const PARK_SLOT_BACK_M: f32 = 11.0;
-/// Trucks per parking row.
-const PARK_ROW: usize = 4;
 /// How far (m) a truck unloading at the end of its drive pulls over from the road's centre line.
 const PULL_OVER_M: f32 = 10.0;
 /// Trucks abreast on the roadside.
 const ROADSIDE_ROW: usize = 4;
+/// Columns of a site-point parking row, in [`PARK_SLOT_ACROSS_M`]: the first truck keeps the point.
+const PARK_COLUMNS: [f32; 4] = [0.0, 1.0, -1.0, 2.0];
+
+/// Parking place each standing truck holds: (spot, rounded to 1 m; slot number there).
+type StandSlots = HashMap<VehicleId, ((i64, i64), usize)>;
 
 /// Where one truck is drawn this frame, before spacing (presentation only).
 #[derive(Clone, Debug)]
@@ -45,6 +48,8 @@ struct Placed {
     /// Confirmed managed road trips are spaced by the sim (one truck at a time out of a site);
     /// drawing must not push them back along the road, or they would jump on arrival.
     confirmed: bool,
+    /// In a yard bay or the shed last frame: takes no place beside the road.
+    off_road: bool,
     /// Moving on a leg: (leg key, metres along `route`).
     along: Option<(u64, f32)>,
     route: Vec<Vec2>,
@@ -67,8 +72,8 @@ fn point_on_route(route: &[Vec2], along_m: f32) -> Option<(Vec2, Vec2)> {
 /// Spread trucks that would be drawn on top of each other (presentation only, sim untouched):
 /// trucks on the same leg keep [`TRUCK_FOLLOW_GAP_M`] nose to nose (the one behind holds back,
 /// queueing behind the start if need be); trucks standing at the same point park in a grid.
-/// Deterministic: ties go by vehicle id.
-fn space_out(placed: &mut [Placed]) {
+/// A standing truck keeps its slot in `slots`; new ones take the first free, ties by vehicle id.
+fn space_out(placed: &mut [Placed], slots: &mut StandSlots) {
     // Moving: per leg, front truck first.
     let mut by_leg: HashMap<u64, Vec<usize>> = HashMap::new();
     for (i, p) in placed.iter().enumerate() {
@@ -102,26 +107,35 @@ fn space_out(placed: &mut [Placed]) {
     // Standing: group by point (1 m), park in rows behind the first.
     let mut by_spot: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
     for (i, p) in placed.iter().enumerate() {
-        if p.along.is_none() && !p.is_rail && !p.confirmed {
+        if p.along.is_none() && !p.is_rail && !p.confirmed && !p.off_road {
             by_spot.entry((p.at.x.round() as i64, p.at.y.round() as i64)).or_default().push(i);
         }
     }
-    for mut idx in by_spot.into_values() {
-        if idx.len() < 2 {
-            continue;
-        }
+    let held = std::mem::take(slots);
+    for (spot, mut idx) in by_spot {
         idx.sort_by_key(|i| placed[*i].id.0);
-        for (k, i) in idx.into_iter().enumerate() {
+        let mut taken = std::collections::HashSet::new();
+        let kept: Vec<Option<usize>> = idx
+            .iter()
+            .map(|i| {
+                let (at, k) = *held.get(&placed[*i].id)?;
+                (at == spot && taken.insert(k)).then_some(k)
+            })
+            .collect();
+        let mut free = (0..).filter(|k| !taken.contains(k));
+        for (i, kept) in idx.into_iter().zip(kept) {
+            let Some(k) = kept.or_else(|| free.next()) else { continue };
+            let p = &mut placed[i];
+            slots.insert(p.id, (spot, k));
             // Pulled over beside a road: line up along it, never across it.
-            let dir = placed[i].heading;
+            let dir = p.heading;
             if dir != Vec2::ZERO {
                 let (col, row) = ((k % ROADSIDE_ROW) as f32, (k / ROADSIDE_ROW) as f32);
-                placed[i].at += right_of(dir) * (col * PARK_SLOT_ACROSS_M) - dir * (row * PARK_SLOT_BACK_M);
+                p.at += right_of(dir) * (col * PARK_SLOT_ACROSS_M) - dir * (row * PARK_SLOT_BACK_M);
                 continue;
             }
-            let (col, row) = ((k % PARK_ROW) as f32, (k / PARK_ROW) as f32);
-            let across = (col - (PARK_ROW as f32 - 1.0) / 2.0) * PARK_SLOT_ACROSS_M;
-            placed[i].at += Vec2::new(across, -row * PARK_SLOT_BACK_M);
+            let (col, row) = (PARK_COLUMNS[k % PARK_COLUMNS.len()], (k / PARK_COLUMNS.len()) as f32);
+            p.at += Vec2::new(col * PARK_SLOT_ACROSS_M, -row * PARK_SLOT_BACK_M);
         }
     }
 }
@@ -140,11 +154,14 @@ pub struct TruckPresentation {
 pub struct TruckVoxelDraw {
     pub family_id: String,
     pub state: super::VehicleMeshState,
+    /// Lost parts that change the body.
+    pub damage: super::vehicle_voxel_mesher::DamageLook,
 }
 
 #[derive(Resource, Default)]
 pub struct TruckPresentationIndex {
     pub by_vehicle: HashMap<VehicleId, Entity>,
+    stand_slots: StandSlots,
 }
 
 fn site_xz(registry: &LogisticsSiteRegistry, site: SiteId) -> Option<Vec2> {
@@ -280,6 +297,8 @@ pub fn sync_truck_presentation(
         &mut Sprite,
         &Waypoints,
         &TruckMotionLeg,
+        Option<&YardDrive>,
+        Has<InDepotShed>,
     )>,
 ) {
     let Some(sim) = sim else {
@@ -342,12 +361,13 @@ pub fn sync_truck_presentation(
         let voxel = TruckVoxelDraw {
             family_id: voxel_family_id(is_rail, prefer_bus, prefer_ural, &atlas),
             state: voxel_mesh_state(load, lighting),
+            damage: sim.sim.truck_damage.get(id).map(super::vehicle_voxel_mesher::DamageLook::from).unwrap_or_default().mesh_key(),
         };
         let sprite_size = sprite_size_for_family(&family, &grammar.registry);
 
         if let Some(&e) = index.by_vehicle.get(id) {
             commands.entity(e).insert(voxel.clone());
-            if let Ok((_, mut tf, mut vis, mut sprite, wp, leg)) = q.get_mut(e) {
+            if let Ok((_, mut tf, mut vis, mut sprite, wp, leg, drive, in_shed)) = q.get_mut(e) {
                 let on_leg = nav_driven
                     .then(|| {
                         (leg.leg_key == truck_leg_key(v) && wp.points.len() >= 2)
@@ -375,6 +395,10 @@ pub fn sync_truck_presentation(
                     let at = standing_xz(v, &registry).unwrap_or(xz);
                     if nav_driven { (at, Vec2::ZERO) } else { parked_pose(at, &wp.points) }
                 });
+                let along = driven.filter(|_| !confirmed.is_some_and(|t| t.waiting_to_pull_out())).is_some().then(|| {
+                    let len = crate::systems::navigation::polyline_length(&wp.points);
+                    (leg.leg_key, on_leg.unwrap_or(0.0) * len)
+                });
                 // Written after the spacing pass below (trucks must not be drawn on each other).
                 placed.push(Placed {
                     entity: e,
@@ -383,10 +407,8 @@ pub fn sync_truck_presentation(
                     heading,
                     is_rail,
                     confirmed: confirmed.is_some_and(|t| !t.waiting_to_pull_out()),
-                    along: driven.filter(|_| !confirmed.is_some_and(|t| t.waiting_to_pull_out())).is_some().then(|| {
-                        let len = crate::systems::navigation::polyline_length(&wp.points);
-                        (leg.leg_key, on_leg.unwrap_or(0.0) * len)
-                    }),
+                    off_road: in_shed || drive.is_some_and(|d| d.bay.is_some()),
+                    along,
                     route: if driven.is_some() { wp.points.clone() } else { Vec::new() },
                 });
                 if heading != Vec2::ZERO {
@@ -475,7 +497,7 @@ pub fn sync_truck_presentation(
         }
     }
 
-    space_out(&mut placed);
+    space_out(&mut placed, &mut index.stand_slots);
     for p in placed {
         let Ok((_, mut tf, ..)) = q.get_mut(p.entity) else { continue };
         let lane = if p.is_rail || (p.along.is_none() && !p.confirmed) {
@@ -511,7 +533,7 @@ pub struct YardBays<'w, 's> {
     >,
 }
 
-/// A standing truck with no free bay: it waits inside its depot's shed, out of sight (not drawn,
+/// An idle truck with no free bay: it waits inside its depot's shed, out of sight (not drawn,
 /// not pickable) until it gets a job. Presentation only; the sim truck is unchanged.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct InDepotShed;
@@ -617,7 +639,8 @@ pub fn park_trucks_in_yard_bays(
                 Some(b) => {
                     bay_of.insert(id, Some(b));
                 }
-                None if lot.is_some() || is_depot_idle(&sim, id) => {
+                // Only idle trucks wait out of sight; a working one stays on the road.
+                None if is_depot_idle(&sim, id) => {
                     bay_of.insert(id, None);
                 }
                 None => {}
@@ -771,6 +794,7 @@ mod spacing_tests {
             heading,
             is_rail: false,
             confirmed: false,
+            off_road: false,
             along: Some((7, along)),
             route: route.to_vec(),
         }
@@ -784,6 +808,7 @@ mod spacing_tests {
             heading: Vec2::ZERO,
             is_rail: false,
             confirmed: false,
+            off_road: false,
             along: None,
             route: Vec::new(),
         }
@@ -794,7 +819,7 @@ mod spacing_tests {
         // Three trucks on one leg at the same spot (the depot junction): none drawn on another.
         let route = [Vec2::new(0.0, 0.0), Vec2::new(200.0, 0.0)];
         let mut p = vec![moving(3, 0.0, &route), moving(1, 0.0, &route), moving(2, 0.0, &route)];
-        space_out(&mut p);
+        space_out(&mut p, &mut StandSlots::new());
         for i in 0..p.len() {
             for j in (i + 1)..p.len() {
                 assert!(p[i].at.distance(p[j].at) >= TRUCK_FOLLOW_GAP_M - 1e-3, "{:?} vs {:?}", p[i].at, p[j].at);
@@ -812,7 +837,7 @@ mod spacing_tests {
         let route = [Vec2::new(0.0, 0.0), Vec2::new(200.0, 0.0)];
         let (at, heading) = parked_pose(route[1], &route);
         let mut p: Vec<Placed> = (1..=12).map(|i| Placed { heading, ..standing(i, at) }).collect();
-        space_out(&mut p);
+        space_out(&mut p, &mut StandSlots::new());
         for i in 0..p.len() {
             assert!(p[i].at.y.abs() >= PULL_OVER_M - 1e-3, "in the lane: {:?}", p[i].at);
             for j in (i + 1)..p.len() {
@@ -822,11 +847,44 @@ mod spacing_tests {
         assert_eq!(parked_pose(Vec2::new(5000.0, 0.0), &route), (Vec2::new(5000.0, 0.0), Vec2::ZERO), "did not drive in");
     }
 
+    /// A truck that drove in along `route` and is pulled over at its end.
+    fn drove_in(id: u32, route: &[Vec2]) -> Placed {
+        let (at, heading) = parked_pose(route[route.len() - 1], route);
+        Placed { heading, ..standing(id, at) }
+    }
+
+    fn place_of(placed: &[Placed], id: u32) -> Vec2 {
+        placed.iter().find(|p| p.id.0 == id).unwrap().at
+    }
+
+    #[test]
+    fn arrivals_and_reordering_leave_parked_trucks_in_place() {
+        let parks: [fn(u32) -> Placed; 2] = [
+            |i| standing(i, Vec2::new(4488.0, 4488.0)),
+            |i| drove_in(i, &[Vec2::ZERO, Vec2::new(200.0, 0.0)]),
+        ];
+        for park in parks {
+            let mut slots = StandSlots::new();
+            let mut first = vec![park(5)];
+            space_out(&mut first, &mut slots);
+            assert_eq!(first[0].at, park(5).at, "a lone truck keeps its spot");
+            let mut two = vec![park(5), park(8)];
+            space_out(&mut two, &mut slots);
+            // A lower id arrives and the list comes in another order.
+            let mut three = vec![park(8), park(2), park(5)];
+            space_out(&mut three, &mut slots);
+            assert_eq!(place_of(&three, 5), place_of(&two, 5));
+            assert_eq!(place_of(&three, 8), place_of(&two, 8));
+            assert!(place_of(&three, 2).distance(place_of(&three, 5)) >= PARK_SLOT_ACROSS_M - 1e-3);
+            assert!(place_of(&three, 2).distance(place_of(&three, 8)) >= PARK_SLOT_ACROSS_M - 1e-3);
+        }
+    }
+
     #[test]
     fn spaced_trucks_keep_their_places() {
         let route = [Vec2::new(0.0, 0.0), Vec2::new(200.0, 0.0)];
         let mut p = vec![moving(1, 50.0, &route), moving(2, 100.0, &route)];
-        space_out(&mut p);
+        space_out(&mut p, &mut StandSlots::new());
         assert!((p[0].at.x - 50.0).abs() < 1e-3 && (p[1].at.x - 100.0).abs() < 1e-3);
     }
 
@@ -834,7 +892,7 @@ mod spacing_tests {
     fn trucks_standing_at_one_site_park_apart() {
         let site = Vec2::new(4488.0, 4488.0);
         let mut p: Vec<Placed> = (1..=6).map(|i| standing(i, site)).collect();
-        space_out(&mut p);
+        space_out(&mut p, &mut StandSlots::new());
         for i in 0..p.len() {
             for j in (i + 1)..p.len() {
                 assert!(p[i].at.distance(p[j].at) >= PARK_SLOT_ACROSS_M - 1e-3);
@@ -842,7 +900,7 @@ mod spacing_tests {
         }
         // A lone truck stays on its spot.
         let mut one = vec![standing(9, site)];
-        space_out(&mut one);
+        space_out(&mut one, &mut StandSlots::new());
         assert_eq!(one[0].at, site);
     }
 }

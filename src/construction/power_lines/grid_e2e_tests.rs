@@ -281,6 +281,7 @@ fn tick_clock(mut clock: ResMut<crate::systems::sim_control::SimStepClock>) {
 fn ai_faction_grows_its_grid_as_it_builds() {
     use crate::ai::faction::{FactionAiController, FactionDoctrine};
     let mut app = app(false);
+    app.init_resource::<crate::ai::faction::power::PlantSpotMemory>();
     app.init_resource::<crate::systems::sim_control::SimStepClock>().add_systems(
         Update,
         (

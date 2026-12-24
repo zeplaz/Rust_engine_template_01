@@ -215,7 +215,8 @@ fn nearest<'a>(sites: impl Iterator<Item = &'a GridSite>, p: Vec2) -> Option<&'a
 
 /// A free spot for a `size_tiles` building beside `anchor`, on the side facing `toward` (else
 /// turned 90° / 180°), `gap_m` clear of every footprint the view knows and inside the map.
-/// Returns the origin tile and the footprint box.
+/// Returns the origin tile and the footprint box. `accept` vetoes origin tiles (road access,
+/// refused spots); the search moves on to the next candidate.
 #[must_use]
 pub fn place_site_beside(
     anchor: &GridSite,
@@ -224,6 +225,7 @@ pub fn place_site_beside(
     gap_m: f32,
     view: &HookupView,
     planned: &[GridSite],
+    accept: impl Fn(UVec2) -> bool,
 ) -> Option<(UVec2, GridSite)> {
     let size = size_tiles.as_vec2() * TILE_METRES_GAMEPLAY;
     let ahead = (toward - anchor.centre()).normalize_or(Vec2::X);
@@ -255,7 +257,7 @@ pub fn place_site_beside(
                 .chain(planned.iter())
                 .chain(view.obstacles.iter())
                 .any(|s| site.overlaps(s, gap_m * 0.5));
-            if !blocked {
+            if !blocked && accept(origin.as_uvec2()) {
                 return Some((origin.as_uvec2(), site));
             }
         }
@@ -355,7 +357,7 @@ impl Distribution {
 
     fn add_yard(&mut self, view: &HookupView, beside: &GridSite, kind: YardKind, tiles: UVec2, gap_m: f32) -> Option<usize> {
         let plant = nearest(view.plants.iter(), beside.centre())?;
-        let (origin_tile, site) = place_site_beside(beside, plant.centre(), tiles, gap_m, view, &self.planned)?;
+        let (origin_tile, site) = place_site_beside(beside, plant.centre(), tiles, gap_m, view, &self.planned, |_| true)?;
         self.out.push(HookupAction::Yard { origin_tile, kind, tiles });
         self.planned.push(site);
         self.yards.push(GridYard { site, fed: false, kind, load_mw: 0.0 });
@@ -526,7 +528,7 @@ fn plan_direct(view: &HookupView, t: &HookupTuning) -> Vec<HookupAction> {
             None => {
                 let Some(plant) = nearest(view.plants.iter(), c) else { continue };
                 let planned: Vec<GridSite> = new_yards.iter().map(|y| y.site).collect();
-                let Some((origin_tile, site)) = place_site_beside(&load.site, plant.centre(), t.yard_tiles, t.yard_gap_m, view, &planned) else {
+                let Some((origin_tile, site)) = place_site_beside(&load.site, plant.centre(), t.yard_tiles, t.yard_gap_m, view, &planned, |_| true) else {
                     continue;
                 };
                 out.push(HookupAction::Yard { origin_tile, kind: YardKind::Substation, tiles: t.yard_tiles });

@@ -487,8 +487,53 @@ pub fn commit_corridor_path_for(checks: &[StretchCheck], kind: CorridorToolKind,
     n
 }
 
+/// Which build limit stopped a route search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RouteBlock {
+    Slope,
+    CutFill,
+    Water,
+    Curve,
+    /// No buildable stretch layout along the path found.
+    Layout,
+    /// The search budget ran out before reaching the goal.
+    SearchLimit,
+    /// Another site or its entrance stands in the way (see [`WALL_RISE_M`]).
+    Taken,
+}
+
+impl RouteBlock {
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Slope => "slope too steep",
+            Self::CutFill => "cut and fill too deep",
+            Self::Water => "water too wide to cross",
+            Self::Curve => "curve too tight",
+            Self::Layout => "no buildable stretch layout",
+            Self::SearchLimit => "search limit reached",
+            Self::Taken => "another site or entrance in the way",
+        }
+    }
+
+    /// The limit behind a [`check_corridor_path`] blocked reason.
+    pub(super) fn of_verdict(verdict: Option<&StretchVerdict>) -> Self {
+        match verdict {
+            Some(StretchVerdict::Blocked(why)) if why.starts_with("climb") => Self::Slope,
+            Some(StretchVerdict::Blocked(why)) if why.contains("cut/fill") => Self::CutFill,
+            Some(StretchVerdict::Blocked(why)) if why.contains("water") => Self::Water,
+            Some(StretchVerdict::Blocked(why)) if why.starts_with("curve") => Self::Curve,
+            _ => Self::Layout,
+        }
+    }
+}
+
 /// Route assist grid step (tiles).
 const ASSIST_STEP_TILES: f32 = 2.0;
+/// A step this high is no hill: callers raise ground that is taken by a site into a wall.
+const WALL_RISE_M: f32 = 500.0;
+/// Longer steps (in grid steps) tried where the ground alone is too steep: a cutting or bank.
+const CUTTING_STEPS: [i32; 4] = [2, 3, 4, 6];
 /// Most grid nodes the route assist expands before giving up.
 const ASSIST_MAX_EXPANDED: usize = 60_000;
 /// Water cells cost this much more per metre (bridges are dear; cross where it is narrow).
@@ -508,11 +553,69 @@ pub fn assist_route(
     network: &CorridorNetwork,
     map_tiles: UVec2,
 ) -> Option<Vec<Vec2>> {
+    assist_route_checked(from, to, kind, ground_m, water_m, network, map_tiles).ok()
+}
+
+/// [`assist_route`] that says which limit stopped it. When the reachable ground is used up, this
+/// is the limit on the unreached grid node nearest the goal.
+pub fn assist_route_checked(
+    from: Vec2,
+    to: Vec2,
+    kind: CorridorToolKind,
+    ground_m: &dyn Fn(Vec2) -> f32,
+    water_m: &dyn Fn(IVec2) -> f32,
+    network: &CorridorNetwork,
+    map_tiles: UVec2,
+) -> Result<Vec<Vec2>, RouteBlock> {
+    let search = |cuttings| search_route(from, to, kind, ground_m, water_m, network, map_tiles, cuttings);
+    // Follow the ground first; dig only where no way along it exists.
+    search(false).or_else(|why| match why {
+        RouteBlock::Slope => search(true),
+        other => Err(other),
+    })
+}
+
+/// Cost (m) of a straight stretch `a → b` dug or banked to an even grade, or `None` when that is
+/// steeper than the mode allows, deeper than it may cut, or over water. Same rule as
+/// [`check_corridor_path`]: the whole climb holds the grade, local bumps take cut and fill.
+fn cutting_cost(spec: &CorridorModeSpec, a: Vec2, b: Vec2, ground_m: &dyn Fn(Vec2) -> f32, wet: &dyn Fn(Vec2) -> bool) -> Option<f32> {
+    let dist_m = a.distance(b) * TILE_METRES_GAMEPLAY;
+    let (ha, hb) = (ground_m(a), ground_m(b));
+    let grade = (hb - ha).abs() / dist_m.max(1.0);
+    if grade > spec.max_grade * 0.95 {
+        return None;
+    }
+    let n = (a.distance(b) / SAMPLE_TILES).ceil().max(1.0) as usize;
+    let mut deepest = 0.0_f32;
+    for k in 0..=n {
+        let t = k as f32 / n as f32;
+        let p = a.lerp(b, t);
+        deepest = deepest.max((ground_m(p) - (ha + (hb - ha) * t)).abs());
+        if deepest > spec.max_cut_m || wet(p) {
+            return None;
+        }
+    }
+    // Digging costs up to twice the length on top, so a short way round still wins.
+    Some(dist_m * (1.0 + grade / spec.max_grade.max(1e-3) + 2.0 * deepest / spec.max_cut_m.max(1e-3)))
+}
+
+/// One pass of [`assist_route_checked`]; `cuttings` also allows stretches dug through steep ground.
+#[allow(clippy::too_many_arguments)]
+fn search_route(
+    from: Vec2,
+    to: Vec2,
+    kind: CorridorToolKind,
+    ground_m: &dyn Fn(Vec2) -> f32,
+    water_m: &dyn Fn(IVec2) -> f32,
+    network: &CorridorNetwork,
+    map_tiles: UVec2,
+    cuttings: bool,
+) -> Result<Vec<Vec2>, RouteBlock> {
     use std::cmp::Reverse;
     use std::collections::{BinaryHeap, HashMap};
     let spec = mode_spec(kind);
     if kind == CorridorToolKind::Firebreak || from.distance(to) < ASSIST_STEP_TILES {
-        return Some(vec![to]);
+        return Ok(vec![to]);
     }
     let s = ASSIST_STEP_TILES;
     let step_m = s * TILE_METRES_GAMEPLAY;
@@ -540,6 +643,8 @@ pub fn assist_route(
     open.push(Reverse((0_u64, start.x, start.y)));
     let mut expanded = 0;
     let mut found = false;
+    let mut capped = false;
+    let mut refused: HashMap<IVec2, RouteBlock> = HashMap::new();
     while let Some(Reverse((_, x, y))) = open.pop() {
         let c = IVec2::new(x, y);
         if c == goal {
@@ -548,6 +653,7 @@ pub fn assist_route(
         }
         expanded += 1;
         if expanded > ASSIST_MAX_EXPANDED {
+            capped = true;
             break;
         }
         let g = best[&c];
@@ -561,6 +667,7 @@ pub fn assist_route(
             let p = pos(n);
             let water = wet(p) || wet((pos(c) + p) * 0.5);
             if water && spec.max_bridge_m <= 0.0 {
+                refused.insert(n, RouteBlock::Water);
                 continue;
             }
             // Over water the deck is level; on land hold the grade with a little slack for cut/fill.
@@ -570,6 +677,25 @@ pub fn assist_route(
                 let hn = h_at(n);
                 let grade = (hn - hc).abs() / dist_m;
                 if grade > spec.max_grade * 0.95 {
+                    let wall = (hn - hc).abs() >= WALL_RISE_M;
+                    refused.insert(n, if wall { RouteBlock::Taken } else { RouteBlock::Slope });
+                    if cuttings && !wall {
+                        for far in CUTTING_STEPS.map(|k| c + IVec2::new(dx, dy) * k) {
+                            if far.x < 0 || far.y < 0 || far.x >= gw || far.y >= gh {
+                                break;
+                            }
+                            if let Some(cost) = cutting_cost(&spec, pos(c), pos(far), ground_m, &wet) {
+                                let ng = g + cost;
+                                if best.get(&far).is_none_or(|&b| ng < b) {
+                                    best.insert(far, ng);
+                                    came.insert(far, c);
+                                    let f = ng + pos(far).distance(pos(goal)) * TILE_METRES_GAMEPLAY;
+                                    open.push(Reverse((key(f), far.x, far.y)));
+                                }
+                                break;
+                            }
+                        }
+                    }
                     continue;
                 }
                 // Mid-sample: A* only saw cell centres; spikes between them fail cut/fill in check.
@@ -577,6 +703,7 @@ pub fn assist_route(
                 let hm = ground_m(mid);
                 let h_chord = (hc + hn) * 0.5;
                 if (hm - h_chord).abs() > spec.max_cut_m {
+                    refused.insert(n, RouteBlock::CutFill);
                     continue;
                 }
                 dist_m * (1.0 + grade / spec.max_grade.max(1e-3))
@@ -591,7 +718,12 @@ pub fn assist_route(
         }
     }
     if !found {
-        return None;
+        let nearest = refused
+            .iter()
+            .filter(|(c, _)| !best.contains_key(*c))
+            .min_by_key(|(c, _)| ((**c - goal).length_squared(), c.x, c.y))
+            .map(|(_, &why)| why);
+        return Err(nearest.filter(|_| !capped).unwrap_or(RouteBlock::SearchLimit));
     }
     let mut cells = vec![goal];
     while let Some(&p) = came.get(cells.last().expect("non-empty")) {
@@ -603,12 +735,13 @@ pub fn assist_route(
     *raw.last_mut().expect("non-empty") = to;
     // Simplify: from each kept point reach as far along the raw path as one buildable stretch
     // goes (the check also sees the bend from the previous kept point).
-    let buildable = |prev: Option<Vec2>, a: Vec2, b: Vec2| {
+    let verdict = |prev: Option<Vec2>, a: Vec2, b: Vec2| {
         let pts: Vec<Vec2> = prev.into_iter().chain([a, b]).collect();
         check_corridor_path(&pts, kind, ground_m, water_m, network, map_tiles)
-            .last()
-            .is_some_and(|c| c.verdict.buildable())
+            .pop()
+            .map(|c| c.verdict)
     };
+    let buildable = |prev, a, b| verdict(prev, a, b).is_some_and(|v| v.buildable());
     let mut out: Vec<Vec2> = Vec::new();
     let (mut i, mut prev) = (0usize, None::<Vec2>);
     while i + 1 < raw.len() {
@@ -619,13 +752,13 @@ pub fn assist_route(
         // Never emit a stretch that fails check — old code always pushed j=i+1 even when
         // blocked (silent partial corridors / "needs N m of cut/fill" after assist).
         if !buildable(prev, raw[i], raw[j]) {
-            return None;
+            return Err(RouteBlock::of_verdict(verdict(prev, raw[i], raw[j]).as_ref()));
         }
         prev = Some(raw[i]);
         out.push(raw[j]);
         i = j;
     }
-    Some(out)
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -658,6 +791,66 @@ mod tests {
         let c = check(&[Vec2::new(10.5, 10.5), Vec2::new(130.5, 10.5)], CorridorToolKind::Road(RoadTier::Dirt), &flat, &lake);
         assert!(matches!(c[0].verdict, StretchVerdict::Blocked(ref why) if why.contains("no bridge type")));
         assert!(c[0].bridge.is_none(), "a blocked stretch builds no bridge");
+    }
+
+    fn blocked_by(kind: CorridorToolKind, to: Vec2, ground: &dyn Fn(Vec2) -> f32, water: &dyn Fn(IVec2) -> f32, map: UVec2) -> RouteBlock {
+        assist_route_checked(Vec2::new(30.5, 30.5), to, kind, ground, water, &CorridorNetwork::default(), map)
+            .expect_err("no way")
+    }
+
+    const GRAVEL: CorridorToolKind = CorridorToolKind::Road(RoadTier::Gravel);
+
+    #[test]
+    fn a_route_stopped_by_a_cliff_says_slope() {
+        let cliff = |p: Vec2| if p.x > 45.0 { 300.0 } else { 100.0 };
+        assert_eq!(blocked_by(GRAVEL, Vec2::new(60.5, 30.5), &cliff, &dry, MAP), RouteBlock::Slope);
+    }
+
+    #[test]
+    fn a_route_stopped_by_a_site_says_so_not_slope() {
+        let taken = |p: Vec2| if p.x > 45.0 { 1100.0 } else { 100.0 };
+        assert_eq!(blocked_by(GRAVEL, Vec2::new(60.5, 30.5), &taken, &dry, MAP), RouteBlock::Taken);
+    }
+
+    /// Dam seed 77: roads and rail were refused at bumps the build check would cut through.
+    #[test]
+    fn a_line_digs_through_a_low_ridge_with_no_way_round() {
+        // Ridges right across the map: 2 m for rail (3 %), 6 m for a gravel road (12 %, 8 m cut).
+        for (kind, high) in [(CorridorToolKind::Rail, 2.0), (GRAVEL, 6.0)] {
+            let ridge = |p: Vec2| 100.0 + high * (1.0 - (p.x - 60.0).abs() / 1.5).max(0.0);
+            let (a, b) = (Vec2::new(30.5, 60.5), Vec2::new(90.5, 60.5));
+            let route = assist_route_checked(a, b, kind, &ridge, &dry, &CorridorNetwork::default(), MAP).expect("a cutting");
+            let pts: Vec<Vec2> = std::iter::once(a).chain(route).collect();
+            assert!(check(&pts, kind, &ridge, &dry).iter().all(|c| c.verdict.buildable()));
+        }
+        // Deeper than a gravel road may cut: still refused, and for its slope.
+        let high = |p: Vec2| 100.0 + 40.0 * (1.0 - (p.x - 60.0).abs() / 4.0).max(0.0);
+        assert_eq!(blocked_by(GRAVEL, Vec2::new(90.5, 30.5), &high, &dry, MAP), RouteBlock::Slope);
+    }
+
+    #[test]
+    fn a_route_stopped_by_a_thin_wall_says_cut_and_fill() {
+        // Grid nodes sit on even coordinates here and every step's midpoint has an odd one, so
+        // this band is level at every node and a wall at every mid-sample.
+        let odd = |v: f32| v.rem_euclid(2.0) == 1.0;
+        let wall = |p: Vec2| if (42.0..=48.0).contains(&p.x) && (odd(p.x) || odd(p.y)) { 300.0 } else { 100.0 };
+        assert_eq!(blocked_by(GRAVEL, Vec2::new(60.5, 30.5), &wall, &dry, MAP), RouteBlock::CutFill);
+    }
+
+    #[test]
+    fn a_route_stopped_by_a_lake_says_water() {
+        // Too deep for any paved-road bridge (pontoons are for lighter roads).
+        let lake = |t: IVec2| if t.x > 45 && t.x < 200 { 500.0 } else { 0.0 };
+        let paved = CorridorToolKind::Road(RoadTier::Paved);
+        assert_eq!(blocked_by(paved, Vec2::new(220.5, 30.5), &flat, &lake, MAP), RouteBlock::Water);
+    }
+
+    #[test]
+    fn a_route_that_runs_out_of_budget_says_search_limit() {
+        let to = Vec2::new(530.5, 30.5);
+        let mesa = |p: Vec2| if p.distance(to) < 6.0 { 1000.0 } else { 100.0 };
+        let map = UVec2::new(1024, 1024);
+        assert_eq!(blocked_by(GRAVEL, to, &mesa, &dry, map), RouteBlock::SearchLimit);
     }
 
     #[test]

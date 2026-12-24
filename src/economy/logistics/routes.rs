@@ -641,7 +641,7 @@ impl TruckRoadNetwork<'_> {
     /// The bank a truck on a broken bridge at `p` (tile units) can still back off to.
     #[must_use]
     pub fn bridge_way_off(&self, p: Vec2) -> Option<Vec2> {
-        self.blocks.bridges.as_deref()?.way_off(p)
+        self.blocks.bridges.as_deref()?.way_off(p, &|bank| self.tile_hard_blocked(bank.floor().as_ivec2()))
     }
 
     /// Speed on an open edge; `None` while it is closed.

@@ -6,7 +6,9 @@
 //! systems here.
 //!
 //! - [`register_bridges_system`]: a new line's wet stretches (depth > 0.3 m at build time) become
-//!   bridges, bank to bank; the type is the cheapest that fits the line and the crossing.
+//!   bridges, bank to bank; the type is the cheapest that fits the line and the crossing. A bridge
+//!   of a line still waiting on its works does not stand: it carries nothing, and the road in water
+//!   too deep to ford ([`FORD_DEPTH_M`]) under it is closed.
 //! - [`bridge_flood_damage_system`]: per section, water load (depth × speed²; deck hits ×4; speed
 //!   capped at a physical flood current, [`structural_current_mps`]) over
 //!   the type's strength costs integrity; pontoons fail in fast current instead and ride the water.
@@ -16,7 +18,8 @@
 //! - [`bridge_fire_damage_system`]: timber (and partly pontoon / Bailey deck) sections in fire
 //!   heat burn down (`burns` in the type table); rain slows it.
 //! - Routing ([`BridgeBook::edge_state`]): an intact bridge carries traffic over flooded river
-//!   tiles; any fallen section or water over the deck closes it.
+//!   tiles; any fallen section or water over the deck closes it. Bridges that meet in water too deep
+//!   to ford are one crossing: while the next one cannot be driven, neither can the one leading to it.
 
 use std::collections::HashSet;
 
@@ -32,6 +35,19 @@ use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 /// Water this deep (m) under a line at build time makes that stretch a bridge.
 pub const BRIDGE_WATER_DEPTH_M: f32 = 0.3;
+/// Water this deep (m) wears a truck with no deck under it (the order sim's wading depth).
+pub const FORD_DEPTH_M: f32 = 0.4;
+/// A road too deep to ford opens again once the water is below this share of [`FORD_DEPTH_M`]
+/// (water jitter must not re-plan every truck).
+const FORD_REOPEN_FRAC: f32 = 0.75;
+/// Ground with no more water than this (m) is where a bridge deck comes ashore.
+const BANK_DRY_M: f32 = 0.1;
+/// Furthest (tiles) a deck reaches past the water's edge to find such ground.
+const BANK_APPROACH_TILES: f32 = 2.0;
+/// Decks this close (tiles) meet: a truck drives from one onto the other.
+const JOINT_TILES: f32 = 0.75;
+/// Slack (tiles) at a deck's ends, so rounding does not put a truck on its last metre in the water.
+const DECK_END_SLACK_TILES: f32 = 0.05;
 /// Structure depth under the deck top (m): water above `deck_m - DECK_DEPTH_M` hits the deck.
 pub const DECK_DEPTH_M: f32 = 1.5;
 /// Load past `strength` (the design flood, taken indefinitely) up to this many times `strength`
@@ -186,18 +202,44 @@ impl BridgeRecord {
     fn deck_share(&self, p: Vec2) -> Option<f32> {
         let d = self.b - self.a;
         let t = (p - self.a).dot(d) / d.length_squared().max(1e-6);
-        ((0.0..=1.0).contains(&t) && p.distance(self.point(t)) < 0.75).then_some(t)
+        let slack = DECK_END_SLACK_TILES / d.length().max(1e-3);
+        ((-slack..=1.0 + slack).contains(&t) && p.distance(self.point(t)) < 0.75).then_some(t.clamp(0.0, 1.0))
+    }
+
+    /// Distance (tiles) from `p` to the nearest point of the deck.
+    #[must_use]
+    pub fn distance_to(&self, p: Vec2) -> f32 {
+        let d = self.b - self.a;
+        p.distance(self.point(((p - self.a).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0)))
+    }
+
+    /// This deck goes on past `other`, rather than lying alongside it.
+    fn leads_on_from(&self, other: &BridgeRecord) -> bool {
+        [self.a, self.b].into_iter().any(|end| other.distance_to(end) > 0.25)
+    }
+
+    /// The stretch `from → to` starts or stops at an end of this deck.
+    fn meets_end(&self, from: Vec2, to: Vec2) -> bool {
+        [self.a, self.b].into_iter().any(|end| end.distance(from).min(end.distance(to)) <= DECK_END_SLACK_TILES)
+    }
+
+    fn deck_at(&self, p: Vec2) -> Option<DeckUnder> {
+        let t = self.deck_share(p)?;
+        Some(DeckUnder {
+            fallen: self.sections.iter().any(|s| s.fallen && (s.t0..=s.t1).contains(&t)),
+            top_m: (!self.is_overpass && !self.bridge_type.spec().floating).then_some(self.deck_m),
+        })
     }
 
     /// Bank (tile units, one tile past the deck) a truck at `p` can still drive to: no fallen
-    /// section on the way and no water over the deck. Nearest first.
+    /// section on the way, no water over the deck, and not `shut` itself. Nearest first.
     #[must_use]
-    pub fn way_off(&self, p: Vec2) -> Option<Vec2> {
+    pub fn way_off(&self, p: Vec2, shut: &dyn Fn(Vec2) -> bool) -> Option<Vec2> {
         let t = self.deck_share(p).filter(|_| !self.overtopped)?;
         let clear = |lo: f32, hi: f32| !self.sections.iter().any(|s| s.fallen && s.t0 < hi && s.t1 > lo);
         let out = (self.b - self.a).normalize_or_zero();
         let banks = [(t, clear(0.0, t), self.a - out), (1.0 - t, clear(t, 1.0), self.b + out)];
-        banks.into_iter().filter(|b| b.1).min_by(|x, y| x.0.total_cmp(&y.0)).map(|b| b.2)
+        banks.into_iter().filter(|b| b.1 && !shut(b.2)).min_by(|x, y| x.0.total_cmp(&y.0)).map(|b| b.2)
     }
 
     fn point(&self, t: f32) -> Vec2 {
@@ -229,15 +271,115 @@ pub struct BridgeBook {
     pub bridges: Vec<BridgeRecord>,
     /// Bumps when a bridge appears, goes, or a section's state changes (routes re-plan, render).
     pub revision: u64,
+    /// Lines whose water bridges are not built yet (their works still wait for material).
+    unbuilt: HashSet<u32>,
+    /// Points (tile units) under an unbuilt deck, too deep to ford, that no standing deck carries.
+    deep: Vec<Vec2>,
+    /// Ends (line, tile units) of sound bridges that stop in deep water because the bridge they
+    /// lead onto cannot be driven. The whole bridge is closed until it can.
+    dead_ends: Vec<(u32, Vec2)>,
 }
 
 impl BridgeBook {
-    /// State of the edge `p → q` (tile centres) if any of it runs over a bridge.
+    /// Which water bridges stand (`awaits_works(segment)` = not yet), and where the water under an
+    /// unbuilt one is too deep to drive. Bumps the revision when either changes.
+    fn update_standing(&mut self, awaits_works: &dyn Fn(u32) -> bool, depth: &dyn Fn(IVec2) -> f32) {
+        let unbuilt: HashSet<u32> = self
+            .bridges
+            .iter()
+            .filter(|b| !b.is_overpass && awaits_works(b.segment_id))
+            .map(|b| b.segment_id)
+            .collect();
+        let mut deep = Vec::new();
+        for b in self.bridges.iter().filter(|b| !b.is_overpass && unbuilt.contains(&b.segment_id)) {
+            let n = (b.a.distance(b.b) / 0.5).ceil().max(1.0) as usize;
+            for k in 0..=n {
+                let p = b.point(k as f32 / n as f32);
+                let limit = FORD_DEPTH_M * if self.deep.contains(&p) { FORD_REOPEN_FRAC } else { 1.0 };
+                let carried = || {
+                    self.bridges
+                        .iter()
+                        .any(|s| !s.is_overpass && !unbuilt.contains(&s.segment_id) && s.deck_share(p).is_some())
+                };
+                if depth(p.floor().as_ivec2()) >= limit && !carried() {
+                    deep.push(p);
+                }
+            }
+        }
+        let dead_ends = self.find_dead_ends(&unbuilt, depth);
+        if unbuilt != self.unbuilt || deep != self.deep || dead_ends != self.dead_ends {
+            self.unbuilt = unbuilt;
+            self.deep = deep;
+            self.dead_ends = dead_ends;
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    /// Ends of sound water bridges that meet others in deep water, none of which can be driven on.
+    /// A bridge closed this way closes the one before it in turn.
+    fn find_dead_ends(&self, unbuilt: &HashSet<u32>, depth: &dyn Fn(IVec2) -> f32) -> Vec<(u32, Vec2)> {
+        let water: Vec<&BridgeRecord> = self.bridges.iter().filter(|b| !b.is_overpass).collect();
+        let mut drivable: Vec<bool> =
+            water.iter().map(|b| !unbuilt.contains(&b.segment_id) && !b.closed()).collect();
+        let mut out = Vec::new();
+        if drivable.iter().all(|d| *d) {
+            return out;
+        }
+        loop {
+            let before = out.len();
+            for (i, b) in water.iter().enumerate() {
+                if !drivable[i] {
+                    continue;
+                }
+                for end in [b.a, b.b] {
+                    let was = self.dead_ends.contains(&(b.segment_id, end));
+                    let limit = FORD_DEPTH_M * if was { FORD_REOPEN_FRAC } else { 1.0 };
+                    if depth(end.floor().as_ivec2()) < limit {
+                        continue;
+                    }
+                    let mut onward = water
+                        .iter()
+                        .enumerate()
+                        .filter(|(k, o)| {
+                            *k != i && o.rail == b.rail && o.distance_to(end) < JOINT_TILES && o.leads_on_from(b)
+                        })
+                        .map(|(k, _)| drivable[k])
+                        .peekable();
+                    if onward.peek().is_some() && !onward.any(|d| d) {
+                        out.push((b.segment_id, end));
+                    }
+                }
+                if out.iter().any(|(id, end)| *id == b.segment_id && (*end == b.a || *end == b.b)) {
+                    drivable[i] = false;
+                }
+            }
+            if out.len() == before {
+                return out;
+            }
+        }
+    }
+
+    /// This sound bridge stops at another one that cannot be driven, in deep water.
+    fn is_dead_end(&self, b: &BridgeRecord) -> bool {
+        !b.is_overpass && self.dead_ends.iter().any(|(id, end)| *id == b.segment_id && (*end == b.a || *end == b.b))
+    }
+
+    fn standing(&self) -> impl Iterator<Item = &BridgeRecord> {
+        self.bridges.iter().filter(|b| !self.unbuilt.contains(&b.segment_id))
+    }
+
+    /// State of the edge `p → q` (tile centres) if any of it runs over a standing bridge, or
+    /// through water too deep to ford where its bridge is not built.
     #[must_use]
     pub fn edge_state(&self, p: Vec2, q: Vec2) -> Option<BridgeEdgeState> {
+        let d = q - p;
+        let on_edge = |x: &Vec2| x.distance(p + d * ((*x - p).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0)) < 0.25;
+        if self.deep.iter().any(on_edge) {
+            return Some(BridgeEdgeState::Closed);
+        }
         let mut out = None;
-        for b in self.bridges.iter().filter(|b| b.overlaps(p, q)) {
-            if b.closed() {
+        for b in self.standing().filter(|b| b.overlaps(p, q)) {
+            if b.closed() || self.is_dead_end(b) {
                 return Some(BridgeEdgeState::Closed);
             }
             out = Some(BridgeEdgeState::Open);
@@ -245,22 +387,45 @@ impl BridgeBook {
         out
     }
 
-    /// The deck under a truck at `p` driving the stretch `from → to` (tile units).
+    /// The deck under a truck at `p` driving the stretch `from → to` (tile units). A truck held at
+    /// the end of a deck already has the next stretch ahead of it, but still stands on this one.
     #[must_use]
     pub fn deck_under(&self, p: Vec2, from: Vec2, to: Vec2) -> Option<DeckUnder> {
-        self.bridges.iter().filter(|b| b.overlaps(from, to)).find_map(|b| {
-            let t = b.deck_share(p)?;
-            Some(DeckUnder {
-                fallen: b.sections.iter().any(|s| s.fallen && (s.t0..=s.t1).contains(&t)),
-                top_m: (!b.is_overpass && !b.bridge_type.spec().floating).then_some(b.deck_m),
-            })
-        })
+        self.standing().filter(|b| b.overlaps(from, to) || b.meets_end(from, to)).find_map(|b| b.deck_at(p))
+    }
+
+    /// The water bridge under a truck that stands at `p` without a stretch to drive (between jobs).
+    #[must_use]
+    pub fn deck_at(&self, p: Vec2) -> Option<DeckUnder> {
+        self.standing().filter(|b| !b.is_overpass).find_map(|b| b.deck_at(p))
     }
 
     /// The bank a truck standing on a deck at `p` can still drive to ([`BridgeRecord::way_off`]).
+    /// A bank that is `shut` or in deep water is no way off a standing deck: the truck takes the
+    /// other one, or stays. Nor is the end where the next bridge cannot be driven. Where the deck is not built there is nothing to fall or flood: it
+    /// leaves by the nearer end, preferring one that is not itself in deep water.
     #[must_use]
-    pub fn way_off(&self, p: Vec2) -> Option<Vec2> {
-        self.bridges.iter().find_map(|b| b.way_off(p))
+    pub fn way_off(&self, p: Vec2, shut: &dyn Fn(Vec2) -> bool) -> Option<Vec2> {
+        let wet = |bank: Vec2| shut(bank) || self.deep.iter().any(|d| d.distance(bank) <= 0.5);
+        if self.standing().any(|b| b.deck_share(p).is_some()) {
+            return self.standing().find_map(|b| {
+                // A bank is one tile past its end of the deck.
+                let dead = |bank: Vec2| {
+                    self.dead_ends.iter().any(|(id, end)| *id == b.segment_id && end.distance(bank) < 1.1)
+                };
+                b.way_off(p, &|bank| wet(bank) || dead(bank))
+            });
+        }
+        self.bridges
+            .iter()
+            .filter(|b| self.unbuilt.contains(&b.segment_id))
+            .filter_map(|b| b.deck_share(p).map(|t| (b, t)))
+            .flat_map(|(b, t)| {
+                let out = (b.b - b.a).normalize_or_zero();
+                [(t * b.a.distance(b.b), b.a - out), ((1.0 - t) * b.a.distance(b.b), b.b + out)]
+            })
+            .min_by(|x, y| wet(x.1).cmp(&wet(y.1)).then(x.0.total_cmp(&y.0)))
+            .map(|(_, bank)| bank)
     }
 
     /// The bridge (if any) a drawn stretch `p → q` belongs to.
@@ -304,7 +469,8 @@ pub fn wet_runs(
 ) -> Vec<WetRun> {
     let mut out = Vec::new();
     let mut run: Option<WetRun> = None;
-    let mut last_dry: Option<Vec2> = None;
+    // Last place shallow enough to need no bridge, last dry one, and where the run left deep water.
+    let (mut bank, mut dry, mut shore): (Option<Vec2>, Option<Vec2>, Option<Vec2>) = (None, None, None);
     for w in points.windows(2) {
         let (a, b) = (w[0], w[1]);
         let n = (a.distance(b) / 0.5).ceil().max(1.0) as usize;
@@ -313,18 +479,31 @@ pub fn wet_runs(
             let t = IVec2::new(p.x.floor() as i32, p.y.floor() as i32);
             let d = depth(t);
             if d > BRIDGE_WATER_DEPTH_M {
+                shore = None;
                 let s = surface(t).unwrap_or(f32::NEG_INFINITY);
                 let v = structural_current_mps(flow(t).length(), d);
-                let r = run.get_or_insert(WetRun { a: last_dry.unwrap_or(p), b: p, top_m: s, depth_m: d, current_mps: v });
+                let a = bank.map_or(p, |bank| {
+                    let back = dry.unwrap_or(points[0]);
+                    if back.distance(bank) <= BANK_APPROACH_TILES { back } else { bank }
+                });
+                let r = run.get_or_insert(WetRun { a, b: p, top_m: s, depth_m: d, current_mps: v });
                 r.top_m = r.top_m.max(s);
                 r.depth_m = r.depth_m.max(d);
                 r.current_mps = r.current_mps.max(v);
             } else {
-                if let Some(mut r) = run.take() {
-                    r.b = p;
-                    out.push(r);
+                if run.is_some() {
+                    let left = *shore.get_or_insert(p);
+                    if d <= BANK_DRY_M || p.distance(left) >= BANK_APPROACH_TILES {
+                        if let Some(mut r) = run.take() {
+                            r.b = p;
+                            out.push(r);
+                        }
+                    }
                 }
-                last_dry = Some(p);
+                bank = Some(p);
+                if d <= BANK_DRY_M {
+                    dry = Some(p);
+                }
             }
         }
     }
@@ -584,6 +763,9 @@ pub fn register_bridges_system(
     if changed {
         book.revision = book.revision.wrapping_add(1);
     }
+    if water.ready() {
+        book.update_standing(&|id| network.awaits_works(id), &|t| water.depth_m(t));
+    }
 }
 
 /// Grade-separation decks where a road/rail crosses a motorway without sharing a node (RD-9).
@@ -737,7 +919,7 @@ pub fn bridge_flood_damage_system(
     let flow = |t: IVec2| water.flow(t);
     let mut changed = false;
     for i in 0..book.bridges.len() {
-        if book.bridges[i].is_overpass {
+        if book.bridges[i].is_overpass || book.unbuilt.contains(&book.bridges[i].segment_id) {
             continue;
         }
         let rec = book.bridges[i].clone();
@@ -779,7 +961,8 @@ pub fn bridge_flood_damage_system(
 /// One detonation applied to every bridge section (pure core). Returns whether anything fell.
 pub fn apply_blast_to_bridges(book: &mut BridgeBook, centre_tiles: Vec2, radius_m: f32, damage: f32) -> bool {
     let mut fell = false;
-    for b in &mut book.bridges {
+    let BridgeBook { bridges, unbuilt, .. } = book;
+    for b in bridges.iter_mut().filter(|b| !unbuilt.contains(&b.segment_id)) {
         let tough = b.bridge_type.spec().blast_toughness.max(1.0);
         let (a, d) = (b.a, b.b - b.a);
         for s in b.sections.iter_mut().filter(|s| !s.fallen) {
@@ -924,7 +1107,8 @@ pub fn bridge_fire_damage_system(
         .unwrap_or_else(|| crate::strategic::StrategicRasterConfig::default().cells_per_chunk);
     let mut sparks: Vec<(IVec2, f32)> = Vec::new();
     let mut changed = false;
-    for b in &mut book.bridges {
+    let BridgeBook { bridges, unbuilt, .. } = &mut *book;
+    for b in bridges.iter_mut().filter(|b| !unbuilt.contains(&b.segment_id)) {
         let burns = b.bridge_type.spec().burns;
         if burns <= 0.0 {
             continue;
@@ -1011,6 +1195,127 @@ mod tests {
         assert_eq!(runs.len(), 1);
         assert!(runs[0].a.x < 14.0 && runs[0].b.x >= 17.0, "{:?}", runs[0]);
         assert_eq!((runs[0].top_m, runs[0].depth_m), (103.0, 3.0));
+    }
+
+    #[test]
+    fn a_deck_reaches_past_the_shallows_to_dry_ground() {
+        let line = [Vec2::new(5.5, 5.5), Vec2::new(25.5, 5.5)];
+        let ends = |depth: &dyn Fn(IVec2) -> f32| {
+            let runs = wet_runs(&line, depth, &|_| None, &|_| Vec2::ZERO);
+            assert_eq!(runs.len(), 1, "{runs:?}");
+            (runs[0].a.x, runs[0].b.x)
+        };
+        let narrow = |t: IVec2| match t.x {
+            14..=16 => 3.0,
+            13 | 17 => 0.2,
+            _ => 0.0,
+        };
+        let (a, b) = ends(&narrow);
+        assert!(a < 13.0 && b >= 18.0, "{a}..{b}");
+        // A wide shallow shore does not draw the deck out for ever.
+        let marsh = |t: IVec2| if (14..17).contains(&t.x) { 3.0 } else { 0.2 };
+        let (a, b) = ends(&marsh);
+        assert!(a >= 11.0 && b <= 19.5, "{a}..{b}");
+    }
+
+    #[test]
+    fn an_unbuilt_bridge_carries_nothing_and_closes_only_deep_water() {
+        let at = |x: f32| Vec2::new(x, 5.5);
+        let river = |d: f32| move |t: IVec2| if (12..18).contains(&t.x) { d } else { 0.0 };
+        let mut book = BridgeBook::default();
+        book.bridges.push(bridge(BridgeType::Bailey, 10.0));
+        book.update_standing(&|_| true, &river(2.0));
+        assert_eq!(book.edge_state(at(8.5), at(22.5)), Some(BridgeEdgeState::Closed));
+        assert_eq!(book.edge_state(at(8.5), at(11.0)), None, "dry section");
+        assert_eq!(book.deck_under(at(15.0), at(8.5), at(22.5)), None, "no deck yet");
+        book.bridges[0].sections[0].fallen = true;
+        assert_eq!(book.way_off(at(13.0), &|_| false), Some(at(9.0)), "a truck there can leave");
+        book.bridges[0].sections[0].fallen = false;
+        // Fordable water is left to the flood rules, with hysteresis on the way down.
+        book.update_standing(&|_| true, &river(0.35));
+        assert_eq!(book.edge_state(at(8.5), at(22.5)), Some(BridgeEdgeState::Closed));
+        book.update_standing(&|_| true, &river(0.2));
+        assert_eq!(book.edge_state(at(8.5), at(22.5)), None);
+        assert_eq!(book.deck_at(at(15.0)), None, "nor under a truck that stands there");
+        // An older standing bridge on the same stretch still carries it.
+        let mut old = bridge(BridgeType::Bailey, 10.0);
+        old.segment_id = 1;
+        book.bridges.push(old);
+        book.update_standing(&|id| id == 0, &river(2.0));
+        assert_eq!(book.edge_state(at(8.5), at(22.5)), Some(BridgeEdgeState::Open));
+        assert!(book.deck_at(at(15.0)).is_some_and(|d| !d.fallen), "a truck without a trip still stands on it");
+        assert_eq!(book.deck_at(Vec2::new(15.0, 8.0)), None, "beside the bridge");
+        book.bridges.pop();
+        let before = book.revision;
+        book.update_standing(&|_| false, &river(2.0));
+        assert!(book.revision != before, "routes re-plan when it is built");
+        assert_eq!(book.edge_state(at(8.5), at(22.5)), Some(BridgeEdgeState::Open));
+    }
+
+    /// Dam run of 2026-12-23: the road went on from a standing bridge over a short one that was
+    /// never finished. Trucks backed off to the near bank, in deep water, and stood there.
+    #[test]
+    fn a_truck_leaves_a_deck_by_the_far_bank_when_the_near_one_is_under_water() {
+        let at = |x: f32| Vec2::new(x, 5.5);
+        let mut book = BridgeBook::default();
+        book.bridges.push(bridge(BridgeType::Bailey, 10.0));
+        let mut next = bridge(BridgeType::Bailey, 1.5);
+        (next.segment_id, next.a, next.b) = (1, at(20.0), at(21.5));
+        book.bridges.push(next);
+        let open = |_: Vec2| false;
+        assert_eq!(book.way_off(at(18.0), &open), Some(at(21.0)), "nearest bank");
+        book.update_standing(&|id| id == 1, &|t| if (12..22).contains(&t.x) { 2.0 } else { 0.0 });
+        assert_eq!(book.way_off(at(18.0), &open), Some(at(9.0)), "the dry bank");
+        assert_eq!(book.way_off(at(18.0), &|b| b.x < 10.0), None, "stays on the deck when both are under water");
+    }
+
+    /// Two lines, two bridges, one river: the long one stands and the short one after it does not.
+    fn two_bridges_over_one_river() -> BridgeBook {
+        let mut book = BridgeBook::default();
+        book.bridges.push(bridge(BridgeType::Bailey, 10.0));
+        let mut next = bridge(BridgeType::Bailey, 1.0);
+        (next.segment_id, next.a, next.b) = (1, Vec2::new(20.0, 5.5), Vec2::new(20.96, 5.22));
+        book.bridges.push(next);
+        book
+    }
+
+    #[test]
+    fn a_bridge_is_closed_while_the_one_it_leads_onto_in_deep_water_is_not_built() {
+        let at = |x: f32| Vec2::new(x, 5.5);
+        let river = |d: f32| move |t: IVec2| if (12..21).contains(&t.x) { d } else { 0.0 };
+        let mut book = two_bridges_over_one_river();
+        let first = |book: &BridgeBook| book.edge_state(at(13.0), at(20.0));
+        book.update_standing(&|id| id == 1, &river(0.2));
+        assert_eq!(first(&book), Some(BridgeEdgeState::Open), "the gap can be forded");
+        let before = book.revision;
+        book.update_standing(&|id| id == 1, &river(2.0));
+        assert_eq!(first(&book), Some(BridgeEdgeState::Closed));
+        assert_ne!(book.revision, before, "routes re-plan");
+        assert_eq!(book.edge_state(at(5.0), at(9.5)), None, "the road before it stays open");
+        assert_eq!(book.way_off(at(19.5), &|_| false), Some(at(9.0)), "back to the bank it came from");
+        // A sound bridge onward from the same place keeps the first one in use.
+        let mut fork = bridge(BridgeType::Bailey, 6.0);
+        (fork.segment_id, fork.a, fork.b) = (2, at(20.0), Vec2::new(20.0, 11.5));
+        book.bridges.push(fork);
+        book.update_standing(&|id| id == 1, &river(2.0));
+        assert_eq!(first(&book), Some(BridgeEdgeState::Open));
+        book.bridges.pop();
+        book.update_standing(&|_| false, &river(2.0));
+        assert_eq!(first(&book), Some(BridgeEdgeState::Open), "both stand");
+        book.bridges[1].sections[0].fallen = true;
+        book.update_standing(&|_| false, &river(2.0));
+        assert_eq!(first(&book), Some(BridgeEdgeState::Closed), "the next one fell");
+    }
+
+    /// Dam runs of 2026-12-23: trucks held where the two bridges meet were swept away one after the
+    /// other with "no deck", though they stood on the end of the finished one.
+    #[test]
+    fn a_truck_held_at_the_end_of_a_deck_still_stands_on_it() {
+        let mut book = two_bridges_over_one_river();
+        book.update_standing(&|id| id == 1, &|_| 2.0);
+        let (end, next) = (Vec2::new(20.0, 5.5), Vec2::new(26.7, 3.5));
+        assert!(book.deck_under(end, end, next).is_some_and(|d| !d.fallen));
+        assert_eq!(book.deck_under(end.lerp(next, 0.1), end, next), None, "past the end there is no deck");
     }
 
     #[test]
@@ -1128,12 +1433,12 @@ mod tests {
         let mut b = bridge(BridgeType::PrestressedConcrete, 10.0);
         assert_eq!(b.sections.len(), 5);
         let at = |x: f32| Vec2::new(x, 5.5);
-        assert_eq!(b.way_off(at(13.0)), Some(at(9.0)), "whole bridge: the nearer bank");
+        assert_eq!(b.way_off(at(13.0), &|_| false), Some(at(9.0)), "whole bridge: the nearer bank");
         b.sections[0].fallen = true;
-        assert_eq!(b.way_off(at(13.0)), Some(at(21.0)), "the near side is down");
+        assert_eq!(b.way_off(at(13.0), &|_| false), Some(at(21.0)), "the near side is down");
         b.sections[4].fallen = true;
-        assert_eq!(b.way_off(at(13.0)), None, "cut off on both sides");
-        assert_eq!(b.way_off(Vec2::new(13.0, 9.0)), None, "not on the deck");
+        assert_eq!(b.way_off(at(13.0), &|_| false), None, "cut off on both sides");
+        assert_eq!(b.way_off(Vec2::new(13.0, 9.0), &|_| false), None, "not on the deck");
         let mut book = BridgeBook::default();
         book.bridges.push(b.clone());
         let deck = |x: f32| book.deck_under(at(x), at(8.0), at(22.0));
@@ -1143,7 +1448,7 @@ mod tests {
         assert_eq!(book.deck_under(at(15.0), Vec2::new(15.0, 0.0), Vec2::new(15.0, 11.0)), None, "driving under it");
         b.sections.iter_mut().for_each(|s| s.fallen = false);
         b.overtopped = true;
-        assert_eq!(b.way_off(at(13.0)), None, "water over the deck");
+        assert_eq!(b.way_off(at(13.0), &|_| false), None, "water over the deck");
     }
 
     #[test]

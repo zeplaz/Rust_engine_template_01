@@ -344,26 +344,87 @@ pub fn choose_depot_yard(depot: IVec2, unusable: impl Fn(IVec2) -> bool) -> Opti
     // A yard is fully clear of roads, verges and water (a staging pad may straddle a few bad
     // tiles; a parking lot under a road is the mess trucks drove over). Nearest ring first, then
     // further out when roads have filled the ground beside the depot.
+    choose_level_depot_yard(depot, unusable, |_| 0.0)
+}
+
+/// Height difference (m) inside a yard and its one-tile surround: what levelling it has to hide.
+#[must_use]
+pub fn yard_relief_m(tiles: &[IVec2], ground: impl Fn(IVec2) -> Option<f32>) -> f32 {
+    let (lo, hi) = tiles
+        .iter()
+        .flat_map(|t| (-1..=1).flat_map(move |dz| (-1..=1).map(move |dx| *t + IVec2::new(dx, dz))))
+        .filter_map(ground)
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), h| (lo.min(h), hi.max(h)));
+    (hi - lo).max(0.0)
+}
+
+/// Ground this level (m, [`yard_relief_m`]) needs no visible bank; the next step still reads as a
+/// gentle slope. Steeper ground is taken only when nothing better is near.
+pub const YARD_RELIEF_BANDS_M: [f32; 2] = [1.5, 3.0];
+/// Steps (of 2 tiles) a yard may be slid away from its depot to find clear, level ground.
+const YARD_SLIDE_STEPS: i32 = 5;
+
+/// [`choose_depot_yard`] that tries every side and distance before anything is built and takes the
+/// nearest spot on level ground, else the least uneven one. `relief(tiles)` = metres.
+#[must_use]
+pub fn choose_level_depot_yard(
+    depot: IVec2,
+    unusable: impl Fn(IVec2) -> bool,
+    relief: impl Fn(&[IVec2]) -> f32,
+) -> Option<SiteStagingArea> {
     let at = depot.as_vec2() + Vec2::splat(0.5);
     let r = DEPOT_RING_TILES;
     let ring: Vec<IVec2> = (-r..=r).flat_map(|dz| (-r..=r).map(move |dx| depot + IVec2::new(dx, dz))).collect();
     let near = staging_candidates(&ring);
-    (0..=3).find_map(|k| {
-        near.iter()
-            .map(|(tiles, centre)| {
-                // Same yard, slid `2k` tiles further out on its side of the depot.
-                let away = *centre - at;
-                let step = if away.x.abs() >= away.y.abs() {
-                    IVec2::new(away.x.signum() as i32, 0)
-                } else {
-                    IVec2::new(0, away.y.signum() as i32)
-                } * (2 * k);
-                (tiles.iter().map(|t| *t + step).collect::<Vec<_>>(), *centre + step.as_vec2())
-            })
-            .filter(|(tiles, _)| !tiles.iter().any(|t| unusable(*t)))
-            .min_by(|a, b| a.1.distance_squared(at).total_cmp(&b.1.distance_squared(at)))
-            .map(|(tiles, centre)| SiteStagingArea { tiles, centre })
-    })
+    let mut best: Option<((usize, f32, i32, f32), SiteStagingArea)> = None;
+    for k in 0..=YARD_SLIDE_STEPS {
+        for (tiles, centre) in &near {
+            // Same yard, slid `2k` tiles further out on its side of the depot.
+            let away = *centre - at;
+            let step = if away.x.abs() >= away.y.abs() {
+                IVec2::new(away.x.signum() as i32, 0)
+            } else {
+                IVec2::new(0, away.y.signum() as i32)
+            } * (2 * k);
+            let tiles: Vec<IVec2> = tiles.iter().map(|t| *t + step).collect();
+            if tiles.iter().any(|t| unusable(*t)) {
+                continue;
+            }
+            let centre = *centre + step.as_vec2();
+            let uneven = relief(&tiles);
+            let band = YARD_RELIEF_BANDS_M.iter().position(|m| uneven <= *m).unwrap_or(YARD_RELIEF_BANDS_M.len());
+            let worst = if band == YARD_RELIEF_BANDS_M.len() { uneven } else { 0.0 };
+            let key = (band, worst, k, centre.distance_squared(at));
+            if best.as_ref().is_none_or(|(b, _)| key.partial_cmp(b) == Some(std::cmp::Ordering::Less)) {
+                best = Some((key, SiteStagingArea { tiles, centre }));
+            }
+        }
+    }
+    best.map(|(_, area)| area)
+}
+
+/// Live terrain heights (read only).
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct GroundHeights<'w> {
+    params: Option<Res<'w, crate::terrain::generation::world_generator_enhanced::WorldGenParams>>,
+    dense: Option<Res<'w, crate::terrain::generation::WorldGenDenseTerrainCache>>,
+}
+
+impl GroundHeights<'_> {
+    /// Whether heights can be read.
+    #[must_use]
+    pub fn live(&self) -> bool {
+        self.params.is_some() && self.dense.as_ref().is_some_and(|d| !d.elevation.is_empty())
+    }
+
+    /// Ground height (m) of a tile.
+    #[must_use]
+    pub fn at(&self, t: IVec2) -> Option<f32> {
+        let (params, dense) = (self.params.as_deref()?, self.dense.as_deref()?);
+        let (w, h) = (dense.width as i32, dense.height as i32);
+        let inside = t.x >= 0 && t.y >= 0 && t.x < w && t.y < h;
+        inside.then(|| dense.elevation.get((t.y * w + t.x) as usize).map(|e| e * params.elevation_range_m))?
+    }
 }
 
 /// Driveway ends for a yard `[lo, hi]`: from the middle tile of the yard side that faces the
@@ -383,7 +444,15 @@ pub fn yard_way_in(lo: Vec2, hi: Vec2, network: &CorridorNetwork) -> Option<(Vec
         Vec2::new(mid.x, y)
     };
     let from = inside.floor() + Vec2::splat(0.5);
-    let (_, to) = super::driveway::nearest_road_points(from, from, network).into_iter().next()?;
+    let (reach, to) = super::driveway::nearest_road_points(from, from, network).into_iter().next()?;
+    // Square out of the yard when a road lies that way at about the same distance: a gate that
+    // meets the road at a slant looks like a mistake and is harder to turn into.
+    let square = if inside.x == mid.x { Vec2::new(0.0, out.y.signum()) } else { Vec2::new(out.x.signum(), 0.0) };
+    let to = (1..=(reach * 1.5).ceil() as i32)
+        .map(|k| from + square * k as f32)
+        .find(|p| super::driveway::nearest_road_points(*p, *p, network).first().is_some_and(|(d, _)| *d < 0.5))
+        .filter(|_| reach > 0.5)
+        .unwrap_or(to);
     Some((from, (to.floor() + Vec2::splat(0.5))))
 }
 
@@ -409,6 +478,7 @@ pub fn attach_depot_yard_system(
     >,
     water: WaterTileProbe,
     network: Option<Res<CorridorNetwork>>,
+    heights: GroundHeights,
     mut driveways: MessageWriter<super::corridor_link::CorridorLinkCommand>,
     mut seen_revision: Local<Option<u64>>,
 ) {
@@ -439,7 +509,9 @@ pub fn attach_depot_yard_system(
                     .is_some_and(|(n, lot)| road_over_yard(lot.lo, lot.hi, n));
             !flooded && !over_road
         });
-        let area = if keep { yard.cloned() } else { choose_depot_yard(depot, &unusable) };
+        let area = if keep { yard.cloned() } else {
+            choose_level_depot_yard(depot, &unusable, |tiles| yard_relief_m(tiles, |t| heights.at(t)))
+        };
         let Some(area) = area else { continue };
         if yard != Some(&area) {
             if let Some(lot) = DepotYard::over(&area.tiles) {
@@ -451,7 +523,12 @@ pub fn attach_depot_yard_system(
         // built through the plan queue like any building's (re-asked when roads change; the
         // link book keeps one request per yard).
         if roads_changed || yard != Some(&area) {
-            if let (Some(network), Some(lot)) = (network.as_deref(), DepotYard::over(&area.tiles)) {
+            // One that stands stays: seen from the yard its own driveway is the nearest road, and
+            // asking again would move the gate to another side.
+            let lot = DepotYard::over(&area.tiles).filter(|lot| {
+                yard != Some(&area) || network.as_deref().is_none_or(|n| !yard_has_way_in(lot.lo, lot.hi, n))
+            });
+            if let (Some(network), Some(lot)) = (network.as_deref(), lot) {
                 // Always a driveway, even with a road along the yard: the way in is a drawn road
                 // with a junction on the main road, not trucks cutting over the verge.
                 // From the yard's own edge tile (not the depot, not the verge: a verge tile next to
@@ -547,19 +624,20 @@ pub fn level_yard_to(tiles: &[IVec2], ground: impl Fn(IVec2) -> Option<f32>, bed
         .collect()
 }
 
-/// Tiles in rings 1..=2 round the box `[lo, hi)` blended from the bed (m) back to their own
-/// ground: ring 1 two thirds of the way to the bed, ring 2 one third. `skip(tile)` leaves a tile.
+/// Tiles in `rings` rings round the box `[lo, hi)` blended evenly from the bed (m) back to their
+/// own ground. `skip(tile)` leaves a tile.
 #[must_use]
 pub fn batter_cells(
     lo: IVec2,
     hi: IVec2,
     bed: f32,
+    rings: i32,
     ground: impl Fn(IVec2) -> Option<f32>,
     skip: impl Fn(IVec2) -> bool,
 ) -> Vec<(IVec2, f32)> {
     let mut out = Vec::new();
-    for ring in 1..=2 {
-        let share = 1.0 - ring as f32 / 3.0;
+    for ring in 1..=rings {
+        let share = 1.0 - ring as f32 / (rings + 1) as f32;
         let (a, b) = (lo - IVec2::splat(ring), hi + IVec2::splat(ring - 1));
         for z in a.y..=b.y {
             for x in a.x..=b.x {
@@ -585,6 +663,51 @@ pub fn level_yard(tiles: &[IVec2], ground: impl Fn(IVec2) -> Option<f32>) -> Vec
     level_yard_to(tiles, ground, None)
 }
 
+/// Steepest a yard's own driveway climbs from the road to the levelled yard (rise / run).
+const YARD_DRIVE_GRADE: f32 = 0.08;
+/// Tallest step (m) from one tile to the next on the slope round a yard, and how far it may run.
+const YARD_BANK_STEP_M: f32 = 1.0;
+const YARD_BANK_RINGS: (i32, i32) = (2, 6);
+
+/// Total cut / fill (m, from the ground as it was before this yard) that levels the yard box
+/// `[lo, hi)`, ramps its `way_in` down to the road and slopes its edges back to the ground.
+///
+/// The bed keeps to the yard's own mean height as far as its driveway can climb from the road.
+/// `before(tile)` is the ground without this yard's earlier earthworks: levelling again after a
+/// road change replaces the old earthworks. Added on top, each pass pushed the slope outward into
+/// a raised ledge.
+#[must_use]
+pub fn yard_earthworks(
+    (lo, hi): (IVec2, IVec2),
+    way_in: Option<(Vec2, Vec2)>,
+    road_m: Option<f32>,
+    before: impl Fn(IVec2) -> Option<f32>,
+    is_road: impl Fn(IVec2) -> bool,
+) -> std::collections::HashMap<IVec2, f32> {
+    let tiles: Vec<IVec2> = (lo.y..hi.y).flat_map(|z| (lo.x..hi.x).map(move |x| IVec2::new(x, z))).collect();
+    let hs: Vec<f32> = tiles.iter().filter_map(|t| before(*t)).collect();
+    if hs.is_empty() {
+        return std::collections::HashMap::new();
+    }
+    let mean = hs.iter().sum::<f32>() / hs.len() as f32;
+    let run_m = way_in.map_or(0.0, |(a, b)| a.distance(b)) * crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+    let bed = road_m.map_or(mean, |r| r + (mean - r).clamp(-run_m * YARD_DRIVE_GRADE, run_m * YARD_DRIVE_GRADE));
+    let mut out: std::collections::HashMap<IVec2, f32> = level_yard_to(&tiles, &before, Some(bed)).into_iter().collect();
+    if let (Some((from, to)), Some(road_m)) = (way_in, road_m) {
+        let ramp: Vec<IVec2> = track_tiles(from, to).into_iter().filter(|t| !is_road(*t) && !tiles.contains(t)).collect();
+        for (k, t) in ramp.iter().enumerate() {
+            let at = bed + (road_m - bed) * (k + 1) as f32 / (ramp.len() + 1) as f32;
+            out.extend(level_yard_to(&[*t], &before, Some(at)));
+        }
+    }
+    let drop = hs.iter().map(|h| (bed - h).abs()).fold(0.0, f32::max).min(YARD_MAX_GRADE_M);
+    let rings = ((drop / YARD_BANK_STEP_M).ceil() as i32).clamp(YARD_BANK_RINGS.0, YARD_BANK_RINGS.1);
+    for (t, d) in batter_cells(lo, hi, bed, rings, &before, |t| is_road(t) || out.contains_key(&t)) {
+        out.insert(t, d);
+    }
+    out
+}
+
 /// Level each yard flush with the road its driveway joins (terrain's deform queue, like a road's
 /// cut and fill): the yard tiles and the verge tiles the driveway crosses go to the road's height,
 /// so the lot is flat, trucks stand on it, and the short driveway has no step to climb (a yard
@@ -593,66 +716,51 @@ pub fn level_yard(tiles: &[IVec2], ground: impl Fn(IVec2) -> Option<f32>) -> Vec
 /// moves.
 pub fn grade_depot_yards_system(
     yards: Query<(Entity, &DepotYard)>,
-    params: Option<Res<crate::terrain::generation::world_generator_enhanced::WorldGenParams>>,
-    dense: Option<Res<crate::terrain::generation::WorldGenDenseTerrainCache>>,
+    heights: GroundHeights,
     network: Option<Res<CorridorNetwork>>,
     mut queue: ResMut<crate::terrain::ground_deform::GroundDeformQueue>,
     mut graded: Local<std::collections::HashMap<Entity, (IVec2, IVec2, Option<IVec2>)>>,
     mut applied: Local<std::collections::HashMap<Entity, std::collections::HashMap<IVec2, f32>>>,
 ) {
-    let (Some(params), Some(dense)) = (params, dense) else {
-        return;
-    };
-    if dense.elevation.is_empty() {
+    if !heights.live() {
         return;
     }
-    let range = params.elevation_range_m;
-    let (w, h) = (dense.width as i32, dense.height as i32);
-    let ground = |t: IVec2| {
-        (t.x >= 0 && t.y >= 0 && t.x < w && t.y < h).then(|| dense.elevation[(t.y * w + t.x) as usize] * range)
-    };
     for (e, lot) in &yards {
         let (lo, hi) = (lot.lo.as_ivec2(), lot.hi.as_ivec2());
+        // Levelled for the driveway that stands now: its own end is the nearest road from here on.
+        let done = graded.get(&e).is_some_and(|(l, h, road)| (*l, *h) == (lo, hi) && road.is_some());
+        if done && network.as_deref().is_some_and(|n| yard_has_way_in(lot.lo, lot.hi, n)) {
+            continue;
+        }
         let way_in = network.as_deref().and_then(|n| yard_way_in(lot.lo, lot.hi, n));
         let road = way_in.map(|(_, to)| to.floor().as_ivec2());
         let key = (lo, hi, road);
         if graded.get(&e) == Some(&key) {
             continue;
         }
-        // Moved (not just a new road): put the ground at the old spot back, so a re-sited yard
-        // leaves no levelled scar behind.
-        let moved = graded.get(&e).is_some_and(|k| (k.0, k.1) != (lo, hi));
         graded.insert(e, key);
-        if moved {
-            if let Some(old) = applied.remove(&e) {
-                let cells: Vec<(IVec2, f32)> = old.into_iter().filter(|(_, d)| d.abs() > 1e-3).map(|(t, d)| (t, -d)).collect();
-                if !cells.is_empty() {
-                    queue.push(crate::terrain::ground_deform::GroundDeformOp::Grade { cells });
-                }
+        let old = applied.remove(&e).unwrap_or_default();
+        let roads = network.as_deref().map(road_tiles).unwrap_or_default();
+        let before = |t: IVec2| heights.at(t).map(|h| h - old.get(&t).copied().unwrap_or(0.0));
+        let mut works = yard_earthworks((lo, hi), way_in, road.and_then(|t| heights.at(t)), before, |t| roads.contains(&t));
+        // What an earlier pass did and this one does not is put back, so a moved yard leaves no
+        // levelled scar. A road laid there since stands on that ground: it stays.
+        let mut cells: Vec<(IVec2, f32)> = Vec::new();
+        for (t, d) in &old {
+            if works.contains_key(t) {
+                continue;
+            }
+            if roads.contains(t) {
+                works.insert(*t, *d);
+            } else {
+                cells.push((*t, -d));
             }
         }
-        let mut tiles: Vec<IVec2> = (lo.y..hi.y).flat_map(|z| (lo.x..hi.x).map(move |x| IVec2::new(x, z))).collect();
-        let bed = road.and_then(ground);
-        if let (Some((from, to)), Some(road)) = (way_in, road) {
-            // The verge between the yard edge and the road, not the road tile itself.
-            let verge: Vec<IVec2> = track_tiles(from, to).into_iter().filter(|t| *t != road && !tiles.contains(t)).collect();
-            tiles.extend(verge);
-        }
-        let mut cells = level_yard_to(&tiles, ground, bed);
-        // Two-tile batter round the lot: the step to the old ground is a slope, not a wall the
-        // voxel view draws as a raised slab. Roads and the yard's own tiles are left alone.
-        if let Some(bed) = bed.or_else(|| {
-            let hs: Vec<f32> = tiles.iter().filter_map(|t| ground(*t)).collect();
-            (!hs.is_empty()).then(|| hs.iter().sum::<f32>() / hs.len() as f32)
-        }) {
-            let roads = network.as_deref().map(road_tiles).unwrap_or_default();
-            cells.extend(batter_cells(lo, hi, bed, &ground, |t| tiles.contains(&t) || roads.contains(&t)));
-        }
+        cells.extend(works.iter().map(|(t, d)| (*t, d - old.get(t).copied().unwrap_or(0.0))));
+        cells.retain(|(_, d)| d.abs() > 0.01);
+        applied.insert(e, works);
         if !cells.is_empty() {
-            let book = applied.entry(e).or_default();
-            for (t, d) in &cells {
-                *book.entry(*t).or_default() += d;
-            }
+            cells.sort_by_key(|(t, _)| (t.y, t.x));
             queue.push(crate::terrain::ground_deform::GroundDeformOp::Grade { cells });
         }
     }
@@ -828,13 +936,67 @@ mod tests {
     #[test]
     fn the_yard_edge_slopes_back_to_the_ground() {
         // Yard bed 10 m, ground round it 16 m: ring 1 cut 4 m, ring 2 cut 2 m, ring 3 untouched.
-        let cells = batter_cells(IVec2::new(10, 10), IVec2::new(13, 13), 10.0, |_| Some(16.0), |_| false);
+        let cells = batter_cells(IVec2::new(10, 10), IVec2::new(13, 13), 10.0, 2, |_| Some(16.0), |_| false);
         let at = |t: IVec2| cells.iter().find(|c| c.0 == t).map(|c| c.1);
         assert!((at(IVec2::new(9, 11)).unwrap() + 4.0).abs() < 1e-4);
         assert!((at(IVec2::new(8, 11)).unwrap() + 2.0).abs() < 1e-4);
         assert!((at(IVec2::new(13, 13)).unwrap() + 4.0).abs() < 1e-4, "ring 1 corner");
         assert_eq!(at(IVec2::new(11, 11)), None, "the yard itself is not on the ring");
         assert_eq!(at(IVec2::new(7, 11)), None);
+    }
+
+    /// The yard beside the first base stood on a ledge: the nearest side was taken, slope or not.
+    #[test]
+    fn a_yard_is_tried_on_every_side_and_takes_the_level_one() {
+        let depot = IVec2::new(50, 50);
+        // Falls 2 m a tile everywhere but east of the depot.
+        let ground = |t: IVec2| Some(if t.x >= 51 { 100.0 } else { 100.0 - (51 - t.x) as f32 * 2.0 });
+        let relief = |tiles: &[IVec2]| yard_relief_m(tiles, ground);
+        let yard = choose_level_depot_yard(depot, |_| false, relief).expect("yard");
+        assert!(yard.tiles.iter().all(|t| t.x > 52), "{:?}", yard.centre);
+        // The near east side is taken: further out on level ground beats a slope next door.
+        let taken = |t: IVec2| (52..56).contains(&t.x);
+        let further = choose_level_depot_yard(depot, taken, relief).expect("yard");
+        assert!(relief(&further.tiles) <= 1.5 && further.centre.x > 56.0, "{:?}", further.centre);
+        // Slopes on all sides: still a yard, the least uneven one.
+        assert!(choose_level_depot_yard(depot, |_| false, |t| yard_relief_m(t, |p| Some(p.x as f32 * 3.0))).is_some());
+    }
+
+    /// Each road change levelled the yard on top of the last time and pushed the bank outward.
+    #[test]
+    fn levelling_a_yard_again_changes_nothing_and_leaves_no_tall_step() {
+        let natural = |t: IVec2| 100.0 + t.x as f32 * 0.8;
+        let (lo, hi) = (IVec2::new(20, 20), IVec2::new(24, 23));
+        let way_in = Some((Vec2::new(23.5, 21.5), Vec2::new(27.5, 21.5)));
+        let is_road = |t: IVec2| t.x == 27;
+        let road_m = Some(natural(IVec2::new(27, 21)));
+        let first = yard_earthworks((lo, hi), way_in, road_m, |t| Some(natural(t)), is_road);
+        let ground = |t: IVec2| natural(t) + first.get(&t).copied().unwrap_or(0.0);
+        // The ground now holds the first pass; without it, it is the ground there was.
+        let before = |t: IVec2| Some(ground(t) - first.get(&t).copied().unwrap_or(0.0));
+        let second = yard_earthworks((lo, hi), way_in, road_m, before, is_road);
+        assert_eq!(first.len(), second.len());
+        assert!(first.iter().all(|(t, d)| (second[t] - d).abs() < 1e-3));
+        for z in 14..29 {
+            for x in 14..30 {
+                let t = IVec2::new(x, z);
+                for n in [t + IVec2::X, t + IVec2::Y] {
+                    assert!((ground(t) - ground(n)).abs() <= 2.0, "step at {t}: {} m", ground(t) - ground(n));
+                }
+            }
+        }
+        assert!(first.keys().all(|t| !is_road(*t)), "the road keeps its ground");
+    }
+
+    #[test]
+    fn a_yard_gate_meets_the_road_square_on() {
+        // The road bends away: its nearest point lies off to the side, but it also crosses straight ahead.
+        let mut net = CorridorNetwork::default();
+        let gravel = CorridorKind::Road { tier: crate::infrastructure::RoadTier::Gravel, lanes: 1 };
+        let tile = |x, z| crate::strategic::BuildSiteTile { x, z };
+        net.add_segment(gravel, tile(25, 36), tile(29, 26)).expect("road");
+        let (from, to) = yard_way_in(Vec2::new(20.0, 30.0), Vec2::new(23.0, 33.0), &net).expect("way in");
+        assert_eq!(from.y, to.y, "straight out: {from} -> {to}");
     }
 
     #[test]

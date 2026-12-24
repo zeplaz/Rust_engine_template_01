@@ -282,6 +282,42 @@ fn unload_points(pts: &[Vec2], decks: &[(Vec2, Vec2)], busy: &dyn Fn(Vec2) -> bo
     )
 }
 
+/// `p`, or solid ground when `p` is where the line's own bridge meets another line's: that joint is
+/// out in the water, so nothing can be unloaded there. The bank is then at the far side of the other
+/// bridge: the nearest road point clear of every deck on the lines whose bridges join up from `p`.
+fn off_joined_bridges(
+    p: Vec2,
+    own: u32,
+    network: &CorridorNetwork,
+    bridges: &BridgeBook,
+    busy: &dyn Fn(Vec2) -> bool,
+) -> Vec2 {
+    /// Decks whose ends are this close (tiles) join up.
+    const JOINED_TILES: f32 = 0.25;
+    const DECK_CLEAR_TILES: f32 = 1.0;
+    let water: Vec<_> = bridges.bridges.iter().filter(|b| !b.is_overpass).collect();
+    let Some(mine) = water.iter().find(|b| b.segment_id == own && b.distance_to(p) < JOINED_TILES) else {
+        return p;
+    };
+    let mut joints = vec![p];
+    let mut joined: Vec<u32> = Vec::new();
+    while let Some(joint) = joints.pop() {
+        for b in water.iter().filter(|b| b.segment_id != own && b.rail == mine.rail) {
+            if !joined.contains(&b.segment_id) && b.distance_to(joint) < JOINED_TILES {
+                joined.push(b.segment_id);
+                joints.extend([b.a, b.b]);
+            }
+        }
+    }
+    joined
+        .iter()
+        .filter_map(|id| network.segment(*id))
+        .flat_map(|s| s.nodes.iter().copied().map(centre))
+        .filter(|n| water.iter().all(|b| b.distance_to(*n) > DECK_CLEAR_TILES))
+        .min_by(|x, y| busy(*x).cmp(&busy(*y)).then(x.distance(p).total_cmp(&y.distance(p))))
+        .unwrap_or(p)
+}
+
 /// New charged lines get their bill (line surface + their bridges); removed lines drop theirs.
 /// Runs after bridge registration so a line's bridges are known.
 pub fn register_corridor_works_system(
@@ -309,7 +345,10 @@ pub fn register_corridor_works_system(
             decks.push((b.a, b.b));
             add_to_bill(&mut bill, &b.bridge_type.spec().materials_per_m, b.length_m());
         }
-        let (mid, other_bank) = unload_points(&pts, &decks, &|p| junctions.iter().any(|j| j.distance(p) < 0.5));
+        let busy = |p: Vec2| junctions.iter().any(|j| j.distance(p) < 0.5);
+        let (mid, other_bank) = unload_points(&pts, &decks, &busy);
+        let ashore = |p: Vec2| off_joined_bridges(p, seg.id, &network, &bridges, &busy);
+        let (mid, other_bank) = (ashore(mid), other_bank.map(ashore));
         let owner = OwnerId(seg.owner_slot);
         let yard = book.yard_for(owner, mid);
         book.works.insert(
@@ -441,6 +480,55 @@ fn on_the_way(snap: &LogisticsOrdersSnapshot, site: SiteId, cargo: &str) -> u32 
         .sum()
 }
 
+/// The owner's nearest site with free `cargo` (stock not promised or already asked for), and how much.
+fn nearest_free_stock(
+    owner: OwnerId,
+    mid_m: Vec2,
+    cargo: &str,
+    snap: &LogisticsOrdersSnapshot,
+    works_sites: &[SiteId],
+    asked: &HashMap<(SiteId, String), u32>,
+) -> Option<(SiteId, u32)> {
+    snap.sites
+        .iter()
+        .filter(|s| s.owner == owner && !works_sites.contains(&s.id))
+        // Felled wood is already ordered to the depot; works draw it from there.
+        .filter(|s| s.role != SiteRole::Clearing)
+        .filter_map(|s| {
+            let row = s.stock.iter().find(|r| r.cargo == cargo)?;
+            let a = asked.get(&(s.id, cargo.to_owned())).copied().unwrap_or(0);
+            let free = row.on_hand.saturating_sub(row.reserved_out).saturating_sub(a);
+            (free > 0).then(|| (s.id, free, Vec2::from(s.world_xz).distance(mid_m)))
+        })
+        .min_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)))
+        .map(|(id, free, _)| (id, free))
+}
+
+/// Runs to `site` stuck at a source that has run out while another of the owner's sites has the
+/// cargo free: calling them off lets the bill ask there. None is loaded or on the road.
+fn runs_to_send_elsewhere(
+    owner: OwnerId,
+    mid_tiles: Vec2,
+    site: SiteId,
+    snap: &LogisticsOrdersSnapshot,
+    works_sites: &[SiteId],
+    asked: &HashMap<(SiteId, String), u32>,
+) -> Vec<(crate::economy::logistics::orders::model::OrderId, String)> {
+    snap.orders
+        .iter()
+        .filter(|o| o.sink == site && !o.standing && o.in_flight == 0)
+        .filter(|o| o.status == OrderStatus::Waiting(WaitReason::SourceEmpty))
+        // An entry for this yard means it already asked for or called off runs of this cargo
+        // since the snapshot was taken.
+        .filter(|o| !asked.contains_key(&(site, o.cargo.clone())))
+        .filter(|o| {
+            nearest_free_stock(owner, mid_tiles * TILE_METRES_GAMEPLAY, &o.cargo, snap, works_sites, asked)
+                .is_some_and(|(s, _)| s != o.source)
+        })
+        .map(|o| (o.id, o.cargo.clone()))
+        .collect()
+}
+
 /// Runs to send for a works bill (corridor or power): nearest owner stock for each short cargo.
 #[must_use]
 pub fn plan_works_runs_for(
@@ -466,20 +554,7 @@ pub fn plan_works_runs_for(
         if short == 0 {
             continue;
         }
-        let pick = snap
-            .sites
-            .iter()
-            .filter(|s| s.owner == owner && !works_sites.contains(&s.id))
-            // Felled wood is already ordered to the depot; works draw it from there.
-            .filter(|s| s.role != SiteRole::Clearing)
-            .filter_map(|s| {
-                let row = s.stock.iter().find(|r| r.cargo == m.cargo)?;
-                let a = asked.get(&(s.id, m.cargo.clone())).copied().unwrap_or(0);
-                let free = row.on_hand.saturating_sub(row.reserved_out).saturating_sub(a);
-                (free > 0).then(|| (s.id, free, Vec2::from(s.world_xz).distance(mid_m)))
-            })
-            .min_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)));
-        if let Some((source, free, _)) = pick {
+        if let Some((source, free)) = nearest_free_stock(owner, mid_m, &m.cargo, snap, works_sites, asked) {
             runs.push(WorksRun {
                 source,
                 cargo: m.cargo.clone(),
@@ -554,6 +629,10 @@ pub fn supply_works_bill(row: WorksBillRow<'_>, site: SiteId, pass: &mut WorksSu
         }
         *row.closed = true;
         return (true, 0.0);
+    }
+    for (order, cargo) in runs_to_send_elsewhere(row.owner, row.mid, site, snap, pass.works_sites, pass.asked) {
+        pass.requests.write(LogisticsOrderRequest(LogisticsOrderCommand::Cancel { order }));
+        pass.asked.entry((site, cargo)).or_insert(0);
     }
     let mut ordered = 0.0;
     for run in plan_works_runs_for(row.owner, row.mid, row.bill, site, snap, pass.works_sites, pass.asked) {
@@ -679,23 +758,26 @@ pub fn supply_corridor_works_system(
     }
 }
 
-/// Progress caps for the transport edges of unfinished lines.
+/// Progress caps for the transport edges of unfinished lines, and the word to the network once a
+/// line has its material. Sections where an older road still carries the traffic are not capped.
 pub fn publish_corridor_works_caps_system(
     book: Res<CorridorWorksBook>,
-    network: Res<CorridorNetwork>,
+    mut network: ResMut<CorridorNetwork>,
     directory: Res<TransportEdgeDirectory>,
     mut caps: ResMut<CorridorWorksCaps>,
 ) {
     if !book.is_changed() && !directory.is_changed() {
         return;
     }
+    let finished: Vec<u32> =
+        book.works.values().filter(|w| w.supplied() && network.awaits_works(w.segment_id)).map(|w| w.segment_id).collect();
+    for id in finished {
+        network.finish_works(id);
+    }
     let mut by_edge = HashMap::new();
     for w in book.works.values().filter(|w| !w.supplied()) {
-        let Some(seg) = network.segment(w.segment_id) else {
-            continue;
-        };
         let ratio = w.delivered_ratio();
-        for (a, b) in seg.spans() {
+        for (a, b) in network.sections_led_by(w.segment_id) {
             if let Some(e) = super::corridor_transport::find_edge_id_for_segment(&directory, a, b) {
                 by_edge.insert(e, ratio);
             }
@@ -746,6 +828,32 @@ mod tests {
         let short = [line[0], line[1]];
         assert_eq!(unload_points(&short, &[], &|_| false), (line[1], None));
         assert_eq!(unload_points(&short, &[(Vec2::new(299.0, 236.5), Vec2::new(302.0, 236.5))], &|_| false), (line[0], Some(line[1])));
+    }
+
+    /// Dam scene, 2026-12-23: a line began at the end of another line's bridge, out in the river, and
+    /// its near drop-off was that joint. No truck could unload there, so its own bridge never stood.
+    #[test]
+    fn a_line_that_starts_at_another_bridges_end_unloads_on_solid_ground() {
+        use super::super::bridges::{bridge_for_run, WetRun};
+        use crate::strategic::BuildSiteTile;
+        let road = CorridorKind::Road { tier: RoadTier::Gravel, lanes: 2 };
+        let node = |x: u32| BuildSiteTile { x, z: 40 };
+        let mut net = CorridorNetwork::default();
+        let mut book = BridgeBook::default();
+        let mut ids = Vec::new();
+        for (nodes, a, b) in [([20, 28, 36, 50], 37.5, 50.5), ([50, 57, 64, 71], 50.5, 51.5)] {
+            let id = net.add_segment(road.clone(), node(nodes[0]), node(nodes[3])).expect("line");
+            net.segments.iter_mut().find(|s| s.id == id).expect("added").nodes = nodes.map(node).to_vec();
+            let run = WetRun { a: Vec2::new(a, 40.5), b: Vec2::new(b, 40.5), top_m: 0.0, depth_m: 2.0, current_mps: 0.0 };
+            book.bridges.push(bridge_for_run(id, &road, run, 0.0, None));
+            ids.push(id);
+        }
+        let joint = Vec2::new(50.5, 40.5);
+        let ashore = |p: Vec2, busy: &dyn Fn(Vec2) -> bool| off_joined_bridges(p, ids[1], &net, &book, busy);
+        assert_eq!(ashore(joint, &|_| false), Vec2::new(28.5, 40.5), "over the other bridge, clear of its deck");
+        assert_eq!(ashore(joint, &|p| p.x == 28.5), Vec2::new(20.5, 40.5), "not in a junction");
+        let dry = Vec2::new(57.5, 40.5);
+        assert_eq!(ashore(dry, &|_| false), dry, "solid ground stays");
     }
 
     #[test]
@@ -836,6 +944,35 @@ mod tests {
         let snap = LogisticsOrdersSnapshot { sites: vec![site(1, 1000.0, 1000), pile], ..Default::default() };
         let runs = plan_works_runs(&gravel_works(30.0), SiteId(50), &snap, &[], &HashMap::new());
         assert_eq!(runs, vec![WorksRun { source: SiteId(1), cargo: "Gravel".into(), quantity: 30 }]);
+    }
+
+    /// Dam run, 2026-12-22: 11 gravel runs waited at the empty HQ while another yard held 149 t.
+    #[test]
+    fn a_run_waiting_at_an_empty_source_is_called_off_only_when_another_has_stock() {
+        let works = SiteId(50);
+        let order = |status, in_flight| OrderRow {
+            id: OrderId(4), owner: OwnerId::PLAYER, standing: false, source: SiteId(1), sink: works,
+            source_name: String::new(), sink_name: String::new(), cargo: "Gravel".into(), unit: "t",
+            priority: Priority::Normal, status, status_label: String::new(), quantity: Some(10), delivered: 0, in_flight,
+            remaining: 10, trips_done: 0, trips_planned: 1, vehicles: 0, vehicle_cap: None, next_eta_ticks: None,
+            fill_ratio: None, throughput_per_min: 0.0, lost: 0, created_tick: 0, finished_tick: None,
+        };
+        let called_off = |other: u32, o: OrderRow, asked: &HashMap<(SiteId, String), u32>| {
+            let snap = LogisticsOrdersSnapshot {
+                sites: vec![site(1, 12.0, 0), site(2, 200.0, other)],
+                orders: vec![o],
+                ..Default::default()
+            };
+            runs_to_send_elsewhere(OwnerId::PLAYER, Vec2::new(10.0, 0.0), works, &snap, &[works], asked).len()
+        };
+        let empty = OrderStatus::Waiting(WaitReason::SourceEmpty);
+        let none = HashMap::new();
+        assert_eq!(called_off(149, order(empty, 0), &none), 1);
+        assert_eq!(called_off(0, order(empty, 0), &none), 0, "nowhere better to go");
+        assert_eq!(called_off(149, order(empty, 5), &none), 0, "a truck is on it");
+        assert_eq!(called_off(149, order(OrderStatus::Waiting(WaitReason::NoVehicles), 0), &none), 0);
+        let asked = HashMap::from([((works, "Gravel".to_owned()), 0)]);
+        assert_eq!(called_off(149, order(empty, 0), &asked), 0, "called off once per snapshot");
     }
 
     /// Road lab, 2026-12-22: both lake bridges had their works site on the far bank, so the steel

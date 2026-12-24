@@ -366,8 +366,10 @@ fn bank_toward(
 }
 
 /// Where a truck unloads at a site: its staging area's centre when it has one a truck can reach
-/// (the laydown pad, cleared and joined to the road by its access track), else
-/// [`site_approach_tile`].
+/// (the laydown pad, cleared and joined to the road by its access track). While that tile is still
+/// blocked (a yard just moved into standing trees), the open tile of the pad, else beside it,
+/// nearest its centre: trucks park on the pad, and a trip that began at the building instead drew
+/// them shooting across to it. Without a pad, [`site_approach_tile`].
 fn site_unload_tile(
     centre_t: Vec2,
     toward_t: Vec2,
@@ -375,8 +377,19 @@ fn site_unload_tile(
     field: Option<&super::offroad_speed::OffroadSpeedField>,
 ) -> Vec2 {
     if let (Some((_, Some(area))), Some(field)) = (site, field) {
-        if !field.is_empty() && field.mul_at(area.centre.floor().as_ivec2()) > 0.0 {
-            return area.centre;
+        if !field.is_empty() {
+            if field.mul_at(area.centre.floor().as_ivec2()) > 0.0 {
+                return area.centre;
+            }
+            let on_pad = area
+                .tiles
+                .iter()
+                .filter(|t| field.mul_at(**t) > 0.0)
+                .map(|t| t.as_vec2() + Vec2::splat(0.5))
+                .min_by(|a, b| a.distance_squared(area.centre).total_cmp(&b.distance_squared(area.centre)));
+            if let Some(p) = on_pad.or_else(|| nearest_passable_near(area.centre, toward_t, field)) {
+                return p;
+            }
         }
     }
     site_approach_tile(centre_t, toward_t, site.and_then(|(fp, _)| fp), field)
@@ -1282,6 +1295,25 @@ mod glide_tests {
         assert!(longest < 0.05 * dt * 1.5, "hopped {longest}");
         assert!(stood < 12, "stood still for {stood} frames while driving");
         assert!((last - 0.3).abs() < 1e-5, "stops at the held place");
+    }
+
+    /// Dam run, 2026-12-23: the HQ yard had moved into trees, trips began 4 tiles up the hill beside
+    /// the HQ building, and trucks were drawn sliding there across a road bend.
+    #[test]
+    fn a_trip_starts_at_the_yard_even_while_its_centre_is_blocked() {
+        use crate::construction::site_staging::SiteStagingArea;
+        use crate::systems::navigation::offroad_speed::OffroadSpeedField;
+        let mut field = OffroadSpeedField { width: 40, height: 40, mul: vec![1.0; 1600], ..Default::default() };
+        let tiles: Vec<IVec2> = (0..3).flat_map(|x| (0..5).map(move |y| IVec2::new(10 + x, 10 + y))).collect();
+        let area = SiteStagingArea { tiles: tiles.clone(), centre: Vec2::new(11.5, 12.5) };
+        let (building, away) = (Vec2::new(16.5, 12.5), Vec2::new(30.5, 12.5));
+        let start = |field: &OffroadSpeedField| site_unload_tile(building, away, Some((None, Some(&area))), Some(field));
+        assert_eq!(start(&field), area.centre);
+        field.mul[12 * 40 + 11] = 0.0;
+        assert!(tiles.contains(&start(&field).floor().as_ivec2()), "another tile of the pad");
+        for t in &tiles { field.mul[(t.y * 40 + t.x) as usize] = 0.0; }
+        let beside = start(&field);
+        assert!(beside.distance(area.centre) <= 3.0 && beside.distance(building) > 2.0, "beside the pad: {beside}");
     }
 
     #[test]
