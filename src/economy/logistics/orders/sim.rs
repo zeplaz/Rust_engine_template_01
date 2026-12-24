@@ -218,6 +218,9 @@ const UNREACHABLE_RETRY_TICKS: u32 = 30;
 /// load goes back into the source's stock and the vehicle is free again. Without it a washed-out
 /// bridge parks every truck of a class at its source for good and starves reachable orders.
 pub const NO_ROUTE_GIVE_UP: u16 = 10;
+/// The same for a truck: the order waits by itself until its road is there, so holding the truck
+/// longer only keeps it from other work.
+pub const TRUCK_NO_ROUTE_GIVE_UP: u16 = 2;
 
 /// A truck this close (m) to the start of a planned leg takes the leg from its start.
 const LEG_START_SNAP_M: f32 = 4.0;
@@ -1939,7 +1942,8 @@ impl LogisticsOrderSim {
                 // straight-line "teleport" across whatever lies between.
                 if mode_travel_ticks(travel, mode, a.source, a.sink, v.speed_mps).is_none() {
                     v.no_route_retries = v.no_route_retries.saturating_add(1);
-                    if v.no_route_retries < NO_ROUTE_GIVE_UP {
+                    let give_up = if mode.is_rail() { NO_ROUTE_GIVE_UP } else { TRUCK_NO_ROUTE_GIVE_UP };
+                    if v.no_route_retries < give_up {
                         v.phase = VehiclePhase::Loading(Leg::new(UNREACHABLE_RETRY_TICKS));
                         return;
                     }

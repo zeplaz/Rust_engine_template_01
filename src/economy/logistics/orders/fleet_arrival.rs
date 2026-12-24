@@ -78,15 +78,38 @@ impl LogisticsOrderSim {
         self.vehicles.values().filter(|v| v.home == home && !v.mode.is_rail()).count()
     }
 
+    /// The waiting kind (row of [`Self::waiting_fleets`]) with the smallest share of its trucks here;
+    /// the first listed on a tie. Taking the rows in order filled a small yard with dry-goods trucks
+    /// and left every tanker outside, so nothing that needs diesel could ever be built.
+    fn next_waiting_kind(&self, home: SiteId) -> Option<usize> {
+        let share = |w: &WaitingTrucks| {
+            let here = self
+                .vehicles
+                .values()
+                .filter(|v| v.home == home && v.class_mask == w.class_mask && v.capacity_units == w.capacity_units)
+                .count() as u64;
+            (here, here + u64::from(w.count))
+        };
+        // Compared as fractions by cross-multiplying: whole numbers, so every run agrees.
+        let rows = self.waiting_fleets.get(&home)?;
+        (0..rows.len()).min_by(|&a, &b| {
+            let ((here_a, all_a), (here_b, all_b)) = (share(&rows[a]), share(&rows[b]));
+            (here_a * all_b).cmp(&(here_b * all_a))
+        })
+    }
+
     /// Bring in the next waiting truck of `home`. `false` when none came.
     pub fn admit_waiting_truck(&mut self, home: SiteId) -> bool {
         if !self.sites.contains_key(&home) {
             return false;
         }
+        let Some(kind) = self.next_waiting_kind(home) else {
+            return false;
+        };
         let Some(rows) = self.waiting_fleets.get_mut(&home) else {
             return false;
         };
-        let next = rows.first_mut().map(|w| {
+        let next = rows.get_mut(kind).map(|w| {
             w.count = w.count.saturating_sub(1);
             LogisticsOrderCommand::AddVehicle {
                 owner: w.owner,
@@ -300,6 +323,21 @@ mod tests {
         assert_eq!(trucks(&app), (1, 2), "paused");
         steps(&mut app, 20);
         assert_eq!(trucks(&app), (3, 0));
+    }
+
+    #[test]
+    fn a_small_yard_gets_some_of_every_kind_of_truck() {
+        let (mut app, hq) = game();
+        let home = SiteId(1);
+        lay(&mut app, hq);
+        app.world_mut().get_mut::<DepotYard>(hq).expect("yard").bays.truncate(4);
+        app.update();
+        let fleet = [(CargoClassMask::FREIGHT, 10, 12.0, 26), (CargoClassMask::TANKER, 20, 11.0, 13)];
+        app.world_mut().resource_mut::<LogisticsOrderSimRes>().sim.expect_fleet(OwnerId::PLAYER, home, &fleet);
+        steps(&mut app, 60);
+        assert_eq!(trucks(&app), (4, 35));
+        let sim = &app.world().resource::<LogisticsOrderSimRes>().sim;
+        assert_eq!(sim.vehicles.values().filter(|v| v.class_mask == CargoClassMask::TANKER).count(), 1);
     }
 
     #[test]

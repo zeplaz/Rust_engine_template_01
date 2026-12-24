@@ -156,11 +156,11 @@ pub fn sync_road_report_system(
                 .count();
             vec![
                 if bridge { format!("{} bridge", tier.label()) } else { tier.label().to_owned() },
-                format!("Speed: {:.0} km/h, {} lane(s)", tier.spec().speed_kmh, tier.spec().lanes_default),
+                format!("Speed: {:.0} km/h, {}", tier.spec().speed_kmh, crate::gui::style::widgets::counted(tier.spec().lanes_default as usize, "lane")),
                 format!("From ({},{}) to ({},{})", a.x, a.y, b.x, b.y),
                 format!("Length: {:.0} m", ca.distance(cb) * TILE_METRES_GAMEPLAY),
                 format!("Condition: {condition}"),
-                format!("Traffic: {traffic} truck(s) routed"),
+                format!("Traffic: {} routed", crate::gui::style::widgets::counted(traffic, "truck")),
             ]
         })
         .unwrap_or_default();

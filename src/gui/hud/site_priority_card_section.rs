@@ -46,9 +46,9 @@ pub fn site_priority_line(snap: &LogisticsOrdersSnapshot, site: SiteId) -> Strin
     let waiting = receiving_sites(snap);
     let tail = if waiting.iter().any(|s| s.id == site) {
         format!(
-            "about {:.0}% of trucks among {} site(s) waiting",
+            "about {:.0}% of trucks among {} waiting",
             priority_share_fraction(&waiting, site) * 100.0,
-            waiting.len()
+            crate::gui::style::widgets::counted(waiting.len(), "site")
         )
     } else {
         "applies when this site waits for deliveries".to_owned()

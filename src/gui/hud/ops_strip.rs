@@ -166,6 +166,7 @@ fn update_ops_strip_zone_lines_system(
         Query<&mut Text, With<OpsStripAlerts>>,
         Query<&mut Text, With<OpsStripAlertBadgeText>>,
     )>,
+    mut tips: Query<(&OpsStripZone, &mut crate::gui::style::widgets::UiTooltip)>,
     mut cache: Local<OpsStripZoneCache>,
 ) {
     // The line shows minutes: re-shape it only when the minute (or pause / speed) changes.
@@ -187,6 +188,10 @@ fn update_ops_strip_zone_lines_system(
         let line = crate::sim::effects::format_ops_strip_alert_text(log);
         for mut t in qs.p1().iter_mut() {
             crate::gui::style::widgets::set_text_if_changed(&mut t, line.clone());
+        }
+        let full = crate::sim::effects::ops_strip_alert_full_text(log);
+        for (_, mut tip) in tips.iter_mut().filter(|(zone, _)| **zone == OpsStripZone::Alerts) {
+            tip.0.clone_from(&full);
         }
         // The badge counts the same alerts the line names (it used to count missions).
         let badge = format_ops_strip_alert_badge(p0 + p1);
@@ -372,6 +377,31 @@ mod tests {
         let w = format_sim_tick_line(42, false, 1.0).chars().count();
         assert_eq!(format_sim_tick_line(42, true, 50.0).chars().count(), w);
         assert!(format_sim_tick_line(90_000, true, 10.0).starts_with("Day 2"));
+    }
+
+    /// "Truck yard full: 17 trucks wait for a fr" was all the strip ever showed.
+    #[test]
+    fn a_long_alert_shows_its_first_sentence_and_the_rest_on_hover() {
+        use crate::sim::effects::{PlayerEventCategory, PlayerEventLog, PlayerEventRow, PlayerEventSeverity};
+        let label = crate::economy::logistics::orders::fleet_arrival::yard_full_text(17);
+        let mut log = PlayerEventLog::default();
+        log.rows.push_back(PlayerEventRow {
+            tick: 1,
+            category: PlayerEventCategory::Build,
+            severity: PlayerEventSeverity::Warn,
+            label: label.clone(),
+            target_ref: String::new(),
+            effect_id: 1,
+            parent_id: None,
+            dispatch_ok: true,
+        });
+        let mut app = App::new();
+        app.insert_resource(log).init_resource::<SimControlState>().add_systems(Update, update_ops_strip_zone_lines_system);
+        let line = app.world_mut().spawn((Text::new(""), OpsStripAlerts)).id();
+        let zone = app.world_mut().spawn((OpsStripZone::Alerts, crate::gui::style::widgets::UiTooltip(String::new()))).id();
+        app.update();
+        assert_eq!(app.world().get::<Text>(line).unwrap().0, "Truck yard full: 17 trucks wait for a free bay.");
+        assert_eq!(app.world().get::<crate::gui::style::widgets::UiTooltip>(zone).unwrap().0, label);
     }
 
     #[test]

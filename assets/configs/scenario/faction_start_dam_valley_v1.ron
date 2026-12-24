@@ -48,8 +48,10 @@
                 (cargo: "engineering", amount: 150),
             ],
             fleet: [
-                (class: Freight, count: 40, capacity: 20, speed_mps: 12.0),
-                (class: Tanker, count: 2, capacity: 20, speed_mps: 11.0),
+                // Fits the 26 bays of the first yard: trucks that wait outside stop the depot from
+                // building the kind it is short of.
+                (class: Freight, count: 20, capacity: 20, speed_mps: 12.0),
+                (class: Tanker, count: 5, capacity: 20, speed_mps: 11.0),
                 (class: Troop, count: 1, capacity: 12, speed_mps: 15.0),
             ],
             formations: [],

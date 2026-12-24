@@ -876,6 +876,17 @@ fn on_the_way(snap: &LogisticsOrdersSnapshot, site: SiteId, cargo: &str) -> u32 
         .sum()
 }
 
+/// Units of `cargo` at `site` that open one-off runs will still fetch, no truck on them yet: the
+/// stock row does not show them as reserved. Without this one small pile was promised again to a
+/// new run each time the orders were read.
+fn promised_out(snap: &LogisticsOrdersSnapshot, site: SiteId, cargo: &str) -> u32 {
+    snap.orders
+        .iter()
+        .filter(|o| o.source == site && o.cargo == cargo && !o.standing && !o.status.is_terminal())
+        .map(|o| o.remaining.saturating_sub(o.in_flight))
+        .sum()
+}
+
 /// The owner's nearest site with free `cargo` (stock not promised or already asked for), and how much.
 fn nearest_free_stock(
     owner: OwnerId,
@@ -893,7 +904,8 @@ fn nearest_free_stock(
         .filter_map(|s| {
             let row = s.stock.iter().find(|r| r.cargo == cargo)?;
             let a = asked.get(&(s.id, cargo.to_owned())).copied().unwrap_or(0);
-            let free = row.on_hand.saturating_sub(row.reserved_out).saturating_sub(a);
+            let promised = row.reserved_out + promised_out(snap, s.id, cargo) + a;
+            let free = row.on_hand.saturating_sub(promised);
             (free > 0).then(|| (s.id, free, Vec2::from(s.world_xz).distance(mid_m)))
         })
         .min_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)))
@@ -1636,6 +1648,20 @@ mod tests {
         assert_eq!(called_off(149, order(OrderStatus::Waiting(WaitReason::NoVehicles), 0), &none), 0);
         let asked = HashMap::from([((works, "Gravel".to_owned()), 0)]);
         assert_eq!(called_off(149, order(empty, 0), &asked), 0, "called off once per snapshot");
+
+        // Dam run, 2026-12-24: 38 runs of 16 t were booked on one pile of 16 t.
+        let sent = |far: u32| {
+            let booked = OrderRow { remaining: 16, ..order(OrderStatus::Waiting(WaitReason::NoVehicles), 0) };
+            let snap = LogisticsOrdersSnapshot {
+                sites: vec![site(1, 12.0, 16), site(2, 200.0, far)],
+                orders: vec![booked],
+                ..Default::default()
+            };
+            let runs = plan_works_runs(&gravel_works(106.0), works, &snap, &[works], &HashMap::new());
+            runs.iter().map(|r| (r.source, r.quantity)).collect::<Vec<_>>()
+        };
+        assert_eq!(sent(100), [(SiteId(2), 90)], "the pile is spoken for, so the rest comes from the next one");
+        assert_eq!(sent(0), [], "nothing free, nothing booked");
     }
 
     /// Road lab, 2026-12-22: both lake bridges had their works site on the far bank, so the steel

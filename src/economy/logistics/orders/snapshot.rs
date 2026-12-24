@@ -310,6 +310,24 @@ impl LogisticsOrdersSnapshot {
     }
 }
 
+/// Site rows whose names a player can tell apart: plants that share a name get their tile added.
+fn with_distinct_plant_names(meta: &BTreeMap<SiteId, SiteMeta>) -> std::borrow::Cow<'_, BTreeMap<SiteId, SiteMeta>> {
+    let plants = || meta.iter().filter(|(_, m)| m.role == SiteRole::Plant);
+    let mut count: BTreeMap<&str, u32> = BTreeMap::new();
+    for (_, m) in plants() {
+        *count.entry(m.name.as_str()).or_default() += 1;
+    }
+    let shared: Vec<SiteId> = plants().filter(|(_, m)| count[m.name.as_str()] > 1).map(|(id, _)| *id).collect();
+    let mut out = std::borrow::Cow::Borrowed(meta);
+    for id in shared {
+        if let Some(m) = out.to_mut().get_mut(&id) {
+            let [x, z] = m.world_xz.map(|v| (v / METRES_PER_TILE).floor() as i32);
+            m.name = format!("{} ({x}, {z})", m.name);
+        }
+    }
+    out
+}
+
 fn site_name(meta: &BTreeMap<SiteId, SiteMeta>, sim: &LogisticsOrderSim, id: SiteId) -> String {
     meta.get(&id)
         .map(|m| m.name.clone())
@@ -360,6 +378,8 @@ pub fn build_snapshot_with_forecast(
     travel: &dyn TravelModel,
     forecast: Option<&LogisticsCostForecastBook>,
 ) -> LogisticsOrdersSnapshot {
+    let named = with_distinct_plant_names(meta);
+    let meta = &*named;
     let mut snap = LogisticsOrdersSnapshot {
         tick: sim.tick,
         cancel_refused: sim.uncancellable_orders().map(|id| (id, CANCEL_HELD_REASON)).collect(),

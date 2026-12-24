@@ -118,6 +118,12 @@ pub fn ui_slider_drag(interaction: &DeprecatedInteraction, cursor: &RelativeCurs
 #[derive(Component)]
 pub struct UiScroll;
 
+/// "1 truck", "2 trucks": a count with its noun (regular plurals only).
+#[must_use]
+pub fn counted(n: usize, noun: &str) -> String {
+    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
+}
+
 /// Hover text, shown near the cursor by [`UiWidgetsPlugin`].
 #[derive(Component, Clone, Debug)]
 pub struct UiTooltip(pub String);
@@ -808,6 +814,12 @@ pub(crate) mod test_support {
 mod tests {
     use super::test_support::init_ok;
     use super::*;
+
+    #[test]
+    fn one_of_a_thing_is_not_plural() {
+        assert_eq!((counted(1, "truck"), counted(0, "line")), ("1 truck".to_owned(), "0 lines".to_owned()));
+    }
+
 
     #[test]
     fn widget_systems_have_disjoint_queries() {

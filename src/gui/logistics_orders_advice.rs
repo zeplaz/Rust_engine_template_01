@@ -16,7 +16,7 @@ pub fn blocked_advice(row: &OrderRow) -> Option<String> {
         OrderStatus::Waiting(reason) => match reason {
             WaitReason::NoVehicles => (
                 "Raise this order's priority, cancel another to free trucks, or build the truck yard your first trucks wait for".to_string(),
-                "all your compatible vehicles are busy or have not arrived yet".to_string(),
+                "all your compatible vehicles are busy, kept back for urgent orders, or have not arrived yet".to_string(),
             ),
             WaitReason::NoCompatibleVehicle => (
                 "Cancel this order and send a cargo your fleet can carry".to_string(),
@@ -27,8 +27,8 @@ pub fn blocked_advice(row: &OrderRow) -> Option<String> {
                 format!("{source} has no unreserved {cargo}"),
             ),
             WaitReason::Unreachable => (
-                format!("Restore a route from {source} to {sink}"),
-                "no route".to_string(),
+                format!("Build or reopen the road from {source} to {sink}, bridges included"),
+                format!("no road or open ground lets a truck reach {sink} from {source}"),
             ),
             WaitReason::NoDemand => (
                 "Cancel this line and create it again under New order".to_string(),
@@ -170,6 +170,9 @@ mod tests {
             blocked_advice(&row(OrderStatus::Waiting(WaitReason::SourceEmpty))).as_deref(),
             Some("Do: Restock Depot or reorder from another source · Why: Depot has no unreserved ammo")
         );
+        let cut = blocked_advice(&row(OrderStatus::Waiting(WaitReason::Unreachable))).unwrap();
+        assert!(cut.starts_with("Do: Build or reopen the road from Depot to Front"), "{cut}");
+        assert!(!cut.contains("busy"));
         assert!(blocked_advice(&row(OrderStatus::Paused))
             .unwrap()
             .starts_with("Do: Press Resume"));

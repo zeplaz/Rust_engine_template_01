@@ -1309,6 +1309,10 @@ fn saved_sites_rebind_by_name_owner_role_within_a_tile() {
     meta.world_xz = [100.0, 100.0];
     meta.owner = OwnerId(3);
     assert!(!saved_site_matches(&saved, &meta));
+    // Plants were once saved under their catalog id and an entity number.
+    let old = SavedSite { name: "industrial_oil_well #2623".into(), role: SiteRole::Plant, ..saved };
+    let plant = SiteMeta { name: "Oil Well".into(), owner: OwnerId(2), role: SiteRole::Plant, world_xz: [100.0, 100.0] };
+    assert!(saved_site_matches(&old, &plant));
 }
 
 #[test]
@@ -2150,7 +2154,7 @@ fn loaded_truck_gives_up_a_trip_whose_road_broke_and_serves_a_reachable_order() 
     assert!(matches!(sim.vehicles[&t].phase, VehiclePhase::Loading(_) | VehiclePhase::ToPickup(_)));
     // Bridge to the front gone: depot <-> site still open.
     let broken = Distances::default().with(1, 2, 100.0);
-    for _ in 0..(u32::from(super::sim::NO_ROUTE_GIVE_UP) + 2) * 31 {
+    for _ in 0..(u32::from(super::sim::TRUCK_NO_ROUTE_GIVE_UP) + 2) * 31 {
         sim.tick(&broken);
     }
     assert_eq!(sim.orders[&cut].stats.in_flight, 0, "trip released");
@@ -2281,6 +2285,38 @@ fn provenance_frame(app: &mut bevy::app::App) {
 
 fn provenance_sim(app: &bevy::app::App) -> &LogisticsOrderSim {
     &app.world().resource::<super::plugin::LogisticsOrderSimRes>().sim
+}
+
+/// Two wells are both "Oil Well": the tile tells them apart, in the site list and in orders.
+#[test]
+fn plants_with_the_same_name_show_their_tile() {
+    let (mut sim, d) = world();
+    let order = run(&mut sim, cement(), SITE, 5);
+    let plant = |x: f32| SiteMeta { name: "Oil Well".into(), owner: OwnerId::PLAYER, role: SiteRole::Plant, world_xz: [x, 32.0] };
+    let mut meta: BTreeMap<SiteId, SiteMeta> = [(SITE, plant(160.0))].into_iter().collect();
+    assert_eq!(build_snapshot(&sim, &meta, &d).site(SITE).expect("site").name, "Oil Well");
+    meta.insert(FRONT, plant(320.0));
+    let snap = build_snapshot(&sim, &meta, &d);
+    assert_eq!(snap.site(FRONT).expect("site").name, "Oil Well (20, 2)");
+    assert_eq!(snap.orders.iter().find(|o| o.id == order).expect("order").sink_name, "Oil Well (10, 2)");
+}
+
+/// An order no truck was ever sent on read "vehicles busy" for good: its way was never looked for.
+#[test]
+fn an_order_with_no_way_says_so_before_any_truck_is_sent() {
+    use crate::systems::navigation::offroad_speed::OffroadSpeedField;
+    let (mut app, vehicle, order) = provenance_app();
+    app.world_mut().resource_mut::<super::plugin::LogisticsOrderSimRes>().sim.vehicles.remove(&vehicle);
+    {
+        let mut field = app.world_mut().resource_mut::<OffroadSpeedField>();
+        for z in 0..20 {
+            field.mul[z * 40 + 12] = 0.0;
+        }
+    }
+    for _ in 0..3 {
+        provenance_frame(&mut app);
+    }
+    assert_eq!(provenance_sim(&app).orders[&order].status, OrderStatus::Waiting(WaitReason::Unreachable));
 }
 
 /// Trees between depot and site, roads changing elsewhere all the while: the truck is not kept

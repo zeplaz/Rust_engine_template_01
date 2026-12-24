@@ -157,6 +157,24 @@ pub struct InfraSinks<'w> {
     repair_requests: Option<MessageWriter<'w, RoadRepairRequest>>,
 }
 
+/// Road sections an upgrade may be ordered for: each once, at the tier it stands at now, without
+/// those a line already ordered still waits for material on. The old line stays under its upgrade,
+/// so reading every line ordered (and paid for) the same upgrade again each time.
+fn upgradable_sections(net: &CorridorNetwork) -> Vec<(BuildSiteTile, BuildSiteTile, RoadTier)> {
+    let key = |a: BuildSiteTile, b: BuildSiteTile| ((a.x, a.z).min((b.x, b.z)), (a.x, a.z).max((b.x, b.z)));
+    let on_order: HashSet<_> = net
+        .segments
+        .iter()
+        .filter(|s| !s.kind.is_rail() && net.awaits_works(s.id))
+        .flat_map(|s| s.spans())
+        .map(|(a, b)| key(a, b))
+        .collect();
+    net.road_spans()
+        .filter(|(_, a, b)| !on_order.contains(&key(*a, *b)))
+        .filter_map(|(s, a, b)| Some((a, b, s.kind.road_tier()?)))
+        .collect()
+}
+
 fn centre(t: BuildSiteTile) -> Vec2 {
     Vec2::new(t.x as f32 + 0.5, t.z as f32 + 0.5)
 }
@@ -205,9 +223,8 @@ impl InfraInputs<'_> {
                     if !on.is_empty() {
                         blocked.push(on);
                     }
-                    if let CorridorKind::Road { tier, .. } = seg.kind {
+                    if matches!(seg.kind, CorridorKind::Road { .. }) {
                         let id = dir.and_then(|d| crate::construction::find_edge_id_for_segment(d, a, b));
-                        let vc = id.and_then(|id| self.flow.as_deref().and_then(|f| f.by_edge.get(&id))).map_or(0.0, |f| f.vc());
                         if may_repair
                             && seg.owner_slot == slot
                             && id.is_some_and(|id| self.condition.as_deref().is_some_and(|c| c.damage(id) >= rebuild))
@@ -215,8 +232,14 @@ impl InfraInputs<'_> {
                         {
                             damaged.push((a, b));
                         }
-                        roads.push((a, b, tier, vc));
                     }
+                }
+            }
+            for (a, b, tier) in upgradable_sections(net) {
+                if near((centre(a) + centre(b)) * 0.5) {
+                    let id = dir.and_then(|d| crate::construction::find_edge_id_for_segment(d, a, b));
+                    let vc = id.and_then(|id| self.flow.as_deref().and_then(|f| f.by_edge.get(&id))).map_or(0.0, |f| f.vc());
+                    roads.push((a, b, tier, vc));
                 }
             }
         }
@@ -414,6 +437,19 @@ mod tests {
         assert_eq!(plan_infrastructure(&v, &t(), 10.0, 60.0), Some(InfraAction::Repair { a: tile(0, 4), b: tile(8, 4) }), "a damaged road is mended first");
         v.blocked = vec![vec![IVec2::new(3, 0)]];
         assert_eq!(plan_infrastructure(&v, &t(), 10.0, 60.0), Some(InfraAction::ClearRubble { tiles: vec![IVec2::new(3, 0)] }));
+    }
+
+    #[test]
+    fn an_upgrade_on_order_or_done_is_not_ordered_again() {
+        let road = |tier| CorridorKind::Road { tier, lanes: 2 };
+        let mut net = CorridorNetwork::default();
+        net.add_segment(road(RoadTier::Gravel), tile(0, 0), tile(7, 0)).expect("old road");
+        assert_eq!(upgradable_sections(&net), vec![(tile(0, 0), tile(7, 0), RoadTier::Gravel)]);
+        let paved = net.add_segment(road(RoadTier::Paved), tile(0, 0), tile(7, 0)).expect("upgrade");
+        net.mark_charged(paved, 1);
+        assert!(upgradable_sections(&net).is_empty(), "ordered, waiting for its material");
+        net.finish_works(paved);
+        assert_eq!(upgradable_sections(&net), vec![(tile(0, 0), tile(7, 0), RoadTier::Paved)], "the gravel under it is gone from view");
     }
 
     #[test]

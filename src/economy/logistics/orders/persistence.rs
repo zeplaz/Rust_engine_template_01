@@ -47,12 +47,17 @@ pub struct LogisticsOrdersSave {
     pub sites: Vec<SavedSite>,
 }
 
-/// Same endpoint after a reload: same name, owner and role, within one tile.
+/// Same endpoint after a reload: same name, owner and role, within one tile. Older saves name a
+/// plant `<catalog id> #<entity>`, a number that means nothing in another session.
 #[must_use]
 pub fn saved_site_matches(saved: &SavedSite, meta: &SiteMeta) -> bool {
     let dx = saved.world_xz[0] - meta.world_xz[0];
     let dz = saved.world_xz[1] - meta.world_xz[1];
-    saved.name == meta.name
+    let old_plant_name = || {
+        saved.role == SiteRole::Plant
+            && saved.name.rsplit_once(" #").is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    (saved.name == meta.name || old_plant_name())
         && saved.owner == meta.owner
         && saved.role == meta.role
         && dx * dx + dz * dz <= METRES_PER_TILE * METRES_PER_TILE

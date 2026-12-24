@@ -775,6 +775,26 @@ fn cut_pairs_orders_need(
         .collect()
 }
 
+/// Hauls of open orders whose way was never looked for. Only a truck on a pair asked for its plan,
+/// so an order that got no truck could not tell "no route" from "no free truck".
+fn unplanned_order_pairs(
+    sim: &crate::economy::logistics::orders::LogisticsOrderSim,
+    book: &SiteLegRouteBook,
+    registry: &LogisticsSiteRegistry,
+) -> std::collections::BTreeSet<(SiteId, SiteId)> {
+    // A full book drops its oldest pairs: these would push out driven ones and come back each frame.
+    let room = LEG_BOOK_CAP.saturating_sub(book.legs.len());
+    let placed = |site: SiteId| registry.travel.positions.contains_key(&site);
+    let pairs: std::collections::BTreeSet<_> = sim
+        .orders
+        .values()
+        .filter(|o| o.status.accepts_trips() && o.source != o.sink)
+        .map(|o| (o.source, o.sink))
+        .filter(|(a, b)| !book.legs.contains_key(&(*a, *b)) && placed(*a) && placed(*b))
+        .collect();
+    pairs.into_iter().take(room).collect()
+}
+
 /// RD-1/RD-3 truck route planner. Sole writer of [`SiteLegRouteBook`]: plans every site pair a
 /// vehicle drives (re-plans all when a road is built, flooded, buried or cleared). The order sim
 /// times trips from it, presentation draws trucks along it.
@@ -845,6 +865,7 @@ pub fn plan_site_leg_routes_system(
     let mut wanted: std::collections::BTreeSet<_> =
         sim.sim.vehicles.values().filter_map(vehicle_leg_pair).filter(|(a, b)| a != b).collect();
     wanted.extend(cut_pairs_orders_need(&sim.sim, &book));
+    wanted.extend(unplanned_order_pairs(&sim.sim, &book, &registry));
     let book = &mut *book;
     // Check cached legs as well as wanted legs. The order step can dispatch a truck onto an
     // inactive cached pair and advance it before the planner runs again.

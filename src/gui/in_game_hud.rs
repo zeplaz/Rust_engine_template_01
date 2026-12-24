@@ -578,6 +578,7 @@ fn spawn_simulation_command_shell(
                             BackgroundColor(Color::NONE),
                             BorderColor::all(Color::NONE),
                             OpsStripZone::Alerts,
+                            crate::gui::style::widgets::UiTooltip("No alerts".to_string()),
                         ))
                         .with_children(|c| {
                             c.spawn((

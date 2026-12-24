@@ -623,6 +623,16 @@ pub fn grant_yard_handover_trains(
     }
 }
 
+/// What the player calls a plant: its catalog name, or its id in plain words when the catalog has
+/// none. Never an entity number.
+fn plant_name(registry: Option<&crate::construction::BuildingDefinitionRegistry>, id: &str) -> String {
+    registry
+        .and_then(|r| r.get(id))
+        .map(|def| def.display_name.trim())
+        .filter(|name| !name.is_empty())
+        .map_or_else(|| id.replace('_', " "), str::to_owned)
+}
+
 /// Activated industrial facilities become plant endpoints (sources/sinks for runs and lines).
 ///
 /// A finished building was a `Construction` endpoint while it was being built; it keeps its site
@@ -639,9 +649,10 @@ pub fn tag_flow_facilities_as_order_sites(
         Without<LogisticsSiteRoot>,
     >,
     slots: Query<&FactionSlot>,
+    registry: Option<Res<crate::construction::BuildingDefinitionRegistry>>,
 ) {
     for (entity, node, existing, built) in nodes {
-        let name = format!("{} #{}", node.catalog_id, entity.index());
+        let name = plant_name(registry.as_deref(), &node.catalog_id);
         match existing {
             None => {
                 commands.entity(entity).insert(LogisticsOrderSite {
@@ -677,9 +688,10 @@ pub fn tag_mfg_facilities_as_order_sites(
         ),
     >,
     slots: Query<&FactionSlot>,
+    registry: Option<Res<crate::construction::BuildingDefinitionRegistry>>,
 ) {
     for (entity, node, existing, built) in nodes {
-        let name = format!("{} #{}", node.blueprint_id, entity.index());
+        let name = plant_name(registry.as_deref(), &node.blueprint_id);
         match existing {
             None => {
                 commands.entity(entity).insert(LogisticsOrderSite {
@@ -1046,6 +1058,17 @@ pub fn try_hydrate_logistics_orders_overlay_on_bundle_dir(
 #[cfg(test)]
 mod reload_tests {
     use super::*;
+
+    #[test]
+    fn a_plant_goes_by_its_catalog_name() {
+        use crate::construction::building_definitions::{default_buildings_dir, load_building_definitions_from_dir};
+        let registry = load_building_definitions_from_dir(default_buildings_dir());
+        let name = plant_name(Some(&registry), "utilities_coal_plant");
+        assert_eq!(name, registry.get("utilities_coal_plant").expect("catalog row").display_name);
+        assert!(!name.contains('_') && !name.contains('#'), "{name}");
+        assert_eq!(plant_name(None, "grid_substation"), "grid substation");
+    }
+
     use crate::io::save::{PlayHydrateResetRequested, WorldSaveBundleSettings};
 
     fn load(app: &mut App) {

@@ -610,7 +610,7 @@ pub fn apply_panel_action(
             if advice.commands.is_empty() {
                 state.ok("nothing to supply: every demand has a line or no depot holds the cargo");
             } else {
-                state.ok(format!("Started {} supply line(s)", advice.commands.len()));
+                state.ok(format!("Started {}", crate::gui::style::widgets::counted(advice.commands.len(), "supply line")));
                 out = advice.commands.into_iter().map(LogisticsOrderCommand::automatic).collect();
             }
         }
@@ -1269,7 +1269,7 @@ fn build_demands_tab(root: &mut ChildSpawnerCommands<'_>, look: &Look, state: &L
         button(
             root,
             look,
-            format!("Auto-supply: start {} line(s) from nearest stocked depots", advice.commands.len()),
+            format!("Auto-supply: start {} from nearest stocked depots", crate::gui::style::widgets::counted(advice.commands.len(), "line")),
             PanelAction::AutoSupply,
             BtnStyle::Act,
         );
@@ -1316,7 +1316,7 @@ fn build_demands_tab(root: &mut ChildSpawnerCommands<'_>, look: &Look, state: &L
                 extra.push(format!("empty in {}", format_eta(t)));
             }
             if let (Some(n), Some(rt)) = (d.trucks_needed, d.round_trip_ticks) {
-                extra.push(format!("needs {n} trucks (round trip {})", format_eta(rt)));
+                extra.push(format!("needs {} (round trip {})", crate::gui::style::widgets::counted(n as usize, "truck"), format_eta(rt)));
             }
             if d.shortfall_total > 0 {
                 extra.push(format!("short {} {}", d.shortfall_total, d.unit));
@@ -1346,7 +1346,7 @@ fn build_demands_tab(root: &mut ChildSpawnerCommands<'_>, look: &Look, state: &L
                     }
                 });
             } else {
-                label(c, look, format!("served by {} line(s)", d.served_by), look.muted());
+                label(c, look, format!("served by {}", crate::gui::style::widgets::counted(d.served_by as usize, "line")), look.muted());
             }
         });
     }
