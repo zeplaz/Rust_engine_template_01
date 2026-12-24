@@ -204,7 +204,9 @@ impl CorridorWorksBook {
             })
             .collect();
         let yards = yards
-            .filter(|(site, ..)| self.open_at(**site).any(|w| !is_lot_works(w.segment_id)))
+            .filter(|(site, ..)| {
+                self.open_at(**site).any(|w| !is_lot_works(w.segment_id)) || self.repair_at(**site)
+            })
             .map(|(site, order, area, id)| {
                 let waiting = self.restored_yards.iter().find(|y| y.site == *site).map(|y| &y.used);
                 SavedWorksYard {
@@ -251,6 +253,13 @@ impl CorridorWorksBook {
     /// Unfinished lines supplied from `site`'s yard, oldest first.
     pub fn open_at(&self, site: CorridorWorksSite) -> impl Iterator<Item = &CorridorWorks> {
         self.works.values().filter(move |w| w.uses(site))
+    }
+
+    /// Whether a road repair, supplied or not, still has this yard: its material stays returnable.
+    fn repair_at(&self, site: CorridorWorksSite) -> bool {
+        self.works
+            .values()
+            .any(|w| is_road_repair_works(w.segment_id) && w.owner == site.owner && w.yard == site.anchor)
     }
 
     /// Hauled material waiting at `site`'s yard for its unfinished lines (cargo, units).
@@ -608,7 +617,9 @@ pub fn register_corridor_works_system(
             network.segment(*id).is_some()
         }
     });
-    book.returned.retain(|id| waiting.iter().any(|l| l.works_id == *id));
+    book.returned.retain(|id| {
+        waiting.iter().any(|l| l.works_id == *id) || repairs.iter().any(|r| r.closing && r.works_id == *id)
+    });
     let mut changed = book.works.len() != before;
     for lot in waiting.iter().filter(|l| !l.closing) {
         if !book.works.contains_key(&lot.works_id) {
@@ -624,6 +635,26 @@ pub fn register_corridor_works_system(
                 changed = true;
             }
         }
+    }
+    // A called-off repair asks for nothing more; what it had is free for other works at its yard.
+    for job in repairs.iter().filter(|j| j.closing) {
+        if book.works.get(&job.works_id).is_none_or(|w| w.bill.is_empty()) {
+            continue;
+        }
+        let CorridorWorksBook { works, used, .. } = &mut *book;
+        let Some(row) = works.get_mut(&job.works_id) else {
+            continue;
+        };
+        if let Some(used) = row.site.filter(|_| row.closed).and_then(|s| used.get_mut(&s)) {
+            for m in &row.bill {
+                if let Some(n) = used.get_mut(&m.cargo) {
+                    *n -= m.needed;
+                }
+            }
+        }
+        row.bill.clear();
+        row.closed = true;
+        changed = true;
     }
     let fresh: Vec<&CorridorSegment> =
         network.segments.iter().filter(|s| s.charged && !book.works.contains_key(&s.id)).collect();
@@ -730,7 +761,7 @@ pub fn sync_corridor_works_sites_system(
     for (entity, site, order_site) in &sites {
         if let Some(lot) = waiting.iter().find(|l| stands(l, site, order_site)) {
             have_lots.push(lot.works_id);
-        } else if book.open_at(*site).any(|w| !is_lot_works(w.segment_id)) {
+        } else if book.open_at(*site).any(|w| !is_lot_works(w.segment_id)) || book.repair_at(*site) {
             have.push(*site);
         } else {
             commands.entity(entity).despawn();
@@ -755,7 +786,10 @@ pub fn sync_corridor_works_sites_system(
         }
     }
     let mut fresh: Vec<(CorridorWorksSite, u32)> = Vec::new();
-    for w in book.works.values().filter(|w| !w.closed && !is_lot_works(w.segment_id)) {
+    let wants_yard = |w: &&CorridorWorks| {
+        !is_lot_works(w.segment_id) && (!w.closed || is_road_repair_works(w.segment_id))
+    };
+    for w in book.works.values().filter(wants_yard) {
         let site = CorridorWorksSite { owner: w.owner, anchor: w.yard };
         if !have.contains(&site) {
             have.push(site);
@@ -1066,7 +1100,7 @@ fn send_material_back(owner: OwnerId, site: SiteId, pass: &mut WorksSupplyPass<'
 
 /// Books what has unloaded at each yard, sends one-off runs for the rest and shares deliveries out
 /// to the yard's lines. A supplied line closes; the last one cancels leftover runs and the yard goes.
-/// Called-off truck lots get their material sent back instead.
+/// Called-off truck lots and road repairs get their material sent back instead.
 pub fn supply_corridor_works_system(
     clock: Option<Res<SimStepClock>>,
     snapshot: Option<Res<LogisticsOrdersSnapshotRes>>,
@@ -1075,6 +1109,7 @@ pub fn supply_corridor_works_system(
     mut requests: MessageWriter<LogisticsOrderRequest>,
     mut asked: Local<HashMap<(SiteId, String), u32>>,
     lots: Option<Res<LotPlanQueue>>,
+    repairs: Option<Res<RoadRepairQueue>>,
 ) {
     let (Some(clock), Some(snapshot)) = (clock, snapshot) else {
         return;
@@ -1085,7 +1120,15 @@ pub fn supply_corridor_works_system(
     }
     let called_off: Vec<WaitingLot> =
         lots.iter().flat_map(|l| l.waiting.iter()).filter(|l| l.closing).copied().collect();
-    if clock.due == 0 || (called_off.is_empty() && book.works.values().all(|w| w.closed)) {
+    let cancelled: Vec<_> = repairs.iter().flat_map(|r| &r.jobs).filter(|j| j.closing).collect();
+    let repairs_off: Vec<(u32, OwnerId, Vec2)> = cancelled
+        .iter()
+        .filter(|j| !book.returned.contains(&j.works_id))
+        .filter_map(|j| book.works.get(&j.works_id).filter(|w| w.closed))
+        .map(|w| (w.segment_id, w.owner, w.yard))
+        .collect();
+    let idle = called_off.is_empty() && repairs_off.is_empty() && book.works.values().all(|w| w.closed);
+    if clock.due == 0 || idle {
         return;
     }
     let yards: BTreeMap<SiteId, CorridorWorksSite> = sites.iter().map(|(w, id)| (id.0, *w)).collect();
@@ -1100,6 +1143,19 @@ pub fn supply_corridor_works_system(
         let site = yards.iter().find(|(_, y)| y.owner == lot.owner() && y.anchor == lot.anchor()).map(|(id, _)| *id);
         if site.is_some_and(|site| send_material_back(lot.owner(), site, &mut pass)) {
             returned.insert(lot.works_id);
+            changed = true;
+        }
+    }
+    for (id, owner, at) in repairs_off {
+        // Other works at the same yard keep the material there.
+        let shared = works.values().any(|w| {
+            let live = !w.closed
+                || (is_road_repair_works(w.segment_id) && cancelled.iter().all(|j| j.works_id != w.segment_id));
+            w.segment_id != id && w.owner == owner && w.yard == at && live
+        });
+        let site = yards.iter().find(|(_, y)| y.owner == owner && y.anchor == at).map(|(id, _)| *id);
+        if shared || site.is_none_or(|site| send_material_back(owner, site, &mut pass)) {
+            returned.insert(id);
             changed = true;
         }
     }

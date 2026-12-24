@@ -36,6 +36,7 @@ impl Plugin for NavigationSchedulePlugin {
             .init_resource::<crate::economy::logistics::road_condition::RoadMendQueue>()
             .init_resource::<crate::construction::corridor_works::road_repair::RoadRepairQueue>()
             .add_message::<crate::construction::corridor_works::road_repair::RoadRepairRequest>()
+            .add_message::<crate::construction::corridor_works::road_repair::RoadRepairCancel>()
             // The intermodal planner sends order requests (no-op when the orders plugin added it).
             .add_message::<crate::economy::logistics::orders::LogisticsOrderRequest>()
             // Worn tracks are placed through the construction queue (no-op when construction added it).

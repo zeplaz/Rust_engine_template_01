@@ -47,6 +47,25 @@ pub struct RoadConditionBook {
     last_step: u64,
     /// Damage from a loaded save, until the loaded roads are there to carry it.
     loaded: Vec<SavedRoadDamage>,
+    /// Node tiles each `by_edge` row lies between: edge ids are given out anew on every rebuild.
+    ends: BTreeMap<u64, Ends>,
+}
+
+/// Node tiles at the two ends of a road stretch.
+type Ends = (IVec2, IVec2);
+
+fn ends_of(meta: &crate::systems::transport::TransportEdgeMeta) -> Option<Ends> {
+    Some((parse_tile(&meta.head_key)?, parse_tile(&meta.tail_key)?))
+}
+
+/// Whether one road stretch runs along the other: a piece left by a split, or a longer stretch it
+/// became part of. A junction tile may sit a little off a slanting line.
+pub(crate) fn lies_along(a: (IVec2, IVec2), b: (IVec2, IVec2)) -> bool {
+    const OFF_LINE_TILES: f32 = 0.75;
+    let on = |s: Ends, t: Ends| {
+        [s.0, s.1].iter().all(|p| dist_to_segment(t.0.as_vec2(), t.1.as_vec2(), p.as_vec2()) <= OFF_LINE_TILES)
+    };
+    on(a, b) || on(b, a)
 }
 
 /// Damage of one road edge in a play save. By its ends: edge ids are given out anew on a load.
@@ -94,6 +113,44 @@ impl RoadConditionBook {
             })
             .chain(self.loaded.iter().cloned())
             .collect()
+    }
+
+    /// Every damaged stretch: its node tiles and damage.
+    pub fn damaged<'a>(
+        &'a self,
+        directory: &'a TransportEdgeDirectory,
+    ) -> impl Iterator<Item = ((IVec2, IVec2), f32)> + 'a {
+        self.by_edge.iter().filter(|(_, c)| c.damage > 0.0).filter_map(|(id, c)| {
+            let ends = self.ends.get(id).copied().or_else(|| directory.by_edge.get(&TransportEdgeId(*id)).and_then(ends_of));
+            Some((ends?, c.damage))
+        })
+    }
+
+    /// After a rebuild of the road graph, moves each row to the edges now lying where it was. A
+    /// split road keeps it on both pieces, a merged one takes the worst; a new surface starts
+    /// fresh. `true` when rows moved.
+    fn follow_roads(&mut self, directory: &TransportEdgeDirectory) -> bool {
+        let here = |id: &u64| directory.by_edge.get(&TransportEdgeId(*id)).and_then(ends_of);
+        if directory.by_edge.is_empty() || self.ends.iter().all(|(id, at)| here(id) == Some(*at)) {
+            return false;
+        }
+        let by_edge = &mut self.by_edge;
+        let old: Vec<(Ends, RoadCondition)> = std::mem::take(&mut self.ends)
+            .into_iter()
+            .filter_map(|(id, at)| Some((at, by_edge.remove(&id)?)))
+            .collect();
+        for (id, meta) in &directory.by_edge {
+            let Some(at) = ends_of(meta) else {
+                continue;
+            };
+            let along = old.iter().filter(|(was, c)| c.profile == meta.profile && lies_along(at, *was));
+            let same = along.clone().find(|(was, _)| *was == at || *was == (at.1, at.0));
+            if let Some((_, c)) = same.or_else(|| along.max_by(|a, b| a.1.damage.total_cmp(&b.1.damage))) {
+                self.by_edge.insert(id.0, c.clone());
+                self.ends.insert(id.0, at);
+            }
+        }
+        true
     }
 
     /// Drops the replaced world's condition and takes a loaded save's damage. The next publish only
@@ -227,6 +284,10 @@ pub fn publish_road_condition_system(
         return;
     };
     let t = &crate::infrastructure::road_tier_table().condition;
+    // At once, paused or not: until then the rows sit on other roads' ids.
+    if directory.is_changed() && book.bypass_change_detection().follow_roads(&directory) {
+        book.revision = book.revision.wrapping_add(1);
+    }
     if clock.steps < book.last_step {
         book.last_step = clock.steps;
         return;
@@ -250,6 +311,7 @@ pub fn publish_road_condition_system(
     let mut edges: Vec<(&TransportEdgeId, &_)> = directory.by_edge.iter().collect();
     edges.sort_by_key(|(id, _)| id.0);
     let mut next: BTreeMap<u64, RoadCondition> = BTreeMap::new();
+    let mut ends = BTreeMap::new();
     for (id, meta) in edges {
         let (Some(tier), Some(a), Some(b)) = (RoadTier::from_profile_id(&meta.profile), parse_tile(&meta.head_key), parse_tile(&meta.tail_key)) else {
             continue;
@@ -265,7 +327,11 @@ pub fn publish_road_condition_system(
         let chunk = mid.div_euclid(IVec2::splat(CHUNK_TILES_SIM as i32));
         c.mud_mul = mud_time_mul(tier, moisture.get(&(chunk.x, chunk.y)).copied().unwrap_or(0.0));
         // A repair takes off what it was billed for: damage done since then stays.
-        for m in mended.iter().filter(|m| same_ends(meta, &m.head_key, &m.tail_key)) {
+        // The stretch may have been split or joined since it was billed.
+        let billed = |m: &&RoadMend| {
+            parse_tile(&m.head_key).zip(parse_tile(&m.tail_key)).is_some_and(|at| lies_along((a, b), at))
+        };
+        for m in mended.iter().filter(billed) {
             c.damage = (c.damage - m.damage).max(0.0);
         }
         // Deep water on the tile reaches the road only where no bridge holds it up out of the river.
@@ -284,6 +350,7 @@ pub fn publish_road_condition_system(
         c.damage = c.damage.clamp(0.0, 1.0);
         if c.mud_mul > 1.0 || c.damage > 0.0 {
             next.insert(id.0, c);
+            ends.insert(id.0, (a, b));
         }
     }
     let buckets: BTreeMap<u64, u16> = next
@@ -299,6 +366,7 @@ pub fn publish_road_condition_system(
         book.revision = book.revision.wrapping_add(1);
     }
     book.by_edge = next;
+    book.ends = ends;
 }
 
 #[cfg(test)]
@@ -366,6 +434,39 @@ mod tests {
         app.world_mut().resource_mut::<RoadMendQueue>().mends.push(mend(0.6));
         assert_eq!(step(&mut app, 30_000), 0.0);
         assert!(app.world().resource::<RoadMendQueue>().mends.is_empty());
+    }
+
+    #[test]
+    fn damage_stays_on_its_road_when_the_graph_is_rebuilt() {
+        use crate::systems::transport::TransportEdgeMeta;
+        let roads = |rows: &[(u64, &str, &str)]| {
+            let mut dir = TransportEdgeDirectory::default();
+            for (id, head, tail) in rows {
+                let meta = TransportEdgeMeta {
+                    profile: RoadTier::Paved.profile_id().into(),
+                    head_key: (*head).into(),
+                    tail_key: (*tail).into(),
+                    ..Default::default()
+                };
+                dir.by_edge.insert(TransportEdgeId(*id), meta);
+            }
+            dir
+        };
+        let mut book = RoadConditionBook::default();
+        book.by_edge.insert(0, RoadCondition { profile: RoadTier::Paved.profile_id().into(), mud_mul: 1.0, damage: 0.6 });
+        let mut app = App::new();
+        app.insert_resource(roads(&[(0, "t0_0", "t8_0"), (1, "t0_5", "t8_5")]))
+            .insert_resource(book)
+            .insert_resource(crate::systems::sim_control::SimStepClock { steps: 100_000, ..Default::default() })
+            .add_systems(Update, publish_road_condition_system);
+        app.update();
+        // Split in two, and its old id handed to the other road.
+        app.insert_resource(roads(&[(0, "t0_5", "t8_5"), (1, "t0_0", "t4_0"), (2, "t4_0", "t8_0")]));
+        app.update();
+        let book = app.world().resource::<RoadConditionBook>();
+        assert_eq!(book.damage(TransportEdgeId(0)), 0.0, "not on the other road");
+        assert_eq!(book.damage(TransportEdgeId(1)), 0.6);
+        assert_eq!(book.damage(TransportEdgeId(2)), 0.6);
     }
 
     #[test]

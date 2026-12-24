@@ -7,6 +7,9 @@
 //! run that the owner's stock can reach without crossing the break, and when all of it is there the
 //! damage it was billed for comes off.
 //!
+//! A priced repair that is called off stays until the material at its yard is back in stock (the
+//! works book sends it, like a cancelled truck lot's) or is left to other works there.
+//!
 //! [`tend_road_repairs_system`] is the sole writer of [`RoadRepairQueue`]. It never touches the
 //! road condition itself: finished stretches go to its writer as [`RoadMend`]s.
 
@@ -22,9 +25,11 @@ use crate::construction::corridor_network::{CorridorKind, CorridorNetwork};
 use crate::economy::logistics::orders::model::OwnerId;
 use crate::economy::logistics::orders::plugin::LogisticsOrdersSnapshotRes;
 use crate::economy::logistics::orders::snapshot::{LogisticsOrdersSnapshot, SiteRole};
-use crate::economy::logistics::road_condition::{parse_tile, RoadConditionBook, RoadMend, RoadMendQueue, WASHED_OUT_DAMAGE};
+use crate::economy::logistics::road_condition::{
+    lies_along, RoadConditionBook, RoadMend, RoadMendQueue, WASHED_OUT_DAMAGE,
+};
 use crate::strategic::BuildSiteTile;
-use crate::systems::transport::{TransportEdgeDirectory, TransportEdgeId};
+use crate::systems::transport::TransportEdgeDirectory;
 use crate::systems::water::FloodRouteBlockBook;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
@@ -46,6 +51,14 @@ pub fn is_road_repair_works(id: u32) -> bool {
 /// Order to repair the broken road around the stretch `a`–`b`.
 #[derive(Message, Clone, Copy, Debug, PartialEq)]
 pub struct RoadRepairRequest {
+    pub owner_slot: u8,
+    pub a: BuildSiteTile,
+    pub b: BuildSiteTile,
+}
+
+/// Order to call off the repair on the stretch `a`–`b`.
+#[derive(Message, Clone, Copy, Debug, PartialEq)]
+pub struct RoadRepairCancel {
     pub owner_slot: u8,
     pub a: BuildSiteTile,
     pub b: BuildSiteTile,
@@ -98,13 +111,19 @@ pub struct RoadRepairJob {
     pub bill: Vec<WorksMaterial>,
     /// Handed to the road condition; the job goes once the damage is off.
     pub mended: bool,
+    /// Called off; the job goes once its material is back in stock.
+    #[serde(default)]
+    pub closing: bool,
 }
 
 impl RoadRepairJob {
     #[must_use]
     pub fn covers(&self, a: BuildSiteTile, b: BuildSiteTile) -> bool {
-        let key = span_key(a, b);
-        self.at.key() == key || self.spans.iter().any(|s| s.key() == key)
+        let on = |s: &RepairSpan| {
+            let (p, q) = s.ends();
+            lies_along((tile_iv(a), tile_iv(b)), (tile_iv(p), tile_iv(q)))
+        };
+        on(&self.at) || self.spans.iter().any(on)
     }
 
     /// Its row in the works book, once priced.
@@ -192,6 +211,10 @@ impl RepairWait {
 
 type SpanKey = ((u32, u32), (u32, u32));
 
+fn tile_iv(t: BuildSiteTile) -> IVec2 {
+    IVec2::new(t.x as i32, t.z as i32)
+}
+
 fn span_key(a: BuildSiteTile, b: BuildSiteTile) -> SpanKey {
     let (p, q) = ((a.x, a.z), (b.x, b.z));
     (p.min(q), p.max(q))
@@ -205,6 +228,15 @@ impl RoadDamageMap {
     #[must_use]
     pub fn at(&self, a: BuildSiteTile, b: BuildSiteTile) -> f32 {
         self.0.get(&span_key(a, b)).copied().unwrap_or(0.0)
+    }
+
+    /// Worst damage on any stretch running along `a`–`b` (it may have been split or joined).
+    fn along(&self, a: BuildSiteTile, b: BuildSiteTile) -> f32 {
+        let iv = |(x, z): (u32, u32)| IVec2::new(x as i32, z as i32);
+        self.0
+            .iter()
+            .filter(|((p, q), _)| lies_along((tile_iv(a), tile_iv(b)), (iv(*p), iv(*q))))
+            .fold(0.0_f32, |worst, (_, d)| worst.max(*d))
     }
 }
 
@@ -223,14 +255,10 @@ impl RoadDamageRead<'_> {
         let (Some(directory), Some(condition)) = (self.directory.as_deref(), self.condition.as_deref()) else {
             return RoadDamageMap::default();
         };
-        let tile = |key: &str| {
-            let t = parse_tile(key)?;
-            Some(BuildSiteTile { x: u32::try_from(t.x).ok()?, z: u32::try_from(t.y).ok()? })
-        };
-        let rows = condition.by_edge.iter().filter(|(_, c)| c.damage > 0.0).filter_map(|(id, c)| {
-            let meta = directory.by_edge.get(&TransportEdgeId(*id))?;
-            Some((span_key(tile(&meta.head_key)?, tile(&meta.tail_key)?), c.damage))
-        });
+        let tile = |t: IVec2| Some(BuildSiteTile { x: u32::try_from(t.x).ok()?, z: u32::try_from(t.y).ok()? });
+        let rows = condition
+            .damaged(directory)
+            .filter_map(|((a, b), damage)| Some((span_key(tile(a)?, tile(b)?), damage)));
         RoadDamageMap(rows.collect())
     }
 
@@ -403,17 +431,36 @@ pub fn tend_road_repairs_system(
     works: Option<Res<CorridorWorksBook>>,
     snapshot: Option<Res<LogisticsOrdersSnapshotRes>>,
     mut mends: ResMut<RoadMendQueue>,
+    mut cancels: MessageReader<RoadRepairCancel>,
 ) {
     let asked: Vec<RoadRepairRequest> = requests.read().copied().collect();
+    let called_off: Vec<RoadRepairCancel> = cancels.read().copied().collect();
     let Some(network) = network else {
         return;
     };
     let news = roads.is_changed() || works.as_ref().is_some_and(|w| w.is_changed());
-    if (asked.is_empty() && (queue.jobs.is_empty() || !news)) || !roads.settled() {
+    let idle = asked.is_empty() && called_off.is_empty() && (queue.jobs.is_empty() || !news);
+    if idle || !roads.settled() {
         return;
     }
     let damage = roads.damage_map();
     let mut next = queue.clone();
+    for c in called_off {
+        let own = |j: &RoadRepairJob| j.owner_slot == c.owner_slot && !j.mended && j.covers(c.a, c.b);
+        let Some(i) = next.jobs.iter().position(own) else {
+            continue;
+        };
+        // Nothing is hauled before it is priced.
+        if !next.jobs[i].priced {
+            next.jobs.remove(i);
+            continue;
+        }
+        let job = &mut next.jobs[i];
+        if let Some(row) = works.as_ref().and_then(|w| w.works.get(&job.works_id)) {
+            job.bank = row.yard;
+        }
+        job.closing = true;
+    }
     for r in asked {
         let Some(run) = BrokenRun::around(&network, r.a, r.b, &damage) else {
             continue;
@@ -436,16 +483,28 @@ pub fn tend_road_repairs_system(
             other_bank: None,
             bill: Vec::new(),
             mended: false,
+            closing: false,
         });
     }
     next.jobs.retain_mut(|job| {
+        if job.closing {
+            return !works.as_ref().is_some_and(|w| w.returned.contains(&job.works_id));
+        }
         if job.mended {
             return !mends.mends.is_empty();
         }
         if !job.priced {
             // The water may still be at work on it: priced as it is when it comes out.
             let (a, b) = job.at.ends();
-            let Some(run) = BrokenRun::around(&network, a, b, &damage) else {
+            // The ordered stretch may have been split since.
+            let run = BrokenRun::around(&network, a, b, &damage).or_else(|| {
+                let ordered = (tile_iv(a), tile_iv(b));
+                network
+                    .road_spans()
+                    .filter(|(_, p, q)| lies_along(ordered, (tile_iv(*p), tile_iv(*q))))
+                    .find_map(|(_, p, q)| BrokenRun::around(&network, p, q, &damage))
+            });
+            let Some(run) = run else {
                 return false;
             };
             if roads.wait_on(&run.spans).is_none() {
@@ -466,7 +525,7 @@ pub fn tend_road_repairs_system(
             job.spans = run.spans;
             return true;
         }
-        if job.spans.iter().map(RepairSpan::ends).all(|(a, b)| damage.at(a, b) <= 0.0) {
+        if job.spans.iter().map(RepairSpan::ends).all(|(a, b)| damage.along(a, b) <= 0.0) {
             return false;
         }
         let supplied = works.as_ref().and_then(|w| w.works.get(&job.works_id)).is_some_and(|w| w.closed);
@@ -489,6 +548,9 @@ pub fn tend_road_repairs_system(
 #[must_use]
 pub fn repair_status(job: &RoadRepairJob, works: Option<&CorridorWorksBook>, wait: Option<RepairWait>) -> String {
     let row = works.and_then(|w| w.works.get(&job.works_id));
+    if job.closing {
+        return "Repair cancelled: its material is going back".to_owned();
+    }
     match (wait, row) {
         (Some(wait), Some(row)) if row.closed => format!("Repair: material is there, {}", wait.text()),
         (Some(wait), None) => format!("Repair ordered: {}", wait.text()),
@@ -509,12 +571,17 @@ pub fn repair_status(job: &RoadRepairJob, works: Option<&CorridorWorksBook>, wai
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::construction::corridor_works::register_corridor_works_system;
+    use crate::construction::corridor_works::{
+        register_corridor_works_system, supply_corridor_works_system, CorridorWorksSite,
+    };
     use crate::economy::logistics::orders::model::SiteId;
+    use crate::economy::logistics::orders::plugin::{LogisticsOrderRequest, LogisticsOrderSiteId};
+    use crate::economy::logistics::orders::sim::LogisticsOrderCommand;
+    use crate::systems::sim_control::SimStepClock;
     use crate::economy::logistics::orders::snapshot::{SiteRow, StockRow};
     use crate::economy::logistics::road_condition::RoadCondition;
     use crate::infrastructure::RoadTier;
-    use crate::systems::transport::TransportEdgeMeta;
+    use crate::systems::transport::{TransportEdgeId, TransportEdgeMeta};
 
     /// A gravel road x 5 → 45 along z 10 (a node every 8 tiles), its middle stretch washed out and
     /// under water, and a depot with gravel beside its far (east) end.
@@ -560,6 +627,7 @@ mod tests {
             .init_resource::<RoadRepairQueue>()
             .init_resource::<RoadMendQueue>()
             .add_message::<RoadRepairRequest>()
+            .add_message::<RoadRepairCancel>()
             .add_systems(Update, (tend_road_repairs_system, register_corridor_works_system).chain());
         app.update();
         (app, nodes[2], nodes[3])
@@ -604,6 +672,45 @@ mod tests {
         assert_eq!(mends.len(), 1);
         assert!((mends[0].damage - 0.9).abs() < 1e-5);
         look_again(&mut app);
+        assert!(app.world().resource::<RoadRepairQueue>().jobs.is_empty());
+        assert!(app.world().resource::<CorridorWorksBook>().works.is_empty());
+    }
+
+    #[test]
+    fn a_cancelled_repair_sends_its_gravel_back_before_it_goes() {
+        let (mut app, a, b) = game();
+        app.world_mut().resource_mut::<FloodRouteBlockBook>().blocked.clear();
+        app.world_mut().write_message(RoadRepairRequest { owner_slot: 0, a, b });
+        app.update();
+        let job = app.world().resource::<RoadRepairQueue>().jobs[0].clone();
+        let yard = app.world().resource::<CorridorWorksBook>().works[&job.works_id].yard;
+        let depot = app.world().resource::<LogisticsOrdersSnapshotRes>().0.sites[0].clone();
+        let holding = |on_hand| {
+            let mut site = depot.clone();
+            (site.id, site.role) = (SiteId(2), SiteRole::Construction);
+            site.stock[0].on_hand = on_hand;
+            LogisticsOrdersSnapshotRes(LogisticsOrdersSnapshot { sites: vec![depot.clone(), site], ..Default::default() })
+        };
+        app.insert_resource(holding(40))
+            .insert_resource(SimStepClock { due: 1, ..Default::default() })
+            .add_message::<LogisticsOrderRequest>()
+            .add_systems(Update, supply_corridor_works_system.after(register_corridor_works_system));
+        app.world_mut()
+            .spawn((CorridorWorksSite { owner: OwnerId::PLAYER, anchor: yard }, LogisticsOrderSiteId(SiteId(2))));
+
+        app.world_mut().write_message(RoadRepairCancel { owner_slot: 0, a, b });
+        app.update();
+        let sent: Vec<LogisticsOrderRequest> =
+            app.world_mut().resource_mut::<Messages<LogisticsOrderRequest>>().drain().collect();
+        assert!(
+            sent.iter().any(|r| matches!(r.0, LogisticsOrderCommand::ReturnStock { from: SiteId(2), to: SiteId(1) })),
+            "gravel goes to the depot"
+        );
+        assert!(app.world().resource::<RoadRepairQueue>().jobs[0].closing, "stays while gravel is there");
+
+        app.insert_resource(holding(0));
+        app.update();
+        app.update();
         assert!(app.world().resource::<RoadRepairQueue>().jobs.is_empty());
         assert!(app.world().resource::<CorridorWorksBook>().works.is_empty());
     }

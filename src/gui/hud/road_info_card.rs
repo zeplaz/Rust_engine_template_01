@@ -4,14 +4,15 @@
 //!
 //! Pick: the shared map cursor (`FrontMapCursor`, fed by the ortho pick in 2D and by the voxel
 //! ray pick, which hits bridge decks, in 3D). Writes only [`HudRoadFocus`]. A damaged road shows
-//! what its repair costs or waits for; the button sends a [`RoadRepairRequest`].
+//! what its repair costs or waits for; the buttons send a [`RoadRepairRequest`] or a
+//! [`RoadRepairCancel`].
 
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
 
 use crate::construction::corridor_works::road_repair::{
-    repair_status, BrokenRun, RoadDamageRead, RoadRepairQueue, RoadRepairRequest,
+    repair_status, BrokenRun, RoadDamageRead, RoadRepairCancel, RoadRepairQueue, RoadRepairRequest,
 };
 use crate::construction::corridor_works::CorridorWorksBook;
 use crate::construction::site_staging::bill_text;
@@ -222,6 +223,8 @@ pub struct HudRoadRepairReport {
     pub line: String,
     /// The stretch the button orders a repair for; `None` = the button is disabled.
     pub order: Option<(BuildSiteTile, BuildSiteTile)>,
+    /// The stretch whose repair the player can call off; `None` = that button is disabled.
+    pub cancel: Option<(BuildSiteTile, BuildSiteTile)>,
 }
 
 /// Publish the selected stretch's damage, repair price and repair progress for the road card.
@@ -241,15 +244,20 @@ pub fn sync_road_repair_report_system(
             let surface = format!("Surface: {:.0}% damaged", damage.at(a, b) * 100.0);
             if let Some(job) = repairs.as_deref().and_then(|r| r.job_on(a, b)) {
                 let status = repair_status(job, works.as_deref(), roads.wait_on(&job.spans));
-                return HudRoadRepairReport { line: format!("{surface}\n{status}"), order: None };
+                let own = job.owner_slot == OwnerId::PLAYER.0 && !job.mended && !job.closing;
+                return HudRoadRepairReport {
+                    line: format!("{surface}\n{status}"),
+                    cancel: own.then_some((a, b)),
+                    ..default()
+                };
             }
             let Some(run) = BrokenRun::around(&network, a, b, &damage) else {
-                return HudRoadRepairReport { line: "Surface: sound, nothing to repair".into(), order: None };
+                return HudRoadRepairReport { line: "Surface: sound, nothing to repair".into(), ..default() };
             };
             if run.owner_slot != OwnerId::PLAYER.0 {
                 return HudRoadRepairReport {
                     line: format!("{surface}\nRepair: this road belongs to another faction"),
-                    order: None,
+                    ..default()
                 };
             }
             let bill: Vec<(String, u32)> = run.bill().into_iter().map(|(cargo, n)| (cargo, n as u32)).collect();
@@ -257,6 +265,7 @@ pub fn sync_road_repair_report_system(
             HudRoadRepairReport {
                 line: format!("{surface}\nRepair of {:.0} m: {}{wait}", run.length_m(), bill_text(&bill)),
                 order: Some((a, b)),
+                cancel: None,
             }
         })
         .unwrap_or_default();
@@ -271,35 +280,52 @@ pub struct RoadRepairCardText;
 #[derive(Component)]
 pub struct RoadRepairButton;
 
+#[derive(Component)]
+pub struct RoadRepairCancelButton;
+
+type RepairButtons = Or<(With<RoadRepairButton>, With<RoadRepairCancelButton>)>;
+
 /// Repair line and button state on the open card.
 pub fn sync_road_repair_section_system(
     repair: Res<HudRoadRepairReport>,
     mut texts: Query<&mut Text, With<RoadRepairCardText>>,
-    mut buttons: Query<&mut UiButton, With<RoadRepairButton>>,
+    mut buttons: Query<(&mut UiButton, Has<RoadRepairCancelButton>), RepairButtons>,
 ) {
     for mut text in &mut texts {
         if text.0 != repair.line {
             text.0.clone_from(&repair.line);
         }
     }
-    for mut button in &mut buttons {
-        if button.disabled != repair.order.is_none() {
-            button.disabled = repair.order.is_none();
+    for (mut button, is_cancel) in &mut buttons {
+        let off = if is_cancel { repair.cancel.is_none() } else { repair.order.is_none() };
+        if button.disabled != off {
+            button.disabled = off;
         }
     }
 }
 
-/// Orders the repair of the selected road for the player.
+/// Orders or calls off the repair of the selected road for the player.
 pub fn road_repair_button_system(
-    buttons: Query<(&DeprecatedInteraction, &UiButton), (Changed<DeprecatedInteraction>, With<RoadRepairButton>)>,
+    buttons: Query<
+        (&DeprecatedInteraction, &UiButton, Has<RoadRepairCancelButton>),
+        (Changed<DeprecatedInteraction>, RepairButtons),
+    >,
     repair: Res<HudRoadRepairReport>,
-    requests: Option<MessageWriter<RoadRepairRequest>>,
+    mut orders: Option<MessageWriter<RoadRepairRequest>>,
+    mut cancels: Option<MessageWriter<RoadRepairCancel>>,
 ) {
-    let (Some((a, b)), Some(mut requests)) = (repair.order, requests) else {
-        return;
-    };
-    if buttons.iter().any(|(interaction, state)| ui_button_fired(interaction, state)) {
-        requests.write(RoadRepairRequest { owner_slot: OwnerId::PLAYER.0, a, b });
+    let owner_slot = OwnerId::PLAYER.0;
+    for (interaction, state, is_cancel) in &buttons {
+        if !ui_button_fired(interaction, state) {
+            continue;
+        }
+        if is_cancel {
+            if let (Some((a, b)), Some(cancels)) = (repair.cancel, cancels.as_mut()) {
+                cancels.write(RoadRepairCancel { owner_slot, a, b });
+            }
+        } else if let (Some((a, b)), Some(orders)) = (repair.order, orders.as_mut()) {
+            orders.write(RoadRepairRequest { owner_slot, a, b });
+        }
     }
 }
 
@@ -477,6 +503,8 @@ pub fn sync_road_info_card_system(
             ));
             spawn_button(root, &kit, "Repair road", UiButton::new(UiButtonVariant::Normal).disabled(true), RoadRepairButton)
                 .insert(UiTooltip("Haul the material and mend the whole broken stretch".into()));
+            spawn_button(root, &kit, "Cancel repair", UiButton::new(UiButtonVariant::Normal).disabled(true), RoadRepairCancelButton)
+                .insert(UiTooltip("Call the repair off; material at its yard goes back to a depot".into()));
             spawn_section_header(root, &kit, "STREET LAMPS");
             root.spawn((
                 RoadLampCardText,

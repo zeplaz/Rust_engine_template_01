@@ -129,6 +129,7 @@ mod tests {
             other_bank: Some(Vec2::new(17.5, 1.5)),
             bill: vec![WorksMaterial { cargo: "Gravel".into(), needed: 70.0, delivered: 30.0 }],
             mended: false,
+            closing: false,
         };
         let mut app = App::new();
         app.insert_resource(WorldSaveBundleSettings { bundle_dir: dir.clone() })
