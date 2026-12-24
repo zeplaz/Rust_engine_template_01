@@ -1995,3 +1995,104 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib sim_run_dump
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene playquad --view voxel
 ```
+
+### [SEI-0] Define the Studio package and placed-site rotation contract
+- **Track:** A | **Wave:** 1 | **Status:** [DONE] | **Depends On:** None
+- **Decision (2026-12-17):** Operator adopted. (1) Rotation: no new component. `PlannedSite.placement` already stores `CommittedPlacementSnapshot.rotation_quarter_turns`, written once by `commit_construction_site` from the commit event. Readers take `quarter_turns` from it (absent = 0). Fix the two gaps: the save overlay restores with `placement: None`, so it loses rotation; the studio plot commits with `placement: None`. (2) Package link by convention: `assets/buildings/studio/<catalog_id>/building_bays.json`. No new key on the catalog row and no change to `BuildingDefinitionFile`, so the simulation never sees package data and no path can be a machine path. A render-side `StudioPackageBook` keyed by `catalog_id` loads it; a missing package means engine geometry; an invalid one is logged once and falls back. (3) Lift the 4-floor cap for package heights only, up to 12 storeys; pick and shadows follow. (4) Brownout = `PowerLightState::Short`. (5) Shared 24-light pool, 4 spot slots, 2 shadowed.
+- **Subsystem Scope:** `src/construction/construction_pipeline.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/construction/construction_pipeline.rs`, `src/strategic/site/parametric.rs`, `src/strategic/site/events.rs` → `pub fn execute_construction_plans_system(`
+- **Hard Constraints (Bevy 0.20):** Design gate. The construction funnel is the only placement writer. Render reads the package and the simulation never does. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Top priority (operator 2026-12-17). Name the owner, readers and failure behaviour: a missing or invalid package falls back to engine geometry and is logged once. Issued SEI-ROT and SEI-1; SEI-2, SEI-3, SEI-4 and SEI-6P build on them. Trade-off: what the artist sees is what plays, at the cost of one render-side book. Play check: one row placed at four rotations in `--test studio` keeps its door and lights on the same faces.
+- **Done 2026-12-24:** SEI-ROT and SEI-1 are done.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib construction::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+### [PK-0] Define the Studio equipment kit contract
+- **Track:** A | **Wave:** 4 | **Status:** [DONE] | **Depends On:** SEI-0
+- **Decision (2026-12-17, adopted):** Operator adopted the [PK-0 decision](plan_studio_process_kits_v1.md#pk-0-decision-adopted-by-operator-2026-12-17). Kit library in `assets/configs/buildings/process_kits/*.ron` with generated JSON mirrors; piece and recipe records; package `equipment` and `connectors` keys (absent = today); placed rows in `StudioPackageBook`, piece definitions in a render-side `EquipmentKitBook`; draw order GLB → primitive → proxy; per-family compression; a carved tile hides pieces by origin bay, vessels and tanks raise incidents through the existing path; footprint belongs to the variant (LIB-0). Invariant: presentation only until PK-7. Failure: bad rows skip, log once, report `fallback`; a broken family file disables only that family. Issued PK-1, PK-2, PK-3, PK-5.
+- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `tools/mcp/python/rust_engine_mcp/study_plan.py` → `pub fn from_hint(hint: &str) -> Self`, `pub(super) fn resolve_prop_module(`
+- **Hard Constraints (Bevy 0.20):** Design gate. Package data never enters `BuildingDefinition`. The catalog stays the authority for power, inputs and outputs. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Follow [process kits](plan_studio_process_kits_v1.md#model). Fix the piece record (footprint, game and reference size, primitive recipe, ports, outlets, damage class), the connector record, the package `equipment` and `connectors` keys (absent = today), the file format and mirror, the render-side book and the scale rule. With the construction owner, adopt the [variant footprint rule](plan_studio_process_kits_v1.md#footprint-belongs-to-the-variant-not-the-catalog-operator-2026-12-17): the catalog owns the process, the library variant owns footprint and layout, and catalog size is only the fallback. Name the B slices PK-2, PK-3, PK-5 and hand footprint to LIB-0 and LIB-1. Trade-off and play check per the [design review](plan_studio_process_kits_v1.md#design-review).
+- **Done 2026-12-24:** PK-1, PK-2 and PK-5 are done.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+### [PAR-PIN] Decide where a pinned revision's simulation inputs live
+- **Track:** A | **Wave:** 6 | **Status:** [DONE] | **Depends On:** None
+- **Decision (2026-12-17, adopted):** Operator adopted option (d) in the [PAR-PIN decision](plan_engine_studio_parity_v1.md#par-pin-decision-adopted-by-operator-2026-12-17): each revision splits into looks and a hashed simulation profile (`rev_<n>/sim_profile.json`: use-tag shares, frontage, later PK-7 units; canonical JSON, `profile_sha256`). Publish reuses a profile when the hash matches, else numbers the next `p<k>`. Construction registers one derived definition per distinct profile, `<definition_id>-p<k>`, computed from the **current** role row plus the profile inputs, so balance patches still flow. A placed site's definition id pins its simulation and a saved `package_revision` pins its look. Promote stops writing `studio_tags` into role rows for variants; legacy rows with tags are profile `p1`; a bare legacy id loads as `p1`, revision 1. Refit within one profile is a free look update; across profiles it is the paid works order. Withdraw is looks only; recall remaps profile and revision. Later, a render-side looks policy can let same-profile revisions follow the newest without redesign. Options (a) per-revision definitions, (b) per-site snapshots and (c) no pinning were weighed and refused. Issued into CAT-4, CSP-SAVE-REV, CAT-9, PAR-REVDRAW.
+- **Subsystem Scope:** `src/construction/building_definitions.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/construction/building_definitions.rs`, `src/construction/site_upgrade.rs` → `fn file_to_definition(id: String, raw: BuildingDefinitionFile) -> BuildingDefinition`, `pub fn powerhouse_variant_id(catalog_id: &str, registry: &BuildingDefinitionRegistry) -> Option<String>`
+- **Hard Constraints (Bevy 0.20):** Design gate under the adopted PAR-REV decision; it fills a gap and does not reopen it. Package files stay render-only except the frontage construction already reads (`studio_entrance.rs`) and the profile inputs. Single execute funnel. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Gap found 2026-12-17 while splitting CAT-9: PAR-REV rule 3 pins a site's simulation to its revision, but promote writes use tags into the shared role row, so a new revision changed every placed site's power on load. Decided above. Verification per the decision: two revisions with one profile register one definition; a site saved on `p1` keeps `p1`'s power after `p2` is published; a role row power change reaches both profiles; a bare legacy id loads as `p1`.
+- **Done 2026-12-24:** CSP-SAVE-REV is done.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib construction::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+### [PAR-SCHEMA] Decide one package schema and one limits file
+- **Track:** A | **Wave:** 7 | **Status:** [DONE] | **Depends On:** None
+- **Decision (2026-12-17, adopted):** Operator adopted the recommendation; see the [PAR-SCHEMA decision](plan_engine_studio_parity_v1.md#par-schema-decision-adopted-by-operator-2026-12-17). Schema `tools/mcp/schemas/artist_bays_v1.schema.json`, version field the existing top-level `schema`; one limits file `assets/configs/buildings/studio_package_limits_v1.json` (storeys 12, light pool 24, spot slots 4 of which 2 shadowed, masks, footprint, accepted versions), read by the Studio for display only and enforced only by the `studio_package` crate through `studio_package_check`; stable verdict ids (`limit.storeys`, `limit.light_pool`, `limit.spot_slots`, `limit.masks`, `limit.footprint`, `schema.version`) shown identically on every surface; an unknown `schema` is rejected. Today's literals stay until PAR-PKG moves them in one change.
+- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `tools/mcp/python/rust_engine_mcp/study_plan.py` → `fn load(dir: &Path)`
+- **Hard Constraints (Bevy 0.20):** Design gate. Package data never enters the sim (SEI-0). Interchange stays JSON; engine caches RON. No machine paths.
+- **Acceptance & Verification Gate:** Record the schema location, version field, limit owner, failure behaviour (logged once, engine geometry) and the test that loads one valid and one wrong-version package. Play check: a package over the light pool reports the same reason in the Studio and in the `studio_package` dump.
+- **Done 2026-12-24:** PAR-PKG is done.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+### [PAR-REV] Decide package revisions and the content hash
+- **Track:** A | **Wave:** 29 | **Status:** [DONE] | **Depends On:** None
+- **Decision (2026-12-17, adopted):** Operator adopted the [PAR-REV decision](plan_engine_studio_parity_v1.md#par-rev-decision-adopted-by-operator-2026-12-17): option A, pinned revisions. `rev_<n>/` folders per definition id with a SHA-256 manifest (`package_id`, `revision`, `sha256`, `parent_sha256`, `author`, rights); promote writes a new revision and never edits one; placed sites keep their revision through save and load, new placements use the newest; updating a placed site is a player refit order through the construction funnel (CAT-9), to the newest revision or a same-footprint sibling variant. Publish offers new revision, new variant, or new variant that retires the old (`replaced_by`). A broken revision can be `withdrawn`: placed sites draw the nearest working revision of the variant while their simulation stays pinned, and the card names the withdrawal. A revision with faulty simulation data (blocked door, missing unit, wrong tag) can be `recalled` to a named fix revision of the same variant: placed sites move to it fully on load at no cost, with a load notice, a card note and a save record; faults only, the one exception to pinned simulation. Follow-newest on load was refused because revisions carry power, workers, doors and layout. Invariant: load never changes a placed building's simulation inputs, except a recall, which is always named. Issued PAR-PKG (manifest and hash), CAT-4 (publish choice), CAT-9 (refit); CSP-SAVE records revision and hash.
+- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `tools/mcp/python/rust_engine_mcp/studio_promote.py` → `pub(super) fn refresh_packages(`
+- **Hard Constraints (Bevy 0.20):** Design gate. No catalog key and no change to `BuildingDefinitionFile` (SEI-0). No machine paths in manifests (CI `no_machine_paths.py`).
+- **Acceptance & Verification Gate:** Record the folder layout, which revision the book loads, hash coverage (which files), and pruning ownership (CSP-SAVE). Smallest test: two revisions of one row load the newest and report both hashes.
+- **Done 2026-12-24:** PAR-REVDIR, PAR-PIN, CAT-4, CSP-SAVE-REV, CAT-9 and PAR-REVDRAW are done.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+### [MAP-7] Minimap data
+- **Track:** C | **Wave:** 15 | **Status:** [DONE] | **Depends On:** FEAT-5
+- **Subsystem Scope:** `src/gui/hud/minimap_markers.rs` | **Edit Scope:** `src/gui/hud/minimap_markers.rs`
+- **Contract / Entry Points:** `src/gui/hud/minimap_markers.rs`, `src/render/minimap_compositor/composite.rs` → `fn marker_colour(kind: MinimapMarkerKind) -> Color`
+- **Hard Constraints (Bevy 0.20):** Keep the change local. Consume published state only. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** The old seed_minimap_m3_fow_ew_witness symbol is absent from src. Trace real snapshot consumption and verify empty input shows no invented markers.
+- **Evidence 2026-12-23:** Air markers now clear when the air picture is absent; an empty world has no markers. Two focused tests in `src/gui/hud/minimap_markers.rs`.
+- **Done 2026-12-24:** Two tests in `src/gui/hud/minimap_markers.rs` cover empty input; the old symbol is gone.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib minimap_markers
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene visual
+```
+
+### [ROADLAB-ORDER-SCALE] Extend finite order-clock workload to Region and Soak ceilings
+- **Track:** C | **Wave:** 43 | **Status:** [DONE] | **Depends On:** ROADLAB-ALLOC-PERF
+- **Review 2026-12-21:** Bounded Region test written under the headroom review above; 16,384 orders, 48 depots, 1,200 sites, 2,048 vehicles, 1,200 ticks and 600 s host ceiling. Per-tick audit through tick 80, then every 32 ticks and report windows. Actual counts, sampled peaks, process high-water mark and deterministic outcome fingerprint reported. Small/City keep per-tick audit. Soak remains deferred.
+- **Verification 2026-12-21:** Seeds 77/311/901 each passed, 16,477 completed/3 cancelled, sampled drain tick 448, zero inbound/reserved, exact conservation. Host 71.467/70.174/72.395 s, production 71.075/69.788/72.010 s, p95 age 394/393/393 ticks, peak 18.86/18.52/18.44 MiB. Reporter 8 windows each/0 findings. No repeat seed determinism proof; Soak deferred for ranking CPU headroom.
+- **Subsystem Scope:** `src/economy/logistics/orders/road_lab.rs` | **Edit Scope:** `src/economy/logistics/orders/road_lab/workloads.rs`
+- **Contract / Entry Points:** `src/economy/logistics/orders/road_lab.rs` → `fn emit_scale(`
+- **Hard Constraints (Bevy 0.20):** Opt-in separate runs; measured City allocator headroom needed before escalation. No all-pairs grid or production fixes in the fixture. Preserve full conservation and reservation assertions; no physical fleet equivalence.
+- **Acceptance & Verification Gate:** Region 16,384 concurrent orders, 48 depots/1,200 sites/2,048 order vehicles; Soak 65,536 orders, 96 depots/3,000 sites/8,192 order vehicles optional after safe Region. Measure allocation host cost, peak memory, actual counts, deadlines and incomplete failure; report 3 seeds and deterministic outcomes when practical. Stop on paging/low headroom or runaway time.
+- **Verification 2026-12-21 (rank):** All three Region seeds matched exact pre-rank fingerprints and all non-host windows, 8/8 each, drain 448. Opt-in Soak 77 96 depots/3,000 sites/8,192 vehicles/65,536 initial orders, 1,200 ticks, 600 s host and 1 GiB process peak guard. Passed 8/8; 65,725 completed + 3 cancelled, drain 416, no reservations/inbound, conserved, 36.423 s/40.18 MiB. Raw fingerprint 3359690754290482793; `debug_runs/sim_review/road_lab_scale/soak-orders-seed77/`. Optional further Soak seeds, dependency ROADLAB-ALLOC-PERF remains partial.
+- **Done 2026-12-24:** Region seeds 77, 311 and 901 and Soak 77 passed 8 of 8 on 2026-12-21.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab_scale_city_orders -- --ignored --nocapture
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab_scale_region_orders -- --ignored --nocapture --test-threads=1
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```

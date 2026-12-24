@@ -107,6 +107,7 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Road repair orders (sole writer of the queue) | src/construction/corridor_works/road_repair.rs | RoadRepairQueue, RoadRepairRequest, RoadRepairCancel, RoadRepairJob |
 | Road damage; drains finished repairs | src/economy/logistics/road_condition.rs | RoadConditionBook, RoadMendQueue |
 | Saved bridges, links, road damage and formations | src/io/save/corridor_books_overlay.rs, road_repairs_overlay.rs, formations_overlay.rs | CorridorBooksOverlaySnapshot, FormationsOverlaySnapshot, SavedVehicleDamage, SavedDroneMissions |
+| Saved power line and yard damage, queued repairs | src/io/save/power_damage_overlay.rs | restore_power_damage_on_play_load; yards keyed by node key |
 | Truck road entry and exit | src/economy/logistics/routes.rs | truck_road_route ranks passable road connections for RoadRouteWorld. The planner in src/systems/navigation/road_vehicles_motion.rs still compares the result with cross-country travel. |
 | Industrial activation | src/economy/activation/bridge.rs | IndustrialActivationPlugin |
 | Backup power | src/economy/backup_power.rs | BackupPower (sole writer update_backup_power_system), BackupUnit, BackupRating, BackupFuel. Solar, gas and diesel units carry what the grid does not; facility_inputs adds the share. |
@@ -157,6 +158,7 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 | Two-way player options (shared section) | src/gui/options_toggle_section.rs | OptionToggle, add_option_toggle; used by reduced motion and the window option |
 | Framed or full-screen window (Alt+Enter) | src/gui/options_window_ui.rs | WindowSettings (writers: its section, window_shortcut); apply_window_mode is the sole writer of the primary window's mode |
 | Loading cover at the start of play | src/gui/splash.rs | LoadingCover, LoadingCoverSet; lifts when `visible_world_built` (src/render/pixel_world/measure.rs) holds, or after 10 s; off under captures |
+| First build of terrain chunks | src/systems/terrain/material_plugin.rs | ChunkMaterializeSet; ground is authored before it. BuiltFromWaterGrid keeps a chunk from being built twice |
 | Reduced motion option | src/gui/options_reduced_motion_ui.rs | ReducedMotionSettings, set from the player options; read by src/render/particle_domains/exhaust.rs. |
 | Faction relations load | src/io/save/faction_relations_overlay.rs | FactionRelationsHydrateState: relations are read once per load; reset by apply_play_hydrate_reset_a_system. |
 | Logistics window advice | src/gui/logistics_orders_advice.rs | Wording for held-up orders, focus after a refresh, scroll limit. Pure functions used by logistics_orders_panel.rs. |
@@ -205,6 +207,7 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 | Fire frame data | src/render/extraction/sim_visual_extract.rs | FireVisualFrame |
 | Fire extraction scheduling | src/render/extraction/fire_visual_extract.rs | FireVisualFramePlugin, FireVisualFrameSet |
 | Operating exhaust particles | src/render/particle_domains/exhaust.rs | ParticleDomainId::Exhaust, ExhaustParticleBook; prefers Studio `outlets`, then `prop_hint`, then catalog looks; appends to WorldFireParticleFrame after blast dust |
+| Truck dust and brake lights | src/render/particle_domains/truck_response.rs | TruckMotionBook (sole writer sample_truck_motion), append_truck_response_particles |
 | Per-view fire data | src/render/extraction/fire_view_extract.rs | FireVisualFramesByView |
 | Overlay buffers | src/render/pipelines/overlay_field_buffers.rs | SharedOverlayFieldBuffers resource |
 | Overlay ordering | src/render/pipelines/core2d_overlay_order.rs | Core2dOverlaySet |

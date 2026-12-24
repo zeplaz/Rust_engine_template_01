@@ -129,7 +129,6 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 41](#wave-41) - Road Lab motion follow-up: ROADLAB-R3; ROADLAB-R2 verified in done log
 - [Wave 42](#wave-42) - Active truck closure authority and graph scaling: ROADLAB-ACTIVE-ROUTE, ROADLAB-ROUTE-PERF, ROADLAB-ALLOC-PERF
 
-- [Wave 43](#wave-43) - Region/Soak order expansion: ROADLAB-ORDER-SCALE
 
 - [Wave 45](#wave-45) - Active plan validation/readers and allocator: ROADLAB-ACTIVE-READ
 
@@ -212,20 +211,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib context_tray
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene playquad --view voxel
-```
-
-### [SEI-0] Define the Studio package and placed-site rotation contract
-- **Track:** A | **Wave:** 1 | **Status:** [PARTIAL] | **Depends On:** None
-- **Decision (2026-12-17):** Operator adopted. (1) Rotation: no new component. `PlannedSite.placement` already stores `CommittedPlacementSnapshot.rotation_quarter_turns`, written once by `commit_construction_site` from the commit event. Readers take `quarter_turns` from it (absent = 0). Fix the two gaps: the save overlay restores with `placement: None`, so it loses rotation; the studio plot commits with `placement: None`. (2) Package link by convention: `assets/buildings/studio/<catalog_id>/building_bays.json`. No new key on the catalog row and no change to `BuildingDefinitionFile`, so the simulation never sees package data and no path can be a machine path. A render-side `StudioPackageBook` keyed by `catalog_id` loads it; a missing package means engine geometry; an invalid one is logged once and falls back. (3) Lift the 4-floor cap for package heights only, up to 12 storeys; pick and shadows follow. (4) Brownout = `PowerLightState::Short`. (5) Shared 24-light pool, 4 spot slots, 2 shadowed.
-- **Resume when:** SEI-ROT and SEI-1 land. Then move this card to the done log.
-- **Subsystem Scope:** `src/construction/construction_pipeline.rs` | **Edit Scope:** `Architecture review`
-- **Contract / Entry Points:** `src/construction/construction_pipeline.rs`, `src/strategic/site/parametric.rs`, `src/strategic/site/events.rs` → `pub fn execute_construction_plans_system(`
-- **Hard Constraints (Bevy 0.20):** Design gate. The construction funnel is the only placement writer. Render reads the package and the simulation never does. No global schedule or FlatBuffers edits.
-- **Acceptance & Verification Gate:** Top priority (operator 2026-12-17). Name the owner, readers and failure behaviour: a missing or invalid package falls back to engine geometry and is logged once. Issued SEI-ROT and SEI-1; SEI-2, SEI-3, SEI-4 and SEI-6P build on them. Trade-off: what the artist sees is what plays, at the cost of one render-side book. Play check: one row placed at four rotations in `--test studio` keeps its door and lights on the same faces.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib construction::
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
 ```
 
 ### [SEI-CLEAR] Clear the Studio pad through the stand owner
@@ -584,13 +569,14 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 Overload, lights, recovery and road contact
 
 ### [STUDIO-GAPS] Reduced motion and a drawn plume preview
-- **Track:** B | **Wave:** 4 | **Status:** [PROPOSED] | **Depends On:** None
+- **Track:** B | **Wave:** 4 | **Status:** [PARTIAL] | **Depends On:** None
 - **Subsystem Scope:** `src/render/particle_domains/exhaust.rs` | **Edit Scope:** `src/render/particle_domains/exhaust.rs`, `tools/mcp/python/rust_engine_mcp/study_plan.py`
 - **Contract / Entry Points:** `src/render/particle_domains/exhaust.rs` → `pub fn tick_exhaust_particles(`
 - **Hard Constraints (Bevy 0.20):** The option lives with the player options, never a dev toggle. Studio writes its package only. No global schedule or FlatBuffers edits.
 - **Request (operator, 2026-12-23):** Never built parts of FB-4 and FB-5, split off so those cards could close.
 - **Acceptance & Verification Gate:** A reduced motion option keeps the static operating mark at every zoom. The Studio Lighting step draws the operating plume at the chosen load instead of describing it in text. Tests cover both.
 - **Evidence 2026-12-23:** In code: a Reduced motion option (`src/gui/options_reduced_motion_ui.rs`) keeps the still mark at every zoom, and the Lighting step draws the plume at the chosen load. Tests cover both. Open: voxel fans still turn; not seen on screen.
+- **Evidence 2026-12-24 (batch):** In code: fans and flare light hold still under Reduced motion. Flames, rain, water, halos and warning lamps still move.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib exhaust::
@@ -641,29 +627,16 @@ python tools/sim_review/power_town_table.py debug_runs/sim_run_dump.json
 ```
 
 ### [TRK-3] Keep the truck on its road through turns and crossings
-- **Track:** B | **Wave:** 4 | **Status:** [PROPOSED] | **Depends On:** TRK-2
+- **Track:** B | **Wave:** 4 | **Status:** [PARTIAL] | **Depends On:** TRK-2
 - **Subsystem Scope:** `src/render/pixel_world/roads.rs` | **Edit Scope:** `src/render/pixel_world/roads.rs`
 - **Contract / Entry Points:** `src/render/pixel_world/roads.rs`, `src/render/pixel_world/road_mesh.rs` → `pub fn deck_height_at(&self, p: Vec2) -> Option<f32>`
 - **Hard Constraints (Bevy 0.20):** Consume the existing road surface and vehicle pose. No new route search, transform writer or LOD path.
 - **Acceptance & Verification Gate:** Trace a turn, stacked crossing, ramp and bridge. Check the assigned surface, heading and tyre contact across adjacent frames and zoom changes. Require zero unexplained disappearances, reversals, deck jumps or overlaps. Include loss of a bridge and transition into an eligible shed. Compare the same vehicle in both views.
+- **Evidence 2026-12-24 (batch):** In code: past the foot of a ramp a truck stands on the ground road, not at the ramp's end height. Left: a truck on a fallen bridge is drawn at water height, and a road passing under at less than about 14 degrees can be taken for the deck.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib pixel_world::roads::
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
-```
-
-### [PK-0] Define the Studio equipment kit contract
-- **Track:** A | **Wave:** 4 | **Status:** [PARTIAL] | **Depends On:** SEI-0
-- **Decision (2026-12-17, adopted):** Operator adopted the [PK-0 decision](plan_studio_process_kits_v1.md#pk-0-decision-adopted-by-operator-2026-12-17). Kit library in `assets/configs/buildings/process_kits/*.ron` with generated JSON mirrors; piece and recipe records; package `equipment` and `connectors` keys (absent = today); placed rows in `StudioPackageBook`, piece definitions in a render-side `EquipmentKitBook`; draw order GLB → primitive → proxy; per-family compression; a carved tile hides pieces by origin bay, vessels and tanks raise incidents through the existing path; footprint belongs to the variant (LIB-0). Invariant: presentation only until PK-7. Failure: bad rows skip, log once, report `fallback`; a broken family file disables only that family. Issued PK-1, PK-2, PK-3, PK-5.
-- **Resume when:** PK-1, PK-2 and PK-5 land with the listed tests. Then move this card to the done log.
-- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `Architecture review`
-- **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `tools/mcp/python/rust_engine_mcp/study_plan.py` → `pub fn from_hint(hint: &str) -> Self`, `pub(super) fn resolve_prop_module(`
-- **Hard Constraints (Bevy 0.20):** Design gate. Package data never enters `BuildingDefinition`. The catalog stays the authority for power, inputs and outputs. No global schedule or FlatBuffers edits.
-- **Acceptance & Verification Gate:** Follow [process kits](plan_studio_process_kits_v1.md#model). Fix the piece record (footprint, game and reference size, primitive recipe, ports, outlets, damage class), the connector record, the package `equipment` and `connectors` keys (absent = today), the file format and mirror, the render-side book and the scale rule. With the construction owner, adopt the [variant footprint rule](plan_studio_process_kits_v1.md#footprint-belongs-to-the-variant-not-the-catalog-operator-2026-12-17): the catalog owns the process, the library variant owns footprint and layout, and catalog size is only the fallback. Name the B slices PK-2, PK-3, PK-5 and hand footprint to LIB-0 and LIB-1. Trade-off and play check per the [design review](plan_studio_process_kits_v1.md#design-review).
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
 ```
 
 ## Wave 5
@@ -915,11 +888,12 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [TRK-4] Show vehicle motion and surface response
-- **Track:** B | **Wave:** 6 | **Status:** [PROPOSED] | **Depends On:** TRK-3
+- **Track:** B | **Wave:** 6 | **Status:** [PARTIAL] | **Depends On:** TRK-3
 - **Subsystem Scope:** `src/render/pixel_world/roads.rs` | **Edit Scope:** `src/render/pixel_world/roads.rs`
 - **Contract / Entry Points:** `src/render/pixel_world/roads.rs`, `src/presentation/truck_view.rs` → `pub fn deck_height_at(&self, p: Vec2) -> Option<f32>`
 - **Hard Constraints (Bevy 0.20):** Use confirmed speed, surface and visibility. Reuse existing effects. Report unavailable inputs or backend changes to Astra. No physics or damage writes.
 - **Acceptance & Verification Gate:** Start with a single slowing truck and a visible brake cue. Check wheel motion against travel. Compare unpaved dust, wet-road spray and a dry bridge over water. Suppress unsupported cues. Verify no trailing emissions at rest or after removal, freeze on pause and reduce clutter at distance. Record frame cost against the same traffic without effects.
+- **Evidence 2026-12-24 (batch):** In code: dust on dry track, dirt and gravel, and a brake light (`particle_domains/truck_response.rs`). Left: spray, since road wetness is not published; frame cost and a look in play.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib stamp_vehicle_voxel_places_ground_contact_on_base
@@ -1020,20 +994,6 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib co
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
 ```
 
-### [PAR-PIN] Decide where a pinned revision's simulation inputs live
-- **Track:** A | **Wave:** 6 | **Status:** [PARTIAL] | **Depends On:** None
-- **Decision (2026-12-17, adopted):** Operator adopted option (d) in the [PAR-PIN decision](plan_engine_studio_parity_v1.md#par-pin-decision-adopted-by-operator-2026-12-17): each revision splits into looks and a hashed simulation profile (`rev_<n>/sim_profile.json`: use-tag shares, frontage, later PK-7 units; canonical JSON, `profile_sha256`). Publish reuses a profile when the hash matches, else numbers the next `p<k>`. Construction registers one derived definition per distinct profile, `<definition_id>-p<k>`, computed from the **current** role row plus the profile inputs, so balance patches still flow. A placed site's definition id pins its simulation and a saved `package_revision` pins its look. Promote stops writing `studio_tags` into role rows for variants; legacy rows with tags are profile `p1`; a bare legacy id loads as `p1`, revision 1. Refit within one profile is a free look update; across profiles it is the paid works order. Withdraw is looks only; recall remaps profile and revision. Later, a render-side looks policy can let same-profile revisions follow the newest without redesign. Options (a) per-revision definitions, (b) per-site snapshots and (c) no pinning were weighed and refused. Issued into CAT-4, CSP-SAVE-REV, CAT-9, PAR-REVDRAW.
-- **Resume when:** CSP-SAVE-REV lands with the decision's Rust verification. Then move this card to the done log.
-- **Subsystem Scope:** `src/construction/building_definitions.rs` | **Edit Scope:** `Architecture review`
-- **Contract / Entry Points:** `src/construction/building_definitions.rs`, `src/construction/site_upgrade.rs` → `fn file_to_definition(id: String, raw: BuildingDefinitionFile) -> BuildingDefinition`, `pub fn powerhouse_variant_id(catalog_id: &str, registry: &BuildingDefinitionRegistry) -> Option<String>`
-- **Hard Constraints (Bevy 0.20):** Design gate under the adopted PAR-REV decision; it fills a gap and does not reopen it. Package files stay render-only except the frontage construction already reads (`studio_entrance.rs`) and the profile inputs. Single execute funnel. No global schedule or FlatBuffers edits.
-- **Acceptance & Verification Gate:** Gap found 2026-12-17 while splitting CAT-9: PAR-REV rule 3 pins a site's simulation to its revision, but promote writes use tags into the shared role row, so a new revision changed every placed site's power on load. Decided above. Verification per the decision: two revisions with one profile register one definition; a site saved on `p1` keeps `p1`'s power after `p2` is published; a role row power change reaches both profiles; a bare legacy id loads as `p1`.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib construction::
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
-```
-
 ## Wave 7
 
 ### [FB-7] Stage one loading bay around an existing truck
@@ -1069,6 +1029,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** Verify HQ pads clear junctions, Gravel driveway enters through link book, trips start and end inside the pad and src/presentation/truck_view.rs parks trucks in bays.
 - **Evidence 2026-12-23:** Fault: the AI base yard (x 206 to 211, z 203 to 206) has no way in; its driveway is refused as too steep. Fix under SETTLE-ROAD, then recheck. The player yard has a way in and now starts its trips there (TRUCK-START).
+- **Run 2026-12-24 (`batch_1224g`, dam seed 77):** Every yard has a way in; the AI yard failed this before its base moved.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib yard_bays_fill_rows
@@ -1239,20 +1200,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/validators/building_lib
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
 ```
 
-### [PAR-SCHEMA] Decide one package schema and one limits file
-- **Track:** A | **Wave:** 7 | **Status:** [PARTIAL] | **Depends On:** None
-- **Decision (2026-12-17, adopted):** Operator adopted the recommendation; see the [PAR-SCHEMA decision](plan_engine_studio_parity_v1.md#par-schema-decision-adopted-by-operator-2026-12-17). Schema `tools/mcp/schemas/artist_bays_v1.schema.json`, version field the existing top-level `schema`; one limits file `assets/configs/buildings/studio_package_limits_v1.json` (storeys 12, light pool 24, spot slots 4 of which 2 shadowed, masks, footprint, accepted versions), read by the Studio for display only and enforced only by the `studio_package` crate through `studio_package_check`; stable verdict ids (`limit.storeys`, `limit.light_pool`, `limit.spot_slots`, `limit.masks`, `limit.footprint`, `schema.version`) shown identically on every surface; an unknown `schema` is rejected. Today's literals stay until PAR-PKG moves them in one change.
-- **Resume when:** PAR-PKG lands the schema file, the limits file and the valid / wrong-version / over-light-pool tests. Then move this card to the done log.
-- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `Architecture review`
-- **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `tools/mcp/python/rust_engine_mcp/study_plan.py` → `fn load(dir: &Path)`
-- **Hard Constraints (Bevy 0.20):** Design gate. Package data never enters the sim (SEI-0). Interchange stays JSON; engine caches RON. No machine paths.
-- **Acceptance & Verification Gate:** Record the schema location, version field, limit owner, failure behaviour (logged once, engine geometry) and the test that loads one valid and one wrong-version package. Play check: a package over the light pool reports the same reason in the Studio and in the `studio_package` dump.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
-```
-
 ### [PAR-CRATE] Decide the Studio seam crate boundary
 - **Track:** A | **Wave:** 7 | **Status:** [PLANNING] | **Depends On:** None
 - **Inventory 12-18:** `rg -l studio src -g '*.rs'` found 26 files. Simulation and adapters include construction/{build_interaction,building_definitions,demolish,driveway,mod,studio_entrance,voxel_massing}, strategic/site/systems and economy/resource_flow. Harness includes construction/build_readability_harness, dev/{sim_run_dump,sim_run_dump_massing}, engine/{engine_with_worldgen,launch_args,test_harness} and scenario/{mod,studio_plot}. Presentation includes presentation/vehicle_atlas, render/particle_domains/exhaust and render/pixel_world/{camera,equipment_kits,layers,mod,power_lights,studio_facade,studio_package}. Pure package data is embedded in studio_package. That reader imports construction’s DoorLayout. No sim → presentation import appeared in matching lines.
@@ -1333,6 +1280,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/economy/logistics/rail_dispatch.rs` → `fn from_points(points: &[Vec2], tile_m: f32, block_m: f32, tracks: &dyn Fn(IVec2, IVec2) -> u8) -> Self`
 - **Hard Constraints (Bevy 0.20):** Use the existing owner and interface. Escalate cross-domain writes to A. Wait for the stated gate. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** After RL-2 verify one shared track vs two directional tracks with opposing trains. Verify existing behavior first. Gate new code on rail plan adoption.
+- **Evidence 2026-12-24 (batch):** Tests show one shared track makes the second train wait and two tracks do not. The game always lays single track. The rail plan is not adopted.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib rail_dispatch::
@@ -1419,6 +1367,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/economy/logistics/rail_dispatch.rs` → `fn from_points(points: &[Vec2], tile_m: f32, block_m: f32, tracks: &dyn Fn(IVec2, IVec2) -> u8) -> Self`
 - **Hard Constraints (Bevy 0.20):** Use the existing owner and interface. Escalate cross-domain writes to A. Wait for the stated gate. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** After RL-1 prove two opposing trains meet inside a loop and both clear the single-track section. Verify existing behavior first. Gate new code on rail plan adoption.
+- **Evidence 2026-12-24 (batch):** A dispatcher test has two trains meet in a loop. A loop shorter than the train (about 198 m) can deadlock and must be refused. The rail plan is not adopted.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib rail_dispatch::
@@ -1715,6 +1664,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/systems/navigation/rail_legs.rs`, `src/render/pixel_world/road_mesh.rs` → `fn publish_rail_signal_frame_system(sim: Option<Res<crate::economy::logistics::orders::LogisticsOrderSimRes>>, book: Res<SiteRailLegBook>, mut frame: ResMut<crate::economy::logistics::rail_dispatch::RailSignalFrame>)`
 - **Hard Constraints (Bevy 0.20):** Use the existing owner and interface. Escalate cross-domain writes to A. Wait for the stated gate. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** After RL-2 compare signal aspects, switches and spacing to frame snapshots in src/render/pixel_world/road_mesh.rs. Verify existing behavior first. Gate new code on rail plan adoption.
+- **Evidence 2026-12-24 (batch):** No view draws rail signals or switches yet, so there is nothing to compare. A shared signal now shows the most restrictive aspect.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_mesh::
@@ -1722,11 +1672,13 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [U-6] Build the Blender vehicle module
-- **Track:** B | **Wave:** 12 | **Status:** [OPEN] | **Depends On:** U-5
+- **Track:** B | **Wave:** 12 | **Status:** [PARTIAL] | **Depends On:** U-5
 - **Subsystem Scope:** `src/presentation/vehicle_grammar/mod.rs` | **Edit Scope:** `tools/mcp`
 - **Contract / Entry Points:** `src/presentation/vehicle_grammar/mod.rs`, `tools/mcp/python/rust_engine_mcp/server.py`, `tools/mcp/schemas/vehicle_grammar_v1.schema.json` → `fn load_vehicle_grammar_registry_system(mut res: ResMut<VehicleGrammarRegistryRes>)`
 - **Hard Constraints (Bevy 0.20):** Use the existing owner and interface. Escalate cross-domain writes to A. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** Add seeded `module_vehicle` through `tools/mcp/python/rust_engine_mcp/server.py` using `tools/mcp/schemas/vehicle_grammar_v1.schema.json`. Headless Blender was reported ready 12-01. Validate GLB bounds, materials and sockets before promotion. Verify matching ground contact and voxel fallback through `src/presentation/vehicle_grammar/mod.rs`.
+- **Evidence 2026-12-24 (batch):** In code: seeded `module_vehicle` for `mbt_01` and `civ_truck_01`. Left: the Blender run. The game does not load these models.
+- **Run 2026-12-24 (`batch_1224g`, dam seed 77):** Blender built both models without an error. Nobody has looked at them; not promoted.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib required_sockets_present_on_all_families
@@ -1926,19 +1878,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib clipmap_levels_initialized
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene hugemap
-```
-
-### [MAP-7] Minimap data
-- **Track:** C | **Wave:** 15 | **Status:** [PARTIAL] | **Depends On:** FEAT-5
-- **Subsystem Scope:** `src/gui/hud/minimap_markers.rs` | **Edit Scope:** `src/gui/hud/minimap_markers.rs`
-- **Contract / Entry Points:** `src/gui/hud/minimap_markers.rs`, `src/render/minimap_compositor/composite.rs` → `fn marker_colour(kind: MinimapMarkerKind) -> Color`
-- **Hard Constraints (Bevy 0.20):** Keep the change local. Consume published state only. No global schedule or FlatBuffers edits.
-- **Acceptance & Verification Gate:** The old seed_minimap_m3_fow_ew_witness symbol is absent from src. Trace real snapshot consumption and verify empty input shows no invented markers.
-- **Evidence 2026-12-23:** Air markers now clear when the air picture is absent; an empty world has no markers. Two focused tests in `src/gui/hud/minimap_markers.rs`.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib minimap_markers
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene visual
 ```
 
 ### [FEAT-15] Water utilities · L
@@ -2280,11 +2219,12 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [APS-VEH-SHEETS] Author loaded, night and military vehicle sheets
-- **Track:** C | **Wave:** 18 | **Status:** [PROPOSED] | **Depends On:** None
+- **Track:** C | **Wave:** 18 | **Status:** [REVIEW] | **Depends On:** None
 - **Subsystem Scope:** `src/presentation/vehicle_atlas.rs` | **Edit Scope:** `assets/textures/vehicles`
 - **Contract / Entry Points:** `src/presentation/vehicle_atlas.rs`, `assets/configs/vehicles/vehicle_atlas_catalog.ron`, `assets/configs/vehicles/vehicle_family_spec_v1.json` → `pub fn family_for_unit_kind(`
 - **Hard Constraints (Bevy 0.20):** Art pipeline only: seeded batches, no AI-generated final art, designer sign-off before promotion. Catalog writes coordinate with U-5.
 - **Acceptance & Verification Gate:** From Studio review §7 (simulation readability). Ural and bus gain loaded and night sheets. `mbt_01`, `ifv_01`, `spg_01`, `aa_01` and `recon_01` gain own art and drop their Ural stand-ins. Each sheet passes `vehicle_massing_qc` and `catalog_sprites_keep_grammar_metres`. Play check: a loaded and an empty Ural and a night convoy read differently at play zoom.
+- **Evidence 2026-12-24 (batch):** Military families already have own sheets. Loaded and night drafts of the Ural and the bus are in `assets/staging/vehicle_sheets`; not promoted, they read as plain boxes. The installer overwrites the empty sheet with the loaded one.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_atlas::
@@ -2300,6 +2240,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Acceptance & Verification Gate:** First reproduce it with a save at a late sim time loaded into a fresh app. Test: the stand keeps its age and regrowth stage after a restart and after loading an earlier save in the same session.
 - **Evidence 2026-12-24:** In code: schema 2 saves the age, `NEVER_BURNT` marks an unburnt cell and the regrowth seed survives a restart. Three tests. Left: test run.
 - **Evidence 2026-12-23:** Blocked, no code changed: a negative `burnt_at` means "never burnt", and regrowth noise is seeded from its bits (`src/systems/ecology/cell_stand.rs`). Needs a separate never-burnt marker, a seed that survives a restart, and `cell_stand.rs` and `fuel_break.rs` in scope.
+- **Run 2026-12-24 (`batch_1224g`, dam seed 77):** The three tests pass in the full run (3,917 passed).
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib io::save
@@ -2799,20 +2740,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 Third path: engine ↔ Studio parity and early decisions ([parity plan](plan_engine_studio_parity_v1.md) · [Command Studio plan](plan_command_studio_v1.md))
 
-### [PAR-REV] Decide package revisions and the content hash
-- **Track:** A | **Wave:** 29 | **Status:** [PARTIAL] | **Depends On:** None
-- **Decision (2026-12-17, adopted):** Operator adopted the [PAR-REV decision](plan_engine_studio_parity_v1.md#par-rev-decision-adopted-by-operator-2026-12-17): option A, pinned revisions. `rev_<n>/` folders per definition id with a SHA-256 manifest (`package_id`, `revision`, `sha256`, `parent_sha256`, `author`, rights); promote writes a new revision and never edits one; placed sites keep their revision through save and load, new placements use the newest; updating a placed site is a player refit order through the construction funnel (CAT-9), to the newest revision or a same-footprint sibling variant. Publish offers new revision, new variant, or new variant that retires the old (`replaced_by`). A broken revision can be `withdrawn`: placed sites draw the nearest working revision of the variant while their simulation stays pinned, and the card names the withdrawal. A revision with faulty simulation data (blocked door, missing unit, wrong tag) can be `recalled` to a named fix revision of the same variant: placed sites move to it fully on load at no cost, with a load notice, a card note and a save record; faults only, the one exception to pinned simulation. Follow-newest on load was refused because revisions carry power, workers, doors and layout. Invariant: load never changes a placed building's simulation inputs, except a recall, which is always named. Issued PAR-PKG (manifest and hash), CAT-4 (publish choice), CAT-9 (refit); CSP-SAVE records revision and hash.
-- **Resume when:** Split 2026-12-17 so revisions do not wait for the crate: PAR-REVDIR (wave 4), PAR-PIN (wave 6), CAT-4 (wave 8), CSP-SAVE-REV (wave 9), CAT-9 (wave 12) and PAR-REVDRAW (wave 13) land with the verification in the decision. Then move this card to the done log. Dependents do not list this adopted card.
-- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `Architecture review`
-- **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `tools/mcp/python/rust_engine_mcp/studio_promote.py` → `pub(super) fn refresh_packages(`
-- **Hard Constraints (Bevy 0.20):** Design gate. No catalog key and no change to `BuildingDefinitionFile` (SEI-0). No machine paths in manifests (CI `no_machine_paths.py`).
-- **Acceptance & Verification Gate:** Record the folder layout, which revision the book loads, hash coverage (which files), and pruning ownership (CSP-SAVE). Smallest test: two revisions of one row load the newest and report both hashes.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
-```
-
 ### [GN-JAM] Define a simulated jammer for the SEAD loop
 - **Track:** A | **Wave:** 29 | **Status:** [PROPOSED] | **Depends On:** None
 - **Trace 12-18:** `air_defense/mod.rs` runs `publish_air_coverage_system` after the picture publisher and AdvanceSimTick. Only coverage.rs writes AirCoverageSnapshot. Consumers include picture.rs and gui/hud/air_defense_hud.rs. A change invisible to the site fingerprint and terrain epoch could leave stale coverage.
@@ -3084,24 +3011,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab_scale_city_orders -- --ignored --nocapture
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
-```
-
-## Wave 43
-
-### [ROADLAB-ORDER-SCALE] Extend finite order-clock workload to Region and Soak ceilings
-- **Track:** C | **Wave:** 43 | **Status:** [PARTIAL] | **Depends On:** ROADLAB-ALLOC-PERF
-- **Review 2026-12-21:** Bounded Region test written under the headroom review above; 16,384 orders, 48 depots, 1,200 sites, 2,048 vehicles, 1,200 ticks and 600 s host ceiling. Per-tick audit through tick 80, then every 32 ticks and report windows. Actual counts, sampled peaks, process high-water mark and deterministic outcome fingerprint reported. Small/City keep per-tick audit. Soak remains deferred.
-- **Verification 2026-12-21:** Seeds 77/311/901 each passed, 16,477 completed/3 cancelled, sampled drain tick 448, zero inbound/reserved, exact conservation. Host 71.467/70.174/72.395 s, production 71.075/69.788/72.010 s, p95 age 394/393/393 ticks, peak 18.86/18.52/18.44 MiB. Reporter 8 windows each/0 findings. No repeat seed determinism proof; Soak deferred for ranking CPU headroom.
-- **Subsystem Scope:** `src/economy/logistics/orders/road_lab.rs` | **Edit Scope:** `src/economy/logistics/orders/road_lab/workloads.rs`
-- **Contract / Entry Points:** `src/economy/logistics/orders/road_lab.rs` → `fn emit_scale(`
-- **Hard Constraints (Bevy 0.20):** Opt-in separate runs; measured City allocator headroom needed before escalation. No all-pairs grid or production fixes in the fixture. Preserve full conservation and reservation assertions; no physical fleet equivalence.
-- **Acceptance & Verification Gate:** Region 16,384 concurrent orders, 48 depots/1,200 sites/2,048 order vehicles; Soak 65,536 orders, 96 depots/3,000 sites/8,192 order vehicles optional after safe Region. Measure allocation host cost, peak memory, actual counts, deadlines and incomplete failure; report 3 seeds and deterministic outcomes when practical. Stop on paging/low headroom or runaway time.
-- **Verification 2026-12-21 (rank):** All three Region seeds matched exact pre-rank fingerprints and all non-host windows, 8/8 each, drain 448. Opt-in Soak 77 96 depots/3,000 sites/8,192 vehicles/65,536 initial orders, 1,200 ticks, 600 s host and 1 GiB process peak guard. Passed 8/8; 65,725 completed + 3 cancelled, drain 416, no reservations/inbound, conserved, 36.423 s/40.18 MiB. Raw fingerprint 3359690754290482793; `debug_runs/sim_review/road_lab_scale/soak-orders-seed77/`. Optional further Soak seeds, dependency ROADLAB-ALLOC-PERF remains partial.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab_scale_city_orders -- --ignored --nocapture
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab_scale_region_orders -- --ignored --nocapture --test-threads=1
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
 ```
 
@@ -3555,6 +3464,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Acceptance & Verification Gate:** Smoke marks the engine, a bare rim or thrown track the running gear, a stuck turret stops turning and a lost gun droops. Far zoom shows one damaged mark. Repair clears them. Simulation counts do not change.
 - **Evidence 2026-12-23:** In code: bare rims or a thrown track, a drooping gun, engine smoke for formation vehicles, one far mark, and damaged trucks. Tests pass (3,713 library tests pass). Open: trucks have no engine smoke, flat sprites are unchanged, and nobody has looked at it in a game.
 - **Evidence 2026-12-23 (batch):** In code: trucks with a hit engine smoke. Left: a look in play; the flat 2D sprites are unchanged.
+- **Evidence 2026-12-24 (batch):** In code: a truck or formation with a lost part has a scorched flat sprite.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib presentation::
@@ -3614,6 +3524,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** Construction stays in its funnel. Search cost per attempt stays bounded and does not grow with map size.
 - **Acceptance & Verification Gate:** From [AI settlement plan](plan_ai_settlement_v1.md). Measure first: on dam seed 77, which limit stops the way from (213.5, 208.5) to (240.5, 236.5): slope, cut and fill, water or the search limit. Then try several points on the network and report the obstacle met. The town gets a road, or the report names an obstacle for every way tried.
 - **Evidence 2026-12-23:** In code: a blocked link names slope, cut and fill, water, the search limit or another site in the way, then tries up to three other network points. When the ground alone is too steep, the search now also digs or banks within the road type's own grade and depth limits, the rule the build check already used. Before, bumps the check would cut through stopped the search, which refused the AI base links (214,208) and (208,206) in dam seed 77. Trade-off: costs more earthworks, so a level way round still wins. Dam run `20261223_182646`: both AI base links are still refused, now for slope on the detours and for another site or entrance in the way on the direct line from (208,206). The base therefore still has no road. Open: a way up for that base.
+- **Run 2026-12-24 (`batch_1224g`, dam seed 77):** With the AI base on the valley floor its road connects: 5 of 6 links, before 3 of 6. The player rail link stays open.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ai::faction::
@@ -3832,7 +3743,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [RIVER-CROSS] Keep trucks off an unfinished bridge standing in water
-- **Track:** B | **Wave:** 75 | **Status:** [OPEN] | **Depends On:** None
+- **Track:** B | **Wave:** 75 | **Status:** [PARTIAL] | **Depends On:** None
 - **Subsystem Scope:** `src/construction/bridges.rs` | **Edit Scope:** `src/construction/bridges.rs`, `src/construction/corridor_works.rs`
 - **Contract / Entry Points:** `src/construction/bridges.rs` → `pub fn `
 - **Hard Constraints (Bevy 0.20):** No scene-specific fixes. The bridge owner says what can be driven; routing only reads it.
@@ -3841,6 +3752,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Evidence 2026-12-23 (dam4, dam5, seed 77):** Still open. A truck now leaves a bridge by the other bank when the near one is under water, but 6 and then 5 trucks were lost. All 5 in dam5 (41, 63, 64, 66, 78) stood at tile (326,260) in 1.2 to 2.1 m of water with no deck there.
 - **Lead, not proven:** Finished bridge 10 ends at (326.5,260.5), where short bridge 11 to (327.43,260.23) begins. Bridge 11 may be unfinished. Next step: record why those trucks are held and whether bridge 11 is done.
 - **Evidence 2026-12-23 (batch):** In code: a bridge that would end over water with no road on is held back, joined bridges share a drop-off on land, and the loss log has exact positions. Cause: bridge 10 opened while bridge 11 was never built. Left: a dam run (earlier runs lost 8, 6 and 5 trucks).
+- **Evidence 2026-12-24 (batch):** In code: a truck under an unbuilt deck steps back onto the standing one. Left: a dam run that loses no truck.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib bridges
@@ -3934,60 +3846,72 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ### [CLICK-OFFSET] Find why clicks land beside the pointer
 - **Track:** B | **Wave:** 79 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/gui/front_controls.rs` | **Edit Scope:** `src/gui`
-- **Contract / Entry Points:** `src/gui/options_window_ui.rs`
+- **Subsystem Scope:** `src/gui/options_window_ui.rs` | **Edit Scope:** `src/gui/front_controls.rs`
+- **Contract / Entry Points:** `src/gui/options_window_ui.rs` → `fn apply_window_mode(`
 - **Hard Constraints (Bevy 0.20):** No offset constant that hides the fault.
 - **Acceptance & Verification Gate:** The player clicks a truck and a button in a window and both respond under the pointer.
 - **Found 2026-12-24:** The player sees clicks to the lower right of the pointer. 930 pictures over two 240 s runs showed no shift. Full screen (Alt+Enter) has no frame and is the way round it until the cause is known.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib options_
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
 ```
 
 ### [WATER-FRAMES] Shorten the longest water step
-- **Track:** B | **Wave:** 79 | **Status:** [OPEN] | **Depends On:** None
+- **Track:** B | **Wave:** 79 | **Status:** [PARTIAL] | **Depends On:** None
 - **Subsystem Scope:** `src/systems/water/solver_tick.rs` | **Edit Scope:** `src/systems/water`
-- **Contract / Entry Points:** `src/systems/water/solver_tick.rs`, `src/systems/water/step_kernel.rs`
+- **Contract / Entry Points:** `src/systems/water/solver_tick.rs`, `src/systems/water/step_kernel.rs` → `pub fn step_surface_water_system(`
 - **Hard Constraints (Bevy 0.20):** Results stay the same to the bit. `sources.rs` belongs to the rivers work.
 - **Acceptance & Verification Gate:** No water step over 50 ms in a 90 s dam run, and the same water as before.
 - **Found 2026-12-24:** `step_surface_water_system` took 100 to 151 ms in the slowest frames of a dam run; the computer was busy at the time.
+- **Evidence 2026-12-24 (batch):** The spikes are in `water_step::sub_step`, about 100 times its normal cost, with no breach. Likely the wait for worker threads. Left: a run on a quiet computer, then one without parallel passes.
+- **Run 2026-12-24 (`batch_1224g`, dam seed 77):** On a quieter computer no water step is among the slowest frames, so the spikes came from load. The slowest is now road link planning, 93 ms.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib systems::water
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
 ```
 
 ### [START-HITCH] Find the two long frames at the start
-- **Track:** B | **Wave:** 79 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/render/probes/frame_hitch.rs` | **Edit Scope:** `src`
-- **Contract / Entry Points:** `src/render/probes/frame_hitch.rs`
+- **Track:** B | **Wave:** 79 | **Status:** [PARTIAL] | **Depends On:** None
+- **Subsystem Scope:** `src/render/probes/frame_hitch.rs` | **Edit Scope:** `src/render/probes`
+- **Contract / Entry Points:** `src/render/probes/frame_hitch.rs` → `pub fn detect_frame_hitches(`
 - **Hard Constraints (Bevy 0.20):** Measure first. No change to what is generated.
 - **Acceptance & Verification Gate:** Both frames are named by system, and the avoidable part is gone or explained.
 - **Found 2026-12-24:** A dam start has one frame of 630 ms and one of 1.5 s.
+- **Evidence 2026-12-24 (batch):** Named: 550 ms is hydrology of a random map that the dam replaces (`world_gen_pipeline_tick`); 1.5 s is 400 chunks built twice. In code: chunks are built once and in parallel. Left: the timing, and the random map.
+- **Run 2026-12-24 (`batch_1224g`, dam seed 77):** The 1.5 s frame is gone (chunk builds 1097 ms to 83 ms). One long frame is left, 637 ms: hydrology of the random map.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib frame_hitch
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
 ```
 
 ### [COVER-EDGE] Close the gaps of the loading cover
-- **Track:** B | **Wave:** 79 | **Status:** [OPEN] | **Depends On:** None
+- **Track:** B | **Wave:** 79 | **Status:** [PARTIAL] | **Depends On:** None
 - **Subsystem Scope:** `src/gui/splash.rs` | **Edit Scope:** `src/gui/splash.rs`, `src/render/pixel_world/measure.rs`
-- **Contract / Entry Points:** `src/gui/splash.rs`
+- **Contract / Entry Points:** `src/gui/splash.rs` → `fn drive_loading_cover(`
 - **Hard Constraints (Bevy 0.20):** The simulation is not held back. The 10 s limit stays.
 - **Acceptance & Verification Gate:** A map without trees lifts the cover as soon as its ground is ready. Shortcuts do nothing under the cover. Loading a save during play shows it.
 - **Found 2026-12-24:** The cover waits for trees, so a treeless map keeps it for 10 s, and keys still work under it.
+- **Evidence 2026-12-24 (batch):** In code: all three gaps are closed. Left: camera drag and wheel still work under the cover; a look in play.
+- **Run 2026-12-24 (`batch_1224g`, dam seed 77):** Pictures each second: 3 s of cover, then the finished valley; nothing changes after it.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib splash
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
 ```
 
 ### [POWER-DMG-SAVE] Keep power line and node damage in saves
-- **Track:** B | **Wave:** 79 | **Status:** [OPEN] | **Depends On:** None
+- **Track:** B | **Wave:** 79 | **Status:** [PARTIAL] | **Depends On:** None
 - **Subsystem Scope:** `src/construction/power_lines/node_damage.rs` | **Edit Scope:** `src/construction/power_lines`, `src/io/save`
-- **Contract / Entry Points:** `src/construction/power_lines/damage.rs`, `src/construction/power_lines/node_damage.rs`
+- **Contract / Entry Points:** `src/construction/power_lines/node_damage.rs`, `src/construction/power_lines/damage.rs` → `pub fn damage_node_by(`
 - **Hard Constraints (Bevy 0.20):** Older saves load undamaged. Reset on load, so damage of the last session does not stay.
 - **Acceptance & Verification Gate:** Save and load keep line and node damage with its cause.
 - **Found 2026-12-24:** Neither power damage book is saved, so a load repairs the grid.
+- **Evidence 2026-12-24 (batch):** In code: `io/save/power_damage_overlay.rs` keeps lines, yards and queued repairs. Left: material bills of unfinished lines (`PowerLineWorksBook`) are not saved.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib power_lines
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
 ```
