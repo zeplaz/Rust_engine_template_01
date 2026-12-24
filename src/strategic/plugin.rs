@@ -186,6 +186,7 @@ impl Plugin for StrategicFieldsPlugin {
             .init_resource::<InfrastructureGraph>()
             .init_resource::<SiteConstructionBook>()
             .init_resource::<SiteIdIssuer>()
+            .init_resource::<super::site::SiteCommitRefusals>()
             .init_resource::<super::site::TileOccupationBook>()
             .init_resource::<super::site::VoxelOccupationBook>()
             .insert_resource(super::site::VoxelOccupationConfig::from_env())
@@ -287,6 +288,12 @@ impl Plugin for StrategicFieldsPlugin {
             .add_systems(
                 Update,
                 commit_construction_site_system.in_set(InfrastructureSiteSet::Planning),
+            )
+            .add_systems(
+                Update,
+                super::site::report_site_refusals_system
+                    .in_set(InfrastructureSiteSet::Planning)
+                    .after(commit_construction_site_system),
             )
             .add_systems(
                 Update,

@@ -6,6 +6,8 @@
 //!
 //! * **Territory** — soft per-cell ownership wash from [`FrontlineState::ownership`] (alpha by control;
 //!   contested cells hatch in the rival colour). Toggle: Digit6 / front controls.
+//! * **Growth pressure** — light district bands while a Homes / Shops / Industry switch is on: the
+//!   minimap's own bands and hues ([`MinimapPressureMarkers`]), washed on the ground.
 //! * **ZoC** — faint control-radius rings per formation (kind radius × strength). Toggle: Digit7.
 //! * **Fronts** — Chaikin-smoothed two-tone ribbons (left/right faction colours + soft glow);
 //!   contested stretches pulse/dash; firm stretches get push chevrons; thickness scales with flux.
@@ -53,6 +55,7 @@ use crate::gui::front_controls::{
     reject_text, FrontControlsSet, FrontDragBox, FrontOrderFeedback, FrontOverlaySettings, MarkerState, OrderMarker,
     SelectedFormation, PLAYER_SLOT,
 };
+use crate::gui::hud::minimap_markers::{marker_colour, MinimapMarkerKind, MinimapPressureMarkers};
 use crate::gui::{MainWorldCameraOrthoTrace, WorldPresentationMode};
 use crate::strategic::FrontlineState;
 use bevy::ecs::system::SystemParam;
@@ -421,6 +424,44 @@ pub(crate) fn build_territory_tints(geo: &mut Geo, ownership: &[(IVec2, CellOwne
             geo.line(lo, hi, w, TERRITORY_Z + 0.001, hatch);
             geo.line(Vec2::new(lo.x, hi.y), Vec2::new(hi.x, lo.y), w, TERRITORY_Z + 0.001, hatch);
         }
+    }
+}
+
+/// Main-map strength of a minimap pressure band: at most ~0.28 alpha, so streets and roofs read.
+const GROWTH_WASH_ALPHA: f32 = 0.5;
+
+/// Largest wash piece (tiles). The voxel drape drops a triangle covering more than 16 384 cells, and
+/// a third of a starting 256-tile district is already bigger than that.
+const GROWTH_PIECE_TILES: f32 = 64.0;
+
+/// Pressure level in 16 steps: small drifts must not re-mesh the whole layer.
+fn growth_level_step(level: u8) -> u8 {
+    level / 17 * 17
+}
+
+/// District growth pressure: one light wash per band plus a thin edge, so a weak band still shows
+/// where it ends. Stays inside the ground-wash layers, so the voxel view lays it on the ground.
+pub(crate) fn build_growth_pressure_wash(geo: &mut Geo, bands: &MinimapPressureMarkers, px_per_tile: f32) {
+    let edge_w = px_to_tiles(1.5, px_per_tile);
+    for band in &bands.0 {
+        let MinimapMarkerKind::Pressure { usage, level } = band.kind else {
+            continue;
+        };
+        let c = marker_colour(MinimapMarkerKind::Pressure { usage, level: growth_level_step(level) }).to_linear();
+        let fill = [c.red, c.green, c.blue, c.alpha * GROWTH_WASH_ALPHA];
+        let corners = [band.a, Vec2::new(band.b.x, band.a.y), band.b, Vec2::new(band.a.x, band.b.y)];
+        let mut y = band.a.y;
+        while y < band.b.y {
+            let y1 = (y + GROWTH_PIECE_TILES).min(band.b.y);
+            let mut x = band.a.x;
+            while x < band.b.x {
+                let x1 = (x + GROWTH_PIECE_TILES).min(band.b.x);
+                geo.quad(Vec2::new(x, y), Vec2::new(x1, y), Vec2::new(x1, y1), Vec2::new(x, y1), TERRITORY_Z + 0.002, fill);
+                x = x1;
+            }
+            y = y1;
+        }
+        geo.polyline(&corners, true, edge_w, TERRITORY_Z + 0.003, with_alpha(fill, 0.45));
     }
 }
 
@@ -1003,6 +1044,7 @@ pub(crate) struct FrontOverlaySources<'w, 's> {
     drone_tool: Option<Res<'w, DroneAoTool>>,
     ballistic: Option<Res<'w, BallisticPresentFrame>>,
     contacts: Option<Res<'w, CombatContactFlashBook>>,
+    growth: Option<Res<'w, MinimapPressureMarkers>>,
     world_gen: Option<Res<'w, WorldGenParams>>,
     heights: Option<Res<'w, WorldGenDenseTerrainCache>>,
     water: Option<Res<'w, WorldWaterGrid>>,
@@ -1063,6 +1105,15 @@ impl FrontOverlaySources<'_, '_> {
         }
         if let Some(f) = self.front.as_deref() {
             key = mix64(key ^ f.revision);
+        }
+        // Empty while every growth switch is off, so the key does not move then.
+        for band in self.growth.as_deref().into_iter().flat_map(|g| g.0.iter()) {
+            let MinimapMarkerKind::Pressure { usage, level } = band.kind else {
+                continue;
+            };
+            key = mix64(key ^ (usage as u64) << 8 ^ u64::from(growth_level_step(level)));
+            key = mix64(key ^ u64::from(band.a.x.to_bits()) ^ u64::from(band.a.y.to_bits()) << 32);
+            key = mix64(key ^ u64::from(band.b.x.to_bits()) ^ u64::from(band.b.y.to_bits()) << 32);
         }
         if let Some(t) = self.theaters.as_deref() {
             key = mix64(key ^ t.source_revision ^ (t.theaters.len() as u64) << 32);
@@ -1177,6 +1228,9 @@ impl FrontOverlaySources<'_, '_> {
             if let Some(f) = self.front.as_deref() {
                 build_territory_tints(&mut geo, &f.ownership);
             }
+        }
+        if let Some(g) = self.growth.as_deref() {
+            build_growth_pressure_wash(&mut geo, g, px);
         }
         if settings.zoc {
             if let Some(b) = self.balance.as_deref() {
@@ -1474,6 +1528,50 @@ mod tests {
         assert_ne!(broken.1, whole.1, "the layer rebuilds");
         world.entity_mut(member).remove::<MemberDamage>();
         assert_eq!(drawn(&mut world, 4.0), whole, "repaired");
+    }
+
+    #[test]
+    fn growth_switches_wash_each_district_and_off_draws_nothing() {
+        use crate::gui::construction_growth_inspector::GrowthUsage;
+        use crate::gui::hud::minimap_markers::MinimapMarker;
+        use bevy::ecs::system::RunSystemOnce;
+
+        let band = |usage, level, x: f32| MinimapMarker {
+            kind: MinimapMarkerKind::Pressure { usage, level },
+            a: Vec2::new(x, 0.0),
+            b: Vec2::new(x + 80.0, 256.0),
+        };
+        let bands = [band(GrowthUsage::Homes, 255, 0.0), band(GrowthUsage::Homes, 0, 100.0), band(GrowthUsage::Industry, 255, 200.0)];
+        let mut world = World::new();
+        world.init_resource::<MinimapPressureMarkers>();
+        let drawn = |world: &mut World| {
+            world
+                .run_system_once(|src: FrontOverlaySources| (src.build_geometry(4.0, 0.0), src.content_key(4.0, 0.0)))
+                .unwrap()
+        };
+        let (off, off_key) = drawn(&mut world);
+        assert!(off.positions.is_empty(), "off draws nothing");
+
+        world.resource_mut::<MinimapPressureMarkers>().0 = bands.to_vec();
+        let (on, on_key) = drawn(&mut world);
+        assert_ne!(on_key, off_key, "the layer rebuilds when a switch turns on");
+        assert!(on.positions.iter().all(|p| p[2] <= TERRITORY_Z + 0.005), "stays on the ground in the voxel view");
+        for tri in on.indices.chunks_exact(3) {
+            let v: Vec<Vec2> = tri.iter().map(|&i| Vec2::new(on.positions[i as usize][0], on.positions[i as usize][1])).collect();
+            let size = v[0].max(v[1]).max(v[2]) - v[0].min(v[1]).min(v[2]);
+            assert!(size.x * size.y <= 4096.0, "a big district is cut small enough for the voxel drape: {size}");
+        }
+        for b in &bands {
+            // The fill's first corner sits exactly on the band's corner; edge strokes are offset from it.
+            let i = on.positions.iter().position(|p| p[0] == b.a.x && p[1] == b.a.y).expect("district drawn");
+            let c = marker_colour(b.kind).to_linear();
+            assert_eq!(on.colors[i], [c.red, c.green, c.blue, c.alpha * GROWTH_WASH_ALPHA]);
+            assert!(on.colors[i][3] < 0.3, "streets stay visible");
+        }
+
+        world.resource_mut::<MinimapPressureMarkers>().0.clear();
+        let (cleared, cleared_key) = drawn(&mut world);
+        assert!(cleared.positions.is_empty() && cleared_key == off_key);
     }
 
     #[test]

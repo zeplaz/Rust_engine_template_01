@@ -14,11 +14,11 @@ pub enum GrowthUsage {
 }
 
 impl GrowthUsage {
-    /// Left-to-right band order on the minimap, so a kind keeps its place alone or combined.
+    /// Left-to-right band order on the minimap and main map, so a kind keeps its place alone or combined.
     pub const ALL: [Self; 3] = [Self::Homes, Self::Shops, Self::Industry];
 }
 
-/// Which growth pressures the minimap shows (UI-owned; does not mutate sim).
+/// Which growth pressures the minimap and main map show (UI-owned; does not mutate sim).
 /// All off by default so streets stay readable.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct GrowthLensState {

@@ -60,6 +60,8 @@ const THUMB_PX: f32 = 56.0;
 const SUBS_W_PX: f32 = 140.0;
 const DETAIL_W_PX: f32 = 180.0;
 const RECENT_MAX: usize = 5;
+/// Pins the selected card. Not a default binding: P stays the pause key while the window is open.
+const LIB_PIN_KEY: KeyCode = KeyCode::KeyI;
 /// Space kept between the window and the right / bottom screen edges.
 const WINDOW_MARGIN_PX: f32 = 8.0;
 /// Narrowest window that still holds the list, one card column and the detail pane.
@@ -112,6 +114,8 @@ pub struct PickerReq(pub usize);
 /// Every other button of the window. Clicks and keys queue one of these for the owner system.
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
 pub enum LibraryControl {
+    /// A card click: selects the card, or picks it when it is already the selected one.
+    Card(usize),
     Tab(String),
     Sub(Option<String>),
     Search,
@@ -569,6 +573,13 @@ pub struct SimLibraryView {
 }
 
 impl SimLibraryView {
+    /// The Utilities window is up over the power sheet, so the armed line tool must not take
+    /// map clicks (a click near an existing node would build a line).
+    #[must_use]
+    pub fn covers_line_tool(&self) -> bool {
+        self.shown && self.slot == ToolContext::Utilities
+    }
+
     fn with_picks(picks: &LibraryPicksR8) -> Self {
         let mut recent = picks.recent.clone();
         recent.truncate(RECENT_MAX);
@@ -1127,7 +1138,7 @@ pub fn rebuild_sim_build_picker_panel_list(
     }
 }
 
-/// Detail of the hovered or focused card (else the first one shown).
+/// Detail of the selected card (click or keyboard), else the first one shown.
 pub fn sync_sim_library_detail(
     mut commands: Commands,
     view: Res<SimLibraryView>,
@@ -1202,7 +1213,10 @@ pub fn sync_sim_library_detail(
         for line in &lines {
             spawn_note(p, &kit, line, true, ());
         }
-        let pin = if pinned { "Unpin (P)" } else { "Pin (P)" };
+        let pin = if pinned { "Unpin (I)" } else { "Pin (I)" };
+        if reason.is_none() {
+            spawn_control(p, &kit, "Use", UiButtonVariant::Primary, false, LibraryControl::Activate(idx));
+        }
         spawn_control(p, &kit, pin, UiButtonVariant::Normal, pinned, LibraryControl::Pin(idx));
     });
     cache.detail_built = Some(stamp);
@@ -1307,7 +1321,7 @@ fn swallow_opening_press(
 
 pub fn sim_build_picker_panel_actions(
     close: Query<(&DeprecatedInteraction, &UiButton), (Changed<DeprecatedInteraction>, With<PickerClose>)>,
-    items: Query<(&DeprecatedInteraction, &UiButton, &PickerItem), Changed<DeprecatedInteraction>>,
+    items: Query<(&DeprecatedInteraction, &PickerItem), Changed<DeprecatedInteraction>>,
     controls: Query<(&DeprecatedInteraction, &UiButton, &LibraryControl), Changed<DeprecatedInteraction>>,
     mut view: ResMut<SimLibraryView>,
     mut tool: ResMut<ActiveBuildTool>,
@@ -1319,17 +1333,22 @@ pub fn sim_build_picker_panel_actions(
     if swallow_opening_press(picker.open, mouse.pressed(MouseButton::Left), was_open, block) {
         return;
     }
+    // Search swallows every key, so a click anywhere else ends it. A press on the search field
+    // queues `Search` below, which turns it back on before the window repaints.
+    if view.searching && mouse.just_pressed(MouseButton::Left) {
+        view.searching = false;
+    }
     for (interaction, btn) in &close {
         if ui_button_fired(interaction, btn) {
             picker.close();
             tool.close_submenus();
         }
     }
-    for (interaction, btn, item) in &items {
-        if *interaction == DeprecatedInteraction::Hovered {
-            view.detail = Some(item.0);
-        } else if ui_button_fired(interaction, btn) {
-            view.request = Some(LibraryControl::Activate(item.0));
+    // Hover only highlights: the way to the Pin button must not change which card it pins.
+    // A disabled card can still be selected, to read why.
+    for (interaction, item) in &items {
+        if *interaction == DeprecatedInteraction::Pressed {
+            view.request = Some(LibraryControl::Card(item.0));
         }
     }
     for (interaction, btn, control) in &controls {
@@ -1353,7 +1372,27 @@ pub fn apply_sim_library_request(
     if request != LibraryControl::Search {
         view.searching = false;
     }
+    let request = match request {
+        LibraryControl::Card(idx) => {
+            let selected = view
+                .detail
+                .filter(|i| *i < cache.model.entries.len())
+                .or_else(|| cache.visible.first().copied());
+            if selected != Some(idx) {
+                view.detail = Some(idx);
+                view.zone = FocusZone::Grid;
+                if let Some(at) = cache.visible.iter().position(|i| *i == idx) {
+                    view.grid = at;
+                }
+                return;
+            }
+            LibraryControl::Activate(idx)
+        }
+        other => other,
+    };
     match request {
+        // Turned into `Activate` above.
+        LibraryControl::Card(_) => {}
         LibraryControl::Tab(id) => {
             picker.tab = id;
             view.filter.sub = None;
@@ -1403,7 +1442,7 @@ pub fn apply_sim_library_request(
 }
 
 /// Keys of the open window, taken before game hotkeys see them. Tab / Shift+Tab moves between
-/// tabs, list and grid; arrows move; Enter picks; P pins; `/` searches.
+/// tabs, list and grid; arrows move; Enter picks; I pins; `/` searches.
 pub fn sim_library_keyboard(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut events: MessageReader<KeyboardInput>,
@@ -1456,7 +1495,7 @@ pub fn sim_library_keyboard(
         (KeyCode::ArrowUp, LibNav::Up),
         (KeyCode::ArrowDown, LibNav::Down),
         (KeyCode::Enter, LibNav::Activate),
-        (KeyCode::KeyP, LibNav::Pin),
+        (LIB_PIN_KEY, LibNav::Pin),
     ] {
         if keys.just_pressed(code) {
             keys.reset(code);
@@ -1697,6 +1736,81 @@ mod tests {
         assert!(view.filter.sub.is_some());
         navigate(&mut view, &mut tab, &model, LibNav::Right);
         assert_eq!(view.zone, FocusZone::Grid);
+    }
+
+    fn library_world(view: SimLibraryView, open: bool) -> World {
+        let mut world = World::new();
+        let model = model_of(&BuildingDefinitionRegistry::default());
+        let visible = visible_entries(&model, "transport", &LibraryFilter::default());
+        world.insert_resource(SimBuildPickerCache { model, visible, ..default() });
+        world.insert_resource(SimBuildPickerState { open, tab: "transport".into(), ..default() });
+        world.insert_resource(view);
+        world.init_resource::<ActiveBuildTool>();
+        world.init_resource::<PendingConstructionQueue>();
+        world.init_resource::<ButtonInput<KeyCode>>();
+        world.init_resource::<ButtonInput<MouseButton>>();
+        world.init_resource::<bevy::ecs::message::Messages<KeyboardInput>>();
+        world
+    }
+
+    #[test]
+    fn pin_key_leaves_pause_to_p() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = library_world(SimLibraryView { shown: true, ..default() }, true);
+        let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::KeyP);
+        keys.press(LIB_PIN_KEY);
+        world.run_system_once(sim_library_keyboard).expect("keys");
+        let keys = world.resource::<ButtonInput<KeyCode>>();
+        assert!(keys.just_pressed(KeyCode::KeyP), "pause key reaches the game");
+        assert!(!keys.just_pressed(LIB_PIN_KEY));
+        assert!(matches!(world.resource::<SimLibraryView>().request, Some(LibraryControl::Pin(_))));
+    }
+
+    #[test]
+    fn hover_keeps_the_selected_card_and_a_second_click_picks_it() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = library_world(SimLibraryView { shown: true, ..default() }, false);
+        let other = world.resource::<SimBuildPickerCache>().visible[1];
+        world.spawn((DeprecatedInteraction::Hovered, UiButton::default(), PickerItem(other)));
+        world.run_system_once(sim_build_picker_panel_actions).expect("hover");
+        let view = world.resource::<SimLibraryView>();
+        assert_eq!((view.detail, view.request.clone()), (None, None));
+
+        world.resource_mut::<SimBuildPickerState>().open = true;
+        world.resource_mut::<SimLibraryView>().request = Some(LibraryControl::Card(other));
+        world.run_system_once(apply_sim_library_request).expect("select");
+        let view = world.resource::<SimLibraryView>();
+        assert_eq!((view.detail, view.grid), (Some(other), 1));
+        assert!(world.resource::<SimBuildPickerState>().open);
+
+        world.resource_mut::<SimLibraryView>().request = Some(LibraryControl::Card(other));
+        world.run_system_once(apply_sim_library_request).expect("pick");
+        assert!(!world.resource::<SimBuildPickerState>().open);
+    }
+
+    #[test]
+    fn click_outside_the_search_field_ends_search_and_line_tool_stays_off_the_map() {
+        use crate::gui::hud::simulation_pointer_gate::{
+            apply_bevy_panel_pointer_blocks_system, SimulationMapPointerGate,
+        };
+        use bevy::ecs::system::RunSystemOnce;
+        let view = SimLibraryView {
+            searching: true,
+            shown: true,
+            slot: ToolContext::Utilities,
+            ..default()
+        };
+        let mut world = library_world(view, false);
+        world.resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+        world.run_system_once(sim_build_picker_panel_actions).expect("click");
+        assert!(!world.resource::<SimLibraryView>().searching);
+
+        world.resource_mut::<ActiveBuildTool>().tool =
+            BuildTool::PowerLine(crate::infrastructure::VoltageClass::Medium);
+        world.init_resource::<SimulationMapPointerGate>();
+        world.run_system_once(apply_bevy_panel_pointer_blocks_system).expect("gate");
+        assert!(world.resource::<SimulationMapPointerGate>().chrome_blocks);
     }
 
     #[test]

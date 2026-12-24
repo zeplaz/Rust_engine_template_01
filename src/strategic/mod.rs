@@ -200,6 +200,7 @@ pub use site::{
     apply_flood_site_readiness_system,
     apply_site_zone_emitters_to_overlays_system,
     commit_construction_site_system,
+    report_site_refusals_system, SiteCommitRefusal, SiteCommitRefusals, SiteRefusalReason,
     evaluate_site_placement_at_world_tile, evaluate_site_placement_in_world,
     PlacementWorldContext, MAX_SITE_GRADE, ROAD_ACCESS_TILES,
     evaluate_site_placement_stubs,

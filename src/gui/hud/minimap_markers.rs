@@ -64,7 +64,8 @@ pub struct MinimapMarkers(pub Vec<MinimapMarker>);
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
 pub struct MinimapAirMarkers(pub Vec<MinimapMarker>);
 
-/// Growth pressure bands, drawn under roads and sites.
+/// Growth pressure bands, drawn under roads and sites. The main map washes the same bands
+/// (`render::world_map_front_mesh`), so both maps always agree.
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
 pub struct MinimapPressureMarkers(pub Vec<MinimapMarker>);
 
@@ -183,6 +184,12 @@ pub fn collect_minimap_pressure_markers_system(
     pressure: Option<Res<DevelopmentPressureBook>>,
     mut out: ResMut<MinimapPressureMarkers>,
 ) {
+    if !GrowthUsage::ALL.iter().any(|u| lens.shows(*u)) {
+        if !out.0.is_empty() {
+            out.0.clear();
+        }
+        return;
+    }
     let mut m = Vec::new();
     if let (Some(districts), Some(pressure)) = (districts, pressure) {
         let mut ids: Vec<_> = districts.districts.keys().collect();
@@ -267,7 +274,7 @@ fn marker_box(mk: &MinimapMarker, to_px: &impl Fn(Vec2) -> Option<Vec2>, px_per_
     }
 }
 
-fn marker_colour(kind: MinimapMarkerKind) -> Color {
+pub(crate) fn marker_colour(kind: MinimapMarkerKind) -> Color {
     match kind {
         MinimapMarkerKind::Road => Color::srgb(0.80, 0.74, 0.62),
         MinimapMarkerKind::Rail => Color::srgb(0.30, 0.28, 0.30),

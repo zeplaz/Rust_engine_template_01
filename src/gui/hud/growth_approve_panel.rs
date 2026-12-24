@@ -1,6 +1,6 @@
 //! Play growth approve panel (PROC-OG-3): Approve / Reject waiting proposals and cycle
-//! per-district AutoBuildPolicy from the Build tray surface. Also holds the minimap growth
-//! pressure switches (homes / shops / industry / clear).
+//! per-district AutoBuildPolicy from the Build tray surface. Also holds the minimap and
+//! main map growth pressure switches (homes / shops / industry / clear).
 
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;

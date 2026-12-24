@@ -9,6 +9,7 @@ mod logistics;
 mod overlays;
 mod parametric;
 mod provisioning;
+mod refusal;
 mod resources;
 mod systems;
 mod tile_occupation;
@@ -20,6 +21,9 @@ pub use events::*;
 pub use flood_readiness::apply_flood_site_readiness_system;
 pub use logistics::site_construction_progression_system;
 pub use provisioning::site_provisioning_system;
+pub use refusal::{
+    report_site_refusals_system, SiteCommitRefusal, SiteCommitRefusals, SiteRefusalReason,
+};
 pub use resources::*;
 pub use overlays::{
     apply_site_zone_emitters_to_overlays_system, sync_zone_emitter_from_archetype_system,

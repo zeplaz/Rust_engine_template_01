@@ -286,9 +286,19 @@ pub fn apply_bevy_panel_pointer_blocks_system(
     panels: Query<(&ComputedNode, &UiGlobalTransform, Option<&InheritedVisibility>), PointerBlockingPanelRoots>,
     fresh_panels: Query<&ComputedNode, (PointerBlockingPanelRoots, Added<Node>)>,
     mut gate: ResMut<SimulationMapPointerGate>,
+    library: Option<Res<crate::gui::hud::sim_build_picker_panel::SimLibraryView>>,
+    tool: Option<Res<ActiveBuildTool>>,
 ) {
     if !gate.cursor_known {
         return;
+    }
+    // The rail arms a power line when it opens the Utilities library, whose window hides the line
+    // sheet: hold map clicks until it closes. The wheel keeps zooming.
+    if library.is_some_and(|l| l.covers_line_tool())
+        && tool.is_some_and(|t| matches!(t.tool, BuildTool::PowerLine(_)))
+    {
+        gate.chrome_blocks = true;
+        gate.in_play_area = false;
     }
     // A panel root spawned this frame has no layout yet (`ComputedNode` is empty until
     // `PostUpdate`), so its rect cannot be tested: hold the pointer for that one frame.

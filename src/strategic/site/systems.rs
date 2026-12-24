@@ -12,7 +12,9 @@ use super::components::{
 };
 use super::tile_occupation::TileOccupationBook;
 use super::events::CommitConstructionSiteEvent;
+use super::refusal::{SiteCommitRefusal, SiteCommitRefusals, SiteRefusalReason};
 use crate::economy::activation::BuildingDefinitionRef;
+use crate::economy::logistics::orders::FactionSlot;
 
 use super::overlays::zone_emitter_for_archetype;
 use super::resources::{
@@ -53,6 +55,7 @@ pub struct SiteCommitBooks<'w> {
     voxel_occupation_cfg: Option<Res<'w, super::voxel_occupation::VoxelOccupationConfig>>,
     cfg: Option<Res<'w, StrategicRasterConfig>>,
     door_approaches: Option<ResMut<'w, crate::construction::studio_entrance::DoorApproachBook>>,
+    refusals: Option<ResMut<'w, SiteCommitRefusals>>,
 }
 
 /// Overlay / preview / hydro writers for site commit.
@@ -63,6 +66,8 @@ pub struct SiteCommitSideEffects<'w, 's> {
     hydro_queue: Option<ResMut<'w, crate::substrate::hydrology::HydrologyEventQueue>>,
     hydro_coupling:
         Option<ResMut<'w, crate::substrate::hydrology::HydrologyConstructionCouplingStats>>,
+    /// Read only, to name the slot on a refusal record.
+    owners: Query<'w, 's, &'static FactionSlot>,
 }
 
 /// Settlement / building / water reads for site commit.
@@ -93,12 +98,14 @@ pub fn commit_construction_site_system(
         voxel_occupation_cfg,
         cfg,
         mut door_approaches,
+        mut refusals,
     } = books;
     let SiteCommitSideEffects {
         mut overlays,
         mut preview_state,
         mut hydro_queue,
         mut hydro_coupling,
+        owners,
     } = side;
     let SiteCommitSettlement {
         district_book,
@@ -108,10 +115,24 @@ pub fn commit_construction_site_system(
         dense,
     } = settlement;
 
+    // Every `continue` below that drops a commit tells why first.
+    let mut refuse = |ev: &CommitConstructionSiteEvent, reason: SiteRefusalReason| {
+        if let Some(refusals) = refusals.as_mut() {
+            refusals.push(SiteCommitRefusal {
+                site_id: ev.site_id,
+                catalog_id: ev.catalog_id.clone(),
+                origin: ev.origin,
+                owner_slot: owners.get(ev.owner).map_or(0, |slot| slot.0),
+                reason,
+            });
+        }
+    };
+
     for incoming in reader.read() {
         let mut ev = incoming.clone();
         if ev.site_id != SiteId::UNASSIGNED && book.by_site.contains_key(&ev.site_id) {
             warn!("commit_construction_site: site {:?} already exists", ev.site_id);
+            refuse(&ev, SiteRefusalReason::AlreadyExists);
             continue;
         }
         if ev.package_revision == 0 {
@@ -129,6 +150,7 @@ pub fn commit_construction_site_system(
             Ok(tiles) => tiles,
             Err(err) => {
                 warn!("commit_construction_site: {err} ({:?})", ev.catalog_id);
+                refuse(&ev, SiteRefusalReason::FootprintMismatch(err));
                 continue;
             }
         };
@@ -138,6 +160,7 @@ pub fn commit_construction_site_system(
                 "commit_construction_site: footprint on a ruin rejected at {:?} ({:?})",
                 ev.origin, ev.catalog_id
             );
+            refuse(&ev, SiteRefusalReason::OnRuin);
             continue;
         }
         let (turns, mirror) = ev.placement.as_ref()
@@ -157,6 +180,7 @@ pub fn commit_construction_site_system(
                     "commit_construction_site: {error} at {:?} ({:?})",
                     ev.origin, ev.catalog_id,
                 );
+                refuse(&ev, SiteRefusalReason::InvalidPackage(error));
                 continue;
             }
         };
@@ -171,6 +195,7 @@ pub fn commit_construction_site_system(
             let placement = world.evaluate_placement(ev.origin, ev.footprint, None, ev.placement.as_ref());
             if !placement.allows_commit {
                 warn!("commit_construction_site: placement at {:?} refused: {:?}", ev.origin, placement.errors);
+                refuse(&ev, SiteRefusalReason::Placement(placement.errors));
                 continue;
             }
         }
@@ -185,6 +210,7 @@ pub fn commit_construction_site_system(
                 "commit_construction_site: {error} at {:?} ({:?})",
                 ev.origin, ev.catalog_id,
             );
+            refuse(&ev, SiteRefusalReason::Access(error));
             continue;
         }
         if water.available()
@@ -197,6 +223,7 @@ pub fn commit_construction_site_system(
                     "commit_construction_site: land building on water rejected at {:?} ({:?})",
                     ev.origin, ev.catalog_id
                 );
+                refuse(&ev, SiteRefusalReason::OnWater);
                 continue;
             }
         let commit_auth = voxel_occupation_cfg
@@ -211,6 +238,7 @@ pub fn commit_construction_site_system(
                         "commit_construction_site: commit authority on without VoxelOccupationBook at {:?}",
                         placement.origin
                     );
+                    refuse(&ev, SiteRefusalReason::RecordsMissing);
                     continue;
                 };
                 if !voxel.can_apply_weights(&placement.weights) {
@@ -218,6 +246,7 @@ pub fn commit_construction_site_system(
                         "commit_construction_site: voxel occupation overlap/reserve rejected at {:?}",
                         placement.origin
                     );
+                    refuse(&ev, SiteRefusalReason::Overlap);
                     continue;
                 }
             } else {
@@ -226,6 +255,7 @@ pub fn commit_construction_site_system(
                         "commit_construction_site: parametric placement without TileOccupationBook at {:?}",
                         placement.origin
                     );
+                    refuse(&ev, SiteRefusalReason::RecordsMissing);
                     continue;
                 };
                 if !occ.can_apply(&placement.weights) {
@@ -233,6 +263,7 @@ pub fn commit_construction_site_system(
                         "commit_construction_site: weighted overlap rejected at {:?}",
                         placement.origin
                     );
+                    refuse(&ev, SiteRefusalReason::Overlap);
                     continue;
                 }
             }
@@ -251,6 +282,7 @@ pub fn commit_construction_site_system(
         if let Some(approaches) = door_approaches.as_mut() {
             if let Err(tile) = approaches.replace_claims(id.0, access.claims) {
                 warn!("commit_construction_site: reservation owner changed at {tile:?}");
+                refuse(&ev, SiteRefusalReason::Access(format!("door_approach: reservation owner changed at {tile:?}")));
                 continue;
             }
         }
