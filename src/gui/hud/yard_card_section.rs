@@ -1,12 +1,14 @@
 //! Yard section of the site card. A freight yard (RD-7): its trains (busy / idle / held at a
 //! signal), its stock of train materials and a "Build train" button (one order request; the order
 //! sim debits the materials or rejects). A depot's truck yard (TY-1): bays in use of its capacity,
-//! trucks waiting over capacity, size, its surface with a button to pave it. A road works drop-off yard: the lines it serves and what they
+//! trucks waiting over capacity, its surface with a button to pave it, and a button per free side to
+//! extend it (pointing at one shows the ground it takes). A road works drop-off yard: the lines it serves and what they
 //! still need. Presentation only.
 
 use bevy::prelude::*;
 
 use crate::construction::corridor_works::{merged_bill, CorridorWorksBook, CorridorWorksSite};
+use crate::construction::lots::{YardExtension, YardExtensions};
 use crate::construction::site_staging::{
     bill_text, boxes_touch, pave_bill, yard_box, DepotYard, LotPlan, LotPlanQueue, TruckLot, YardTier,
 };
@@ -59,6 +61,18 @@ fn pave_price(plans: &[LotPlan]) -> Vec<(String, u32)> {
 #[derive(Component)]
 pub struct YardOfferButton;
 
+/// Sides the section shows buttons for; the section is built again when they change.
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct YardExtendOffers(Vec<YardExtension>);
+
+/// Extends the yard by this strip.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct YardExtendButton(LotPlan);
+
+fn extend_label(e: &YardExtension) -> String {
+    format!("Extend {}: +{} bays, {}", e.side, e.extra_bays, bill_text(&e.bill))
+}
+
 /// Which yard the focused site has: a rail freight yard, or a depot's truck yard (its capacity).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum YardKind {
@@ -85,6 +99,7 @@ pub struct YardIds<'w, 's> {
     lots: Query<'w, 's, (&'static TruckLot, &'static DepotYard, Option<&'static YardTier>)>,
     works: Option<Res<'w, CorridorWorksBook>>,
     plans: Option<Res<'w, LotPlanQueue>>,
+    extensions: Option<Res<'w, YardExtensions>>,
 }
 
 /// What the player may order for the focused yard: nothing for another side's.
@@ -128,6 +143,70 @@ fn yard_offer(focus: &HudLogisticsFocus, ids: &YardIds, snap: &LogisticsOrdersSn
         .map(|((lo, hi), _)| LotPlan { lo: *lo, hi: *hi, owner_slot: site.owner.0 })
         .collect();
     if gravel.is_empty() { YardOffer::None } else { YardOffer::Pave(gravel) }
+}
+
+/// Free sides the player may extend the focused truck yard to, and what to say when there are none.
+fn extend_offer(focus: &HudLogisticsFocus, ids: &YardIds, snap: &LogisticsOrdersSnapshot) -> (YardExtendOffers, String) {
+    let shown = player_truck_yard(focus, ids, snap).and_then(|e| Some((e, yard_box(ids.ids.get(e).ok()?.1?))));
+    let (Some((e, at)), Some(plans)) = (shown, ids.plans.as_deref()) else {
+        return Default::default();
+    };
+    let coming = plans.waiting.iter().find(|w| !w.upgrade && crate::construction::site_staging::grown_box(at, &w.plan).is_some());
+    if let Some(w) = coming {
+        let row = ids.works.as_deref().and_then(|b| b.works.get(&w.works_id));
+        let here = row.map_or(0.0, |r| r.delivered_ratio()) * 100.0;
+        return (YardExtendOffers::default(), format!("\nExtension: {:.0}% of the material is here", here.floor()));
+    }
+    let sides = ids.extensions.as_deref().map(|x| x.of(e).to_vec()).unwrap_or_default();
+    let line = if sides.is_empty() { "" } else { "\nExtend: laid once trucked in from your stock" };
+    (YardExtendOffers(sides), line.to_owned())
+}
+
+/// The focused site when it is a depot of the player with a truck yard.
+fn player_truck_yard(focus: &HudLogisticsFocus, ids: &YardIds, snap: &LogisticsOrdersSnapshot) -> Option<Entity> {
+    let e = focus.tracked_entity?;
+    let (id, yard, ..) = ids.ids.get(e).ok()?;
+    let site = snap.site(id.0)?;
+    (yard.is_some() && site.role == SiteRole::Depot && site.owner == OwnerId::PLAYER).then_some(e)
+}
+
+/// Tells the lot domain which yard's sides to look up and which strip the player points at.
+pub fn ask_yard_extensions_system(
+    focus: Res<HudLogisticsFocus>,
+    ids: YardFocusIds,
+    snapshot: Option<Res<LogisticsOrdersSnapshotRes>>,
+    buttons: Query<(&DeprecatedInteraction, &YardExtendButton)>,
+    offers: Option<ResMut<YardExtensions>>,
+) {
+    let (Some(snapshot), Some(mut offers)) = (snapshot, offers) else {
+        return;
+    };
+    let yard = focus.tracked_entity.filter(|e| {
+        ids.ids.get(*e).ok().and_then(|id| snapshot.0.site(id.0)).is_some_and(|s| s.role == SiteRole::Depot && s.owner == OwnerId::PLAYER)
+    });
+    let hovered = buttons.iter().find(|(i, _)| **i != DeprecatedInteraction::None).map(|(_, b)| b.0);
+    if offers.yard != yard || offers.hovered != hovered {
+        offers.yard = yard;
+        offers.hovered = hovered;
+    }
+}
+
+/// Order-sim ids of sites that have a truck yard of their own.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct YardFocusIds<'w, 's> {
+    ids: Query<'w, 's, &'static LogisticsOrderSiteId, (With<DepotYard>, Without<TruckLot>)>,
+}
+
+/// "Extend": hands the strip to the yard owner's queue, which checks it again.
+pub fn yard_extend_button_system(
+    buttons: Query<(&DeprecatedInteraction, &YardExtendButton), Changed<DeprecatedInteraction>>,
+    plans: Option<ResMut<LotPlanQueue>>,
+) {
+    let Some(mut plans) = plans else { return };
+    let pressed = buttons.iter().find(|(i, _)| **i == DeprecatedInteraction::Pressed);
+    if let Some((_, button)) = pressed {
+        plans.pending.push(button.0);
+    }
 }
 
 /// Surface of a depot's yard and what the offered order costs and gives, or how far it has come.
@@ -249,7 +328,7 @@ pub fn sync_yard_card_section_system(
     ids: YardIds,
     snapshot: Option<Res<LogisticsOrdersSnapshotRes>>,
     card: Query<Entity, With<crate::gui::hud::plant_info_card::FacilityInfoCardRoot>>,
-    sections: Query<(Entity, &YardCardSection, &YardOffer)>,
+    sections: Query<(Entity, &YardCardSection, &YardOffer, &YardExtendOffers)>,
     mut texts: Query<&mut Text, With<YardCardText>>,
     style: (Option<Res<crate::gui::style::UiPalette>>, Option<Res<crate::gui::style::CmdUiMonoFont>>),
 ) {
@@ -258,8 +337,9 @@ pub fn sync_yard_card_section_system(
     };
     let focused = focused_yard(&focus, &ids, &snapshot.0);
     let offer = yard_offer(&focus, &ids, &snapshot.0);
-    for (e, s, shown) in &sections {
-        if Some(s.0) != focused.map(|f| f.0) || *shown != offer {
+    let (extend, extend_line) = extend_offer(&focus, &ids, &snapshot.0);
+    for (e, s, shown, sides) in &sections {
+        if Some(s.0) != focused.map(|f| f.0) || *shown != offer || *sides != extend {
             commands.entity(e).despawn();
         }
     }
@@ -271,7 +351,7 @@ pub fn sync_yard_card_section_system(
         YardKind::Trucks { capacity } => {
             let tier = focus.tracked_entity.and_then(|e| ids.ids.get(e).ok()?.3.copied()).unwrap_or_default();
             format!(
-                "{}\n{}",
+                "{}\n{}{extend_line}",
                 truck_yard_lines(&snapshot.0, yard, capacity),
                 surface_lines(tier, &offer, ids.works.as_deref())
             )
@@ -280,7 +360,7 @@ pub fn sync_yard_card_section_system(
             ids.works.as_deref().map(|book| works_yard_lines(book, site, &snapshot.0, yard)).unwrap_or_default()
         }
     };
-    if sections.iter().any(|(_, s, shown)| s.0 == yard && *shown == offer) {
+    if sections.iter().any(|(_, s, shown, sides)| s.0 == yard && *shown == offer && *sides == extend) {
         for mut t in &mut texts {
             if t.0 != body {
                 t.0.clone_from(&body);
@@ -296,6 +376,7 @@ pub fn sync_yard_card_section_system(
         root.spawn((
             YardCardSection(yard),
             offer.clone(),
+            extend.clone(),
             Node {
                 width: Val::Percent(100.0),
                 flex_direction: FlexDirection::Column,
@@ -318,6 +399,9 @@ pub fn sync_yard_card_section_system(
             }
             if let Some(label) = offer.label() {
                 spawn_button(sec, &kit, &label, UiButton::new(UiButtonVariant::Normal), YardOfferButton);
+            }
+            for e in &extend.0 {
+                spawn_button(sec, &kit, &extend_label(e), UiButton::new(UiButtonVariant::Normal), YardExtendButton(e.plan));
             }
         });
     });
@@ -379,5 +463,7 @@ mod tests {
         init_ok(sync_yard_card_section_system);
         init_ok(yard_build_train_button_system);
         init_ok(yard_offer_button_system);
+        init_ok(yard_extend_button_system);
+        init_ok(ask_yard_extensions_system);
     }
 }

@@ -429,6 +429,7 @@ impl Plugin for BuildPlanningPlugin {
             .init_resource::<ActiveBuildTool>()
             .init_resource::<site_staging::LotPlanQueue>()
             .init_resource::<lots::LotPaintGhost>()
+            .init_resource::<lots::YardExtensions>()
             .init_resource::<BuildModeState>()
             .init_resource::<BuildEscCancelLatch>()
             .init_resource::<ActiveRoadPlacement>()
@@ -625,6 +626,7 @@ impl Plugin for BuildPlanningPlugin {
                     finish_pending_corridor_path.after(update_road_path_preview_system),
                     sync_road_path_build_preview.after(finish_pending_corridor_path),
                     zone_paint_input_system,
+                    lots::find_yard_extensions_system,
                     lots::lot_paint_input_system,
                     lots::check_lot_ghost_system,
                     land_clearing::clear_area_input_system,

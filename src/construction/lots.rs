@@ -4,6 +4,9 @@
 //! lot with its own driveway). Right-click cancels the drag. A label beside the cursor gives the
 //! price; the lot is laid once that material has been hauled.
 //!
+//! The yard card offers the free sides of a yard as ready-made lots ([`YardExtensions`]); pointing at
+//! one shows it with the same ghost.
+//!
 //! Writes only the plan queue and the preview ghost — preview never mutates gameplay.
 
 use bevy::ecs::system::SystemParam;
@@ -13,7 +16,8 @@ use bevy::window::PrimaryWindow;
 use super::build_tool_authority::{ActiveBuildTool, BuildTool};
 use super::roads::cursor_world_on_map;
 use super::site_staging::{
-    bill_text, FirstYard, grow_target, lot_bill, lot_plan_problem, DepotYard, LotGround, LotPlan, LotPlanQueue, LotProblem, YardTier,
+    bill_text, FirstYard, grow_target, lot_bill, lot_plan_problem, yard_box, DepotYard, LotGround, LotPlan, LotPlanQueue,
+    LotProblem, YardTier,
 };
 use crate::gui::hud::simulation_pointer_gate::{simulation_tool_pointer, SimulationMapPointerGate, SimulationToolPointer};
 use crate::gui::{MapCameraDesiredRes, SimulationMapViewport};
@@ -30,6 +34,111 @@ pub struct LotPaintGhost {
     anchor: Option<IVec2>,
     /// Window cursor (logical px), where the price label sits.
     cursor: Vec2,
+    /// Shown for the yard card, which has the price on its button.
+    from_card: bool,
+}
+
+/// Deepest strip (tiles) offered on one side of a yard.
+const EXTENSION_MAX_DEPTH: i32 = 3;
+/// Frames between two looks at the free ground round the shown yard.
+const EXTENSION_CHECK_FRAMES: u32 = 30;
+
+/// One side a yard can grow to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct YardExtension {
+    pub side: &'static str,
+    pub plan: LotPlan,
+    pub bill: Vec<(String, u32)>,
+    pub extra_bays: usize,
+}
+
+/// Free sides of the yard whose card is open. `yard` and `hovered` are set by the card; the sides
+/// are written by [`find_yard_extensions_system`] only.
+#[derive(Resource, Debug, Default, Clone, PartialEq)]
+pub struct YardExtensions {
+    pub yard: Option<Entity>,
+    /// The strip the player points at.
+    pub hovered: Option<LotPlan>,
+    /// The yard `sides` were found for.
+    found_for: Option<Entity>,
+    sides: Vec<YardExtension>,
+}
+
+impl YardExtensions {
+    /// Free sides of `yard`; none while they are still being looked up.
+    #[must_use]
+    pub fn of(&self, yard: Entity) -> &[YardExtension] {
+        if self.found_for == Some(yard) { &self.sides } else { &[] }
+    }
+}
+
+/// The strips that would grow the yard box `[lo, hi)`: on each side the shallowest one that adds a
+/// bay and has nothing in its way.
+#[must_use]
+pub fn yard_extensions(
+    (lo, hi): (IVec2, IVec2),
+    owner_slot: u8,
+    tier: YardTier,
+    free: impl Fn(&LotPlan) -> bool,
+) -> Vec<YardExtension> {
+    let bays = |lo, hi| DepotYard::over(&LotPlan { lo, hi, owner_slot }.tiles()).map_or(0, |y| y.capacity());
+    let now = bays(lo, hi);
+    let strip = |side: &str, d: i32| match side {
+        // Rows grow northward (up on the map).
+        "north" => (IVec2::new(lo.x, hi.y), IVec2::new(hi.x, hi.y + d)),
+        "south" => (IVec2::new(lo.x, lo.y - d), IVec2::new(hi.x, lo.y)),
+        "west" => (IVec2::new(lo.x - d, lo.y), IVec2::new(lo.x, hi.y)),
+        _ => (IVec2::new(hi.x, lo.y), IVec2::new(hi.x + d, hi.y)),
+    };
+    ["north", "south", "west", "east"]
+        .into_iter()
+        .filter_map(|side| {
+            (1..=EXTENSION_MAX_DEPTH).find_map(|d| {
+                let (a, b) = strip(side, d);
+                let plan = LotPlan { lo: a, hi: b, owner_slot };
+                let extra_bays = bays(lo.min(a), hi.max(b)).saturating_sub(now);
+                (extra_bays > 0 && free(&plan))
+                    .then(|| YardExtension { side, bill: lot_bill(&plan, tier), plan, extra_bays })
+            })
+        })
+        .collect()
+}
+
+/// Looks up the free sides of the yard whose card is open, on the same terms as the lot tool. None
+/// while something is being built onto that yard or it is being paved: its box is about to change.
+pub fn find_yard_extensions_system(
+    mut offers: ResMut<YardExtensions>,
+    yards: Query<(&DepotYard, Option<&YardTier>)>,
+    ground: LotGround,
+    queue: Res<LotPlanQueue>,
+    mut frames: Local<u32>,
+) {
+    let Some((e, (yard, tier))) = offers.yard.and_then(|e| Some((e, yards.get(e).ok()?))) else {
+        if offers.found_for.is_some() {
+            offers.found_for = None;
+            offers.sides.clear();
+        }
+        return;
+    };
+    *frames += 1;
+    if offers.found_for == Some(e) && *frames < EXTENSION_CHECK_FRAMES && !queue.is_changed() {
+        return;
+    }
+    *frames = 0;
+    let at = yard_box(yard);
+    let sides = if queue.building_onto(at) || queue.paving(at) {
+        Vec::new()
+    } else {
+        let mut taken = ground.taken(&[]);
+        taken.extend(queue.waiting_tiles());
+        yard_extensions(at, crate::economy::logistics::orders::OwnerId::PLAYER.0, tier.copied().unwrap_or_default(), |plan| {
+            ground.problem(plan, &taken).is_none()
+        })
+    };
+    if offers.found_for != Some(e) || offers.sides != sides {
+        offers.found_for = Some(e);
+        offers.sides = sides;
+    }
 }
 
 /// The price label beside the lot ghost.
@@ -84,12 +193,20 @@ pub fn lot_paint_input_system(
     pointer: LotPaintPointer,
     mut ghost: ResMut<LotPaintGhost>,
     mut queue: ResMut<LotPlanQueue>,
+    offers: Res<YardExtensions>,
 ) {
     if tool.tool != BuildTool::Lot {
-        if ghost.plan.is_some() || ghost.anchor.is_some() {
+        if offers.hovered.is_some() {
+            if ghost.plan != offers.hovered || !ghost.from_card {
+                *ghost = LotPaintGhost { plan: offers.hovered, from_card: true, ..default() };
+            }
+        } else if ghost.plan.is_some() || ghost.anchor.is_some() {
             *ghost = LotPaintGhost::default();
         }
         return;
+    }
+    if ghost.from_card {
+        *ghost = LotPaintGhost::default();
     }
     if pointer.buttons.just_pressed(MouseButton::Right) {
         *ghost = LotPaintGhost::default();
@@ -161,6 +278,12 @@ pub fn check_lot_ghost_system(
         ghost.tier = tier;
     }
 
+    if ghost.from_card {
+        for (label, ..) in &labels {
+            commands.entity(label).despawn();
+        }
+        return;
+    }
     let text = lot_price_text(&plan, tier, ground.first_yard(&plan, &[]));
     let (left, top) = (Val::Px(ghost.cursor.x + LABEL_OFFSET_PX), Val::Px(ghost.cursor.y + LABEL_OFFSET_PX));
     if let Ok((_, mut shown, mut node)) = labels.single_mut() {
@@ -181,5 +304,27 @@ pub fn check_lot_ghost_system(
             Pickable::IGNORE,
             GlobalZIndex(1300),
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 5 x 3 yard with a road along its south side and a building one tile east.
+    #[test]
+    fn a_yard_is_offered_the_free_sides_that_add_bays() {
+        let (lo, hi) = (IVec2::new(10, 10), IVec2::new(15, 13));
+        let blocked = |t: IVec2| t.y == 8 || t.x >= 16;
+        let found = yard_extensions((lo, hi), 0, YardTier::Gravel, |p| p.tiles().into_iter().all(|t| !blocked(t)));
+        let sides: Vec<_> = found.iter().map(|e| (e.side, e.plan.size(), e.extra_bays)).collect();
+        assert!(sides.contains(&("south", IVec2::new(5, 1), 13)), "one row up to the road: {sides:?}");
+        assert!(sides.iter().any(|(s, size, bays)| *s == "west" && size.y == 3 && *bays > 0));
+        for e in &found {
+            assert_eq!(e.bill, lot_bill(&e.plan, YardTier::Gravel));
+            assert!(crate::construction::site_staging::grown_box((lo, hi), &e.plan).is_some(), "squares off the yard");
+        }
+        let none = yard_extensions((lo, hi), 0, YardTier::Gravel, |_| false);
+        assert!(none.is_empty());
     }
 }

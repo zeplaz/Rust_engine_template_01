@@ -1488,6 +1488,12 @@ impl LotPlanQueue {
         self.waiting.iter().any(|w| w.upgrade && (w.plan.lo, w.plan.hi) == (lo, hi))
     }
 
+    /// Whether a lot that would grow the yard with this box is waiting for its material.
+    #[must_use]
+    pub fn building_onto(&self, yard: (IVec2, IVec2)) -> bool {
+        self.waiting.iter().any(|w| !w.upgrade && grown_box(yard, &w.plan).is_some())
+    }
+
     fn is_idle(&self) -> bool {
         self.pending.is_empty() && self.upgrades.is_empty() && self.cancels.is_empty() && self.waiting.is_empty()
     }
