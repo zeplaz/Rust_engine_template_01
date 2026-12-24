@@ -359,6 +359,12 @@ pub enum LogisticsOrderCommand {
         cargo: CargoKind,
         amount: u32,
     },
+    /// Moves everything unpromised at `from` into `to`'s stock (a cancelled works order gives its
+    /// material back). Asking twice moves nothing twice.
+    ReturnStock {
+        from: SiteId,
+        to: SiteId,
+    },
     CreateStandingLine {
         owner: OwnerId,
         source: SiteId,
@@ -409,6 +415,16 @@ pub enum LogisticsOrderCommand {
         site: SiteId,
         cargo: CargoKind,
     },
+    /// The wrapped create command comes from auto supply, which may later change that order.
+    Automatic(Box<LogisticsOrderCommand>),
+}
+
+impl LogisticsOrderCommand {
+    /// Mark an order-creating command as auto supply's.
+    #[must_use]
+    pub fn automatic(cmd: Self) -> Self {
+        Self::Automatic(Box::new(cmd))
+    }
 }
 
 /// Result of [`LogisticsOrderSim::apply`].
@@ -453,6 +469,10 @@ pub struct LogisticsOrderSim {
     pub recent_sends: BTreeMap<OrderId, u64>,
     pub stock: StockLedger,
     pub vehicles: BTreeMap<VehicleId, Vehicle>,
+    /// Trucks promised to a depot that has no truck yard to stand in yet
+    /// ([`super::fleet_arrival`]). Saved beside the vehicles, so no truck is lost or given twice.
+    #[serde(default)]
+    pub waiting_fleets: BTreeMap<SiteId, Vec<super::fleet_arrival::WaitingTrucks>>,
     pub orders: BTreeMap<OrderId, Order>,
     pub demands: BTreeMap<(SiteId, CargoKind), DrawDemand>,
     pub events: Vec<OrderEvent>,
@@ -860,6 +880,15 @@ impl LogisticsOrderSim {
     fn apply_inner(&mut self, cmd: LogisticsOrderCommand) -> CommandOutcome {
         use LogisticsOrderCommand as C;
         match cmd {
+            C::Automatic(inner) => {
+                let out = self.apply_inner(*inner);
+                if let CommandOutcome::CreatedOrder(id) = out {
+                    if let Some(o) = self.orders.get_mut(&id) {
+                        o.auto_made = true;
+                    }
+                }
+                out
+            }
             C::RegisterSite { site, name } => {
                 self.sites.insert(site, name);
                 CommandOutcome::Ok
@@ -875,6 +904,7 @@ impl LogisticsOrderSim {
                 }
                 self.fail_orders_touching(site);
                 self.site_priority.remove(&site);
+                self.waiting_fleets.remove(&site);
                 self.demands.retain(|(s, _), _| *s != site);
                 self.stock.entries.retain(|(s, _), _| *s != site);
                 CommandOutcome::Ok
@@ -1003,6 +1033,24 @@ impl LogisticsOrderSim {
                 }
                 let e = self.stock.entry_mut(site, &cargo);
                 e.on_hand = e.on_hand.saturating_add(amount);
+                CommandOutcome::Ok
+            }
+            C::ReturnStock { from, to } => {
+                if from == to || !self.sites.contains_key(&from) || !self.sites.contains_key(&to) {
+                    return CommandOutcome::Rejected(format!("no stock to move from {} to {}", from.0, to.0));
+                }
+                let rows: Vec<(CargoKind, u32)> = self
+                    .stock
+                    .entries
+                    .iter()
+                    .filter(|((s, _), e)| *s == from && e.available() > 0)
+                    .map(|((_, cargo), e)| (cargo.clone(), e.available()))
+                    .collect();
+                for (cargo, n) in rows {
+                    self.stock.entry_mut(from, &cargo).on_hand -= n;
+                    let e = self.stock.entry_mut(to, &cargo);
+                    e.on_hand = e.on_hand.saturating_add(n);
+                }
                 CommandOutcome::Ok
             }
             C::ConsumeStock {
@@ -1180,6 +1228,7 @@ impl LogisticsOrderSim {
                 stats: OrderStats::default(),
                 waiting_ticks: 0,
                 refilling: false,
+                auto_made: false,
             },
         );
         CommandOutcome::CreatedOrder(id)
@@ -2247,6 +2296,10 @@ impl LogisticsOrderSim {
                     .or_default()
                     .push(v.id);
             }
+        }
+        // Trucks still to arrive count too: an order they can carry waits, it is not hopeless.
+        for w in self.waiting_fleets.values().flatten() {
+            compatible.extend(CargoClass::ALL.into_iter().filter(|c| w.class_mask.accepts(*c)).map(|c| (w.owner, c)));
         }
         (pool, compatible)
     }

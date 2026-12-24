@@ -219,7 +219,9 @@ pub fn grow_depot_fleets_system(
         {
             continue;
         }
-        if snap.fleet(owner).total >= policy.max_fleet {
+        let fleet = snap.fleet(owner);
+        // Trucks on their way in are not a shortage: nothing is bought before they are here.
+        if fleet.arriving > 0 || fleet.total >= policy.max_fleet {
             continue;
         }
         let Some(recipe) = saturated_recipe(&policy, snap, owner, Some(&registry)) else {

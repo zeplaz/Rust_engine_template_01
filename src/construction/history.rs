@@ -1,5 +1,7 @@
 //! Construction undo stack (Round 2 — Wave C).
 
+use std::collections::{HashMap, HashSet};
+
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
@@ -10,11 +12,13 @@ use crate::strategic::{
     PlannedSite, SiteConstructionBook, SiteConstructionPhase, SiteFootprint, SiteId, Zone,
 };
 use crate::systems::transport::{TransportEdgeDirectory, TransportFieldStore, TransportTopology};
-use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
 
+use super::bridges::BridgeBook;
 use super::construction_pipeline::{
-    rebuild_corridor_transport, SimRailSegmentMarker, SimRoadSegmentMarker,
+    rebuild_corridor_transport, ConstructionIntent, ConstructionPlanQueue, ConstructionType,
+    SimRailSegmentMarker, SimRoadSegmentMarker,
 };
+use super::corridor_works::{kept_after_undo, CorridorWorksBook};
 use super::corridor_network::{CorridorKind, CorridorNetwork};
 
 const MAX_UNDO: usize = 32;
@@ -57,17 +61,35 @@ pub struct PendingSiteHistory {
     pub origin: BuildSiteTile,
 }
 
+/// What a redo needs to order an undone line again.
+#[derive(Clone, Debug, Default)]
+pub struct UndoneLine {
+    pub owner_slot: u8,
+    pub bridge: Option<crate::infrastructure::bridge_types::BridgeType>,
+    /// Material it already had (cargo, units).
+    pub kept: Vec<(String, f32)>,
+}
+
 #[derive(Resource, Default, Debug)]
 pub struct ConstructionHistory {
     pub undo_stack: Vec<ConstructionAction>,
     pub redo_stack: Vec<ConstructionAction>,
     pub pending_sites: Vec<PendingSiteHistory>,
     pub last_action_kind: Option<ConstructionActionKind>,
+    /// Undone lines by their old segment id.
+    pub undone: HashMap<u32, UndoneLine>,
+    /// Path groups queued by redo: recording them keeps the rest of the redo stack.
+    pub redo_groups: HashSet<u64>,
 }
 
 impl ConstructionHistory {
     pub fn push(&mut self, action: ConstructionAction, kind: ConstructionActionKind) {
         self.redo_stack.clear();
+        self.undone.clear();
+        self.record(action, kind);
+    }
+
+    fn record(&mut self, action: ConstructionAction, kind: ConstructionActionKind) {
         self.last_action_kind = Some(kind);
         self.undo_stack.push(action);
         if self.undo_stack.len() > MAX_UNDO {
@@ -159,7 +181,6 @@ pub struct UndoHistoryState<'w> {
     history: ResMut<'w, ConstructionHistory>,
     site_events: MessageWriter<'w, CommitConstructionSiteEvent>,
     book: ResMut<'w, SiteConstructionBook>,
-    params: Res<'w, WorldGenParams>,
 }
 
 pub fn construction_undo_input_system(
@@ -168,12 +189,13 @@ pub fn construction_undo_input_system(
     hist: UndoHistoryState,
     transport: UndoTransportWriters,
     entities: UndoEntityQueries,
+    works: Res<CorridorWorksBook>,
+    bridges: Res<BridgeBook>,
 ) {
     let UndoHistoryState {
         mut history,
         mut site_events,
         mut book,
-        params,
     } = hist;
     let UndoTransportWriters {
         mut roads,
@@ -195,6 +217,23 @@ pub fn construction_undo_input_system(
         return;
     }
     let step = ConstructionHistory::pop_step(&mut history.undo_stack);
+    // What each line had, read before any of the step's lines goes.
+    let going: Vec<u32> = step
+        .iter()
+        .filter_map(|a| match a {
+            ConstructionAction::RoadSegment { segment_id, .. } => Some(*segment_id),
+            _ => None,
+        })
+        .collect();
+    for &id in &going {
+        let Some(seg) = roads.segment(id) else { continue };
+        let line = UndoneLine {
+            owner_slot: seg.owner_slot,
+            bridge: seg.bridge_pref,
+            kept: kept_after_undo(&roads, &works, &bridges, id, &going),
+        };
+        history.undone.insert(id, line);
+    }
     for action in step {
         history.redo_stack.push(action.clone());
         match action {
@@ -217,7 +256,6 @@ pub fn construction_undo_input_system(
                     &mut corridor_book,
                     &mut overlays,
                 );
-                let _ = &params;
             }
             ConstructionAction::Site { entity, site_id } => {
                 if sites.get(entity).is_ok() {
@@ -245,10 +283,6 @@ pub fn construction_undo_input_system(
 #[derive(SystemParam)]
 pub struct RedoHistoryState<'w, 's> {
     history: ResMut<'w, ConstructionHistory>,
-    _site_events: MessageWriter<'w, CommitConstructionSiteEvent>,
-    params: Res<'w, WorldGenParams>,
-    road_markers: Query<'w, 's, Entity, With<super::construction_pipeline::SimRoadSegmentMarker>>,
-    rail_markers: Query<'w, 's, Entity, With<super::construction_pipeline::SimRailSegmentMarker>>,
     sites: Query<
         'w,
         's,
@@ -260,77 +294,46 @@ pub struct RedoHistoryState<'w, 's> {
             Option<&'static BuildingDefinitionRef>,
         ),
     >,
-    _zones: Query<'w, 's, Entity, With<Zone>>,
-    overlays: Query<'w, 's, &'static mut NetworkDirtyMask, With<ChunkStrategicOverlay>>,
 }
 
+/// Redo of a road or rail line is a new order through the construction funnel, bill and all.
 pub fn construction_redo_input_system(
     keyboard: Res<ButtonInput<KeyCode>>,
     mut commands: Commands,
-    transport: UndoTransportWriters,
+    mut queue: ResMut<ConstructionPlanQueue>,
     hist: RedoHistoryState,
 ) {
-    let UndoTransportWriters {
-        mut roads,
-        mut topology,
-        mut fields,
-        mut directory,
-        mut corridor_book,
-    } = transport;
-    let RedoHistoryState {
-        mut history,
-        _site_events,
-        params,
-        road_markers,
-        rail_markers,
-        sites,
-        _zones,
-        mut overlays,
-    } = hist;
+    let RedoHistoryState { mut history, sites } = hist;
 
     let ctrl = keyboard.pressed(KeyCode::ControlLeft) || keyboard.pressed(KeyCode::ControlRight);
     if !ctrl || !keyboard.just_pressed(KeyCode::KeyY) {
         return;
     }
     let step = ConstructionHistory::pop_step(&mut history.redo_stack);
-    for action in step {
-        history.undo_stack.push(action.clone());
+    // One new group for the whole step: it undoes together again.
+    let group = queue.begin_group();
+    // Popped newest first; lines are laid again in the order they were placed.
+    for action in step.into_iter().rev() {
         match action {
-            ConstructionAction::RoadSegment {
-                kind,
-                head,
-                tail,
-                tiles_added,
-                group,
-                ..
-            } => {
-                let rail = kind.is_rail();
-                let replayed = if rail {
-                    super::construction_pipeline::replay_corridor_segment_for_redo(
-                        &mut commands, &mut roads, &mut topology, &mut fields, &mut directory,
-                        &mut corridor_book, &mut overlays, kind.clone(), head, tail, SimRailSegmentMarker,
-                    )
-                } else {
-                    super::construction_pipeline::replay_corridor_segment_for_redo(
-                        &mut commands, &mut roads, &mut topology, &mut fields, &mut directory,
-                        &mut corridor_book, &mut overlays, kind.clone(), head, tail, SimRoadSegmentMarker,
-                    )
+            ConstructionAction::RoadSegment { segment_id, kind, head, tail, .. } => {
+                let line = history.undone.remove(&segment_id).unwrap_or_default();
+                let entity_type = match kind {
+                    CorridorKind::Road { tier, .. } => ConstructionType::RoadSegment { head, tail, tier },
+                    CorridorKind::Rail { .. } => ConstructionType::RailSegment { head, tail },
                 };
-                // The replayed line has a new id: the undo entry just pushed must point at it.
-                if let (Some((id, markers)), Some(top)) = (replayed, history.undo_stack.last_mut()) {
-                    *top = ConstructionAction::RoadSegment {
-                        segment_id: id,
-                        kind,
-                        head,
-                        tail,
-                        tiles_added,
-                        marker_entities: markers,
-                        group,
-                    };
+                let middle = Vec2::new((head.x + tail.x) as f32, (head.z + tail.z) as f32) * 0.5;
+                let intent = ConstructionIntent { entity_type, world_position: middle, rotation: 0.0 };
+                let id = queue.enqueue_in_group(intent, group);
+                if let Some(plan) = queue.plans.last_mut() {
+                    plan.bridge = line.bridge;
+                    plan.charged = true;
+                    plan.owner_slot = line.owner_slot;
                 }
-                let _ = (&road_markers, &rail_markers, &params);
+                queue.keep_for(id, line.kept);
+                history.redo_groups.insert(group);
             }
             ConstructionAction::DemolishedSites(events) => {
+                history.undo_stack.push(ConstructionAction::DemolishedSites(events.clone()));
                 for ev in events {
                     super::demolish::execute_demolish_at_tile(
                         &mut commands,
@@ -346,7 +349,9 @@ pub fn construction_redo_input_system(
                 }
             }
             // Site/zone redo needs spawn replay (undo despawn only); demolish redo above.
-            ConstructionAction::Site { .. } | ConstructionAction::Zones { .. } => {}
+            action @ (ConstructionAction::Site { .. } | ConstructionAction::Zones { .. }) => {
+                history.undo_stack.push(action);
+            }
         }
     }
 }
@@ -372,18 +377,20 @@ pub fn record_road_execution(
         );
     }
     let action_kind = if kind.is_rail() { ConstructionActionKind::Rail } else { ConstructionActionKind::Road };
-    history.push(
-        ConstructionAction::RoadSegment {
-            segment_id,
-            kind,
-            head,
-            tail,
-            tiles_added,
-            marker_entities,
-            group,
-        },
-        action_kind,
-    );
+    let action = ConstructionAction::RoadSegment {
+        segment_id,
+        kind,
+        head,
+        tail,
+        tiles_added,
+        marker_entities,
+        group,
+    };
+    if history.redo_groups.contains(&group) {
+        history.record(action, action_kind);
+    } else {
+        history.push(action, action_kind);
+    }
 }
 
 pub fn record_zone_spawns(history: &mut ConstructionHistory, entities: Vec<Entity>) {
@@ -430,6 +437,36 @@ mod tests {
             }
             _ => panic!("expected road segment action"),
         }
+    }
+
+    #[test]
+    fn redo_orders_the_line_again_and_keeps_the_rest_of_the_redo_stack() {
+        let t = |x| BuildSiteTile { x, z: 3 };
+        let kind = CorridorKind::Road { tier: crate::infrastructure::RoadTier::Gravel, lanes: 2 };
+        let mut history = ConstructionHistory::default();
+        for id in [1, 2] {
+            record_road_execution(&mut history, id, kind.clone(), (t(0), t(4)), vec![], vec![], None, None, 0);
+        }
+        let undone: Vec<_> = history.undo_stack.drain(..).rev().collect();
+        history.redo_stack.extend(undone);
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(KeyCode::ControlLeft);
+        keys.press(KeyCode::KeyY);
+        let mut app = App::new();
+        app.insert_resource(history)
+            .insert_resource(keys)
+            .init_resource::<ConstructionPlanQueue>()
+            .add_systems(Update, construction_redo_input_system);
+        app.update();
+
+        let queue = app.world().resource::<ConstructionPlanQueue>();
+        assert_eq!(queue.plans.len(), 1, "a new order, not a line laid directly");
+        assert!(queue.plans[0].charged);
+        let group = queue.plans[0].group;
+        let mut history = app.world_mut().resource_mut::<ConstructionHistory>();
+        record_road_execution(&mut history, 3, kind, (t(0), t(4)), vec![], vec![], None, None, group);
+        assert_eq!(history.undo_stack.len(), 1);
+        assert_eq!(history.redo_stack.len(), 1, "the other line can still be redone");
     }
 
     #[test]

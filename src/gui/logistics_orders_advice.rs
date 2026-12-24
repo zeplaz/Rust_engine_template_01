@@ -15,8 +15,8 @@ pub fn blocked_advice(row: &OrderRow) -> Option<String> {
     let (action, cause) = match row.status {
         OrderStatus::Waiting(reason) => match reason {
             WaitReason::NoVehicles => (
-                "Raise this order's priority or cancel another to free trucks".to_string(),
-                "all your compatible vehicles are busy".to_string(),
+                "Raise this order's priority, cancel another to free trucks, or build the truck yard your first trucks wait for".to_string(),
+                "all your compatible vehicles are busy or have not arrived yet".to_string(),
             ),
             WaitReason::NoCompatibleVehicle => (
                 "Cancel this order and send a cargo your fleet can carry".to_string(),

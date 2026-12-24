@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
 
 use super::bridges::BridgeBook;
 use super::corridor_network::CorridorNetwork;
@@ -15,7 +16,7 @@ use super::corridor_tool::{
     StretchCheck, StretchVerdict,
 };
 use super::terrain_conform::{live_height_grid_ready, sample_height_norm};
-use super::site_staging::{AuthoredServicePath, service_path_usable};
+use super::site_staging::{is_depot_yard_link_key, AuthoredServicePath, service_path_usable};
 use super::studio_entrance::DoorApproachBook;
 use super::ConstructionPlanQueue;
 use crate::infrastructure::RoadTier;
@@ -38,7 +39,7 @@ pub const LINK_ALT_POINTS: usize = 3;
 /// Least distance (tiles) between two points tried.
 const LINK_ALT_SPACING_TILES: f32 = 6.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LinkKind {
     Road(RoadTier),
     Rail,
@@ -67,7 +68,7 @@ impl LinkKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LinkPhase {
     Open,
     Building,
@@ -94,14 +95,14 @@ impl LinkPhase {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LinkGap {
     pub reason: String,
     pub a: [f32; 2],
     pub b: [f32; 2],
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CorridorLinkIntent {
     pub id: u64,
     pub owner_slot: u8,
@@ -139,7 +140,7 @@ pub struct CorridorLinkIntent {
     pub route_note: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AuthoredDriveway {
     pub paths: Vec<AuthoredServicePath>,
     pub blocked: HashSet<IVec2>,
@@ -210,9 +211,40 @@ pub struct CorridorLinkBook {
     replaced: Vec<(u64, u32)>,
 }
 
+/// The part of [`CorridorLinkBook`] a play save keeps.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SavedCorridorLinks {
+    pub intents: Vec<CorridorLinkIntent>,
+    pub next_id: u64,
+    pub replaced: Vec<(u64, u32)>,
+}
+
 impl CorridorLinkBook {
     fn bump(&mut self) {
         self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// The links worth saving. Yard driveways are keyed by entity: their yards ask again.
+    #[must_use]
+    pub fn to_save(&self) -> SavedCorridorLinks {
+        let lasts = |site: u64| !is_depot_yard_link_key(site);
+        SavedCorridorLinks {
+            intents: self.intents.iter().filter(|i| i.driveway_site.is_none_or(lasts)).cloned().collect(),
+            next_id: self.next_id,
+            replaced: self.replaced.iter().copied().filter(|(site, _)| lasts(*site)).collect(),
+        }
+    }
+
+    /// Replaces every link by a loaded save's (after the network). The retry timer stays: the step
+    /// clock it counts by is not saved.
+    pub fn restore(&mut self, saved: SavedCorridorLinks, network: &CorridorNetwork) {
+        self.intents = saved.intents;
+        for i in &mut self.intents {
+            i.segment_ids.retain(|id| network.segment(*id).is_some());
+        }
+        self.next_id = saved.next_id;
+        self.replaced = saved.replaced;
+        self.bump();
     }
 
     #[must_use]

@@ -94,6 +94,8 @@ pub struct ConstructionPlanQueue {
     next_id: u64,
     next_group: u64,
     road_permits: HashMap<u64, RoadPlanPermit>,
+    /// Per plan id: material a redone line already had (see [`CorridorNetwork::set_kept`]).
+    kept: HashMap<u64, Vec<(String, f32)>>,
 }
 
 type RoadPlanSpec = (ConstructionType, Option<crate::infrastructure::bridge_types::BridgeType>);
@@ -128,6 +130,11 @@ impl ConstructionPlanQueue {
             .collect();
         let claims = road_claims_along_path(reservations, &path);
         self.road_permits.insert(group, RoadPlanPermit { path, tier, endpoint, claims, allow_soft, plans });
+    }
+
+    /// Hands the plan's line what it already had when it was undone.
+    pub(super) fn keep_for(&mut self, plan_id: u64, kept: Vec<(String, f32)>) {
+        self.kept.insert(plan_id, kept);
     }
 
     pub fn enqueue(&mut self, intent: ConstructionIntent) -> u64 {
@@ -310,6 +317,7 @@ pub fn execute_construction_plans_system(
         .map(|c| c.cells_per_chunk)
         .unwrap_or(bevy::math::UVec2::new(32, 32));
     let blocked_groups = preflight_road_groups(&mut queue, approaches.as_deref(), &roads);
+    let queue = &mut *queue;
     for plan in &mut queue.plans {
         if plan.status != ConstructionStatus::Validated {
             continue;
@@ -391,6 +399,9 @@ pub fn execute_construction_plans_system(
             }
             if let (Some(segment_id), true) = (apply.segment_id, plan.charged) {
                 roads.mark_charged(segment_id, plan.owner_slot);
+            }
+            if let (Some(segment_id), Some(kept)) = (apply.segment_id, queue.kept.remove(&plan.id)) {
+                roads.set_kept(segment_id, kept);
             }
             if let Some(segment_id) = apply.segment_id {
                 super::history::record_road_execution(
@@ -647,30 +658,6 @@ fn apply_road_segment_to_world<M: Component + Copy>(
         edge_id: bound_edge,
         construction_record,
     })
-}
-
-/// Redo of a corridor commit: the same line again (new segment id) with its end markers.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn replay_corridor_segment_for_redo<M: Component + Copy>(
-    commands: &mut Commands,
-    roads: &mut CorridorNetwork,
-    topology: &mut TransportTopology,
-    fields: &mut TransportFieldStore,
-    directory: &mut TransportEdgeDirectory,
-    corridor_book: &mut CorridorConstructionBook,
-    overlays: &mut Query<&mut NetworkDirtyMask, With<ChunkStrategicOverlay>>,
-    kind: CorridorKind,
-    head: BuildSiteTile,
-    tail: BuildSiteTile,
-    marker_component: M,
-) -> Option<(u32, Vec<Entity>)> {
-    let id = roads.add_segment(kind, head, tail)?;
-    rebuild_corridor_transport(roads, topology, fields, directory, corridor_book, overlays);
-    let markers = vec![
-        spawn_path_marker(commands, roads, head, marker_component, "path", None),
-        spawn_path_marker(commands, roads, tail, marker_component, "path", None),
-    ];
-    Some((id, markers))
 }
 
 fn spawn_path_marker<M: Component + Copy>(

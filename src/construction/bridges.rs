@@ -21,9 +21,10 @@
 //!   tiles; any fallen section or water over the deck closes it. Bridges that meet in water too deep
 //!   to ford are one crossing: while the next one cannot be driven, neither can the one leading to it.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
 
 use super::corridor_network::{CorridorKind, CorridorNetwork};
 use crate::infrastructure::bridge_types::{bridge_type_preference, choose_bridge_type, BridgeCarries, BridgeType};
@@ -76,7 +77,7 @@ const MAX_SECTIONS: usize = 64;
 const MAX_HITS: usize = 3;
 
 /// One span, pier to pier, as fractions `t0..t1` along the bridge.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BridgeSection {
     pub t0: f32,
     pub t1: f32,
@@ -96,7 +97,7 @@ pub struct BridgeSection {
 }
 
 /// What took a bridge section down.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BridgeDamageCause {
     Blast,
     Flood,
@@ -120,7 +121,7 @@ pub const OVERPASS_CLEARANCE_M: f32 = 5.5;
 pub const OVERPASS_HALF_SPAN_TILES: f32 = 1.6;
 
 /// One bridge: the wet part of a line, bank to bank (tile units) — or a dry overpass.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BridgeRecord {
     pub segment_id: u32,
     pub a: Vec2,
@@ -160,9 +161,10 @@ impl BridgeRecord {
         self.sections.iter().map(|s| s.integrity).fold(1.0, f32::min)
     }
 
-    /// The straight stretch `p → q` (tile units) runs over this bridge.
+    /// The stretch `p → q` (tile units) runs over the middle of this bridge: a line laid across it
+    /// (repair). Whether a road piece is on the bridge is [`Self::stretch_on`].
     #[must_use]
-    pub fn carries(&self, p: Vec2, q: Vec2) -> bool {
+    pub(super) fn carries(&self, p: Vec2, q: Vec2) -> bool {
         let d = q - p;
         let l2 = d.length_squared();
         if l2 < 1e-6 {
@@ -174,28 +176,84 @@ impl BridgeRecord {
         mid.distance(p + d * t) < 0.75 && along
     }
 
-    /// Any real length of the deck lies on the straight stretch `p → q` (tile units). A long
-    /// bridge spans several road pieces; only one of them runs over its middle.
+    /// Distance (tiles) along the deck's axis from `a`; below 0 and past the length on the approaches.
     #[must_use]
-    pub fn overlaps(&self, p: Vec2, q: Vec2) -> bool {
-        const MIN_OVERLAP_TILES: f32 = 0.25;
+    pub fn along(&self, p: Vec2) -> f32 {
+        (p - self.a).dot((self.b - self.a).normalize_or_zero())
+    }
+
+    /// The part of the straight stretch `p → q` (tile units, as shares of it, ascending) that runs on
+    /// this bridge between `from` and `to` tiles along its axis, when longer than `min` tiles.
+    /// The one test for "this road is on this bridge": routing, trucks and drawing all ask it. A long
+    /// bridge spans several road pieces, so each piece answers for its own part.
+    #[must_use]
+    pub fn stretch_on(&self, p: Vec2, q: Vec2, from: f32, to: f32, min: f32) -> Option<(f32, f32)> {
         let (deck, d) = (self.b - self.a, q - p);
         let len = deck.length();
         if len < 1e-3 || d.length_squared() < 1e-6 {
-            return false;
+            return None;
         }
         let axis = deck / len;
         if axis.dot(d.normalize()).abs() <= 0.9 {
-            return false;
+            return None;
         }
-        let (s, e) = ((p - self.a).dot(axis), (q - self.a).dot(axis));
-        let (from, to) = (s.min(e).max(0.0), s.max(e).min(len));
-        if to - from < MIN_OVERLAP_TILES {
-            return false;
+        let (s, e) = (self.along(p), self.along(q));
+        let (lo, hi) = (s.min(e).max(from), s.max(e).min(to));
+        if hi - lo < min {
+            return None;
         }
-        let mid = self.a + axis * ((from + to) * 0.5);
+        let mid = self.a + axis * ((lo + hi) * 0.5);
         let t = ((mid - p).dot(d) / d.length_squared()).clamp(0.0, 1.0);
-        mid.distance(p + d * t) < 0.75
+        if mid.distance(p + d * t) >= 0.75 {
+            return None;
+        }
+        let share = |x: f32| ((x - s) / (e - s)).clamp(0.0, 1.0);
+        let (u, v) = (share(lo), share(hi));
+        Some((u.min(v), u.max(v)))
+    }
+
+    /// Any real length of the deck lies on the straight stretch `p → q` (tile units).
+    #[must_use]
+    pub fn overlaps(&self, p: Vec2, q: Vec2) -> bool {
+        const MIN_OVERLAP_TILES: f32 = 0.25;
+        self.stretch_on(p, q, 0.0, self.a.distance(self.b), MIN_OVERLAP_TILES).is_some()
+    }
+
+    /// Length (tiles, at most `most`) of road that runs straight on past the deck end `end`, before
+    /// a bend or a junction: room for a ramp that no side road meets halfway up.
+    fn straight_road_past(&self, end: Vec2, out: Vec2, pieces: &[(Vec2, Vec2)], most: f32) -> f32 {
+        const ON_LINE_TILES: f32 = 0.25;
+        let place = |p: Vec2| ((p - end).dot(out), (p - end).perp_dot(out).abs());
+        let mut stop = most;
+        let mut straight = Vec::new();
+        for (p, q) in pieces {
+            let (p, q) = (place(*p), place(*q));
+            if p.0.max(q.0) < -DECK_END_SLACK_TILES || p.0.min(q.0) > most {
+                continue;
+            }
+            if p.1 <= ON_LINE_TILES && q.1 <= ON_LINE_TILES {
+                straight.push((p.0.min(q.0), p.0.max(q.0)));
+            } else {
+                for e in [p, q] {
+                    if e.1 <= ON_LINE_TILES && e.0 >= -DECK_END_SLACK_TILES {
+                        stop = stop.min(e.0.max(0.0));
+                    }
+                }
+            }
+        }
+        let mut reach = 0.0_f32;
+        while reach < stop {
+            let next = straight
+                .iter()
+                .filter(|(lo, _)| *lo <= reach + DECK_END_SLACK_TILES)
+                .map(|(_, hi)| *hi)
+                .fold(reach, f32::max);
+            if next <= reach + 1e-4 {
+                break;
+            }
+            reach = next;
+        }
+        reach.min(stop)
     }
 
     /// Share of the way along the deck (0..1) at `p` (tile units), when `p` is on it.
@@ -256,6 +314,15 @@ pub enum BridgeEdgeState {
     Closed,
 }
 
+/// What a deck meets at one of its ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DeckEnd {
+    /// The road, which runs straight on for `room` tiles.
+    Road { room: f32 },
+    /// Another deck: both meet at this deck height (world m).
+    Deck { top_m: f32 },
+}
+
 /// The bridge deck a truck is on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DeckUnder {
@@ -278,9 +345,39 @@ pub struct BridgeBook {
     /// Ends (line, tile units) of sound bridges that stop in deep water because the bridge they
     /// lead onto cannot be driven. The whole bridge is closed until it can.
     dead_ends: Vec<(u32, Vec2)>,
+    /// Lines whose crossings are decided, with or without a bridge: a later flood makes no new one.
+    surveyed: BTreeSet<u32>,
+}
+
+/// The part of [`BridgeBook`] a play save keeps. Whole bridges, not only their damage: type, ends
+/// and deck come from the water at build time, which is gone.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SavedBridges {
+    pub bridges: Vec<BridgeRecord>,
+    pub surveyed: BTreeSet<u32>,
 }
 
 impl BridgeBook {
+    #[must_use]
+    pub fn to_save(&self) -> SavedBridges {
+        SavedBridges { bridges: self.bridges.clone(), surveyed: self.surveyed.clone() }
+    }
+
+    /// Replaces every bridge by a loaded save's (after the network). Lines the save did not survey
+    /// get their bridges like new ones; what is closed follows from the water.
+    pub fn restore(&mut self, saved: SavedBridges, network: &CorridorNetwork) {
+        let SavedBridges { mut bridges, mut surveyed } = saved;
+        bridges.retain(|b| network.segment(b.segment_id).is_some());
+        surveyed.retain(|id| network.segment(*id).is_some());
+        let unbuilt = bridges
+            .iter()
+            .filter(|b| !b.is_overpass && network.awaits_works(b.segment_id))
+            .map(|b| b.segment_id)
+            .collect();
+        let revision = self.revision.wrapping_add(1);
+        *self = Self { bridges, revision, unbuilt, surveyed, ..Self::default() };
+    }
+
     /// Which water bridges stand (`awaits_works(segment)` = not yet), and where the water under an
     /// unbuilt one is too deep to drive. Bumps the revision when either changes.
     fn update_standing(&mut self, awaits_works: &dyn Fn(u32) -> bool, depth: &dyn Fn(IVec2) -> f32) {
@@ -428,10 +525,40 @@ impl BridgeBook {
             .map(|(_, bank)| bank)
     }
 
-    /// The bridge (if any) a drawn stretch `p → q` belongs to.
+    /// An earlier bridge covers the same crossing (a road laid over an older bridge): only that one
+    /// is drawn, along its whole length.
     #[must_use]
-    pub fn on_stretch(&self, p: Vec2, q: Vec2) -> Option<&BridgeRecord> {
-        self.bridges.iter().find(|b| b.carries(p, q))
+    pub fn is_shadowed(&self, i: usize) -> bool {
+        let b = &self.bridges[i];
+        let covers = |x: &BridgeRecord, y: &BridgeRecord| [y.a, y.b].into_iter().all(|end| x.distance_to(end) < JOINT_TILES);
+        self.bridges[..i].iter().any(|o| o.is_overpass == b.is_overpass && (covers(o, b) || covers(b, o)))
+    }
+
+    /// What bridge `i` meets at its `a` and `b` ends, given the road `pieces` (tile units). Room for
+    /// a ramp is at most `most` tiles, and half the gap to the next bridge.
+    #[must_use]
+    pub fn deck_ends(&self, i: usize, pieces: &[(Vec2, Vec2)], most: f32) -> [DeckEnd; 2] {
+        let b = &self.bridges[i];
+        let axis = (b.b - b.a).normalize_or_zero();
+        [(b.a, -axis), (b.b, axis)].map(|(end, out)| {
+            let mut most = most;
+            for (k, o) in self.bridges.iter().enumerate() {
+                let far = o.distance_to(end) > most.max(JOINT_TILES) * 2.0;
+                if k == i || o.is_overpass || b.is_overpass || far || self.is_shadowed(k) {
+                    continue;
+                }
+                let past = [o.a, o.b].map(|p| (p - end).dot(out));
+                if o.rail == b.rail && o.distance_to(end) < JOINT_TILES && past[0].max(past[1]) > JOINT_TILES {
+                    return DeckEnd::Deck { top_m: b.deck_m.min(o.deck_m) };
+                }
+                for (p, x) in [o.a, o.b].into_iter().zip(past) {
+                    if x > 0.0 && (p - end).perp_dot(out).abs() < JOINT_TILES {
+                        most = most.min(x * 0.5);
+                    }
+                }
+            }
+            DeckEnd::Road { room: b.straight_road_past(end, out, pieces, most) }
+        })
     }
 }
 
@@ -643,9 +770,16 @@ pub fn repair_waits_for_water(book: &BridgeBook, segment_id: u32) -> bool {
 #[derive(Resource, Debug, Default, Clone)]
 pub struct BridgeRepairQueue {
     pub segment_ids: Vec<u32>,
+    /// Lines that had their material at the last look; `None` before the first one.
+    supplied: Option<HashSet<u32>>,
 }
 
 impl BridgeRepairQueue {
+    /// Replaces the queue by a loaded save's. The loaded lines are not newly laid: they repair nothing.
+    pub fn restore(&mut self, segment_ids: Vec<u32>) {
+        *self = Self { segment_ids, supplied: None };
+    }
+
     pub fn enqueue(&mut self, segment_id: u32) {
         if !self.segment_ids.contains(&segment_id) {
             self.segment_ids.push(segment_id);
@@ -661,19 +795,16 @@ pub fn enqueue_bridge_repair_on_corridor_revision_system(
     book: Res<BridgeBook>,
     mut queue: ResMut<BridgeRepairQueue>,
     mut last_rev: Local<u64>,
-    mut supplied: Local<HashSet<u32>>,
 ) {
     if network.revision == *last_rev {
         return;
     }
-    let first = *last_rev == 0;
     *last_rev = network.revision;
     let now: HashSet<u32> = network.segments.iter().map(|s| s.id).filter(|id| !network.awaits_works(*id)).collect();
-    let before = std::mem::replace(&mut *supplied, now);
-    if first {
+    let Some(before) = queue.supplied.replace(now.clone()) else {
         return; // the lines found at the start are not newly laid
-    }
-    for seg in network.segments.iter().filter(|s| supplied.contains(&s.id) && !before.contains(&s.id)) {
+    };
+    for seg in network.segments.iter().filter(|s| now.contains(&s.id) && !before.contains(&s.id)) {
         for b in book.bridges.iter().filter(|b| !b.is_overpass && b.rail == seg.kind.is_rail() && b.fallen_sections() > 0) {
             if seg.spans().any(|(p, q)| b.carries(centre(p), centre(q))) {
                 queue.enqueue(b.segment_id);
@@ -740,12 +871,11 @@ pub fn register_bridges_system(
     params: Option<Res<WorldGenParams>>,
     heights: Option<Res<WorldGenDenseTerrainCache>>,
     mut book: ResMut<BridgeBook>,
-    mut seen: Local<HashSet<u32>>,
 ) {
     let live: HashSet<u32> = network.segments.iter().map(|s| s.id).collect();
     let before = book.bridges.len();
     book.bridges.retain(|b| live.contains(&b.segment_id));
-    seen.retain(|id| live.contains(id));
+    book.surveyed.retain(|id| live.contains(id));
     let mut changed = book.bridges.len() != before;
     if water.ready() {
         let ground = |p: Vec2| match params.as_deref() {
@@ -756,9 +886,9 @@ pub fn register_bridges_system(
         let surface = |t: IVec2| water.surface_m(t);
         let flow = |t: IVec2| water.flow(t);
         let fresh: Vec<&super::corridor_network::CorridorSegment> =
-            network.segments.iter().filter(|s| !seen.contains(&s.id)).collect();
+            network.segments.iter().filter(|s| !book.surveyed.contains(&s.id)).collect();
         for seg in fresh {
-            seen.insert(seg.id);
+            book.surveyed.insert(seg.id);
             let pts: Vec<Vec2> = seg.nodes.iter().copied().map(centre).collect();
             for run in wet_runs(&pts, &depth, &surface, &flow) {
                 let banks = ground(run.a).max(ground(run.b));
@@ -1433,6 +1563,23 @@ mod tests {
         assert_eq!(at(198.5, 203.5), None, "ends where the deck starts");
         assert_eq!(book.edge_state(Vec2::new(116.5, 207.5), Vec2::new(124.5, 207.5)), None, "crossing under it");
         assert_eq!(book.edge_state(Vec2::new(123.5, 204.5), Vec2::new(123.5, 210.5)), None, "beside it");
+    }
+
+    /// Room for a ramp: the straight road past the deck, up to the first bend or side road.
+    #[test]
+    fn a_deck_end_knows_the_straight_road_past_it() {
+        let at = |x: f32| Vec2::new(x, 5.5);
+        let mut book = BridgeBook::default();
+        book.bridges.push(bridge(BridgeType::Bailey, 10.0));
+        let mut pieces = vec![(at(4.5), at(8.5)), (at(8.5), at(14.5)), (at(14.5), at(22.5)), (at(22.5), Vec2::new(24.5, 9.5))];
+        let [a, b] = book.deck_ends(0, &pieces, 4.0);
+        assert_eq!(a, DeckEnd::Road { room: 4.0 }, "over two pieces");
+        assert_eq!(b, DeckEnd::Road { room: 2.5 }, "to the bend");
+        pieces.push((at(8.5), Vec2::new(8.5, 12.5)));
+        assert_eq!(book.deck_ends(0, &pieces, 4.0)[0], DeckEnd::Road { room: 1.5 }, "to the side road");
+        let two = two_bridges_over_one_river();
+        let joint = DeckEnd::Deck { top_m: two.bridges[0].deck_m.min(two.bridges[1].deck_m) };
+        assert_eq!((two.deck_ends(0, &[], 4.0)[1], two.deck_ends(1, &[], 4.0)[0]), (joint, joint));
     }
 
     #[test]

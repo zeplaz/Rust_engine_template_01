@@ -33,6 +33,9 @@ impl Plugin for NavigationSchedulePlugin {
             .init_resource::<crate::economy::logistics::intermodal::IntermodalBook>()
             .init_resource::<crate::economy::logistics::level_crossings::LevelCrossingBook>()
             .init_resource::<crate::economy::logistics::road_condition::RoadConditionBook>()
+            .init_resource::<crate::economy::logistics::road_condition::RoadMendQueue>()
+            .init_resource::<crate::construction::corridor_works::road_repair::RoadRepairQueue>()
+            .add_message::<crate::construction::corridor_works::road_repair::RoadRepairRequest>()
             // The intermodal planner sends order requests (no-op when the orders plugin added it).
             .add_message::<crate::economy::logistics::orders::LogisticsOrderRequest>()
             // Worn tracks are placed through the construction queue (no-op when construction added it).
@@ -51,6 +54,9 @@ impl Plugin for NavigationSchedulePlugin {
                     // RD-10: mud, flood erosion and blast damage feed road traffic time.
                     crate::economy::logistics::road_condition::publish_road_condition_system
                         .before(crate::economy::logistics::road_flow::publish_road_flow_system),
+                    // Repairs read the damage just published; finished ones are drained on its next run.
+                    crate::construction::corridor_works::road_repair::tend_road_repairs_system
+                        .after(crate::economy::logistics::road_condition::publish_road_condition_system),
                     crate::economy::logistics::road_flow::publish_road_flow_system
                         .before(crate::systems::navigation::plan_site_leg_routes_system),
                     // RD-2: off-road speed per tile, read by the leg planner (and formations).

@@ -15,7 +15,9 @@ use crate::economy::resource_flow::ResourceFlowNode;
 
 use super::construction_demand::ConstructionDemandBook;
 use super::model::{CargoKind, ConsumerKind, Priority, SiteId};
-use super::plugin::{LogisticsOrderRequest, LogisticsOrderSimRes, LogisticsOrderSite, LogisticsOrderSiteId};
+use super::plugin::{
+    LogisticsOrderRequest, LogisticsOrderSimRes, LogisticsOrderSite, LogisticsOrderSiteId, LogisticsSiteRegistry,
+};
 use super::sim::LogisticsOrderCommand;
 use super::snapshot::SiteRole;
 
@@ -135,6 +137,8 @@ pub fn sync_depot_stock_demands_system(
     mut book: ResMut<DepotStockDemandBook>,
     cargo_reg: Option<Res<super::cargo_registry::CargoKindRegistry>>,
     plants: Query<(&LogisticsOrderSiteId, &LogisticsOrderSite, &ResourceFlowNode)>,
+    sim: Option<Res<LogisticsOrderSimRes>>,
+    registry: Option<Res<LogisticsSiteRegistry>>,
     mut requests: MessageWriter<LogisticsOrderRequest>,
 ) {
     let snap = &snapshot.0;
@@ -170,6 +174,25 @@ pub fn sync_depot_stock_demands_system(
             draw_rate_per_min: depot_draw_rate_per_min(cargo_reg.as_deref(), tag),
             priority: Priority::Low,
         }));
+    }
+    // A load empties the book but keeps the saved demands. Once every saved site is back (or given
+    // up), take over the stockpile demands no plant asks for, so they are retracted below. The
+    // levels and priority tell them apart from demands the player or a haul published.
+    if let (Some(sim), Some(registry)) = (sim.as_deref(), registry.as_deref()) {
+        if registry.pending_rebind.is_empty() {
+            for (key, d) in &sim.sim.demands {
+                if d.consumer == ConsumerKind::Depot
+                    && d.priority == Priority::Low
+                    && d.buffer_target == DEPOT_STOCKPILE_TARGET
+                    && d.reorder_point == DEPOT_STOCKPILE_REORDER
+                {
+                    let key = (key.0, key.1 .0.clone());
+                    if !want.contains(&key) {
+                        book.published.insert(key);
+                    }
+                }
+            }
+        }
     }
     for (depot, tag) in book.published.difference(&want) {
         if snap.site(*depot).is_some() {

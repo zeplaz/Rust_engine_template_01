@@ -3551,6 +3551,10 @@ fn a_loaded_train_called_back_runs_home_over_the_real_blocks() {
     sim.tick(&line);
     let v = &sim.vehicles[&train];
     assert_eq!(v.driving().unwrap().0, (SiteId(2), SiteId(1)));
+    assert_eq!(v.turned_back_to(), Some(SiteId(1)));
+    let snap = super::snapshot::build_snapshot(&sim, &BTreeMap::new(), &line);
+    let row = snap.vehicles.iter().find(|r| r.id == train).unwrap();
+    assert_eq!((row.from, row.to), (SiteId(2), SiteId(1)), "the snapshot names the real way");
     let mut last = metres_from_yard_one(v);
     assert!((before - last).abs() <= 50.0, "turned where it was: {before} -> {last}");
     assert!(cells_held_by(&sim, train).contains(&1), "it holds the middle block it stands in");

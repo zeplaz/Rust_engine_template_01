@@ -19,6 +19,8 @@
             ai: None,
             // Scripted scene: nobody at the orders panel, so the player runs auto-supply.
             auto_supply: Some(true),
+            // Nobody paints a yard in this scene.
+            lays_first_yard: Some(true),
             // Downstream of the abutment ridge (z < narrows) so HQ→dam gravel climbs the
             // long downstream face instead of fighting the steep upstream skirt.
             hq: Tile(x: 280, z: 280),

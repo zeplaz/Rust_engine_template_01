@@ -73,6 +73,12 @@
     ),
     // Railway bill per metre: ballast, rails, sleepers + local Labour (not trucked).
     rail_materials_per_m: [("Gravel", 1.0), ("Steel", 0.25), ("Timber", 0.3), ("Labour", 0.15)],
+    // Truck lots and yard extensions, per 16 m tile (whole units): the gravel and paved road's stone
+    // and cement for one tile of road. Paving a gravel yard costs the difference.
+    truck_lot: (
+        gravel_per_tile: [("Gravel", 10)],
+        paved_per_tile: [("Gravel", 13), ("Cement", 2)],
+    ),
     tiers: [
         (tier: Track,    speed_kmh: 15.0,  lanes_default: 1, capacity_veh_h_lane: 60.0,  wet_speed_mul: 0.4,  flood_close_m: 0.3,
          materials_per_m: [("Labour", 0.05)]),

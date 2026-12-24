@@ -69,11 +69,10 @@ impl RailTrackSeries {
         }
         for v in sim.vehicles.values().filter(|v| v.mode.is_rail()).take(TRAINS_TRACKED) {
             let a = v.assignment.as_ref();
-            let (from, to, f) = match (&v.phase, a) {
-                (VehiclePhase::ToPickup(l), Some(a)) => (v.at, a.source, l.fraction()),
-                (VehiclePhase::Loading(_), Some(a)) => (a.source, a.sink, 0.0),
-                (VehiclePhase::Hauling(l), Some(a)) => (a.source, a.sink, l.fraction()),
-                (VehiclePhase::Unloading(_), Some(a)) => (a.source, a.sink, 1.0),
+            let (from, to, f) = match (v.driving(), &v.phase, a) {
+                (Some(((from, to), l)), ..) => (from, to, l.fraction()),
+                (None, VehiclePhase::Loading(_), Some(a)) => (a.source, a.sink, 0.0),
+                (None, VehiclePhase::Unloading(_), Some(a)) => (a.source, a.sink, 1.0),
                 _ => (v.at, v.at, 0.0),
             };
             let len = if from == to { 0.0 } else { leg_m(from, to).unwrap_or(0.0) };

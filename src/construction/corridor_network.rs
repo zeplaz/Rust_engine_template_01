@@ -119,6 +119,8 @@ pub struct CorridorNetwork {
     /// Lines still waiting on their works bill: a road that already stood keeps its sections.
     unfinished: std::collections::HashSet<u32>,
     graph_stale: bool,
+    /// Material a redone line already had when it was undone (cargo, units): taken off its bill.
+    kept: HashMap<u32, Vec<(String, f32)>>,
 }
 
 /// A saved network, checked and ready to put back.
@@ -211,6 +213,7 @@ impl CorridorNetwork {
     /// bill is paid, and the works book (not saved) would otherwise bill it again.
     pub fn restore(&mut self, saved: SavedCorridorNetwork) {
         self.segments = saved.segments;
+        self.kept.clear();
         self.unfinished = saved.unfinished;
         for s in &mut self.segments {
             s.charged &= self.unfinished.contains(&s.id);
@@ -226,6 +229,7 @@ impl CorridorNetwork {
     /// Ids go on from here, so nothing kept for an old line matches a new one.
     fn clear_for_load(&mut self) {
         self.segments.clear();
+        self.kept.clear();
         self.unfinished.clear();
         self.graph_stale = false;
         self.revision = self.revision.wrapping_add(1);
@@ -352,11 +356,22 @@ impl CorridorNetwork {
         }
     }
 
+    /// Records what line `id` already has of its bill (read when its works register).
+    pub fn set_kept(&mut self, id: u32, kept: Vec<(String, f32)>) {
+        self.kept.insert(id, kept);
+    }
+
+    #[must_use]
+    pub fn kept(&self, id: u32) -> &[(String, f32)] {
+        self.kept.get(&id).map_or(&[], Vec::as_slice)
+    }
+
     /// Removes a segment (undo). Junction nodes it added to other lines stay as plain nodes.
     pub fn remove_segment(&mut self, id: u32) -> Option<CorridorSegment> {
         let i = self.segments.iter().position(|s| s.id == id)?;
         self.revision = self.revision.wrapping_add(1);
         self.unfinished.remove(&id);
+        self.kept.remove(&id);
         Some(self.segments.remove(i))
     }
 

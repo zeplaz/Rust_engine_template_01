@@ -1,13 +1,16 @@
 //! Yard section of the site card. A freight yard (RD-7): its trains (busy / idle / held at a
 //! signal), its stock of train materials and a "Build train" button (one order request; the order
 //! sim debits the materials or rejects). A depot's truck yard (TY-1): bays in use of its capacity,
-//! trucks waiting over capacity, size. A road works drop-off yard: the lines it serves and what they
+//! trucks waiting over capacity, size, its surface with a button to pave it. A road works drop-off yard: the lines it serves and what they
 //! still need. Presentation only.
 
 use bevy::prelude::*;
 
 use crate::construction::corridor_works::{merged_bill, CorridorWorksBook, CorridorWorksSite};
-use crate::economy::logistics::orders::model::{CargoKind, SiteId};
+use crate::construction::site_staging::{
+    bill_text, boxes_touch, pave_bill, yard_box, DepotYard, LotPlan, LotPlanQueue, TruckLot, YardTier,
+};
+use crate::economy::logistics::orders::model::{CargoKind, OwnerId, SiteId};
 use crate::economy::logistics::orders::plugin::{LogisticsOrderRequest, LogisticsOrderSiteId, LogisticsOrdersSnapshotRes};
 use crate::economy::logistics::orders::sim::LogisticsOrderCommand;
 use crate::economy::logistics::orders::snapshot::{LogisticsOrdersSnapshot, SiteRole};
@@ -23,6 +26,38 @@ pub struct YardCardText;
 
 #[derive(Component)]
 pub struct YardBuildTrainButton;
+
+/// The one lot order the card offers now; its button sends it. Kept on the section, which is built
+/// again when the offer changes.
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub enum YardOffer {
+    #[default]
+    None,
+    /// Pave these gravel yards (the depot's own and the lots it parks in).
+    Pave(Vec<LotPlan>),
+    /// Call off these waiting lots or pavings (works ids).
+    Cancel { ids: Vec<u32>, paving: bool },
+}
+
+impl YardOffer {
+    /// Button text, price included.
+    fn label(&self) -> Option<String> {
+        match self {
+            Self::None => None,
+            Self::Pave(plans) => Some(format!("Pave yard: {}", bill_text(&pave_price(plans)))),
+            Self::Cancel { paving: true, .. } => Some("Cancel paving".to_owned()),
+            Self::Cancel { paving: false, .. } => Some("Cancel lot".to_owned()),
+        }
+    }
+}
+
+/// What paving `plans` costs together.
+fn pave_price(plans: &[LotPlan]) -> Vec<(String, u32)> {
+    pave_bill(plans.iter().map(LotPlan::tile_count).sum())
+}
+
+#[derive(Component)]
+pub struct YardOfferButton;
 
 /// Which yard the focused site has: a rail freight yard, or a depot's truck yard (its capacity).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -41,19 +76,86 @@ pub struct YardIds<'w, 's> {
         's,
         (
             &'static LogisticsOrderSiteId,
-            Option<&'static crate::construction::site_staging::DepotYard>,
+            Option<&'static DepotYard>,
             Option<&'static CorridorWorksSite>,
+            Option<&'static YardTier>,
         ),
-        Without<crate::construction::site_staging::TruckLot>,
+        Without<TruckLot>,
     >,
-    lots: Query<'w, 's, &'static crate::construction::site_staging::DepotYard, With<crate::construction::site_staging::TruckLot>>,
+    lots: Query<'w, 's, (&'static TruckLot, &'static DepotYard, Option<&'static YardTier>)>,
     works: Option<Res<'w, CorridorWorksBook>>,
+    plans: Option<Res<'w, LotPlanQueue>>,
+}
+
+/// What the player may order for the focused yard: nothing for another side's.
+fn yard_offer(focus: &HudLogisticsFocus, ids: &YardIds, snap: &LogisticsOrdersSnapshot) -> YardOffer {
+    let (Some(plans), Some((id, yard, works, tier))) =
+        (ids.plans.as_deref(), focus.tracked_entity.and_then(|e| ids.ids.get(e).ok()))
+    else {
+        return YardOffer::None;
+    };
+    let Some(site) = snap.site(id.0).filter(|s| s.owner == OwnerId::PLAYER) else {
+        return YardOffer::None;
+    };
+    if let Some(works) = works {
+        let mut open = plans.waiting.iter().filter(|w| !w.closing && w.owner() == works.owner && w.anchor() == works.anchor);
+        return open
+            .next()
+            .map_or(YardOffer::None, |w| YardOffer::Cancel { ids: vec![w.works_id], paving: w.upgrade });
+    }
+    let (SiteRole::Depot, Some(yard)) = (site.role, yard) else {
+        return YardOffer::None;
+    };
+    let touching = ids
+        .lots
+        .iter()
+        .filter(|(lot, l, _)| lot.owner_slot == site.owner.0 && boxes_touch((yard.lo, yard.hi), (l.lo, l.hi)))
+        .map(|(_, l, t)| (yard_box(l), t));
+    let mut yards: Vec<_> = std::iter::once((yard_box(yard), tier)).chain(touching).collect();
+    yards.sort_by_key(|((lo, hi), _)| (lo.x, lo.y, hi.x, hi.y));
+    let under_way: Vec<u32> = plans
+        .waiting
+        .iter()
+        .filter(|w| w.upgrade && !w.closing && yards.iter().any(|(b, _)| *b == (w.plan.lo, w.plan.hi)))
+        .map(|w| w.works_id)
+        .collect();
+    if !under_way.is_empty() {
+        return YardOffer::Cancel { ids: under_way, paving: true };
+    }
+    let gravel: Vec<LotPlan> = yards
+        .iter()
+        .filter(|(b, t)| t.copied().unwrap_or_default() == YardTier::Gravel && !plans.paving(*b))
+        .map(|((lo, hi), _)| LotPlan { lo: *lo, hi: *hi, owner_slot: site.owner.0 })
+        .collect();
+    if gravel.is_empty() { YardOffer::None } else { YardOffer::Pave(gravel) }
+}
+
+/// Surface of a depot's yard and what the offered order costs and gives, or how far it has come.
+fn surface_lines(tier: YardTier, offer: &YardOffer, works: Option<&CorridorWorksBook>) -> String {
+    let now = format!("Surface: {}", tier.label());
+    match offer {
+        YardOffer::Pave(plans) => format!(
+            "{now}\nPaving {} tiles costs {}\nGives: {}\nThe yard stays in use meanwhile",
+            plans.iter().map(LotPlan::tile_count).sum::<u32>(),
+            bill_text(&pave_price(plans)),
+            YardTier::Paved.gives(),
+        ),
+        YardOffer::Cancel { ids, paving: true } => {
+            let here = ids
+                .iter()
+                .filter_map(|id| works?.works.get(id))
+                .map(|w| w.delivered_ratio())
+                .fold(1.0_f32, f32::min);
+            format!("{now}\nPaving: {:.0}% of the material is here", (here * 100.0).floor())
+        }
+        _ => now,
+    }
 }
 
 /// The focused site's order-sim id and yard kind, when it is a freight yard or has a truck yard
 /// (capacity: its bays plus those of lots touching it).
 fn focused_yard(focus: &HudLogisticsFocus, ids: &YardIds, snap: &LogisticsOrdersSnapshot) -> Option<(SiteId, YardKind)> {
-    let (id, lot, works) = ids.ids.get(focus.tracked_entity?).ok()?;
+    let (id, lot, works, _) = ids.ids.get(focus.tracked_entity?).ok()?;
     let site = snap.site(id.0)?;
     if let Some(works) = works {
         return Some((site.id, YardKind::Works(*works)));
@@ -62,7 +164,7 @@ fn focused_yard(focus: &HudLogisticsFocus, ids: &YardIds, snap: &LogisticsOrders
         (SiteRole::Yard, _) => Some((site.id, YardKind::Freight)),
         (SiteRole::Depot, Some(lot)) => Some((
             site.id,
-            YardKind::Trucks { capacity: crate::construction::site_staging::site_bays(lot, ids.lots.iter()).len() },
+            YardKind::Trucks { capacity: crate::construction::site_staging::site_bays(lot, ids.lots.iter().map(|(_, y, _)| y)).len() },
         )),
         _ => None,
     }
@@ -108,9 +210,11 @@ pub fn works_yard_lines(book: &CorridorWorksBook, yard: CorridorWorksSite, snap:
         .filter(|m| m.delivered < m.needed)
         .map(|m| format!("  {:<12} {:>5.0} of {:.0}", m.cargo, m.delivered, m.needed))
         .collect();
+    let is_lot = book.open_at(yard).any(|w| crate::construction::site_staging::is_lot_works(w.segment_id));
+    let ending = if is_lot { "Done when all of it is here" } else { "Cleared away when these lines are supplied" };
     let coming = snap.vehicles.iter().filter(|v| v.to == id && v.at != id).count();
     format!(
-        "Building ({}):\n{}\nStill short, delivered so far:\n{}\nTrucks on the way: {coming}\nCleared away when these lines are supplied",
+        "Building ({}):\n{}\nStill short, delivered so far:\n{}\nTrucks on the way: {coming}\n{ending}",
         lines.len(),
         lines.join("\n"),
         if short.is_empty() { "  nothing".to_owned() } else { short.join("\n") },
@@ -145,7 +249,7 @@ pub fn sync_yard_card_section_system(
     ids: YardIds,
     snapshot: Option<Res<LogisticsOrdersSnapshotRes>>,
     card: Query<Entity, With<crate::gui::hud::plant_info_card::FacilityInfoCardRoot>>,
-    sections: Query<(Entity, &YardCardSection)>,
+    sections: Query<(Entity, &YardCardSection, &YardOffer)>,
     mut texts: Query<&mut Text, With<YardCardText>>,
     style: (Option<Res<crate::gui::style::UiPalette>>, Option<Res<crate::gui::style::CmdUiMonoFont>>),
 ) {
@@ -153,8 +257,9 @@ pub fn sync_yard_card_section_system(
         return;
     };
     let focused = focused_yard(&focus, &ids, &snapshot.0);
-    for (e, s) in &sections {
-        if Some(s.0) != focused.map(|f| f.0) {
+    let offer = yard_offer(&focus, &ids, &snapshot.0);
+    for (e, s, shown) in &sections {
+        if Some(s.0) != focused.map(|f| f.0) || *shown != offer {
             commands.entity(e).despawn();
         }
     }
@@ -163,12 +268,19 @@ pub fn sync_yard_card_section_system(
     };
     let body = match kind {
         YardKind::Freight => yard_lines(&snapshot.0, yard),
-        YardKind::Trucks { capacity } => truck_yard_lines(&snapshot.0, yard, capacity),
+        YardKind::Trucks { capacity } => {
+            let tier = focus.tracked_entity.and_then(|e| ids.ids.get(e).ok()?.3.copied()).unwrap_or_default();
+            format!(
+                "{}\n{}",
+                truck_yard_lines(&snapshot.0, yard, capacity),
+                surface_lines(tier, &offer, ids.works.as_deref())
+            )
+        }
         YardKind::Works(site) => {
             ids.works.as_deref().map(|book| works_yard_lines(book, site, &snapshot.0, yard)).unwrap_or_default()
         }
     };
-    if sections.iter().any(|(_, s)| s.0 == yard) {
+    if sections.iter().any(|(_, s, shown)| s.0 == yard && *shown == offer) {
         for mut t in &mut texts {
             if t.0 != body {
                 t.0.clone_from(&body);
@@ -183,6 +295,7 @@ pub fn sync_yard_card_section_system(
     commands.entity(card).with_children(|root| {
         root.spawn((
             YardCardSection(yard),
+            offer.clone(),
             Node {
                 width: Val::Percent(100.0),
                 flex_direction: FlexDirection::Column,
@@ -195,12 +308,16 @@ pub fn sync_yard_card_section_system(
             let header = match kind {
                 YardKind::Freight => "FREIGHT YARD",
                 YardKind::Trucks { .. } => "TRUCK YARD",
+                YardKind::Works(_) if matches!(offer, YardOffer::Cancel { .. }) => "TRUCK LOT WORKS",
                 YardKind::Works(_) => "ROAD WORKS YARD",
             };
             spawn_section_header(sec, &kit, header);
             sec.spawn((YardCardText, Text::new(body), kit.text_font(FONT_SMALL), TextColor(palette.bevy_primary_text())));
             if kind == YardKind::Freight {
                 spawn_button(sec, &kit, "Build train", UiButton::new(UiButtonVariant::Normal), YardBuildTrainButton);
+            }
+            if let Some(label) = offer.label() {
+                spawn_button(sec, &kit, &label, UiButton::new(UiButtonVariant::Normal), YardOfferButton);
             }
         });
     });
@@ -233,6 +350,25 @@ pub fn yard_build_train_button_system(
     }));
 }
 
+/// "Pave yard" / "Cancel": hands the shown order to the yard owner's queue.
+pub fn yard_offer_button_system(
+    buttons: Query<&DeprecatedInteraction, (Changed<DeprecatedInteraction>, With<YardOfferButton>)>,
+    sections: Query<&YardOffer>,
+    plans: Option<ResMut<LotPlanQueue>>,
+) {
+    if !buttons.iter().any(|i| *i == DeprecatedInteraction::Pressed) {
+        return;
+    }
+    let (Some(mut plans), Ok(offer)) = (plans, sections.single()) else {
+        return;
+    };
+    match offer {
+        YardOffer::None => {}
+        YardOffer::Pave(yards) => plans.upgrades.extend(yards.iter().copied()),
+        YardOffer::Cancel { ids, .. } => plans.cancels.extend(ids.iter().copied()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,5 +378,6 @@ mod tests {
         use crate::gui::style::widgets::test_support::init_ok;
         init_ok(sync_yard_card_section_system);
         init_ok(yard_build_train_button_system);
+        init_ok(yard_offer_button_system);
     }
 }

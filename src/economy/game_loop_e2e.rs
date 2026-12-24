@@ -204,6 +204,9 @@ fn depot_stock(app: &mut App, depot: Entity, cargo: &str, n: u32) {
 fn building_logistics_construction_production_logistics_loop_closes() {
     let mut app = loop_app();
     frames(&mut app, 3);
+    // Its trucks arrive once it has a yard.
+    crate::economy::logistics::orders::fleet_arrival::lay_yards_at_bases(&mut app);
+    frames(&mut app, 14 * crate::economy::logistics::orders::fleet_arrival::TRUCK_ARRIVAL_STEPS as u32);
     let depot = {
         let world = app.world_mut();
         world

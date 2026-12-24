@@ -3,13 +3,20 @@
 //! (open / flooded / debris-blocked) and the trucks routed over it.
 //!
 //! Pick: the shared map cursor (`FrontMapCursor`, fed by the ortho pick in 2D and by the voxel
-//! ray pick, which hits bridge decks, in 3D). Writes only [`HudRoadFocus`]. Read-only otherwise.
+//! ray pick, which hits bridge decks, in 3D). Writes only [`HudRoadFocus`]. A damaged road shows
+//! what its repair costs or waits for; the button sends a [`RoadRepairRequest`].
 
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
 
+use crate::construction::corridor_works::road_repair::{
+    repair_status, BrokenRun, RoadDamageRead, RoadRepairQueue, RoadRepairRequest,
+};
+use crate::construction::corridor_works::CorridorWorksBook;
+use crate::construction::site_staging::bill_text;
 use crate::construction::{find_edge_id_for_segment, ActiveBuildTool, CorridorNetwork};
+use crate::economy::logistics::orders::model::OwnerId;
 use crate::gui::DeprecatedInteraction;
 use crate::render::pixel_world::street_lamps::{
     lamp_run_label, StreetLampCorridorBook, StreetLampPaintBook, StreetLampResidualBook, StreetLampStroke,
@@ -208,6 +215,94 @@ pub fn sync_road_lamp_report_system(
     }
 }
 
+/// Repair read for the selected road. Written by [`sync_road_repair_report_system`] only.
+#[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
+pub struct HudRoadRepairReport {
+    /// Damage, and the price of its repair or why none can be ordered.
+    pub line: String,
+    /// The stretch the button orders a repair for; `None` = the button is disabled.
+    pub order: Option<(BuildSiteTile, BuildSiteTile)>,
+}
+
+/// Publish the selected stretch's damage, repair price and repair progress for the road card.
+pub fn sync_road_repair_report_system(
+    focus: Res<HudRoadFocus>,
+    network: Res<CorridorNetwork>,
+    roads: RoadDamageRead,
+    repairs: Option<Res<RoadRepairQueue>>,
+    works: Option<Res<CorridorWorksBook>>,
+    mut report: ResMut<HudRoadRepairReport>,
+) {
+    let next = focus
+        .segment
+        .map(|(a, b)| {
+            let (a, b) = (tile_of(a), tile_of(b));
+            let damage = roads.damage_map();
+            let surface = format!("Surface: {:.0}% damaged", damage.at(a, b) * 100.0);
+            if let Some(job) = repairs.as_deref().and_then(|r| r.job_on(a, b)) {
+                let status = repair_status(job, works.as_deref(), roads.wait_on(&job.spans));
+                return HudRoadRepairReport { line: format!("{surface}\n{status}"), order: None };
+            }
+            let Some(run) = BrokenRun::around(&network, a, b, &damage) else {
+                return HudRoadRepairReport { line: "Surface: sound, nothing to repair".into(), order: None };
+            };
+            if run.owner_slot != OwnerId::PLAYER.0 {
+                return HudRoadRepairReport {
+                    line: format!("{surface}\nRepair: this road belongs to another faction"),
+                    order: None,
+                };
+            }
+            let bill: Vec<(String, u32)> = run.bill().into_iter().map(|(cargo, n)| (cargo, n as u32)).collect();
+            let wait = roads.wait_on(&run.spans).map(|w| format!("\nOnce ordered it {}", w.text())).unwrap_or_default();
+            HudRoadRepairReport {
+                line: format!("{surface}\nRepair of {:.0} m: {}{wait}", run.length_m(), bill_text(&bill)),
+                order: Some((a, b)),
+            }
+        })
+        .unwrap_or_default();
+    if *report != next {
+        *report = next;
+    }
+}
+
+#[derive(Component)]
+pub struct RoadRepairCardText;
+
+#[derive(Component)]
+pub struct RoadRepairButton;
+
+/// Repair line and button state on the open card.
+pub fn sync_road_repair_section_system(
+    repair: Res<HudRoadRepairReport>,
+    mut texts: Query<&mut Text, With<RoadRepairCardText>>,
+    mut buttons: Query<&mut UiButton, With<RoadRepairButton>>,
+) {
+    for mut text in &mut texts {
+        if text.0 != repair.line {
+            text.0.clone_from(&repair.line);
+        }
+    }
+    for mut button in &mut buttons {
+        if button.disabled != repair.order.is_none() {
+            button.disabled = repair.order.is_none();
+        }
+    }
+}
+
+/// Orders the repair of the selected road for the player.
+pub fn road_repair_button_system(
+    buttons: Query<(&DeprecatedInteraction, &UiButton), (Changed<DeprecatedInteraction>, With<RoadRepairButton>)>,
+    repair: Res<HudRoadRepairReport>,
+    requests: Option<MessageWriter<RoadRepairRequest>>,
+) {
+    let (Some((a, b)), Some(mut requests)) = (repair.order, requests) else {
+        return;
+    };
+    if buttons.iter().any(|(interaction, state)| ui_button_fired(interaction, state)) {
+        requests.write(RoadRepairRequest { owner_slot: OwnerId::PLAYER.0, a, b });
+    }
+}
+
 #[derive(Component)]
 pub struct RoadInfoCardRoot;
 
@@ -373,6 +468,15 @@ pub fn sync_road_info_card_system(
                 font.clone(),
                 TextColor(palette.bevy_primary_text()),
             ));
+            spawn_section_header(root, &kit, "REPAIR");
+            root.spawn((
+                RoadRepairCardText,
+                Text::new(""),
+                font.clone(),
+                TextColor(palette.bevy_primary_text()),
+            ));
+            spawn_button(root, &kit, "Repair road", UiButton::new(UiButtonVariant::Normal).disabled(true), RoadRepairButton)
+                .insert(UiTooltip("Haul the material and mend the whole broken stretch".into()));
             spawn_section_header(root, &kit, "STREET LAMPS");
             root.spawn((
                 RoadLampCardText,

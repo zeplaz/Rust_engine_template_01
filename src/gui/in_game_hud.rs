@@ -219,12 +219,23 @@ impl Plugin for InGameHudPlugin {
                     // RD-7: freight-yard section (trains, materials, Build train).
                     crate::gui::hud::yard_card_section::sync_yard_card_section_system
                         .after(crate::gui::hud::plant_info_card::sync_facility_info_card_system),
-                    crate::gui::hud::yard_card_section::yard_build_train_button_system,
+                    (
+                        crate::gui::hud::yard_card_section::yard_build_train_button_system,
+                        crate::gui::hud::yard_card_section::yard_offer_button_system,
+                    ),
                     // Delivery priority 1..=15 of the focused site (bar + steps).
                     crate::gui::hud::site_priority_card_section::sync_site_priority_section_system
                         .after(crate::gui::hud::plant_info_card::sync_facility_info_card_system),
                     crate::gui::hud::site_priority_card_section::site_priority_button_system,
                     crate::gui::hud::road_info_card::sync_road_report_system,
+                    // Repair section: price or reason, and the order button.
+                    (
+                        crate::gui::hud::road_info_card::sync_road_repair_report_system,
+                        crate::gui::hud::road_info_card::sync_road_repair_section_system
+                            .after(crate::gui::hud::road_info_card::sync_road_info_card_system),
+                        crate::gui::hud::road_info_card::road_repair_button_system,
+                    )
+                        .chain(),
                     crate::gui::hud::road_info_card::sync_road_lamp_report_system,
                     crate::gui::hud::road_info_card::sync_road_info_card_system
                         .after(crate::gui::hud::road_info_card::sync_road_report_system)

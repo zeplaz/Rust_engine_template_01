@@ -354,6 +354,11 @@ pub fn write_construction_sites_overlay_on_save_flush(
     }
 }
 
+/// The restore of saved construction sites. Ordered before the site commit and the logistics
+/// demands, so no frame of a load asks for materials from the old site rows.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ConstructionSitesRestoreSet;
+
 #[derive(Resource, Debug, Default)]
 pub struct ConstructionSitesHydrateState {
     pub last_bundle_dir: Option<std::path::PathBuf>,

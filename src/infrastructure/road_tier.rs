@@ -5,10 +5,10 @@
 
 use std::sync::OnceLock;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// Built road quality. `Track` is worn by traffic (not built); `Motorway` is limited access.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum RoadTier {
     Track,
     Dirt,
@@ -122,10 +122,30 @@ pub struct RoadTierTable {
     /// RD-10 road condition (mud, flood erosion, blast damage).
     #[serde(default)]
     pub condition: ConditionTuning,
+    /// Material price of truck lots, by surface.
+    #[serde(default)]
+    pub truck_lot: TruckLotPrices,
     pub tiers: Vec<RoadTierSpec>,
     /// Materials per metre of railway (ballast, rails, sleepers).
     #[serde(default = "default_rail_materials")]
     pub rail_materials_per_m: Vec<(String, f32)>,
+}
+
+/// What one tile of truck lot costs (cargo, units). A yard is paved for the difference.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct TruckLotPrices {
+    pub gravel_per_tile: Vec<(String, u32)>,
+    pub paved_per_tile: Vec<(String, u32)>,
+}
+
+impl Default for TruckLotPrices {
+    fn default() -> Self {
+        Self {
+            gravel_per_tile: vec![("Gravel".into(), 10)],
+            paved_per_tile: vec![("Gravel".into(), 13), ("Cement".into(), 2)],
+        }
+    }
 }
 
 /// RD-2: how water, rubble and wetness slow a wheeled vehicle off the road network
@@ -368,6 +388,7 @@ fn default_table() -> &'static RoadTierTable {
         ai: AiRoadTuning::default(),
         condition: ConditionTuning::default(),
         rail_materials_per_m: default_rail_materials(),
+        truck_lot: TruckLotPrices::default(),
         tiers: vec![
             row(RoadTier::Track, 15.0, 1, 60.0, 0.4, 0.3),
             row(RoadTier::Dirt, 35.0, 1, 90.0, 0.5, 0.3),

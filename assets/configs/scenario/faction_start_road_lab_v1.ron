@@ -9,6 +9,8 @@
             name: "Road lab depot",
             ai: None,
             auto_supply: Some(false),
+            // Nobody paints a yard in this scene.
+            lays_first_yard: Some(true),
             hq: Tile(x: 128, z: 128),
             stockpile: [
                 (cargo: "Gravel", amount: 90000),

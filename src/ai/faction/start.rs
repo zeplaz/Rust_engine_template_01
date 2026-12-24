@@ -8,7 +8,8 @@
 //! positions in tiles (16 m).
 //!
 //! The HQ is an ordinary [`LogisticsOrderSite`] depot carrying [`DepotStartingStock`] and
-//! [`DepotStartingFleet`]; the order adapter applies both the first time it registers the site, so
+//! [`DepotStartingFleet`]; the order adapter takes both the first time it registers the site (stock
+//! at once, trucks when the HQ has its truck yard), so
 //! there is one code path for stock and vehicles. AI slots in the config become the
 //! [`FactionAiRoster`], and the AI reuses its slot's HQ instead of founding an empty depot.
 
@@ -19,11 +20,13 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::economy::logistics::orders::{
-    CargoClassMask, DepotStartingFleet, DepotStartingStock, FactionSlot, LogisticsOrderSite, LogisticsSiteRegistry,
+    CargoClassMask, DepotStartingFleet, DepotStartingStock, FactionSlot, HandLaidFirstYard, LogisticsOrderSite, LogisticsSiteRegistry,
     OwnerId, SiteRole,
 };
 use crate::combat::balance::{FrontBalance, UnitKind};
-use crate::combat::formation::{spawn_formation, Formation};
+use crate::combat::formation::{
+    restore_saved_formations_system, spawn_formation, Formation, FormationLoad, FormationLoadQueue, FormationRoster,
+};
 use crate::economy::logistics::orders::LogisticsOrdersSet;
 use crate::engine::states::BaseState;
 use crate::strategic::ChunkStrategicOverlay;
@@ -107,6 +110,10 @@ pub struct FactionStart {
     /// player off in a windowed game). Same switch as the orders-panel toggle.
     #[serde(default)]
     pub auto_supply: Option<bool>,
+    /// Whether the HQ lays its first truck yard itself (`None` = AI yes, player no). The starting
+    /// trucks wait for that yard, so a scene that nobody plays sets this for the player's slot.
+    #[serde(default)]
+    pub lays_first_yard: Option<bool>,
     pub hq: HqPlacement,
     pub stockpile: Vec<StockLine>,
     pub fleet: Vec<FleetLine>,
@@ -116,6 +123,14 @@ pub struct FactionStart {
     /// Freight yards the faction starts with (RD-7), each with its trains.
     #[serde(default)]
     pub yards: Vec<YardLine>,
+}
+
+impl FactionStart {
+    /// Whether the first truck yard is laid without anyone painting it.
+    #[must_use]
+    pub fn first_yard_lays_itself(&self) -> bool {
+        self.lays_first_yard.unwrap_or(self.ai.is_some())
+    }
 }
 
 /// A starting freight yard on a world tile with `trains` freight trains of `wagons` wagons.
@@ -207,11 +222,18 @@ fn insert_default_faction_start_if_absent(
     launch: Option<Res<crate::engine::launch_args::EngineLaunchArgs>>,
 ) {
     // Isolation test scenes (buildread, city, fire, weather, water) start without armies.
-    if launch.is_some_and(|l| !l.test_scene.seeds_faction_forces()) {
+    if launch.as_ref().is_some_and(|l| !l.test_scene.seeds_faction_forces()) {
         return;
     }
+    // A test scene runs by itself, with nobody to paint the player's yard.
+    let unattended = launch.is_some_and(|l| l.test_scene != crate::engine::launch_args::TestScene::None);
     if existing.is_none() {
-        if let Some(cfg) = FactionStartConfig::load_default() {
+        if let Some(mut cfg) = FactionStartConfig::load_default() {
+            if unattended {
+                for f in &mut cfg.factions {
+                    f.lays_first_yard = f.lays_first_yard.or(Some(true));
+                }
+            }
             commands.insert_resource(cfg);
         }
     }
@@ -231,6 +253,8 @@ pub struct FactionStartGround {
     /// Base tile per faction slot; empty until the world has been surveyed.
     bases: BTreeMap<u8, IVec2>,
     waited: u32,
+    /// An earlier world was surveyed here, so the next one replaces it.
+    replaced: bool,
 }
 
 /// Survey each new world once it is being played, and pick the base tiles on it.
@@ -241,9 +265,11 @@ pub fn survey_start_ground_system(
     water: Option<Res<WorldStaticWaterDepth>>,
     params: Option<Res<WorldGenParams>>,
     mut start: ResMut<FactionStartGround>,
+    roster: Option<Res<FormationRoster>>,
+    formations: Option<ResMut<FormationLoadQueue>>,
 ) {
     if dense.is_none() && start.ground.is_some() {
-        *start = FactionStartGround::default();
+        *start = FactionStartGround { replaced: true, ..default() };
     }
     if start.ground.is_some() || state.is_some_and(|s| *s.get() != BaseState::Simulation) {
         return;
@@ -278,6 +304,13 @@ pub fn survey_start_ground_system(
     for ((slot, wish), base) in slots.iter().zip(&wishes).zip(&bases) {
         let reach = ground.as_ref().map_or(0, |g| g.reach_tiles(*base));
         info!(target: "faction::start", "faction {slot} base at {base} (configured {wish}), landmass of {reach} tiles");
+    }
+    // A loaded save has no generated ground to survey, so this is a new world. Formations of the
+    // one before it, played or loaded, go, and the start force is due again.
+    if start.replaced || roster.is_some_and(|r| r.from_save()) {
+        if let Some(mut queue) = formations.filter(|q| q.0.is_none()) {
+            queue.0 = Some(FormationLoad::NewWorld);
+        }
     }
     start.ground = ground;
     start.bases = slots.into_iter().zip(bases).collect();
@@ -389,7 +422,7 @@ pub fn apply_faction_start_system(
             }
         };
         let centre = tile_centre_m(tile);
-        commands.spawn((
+        let mut hq = commands.spawn((
             Name::new(f.name.clone()),
             FactionHq { slot: f.slot },
             FactionSlot(f.slot),
@@ -409,6 +442,9 @@ pub fn apply_faction_start_system(
                     .collect(),
             ),
         ));
+        if !f.first_yard_lays_itself() {
+            hq.insert(HandLaidFirstYard { needed: true });
+        }
         for y in &f.yards {
             let c = tile_centre_m(y.tile.into());
             commands.spawn((
@@ -428,9 +464,10 @@ pub fn apply_faction_start_system(
     }
 }
 
-/// Spawn every configured faction's starting formations once per slot, after the strategic overlay
+/// Spawn every configured faction's starting formations once per slot and world, after the strategic overlay
 /// exists (formations project control onto it). A slot that already has formations (a loaded game,
-/// a test) is left alone; formations lost in play are not respawned.
+/// a test) is left alone; formations lost in play are not respawned, nor any that a loaded save
+/// does not have.
 pub fn apply_faction_start_formations_system(
     mut commands: Commands,
     config: Option<Res<FactionStartConfig>>,
@@ -438,11 +475,18 @@ pub fn apply_faction_start_formations_system(
     formations: Query<&Formation>,
     overlays: Query<(), With<ChunkStrategicOverlay>>,
     start: Res<FactionStartGround>,
+    roster: Option<Res<FormationRoster>>,
     mut seeded: Local<std::collections::BTreeSet<u8>>,
+    mut seeded_world: Local<u32>,
 ) {
     let (Some(config), Some(balance)) = (config, balance) else { return };
-    if overlays.is_empty() {
+    let world = roster.as_ref().map_or(0, |r| r.world());
+    if overlays.is_empty() || roster.is_some_and(|r| r.from_save()) {
         return;
+    }
+    if *seeded_world != world {
+        *seeded_world = world;
+        seeded.clear();
     }
     for f in &config.factions {
         if seeded.contains(&f.slot) {
@@ -514,7 +558,7 @@ impl Plugin for FactionStartPlugin {
             Update,
             (
                 apply_start_auto_supply_policy_system,
-                apply_faction_start_formations_system,
+                apply_faction_start_formations_system.after(restore_saved_formations_system),
                 seed_ai_roster_from_start_config_system,
             )
                 .before(seed_faction_ai_controllers_system),
@@ -534,6 +578,15 @@ mod tests {
         let player = dam.factions.iter().find(|f| f.slot == 0).expect("player");
         assert_eq!(player.yards.len(), 2, "RD-7: north and south yard");
         assert_eq!(player.yards.iter().map(|y| y.trains).sum::<u32>(), 1, "one train");
+        let first_yards = |rel: &str| -> Vec<bool> {
+            let cfg = FactionStartConfig::load_path(rel).expect(rel);
+            cfg.factions.iter().map(FactionStart::first_yard_lays_itself).collect()
+        };
+        assert_eq!(first_yards(FACTION_START_PATH), [false, true], "a player paints theirs, the AI does not");
+        for scene in ["dam_valley", "dam_valley_full", "road_lab"] {
+            let all = first_yards(&format!("assets/configs/scenario/faction_start_{scene}_v1.ron"));
+            assert!(all.iter().all(|own| *own), "{scene} runs without a player");
+        }
     }
 
     const SIDE: u32 = 192;
@@ -609,6 +662,50 @@ mod tests {
         let tiles: Vec<IVec2> = formations.iter(app.world()).map(|f| f.tile).collect();
         assert_eq!(tiles.len(), 7);
         assert!(tiles.iter().all(|t| !wet(&app, *t)), "{tiles:?}");
+    }
+
+    /// Whichever comes first, a loaded save alone decides which formations exist.
+    #[test]
+    fn the_start_force_and_a_loaded_save_leave_only_the_saved_formations() {
+        use crate::combat::{FormationId, FormationLoad, FormationLoadQueue, SavedFormation, SavedFormations};
+        use crate::combat::FormationCondition;
+        for start_first in [true, false] {
+            for saved_units in [1, 0] {
+                let mut app = normal_start();
+                app.init_resource::<FormationLoadQueue>()
+                    .init_resource::<FormationRoster>()
+                    .add_systems(Update, restore_saved_formations_system);
+                // A save that is loaded brings no generated ground along.
+                app.world_mut().resource_mut::<FactionStartConfig>().territory_wait_frames = 0;
+                if start_first {
+                    insert_world(&mut app, IVec2::new(10, 150), 5);
+                    app.update();
+                    app.update();
+                    let mut q = app.world_mut().query::<&Formation>();
+                    assert_eq!(q.iter(app.world()).count(), 7, "the start force stands");
+                    app.world_mut().remove_resource::<WorldGenDenseTerrainCache>();
+                }
+                let f = Formation::new(0, UnitKind::Armor, IVec2::new(50, 50));
+                let unit = SavedFormation::of(FormationId(4), &f, &FormationCondition::default(), None, None);
+                let saved = SavedFormations { next_id: 9, units: vec![unit; saved_units] };
+                app.world_mut().resource_mut::<FormationLoadQueue>().0 = Some(FormationLoad::Saved(saved));
+                app.update();
+                app.update();
+                let mut q = app.world_mut().query::<(&FormationId, &Formation)>();
+                let live: Vec<_> = q.iter(app.world()).map(|(id, f)| (id.0, f.tile)).collect();
+                assert_eq!(live, vec![(4, IVec2::new(50, 50)); saved_units], "start_first={start_first}");
+
+                // A new world in the same session starts over.
+                insert_world(&mut app, IVec2::new(10, 150), 5);
+                for _ in 0..3 {
+                    app.update();
+                }
+                let mut q = app.world_mut().query::<(&FormationId, &Formation)>();
+                let ids: Vec<u64> = q.iter(app.world()).map(|(id, _)| id.0).collect();
+                assert_eq!(ids.len(), 7, "the start force of the new world");
+                assert!(ids.iter().all(|id| *id >= 9), "none of the loaded ones: {ids:?}");
+            }
+        }
     }
 
     #[test]

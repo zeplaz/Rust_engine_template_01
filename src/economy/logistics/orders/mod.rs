@@ -11,6 +11,7 @@ pub mod demand_advert;
 pub mod auto_supply;
 pub mod cargo_registry;
 pub mod construction_demand;
+pub mod fleet_arrival;
 pub mod fleet_growth;
 pub mod front_roads;
 pub mod model;
@@ -48,6 +49,7 @@ pub use auto_supply::{auto_supply_unserved_system, AutoSupplyPolicy};
 pub use cargo_registry::{
     cargo_tag_known, load_cargo_kind_registry, CargoKindRegistry, RegisteredCargoKind, CARGO_KINDS_RON,
 };
+pub use fleet_arrival::{HandLaidFirstYard, WaitingTrucks};
 pub use fleet_growth::{
     demand_vehicle_deficit, grow_depot_fleets_system, recipe_costs_in_registry, saturated_recipe, FleetGrowthPolicy,
     VehicleRecipe,

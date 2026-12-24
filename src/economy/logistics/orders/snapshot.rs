@@ -234,6 +234,8 @@ pub struct FleetRow {
     pub free: u32,
     pub busy: u32,
     pub capacity_total: u32,
+    /// Trucks still waiting for their depot's yard; not part of `total`.
+    pub arriving: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -259,6 +261,8 @@ pub struct LogisticsOrdersSnapshot {
     pub hostile: std::collections::BTreeSet<(OwnerId, OwnerId)>,
     /// Orders whose Cancel the sim refuses, with the sentence the player reads.
     pub cancel_refused: BTreeMap<OrderId, &'static str>,
+    /// Orders auto supply made; all others were made by hand.
+    pub auto_made: std::collections::BTreeSet<OrderId>,
 }
 
 /// Player wording for [`LogisticsOrderSim::uncancellable_orders`].
@@ -358,6 +362,7 @@ pub fn build_snapshot_with_forecast(
     let mut snap = LogisticsOrdersSnapshot {
         tick: sim.tick,
         cancel_refused: sim.uncancellable_orders().map(|id| (id, CANCEL_HELD_REASON)).collect(),
+        auto_made: sim.orders.values().filter(|o| o.auto_made).map(|o| o.id).collect(),
         ..Default::default()
     };
 
@@ -419,12 +424,11 @@ pub fn build_snapshot_with_forecast(
             let e = next_eta.entry(a.order).or_insert(eta);
             *e = (*e).min(eta);
         }
-        let (from, to, fraction) = match (&v.phase, &v.assignment) {
-            (VehiclePhase::ToPickup(l), Some(a)) => (v.at, a.source, l.fraction()),
-            (VehiclePhase::Loading(_), Some(a)) => (a.source, a.source, 0.0),
-            (VehiclePhase::Hauling(l), Some(a)) => (a.source, a.sink, l.fraction()),
-            (VehiclePhase::Unloading(_), Some(a)) => (a.sink, a.sink, 0.0),
-            (VehiclePhase::Returning(l), None) => (v.at, v.home, l.fraction()),
+        // Moving: the way it really drives (a called-back train is not on its booked ends).
+        let (from, to, fraction) = match (v.driving(), &v.phase, &v.assignment) {
+            (Some(((from, to), l)), ..) => (from, to, l.fraction()),
+            (None, VehiclePhase::Loading(_), Some(a)) => (a.source, a.source, 0.0),
+            (None, VehiclePhase::Unloading(_), Some(a)) => (a.sink, a.sink, 0.0),
             _ => (v.at, v.at, 0.0),
         };
         snap.vehicles.push(VehicleRow {
@@ -457,6 +461,9 @@ pub fn build_snapshot_with_forecast(
             road_held: v.unknown_legacy_held || v.road_trip.as_ref().is_some_and(|t| t.is_held()),
             rail: v.mode.is_rail(),
         });
+    }
+    for w in sim.waiting_fleets.values().flatten() {
+        fleets.entry(w.owner).or_insert(FleetRow { owner: w.owner, ..Default::default() }).arriving += w.count;
     }
     snap.fleets = fleets.into_values().collect();
 

@@ -13,6 +13,7 @@ use super::advisor::{best_source_for, suggest_lines_for_unserved};
 use super::model::{CargoKind, OrderId, OrderStatus, OwnerId, Priority, SiteId, WaitReason};
 use super::sim::LogisticsOrderCommand;
 use super::plugin::{LogisticsOrderRequest, LogisticsOrdersSnapshotRes};
+use super::snapshot::OrderRow;
 
 /// Which factions get standing lines created for their unserved demands automatically.
 #[derive(Resource, Clone, Debug)]
@@ -84,7 +85,8 @@ pub struct ReleasedLine {
 
 /// Send the advisor's lines for every enabled faction that has unserved demands, re-source
 /// lines stuck on an empty or hostile source, and release lines to a hostile receiver until
-/// relations recover. The player's own lines to a hostile receiver stay and show their reason.
+/// relations recover. Lines the player made by hand are never changed: they stay and show
+/// their reason.
 pub fn auto_supply_unserved_system(
     policy: Res<AutoSupplyPolicy>,
     snapshot: Res<LogisticsOrdersSnapshotRes>,
@@ -131,18 +133,22 @@ pub fn auto_supply_unserved_system(
                 && o.status != OrderStatus::Cancelling
         });
         if !replaced {
-            requests.write(LogisticsOrderRequest(LogisticsOrderCommand::CreateStandingLine {
-                owner: l.owner,
-                source: l.source,
-                sink: l.sink,
-                cargo: CargoKind::new(l.cargo.clone()),
-                priority: l.priority,
-                vehicle_cap: l.vehicle_cap,
-            }));
+            requests.write(LogisticsOrderRequest(LogisticsOrderCommand::automatic(
+                LogisticsOrderCommand::CreateStandingLine {
+                    owner: l.owner,
+                    source: l.source,
+                    sink: l.sink,
+                    cargo: CargoKind::new(l.cargo.clone()),
+                    priority: l.priority,
+                    vehicle_cap: l.vehicle_cap,
+                },
+            )));
         }
         false
     });
-    for o in snap.standing_lines().filter(|o| policy.enabled(o.owner)) {
+    // Other factions have no hand-made lines to protect.
+    let ours = |o: &&OrderRow| o.owner != OwnerId::PLAYER || snap.auto_made.contains(&o.id);
+    for o in snap.standing_lines().filter(|o| policy.enabled(o.owner)).filter(ours) {
         let hostile = o.status == OrderStatus::Waiting(WaitReason::HostileSite);
         if !hostile && o.status != OrderStatus::Waiting(WaitReason::SourceEmpty) {
             blocked_since.remove(&o.id);
@@ -155,18 +161,16 @@ pub fn auto_supply_unserved_system(
         if snap.site(o.sink).is_some_and(|s| snap.hostile.contains(&(o.owner, s.owner))) {
             // No other site has this demand, so there is nothing to re-aim at. Cancelling lets
             // loads already on board finish their trip.
-            if o.owner != OwnerId::PLAYER {
-                released.push(ReleasedLine {
-                    owner: o.owner,
-                    source: o.source,
-                    sink: o.sink,
-                    cargo: o.cargo.clone(),
-                    priority: o.priority,
-                    vehicle_cap: o.vehicle_cap,
-                });
-                requests.write(LogisticsOrderRequest(LogisticsOrderCommand::Cancel { order: o.id }));
-                blocked_since.remove(&o.id);
-            }
+            released.push(ReleasedLine {
+                owner: o.owner,
+                source: o.source,
+                sink: o.sink,
+                cargo: o.cargo.clone(),
+                priority: o.priority,
+                vehicle_cap: o.vehicle_cap,
+            });
+            requests.write(LogisticsOrderRequest(LogisticsOrderCommand::Cancel { order: o.id }));
+            blocked_since.remove(&o.id);
             continue;
         }
         let Some(demand) = snap.demands.iter().find(|d| d.site == o.sink && d.cargo == o.cargo) else {
@@ -187,7 +191,7 @@ pub fn auto_supply_unserved_system(
     owners.dedup();
     for owner in owners.into_iter().filter(|o| policy.enabled(*o)) {
         for cmd in suggest_lines_for_unserved(snap, owner).commands {
-            requests.write(LogisticsOrderRequest(cmd));
+            requests.write(LogisticsOrderRequest(LogisticsOrderCommand::automatic(cmd)));
         }
     }
 }
@@ -220,7 +224,7 @@ mod tests {
     }
 
     /// `owner`'s depot supplies a friend's front, then the two fall out.
-    fn line_to_a_receiver_turned_hostile(owner: OwnerId) -> (App, LogisticsOrderSim, BTreeMap<SiteId, SiteMeta>) {
+    fn line_to_a_receiver_turned_hostile(owner: OwnerId, by_hand: bool) -> (App, LogisticsOrderSim, BTreeMap<SiteId, SiteMeta>) {
         let cargo = CargoKind::new("ammo");
         let mut sim = LogisticsOrderSim::new(SimConfig::default());
         let mut meta = BTreeMap::new();
@@ -238,14 +242,15 @@ mod tests {
             draw_rate_per_min: 0,
             priority: Priority::Normal,
         });
-        sim.apply(LogisticsOrderCommand::CreateStandingLine {
+        let line = LogisticsOrderCommand::CreateStandingLine {
             owner,
             source: OWN,
             sink: FRONT,
             cargo,
             priority: Priority::High,
             vehicle_cap: Some(2),
-        });
+        };
+        sim.apply(if by_hand { line } else { LogisticsOrderCommand::automatic(line) });
         sim.set_site_access(SiteAccess {
             holders: [(OWN, owner), (FRONT, OwnerId(2))].into(),
             hostile: [(owner, OwnerId(2))].into(),
@@ -263,7 +268,7 @@ mod tests {
     #[test]
     fn a_line_to_a_hostile_receiver_is_released_and_returns_when_relations_recover() {
         let owner = OwnerId(1);
-        let (mut app, mut sim, meta) = line_to_a_receiver_turned_hostile(owner);
+        let (mut app, mut sim, meta) = line_to_a_receiver_turned_hostile(owner, true);
         assert!(sent(&mut app, &sim, &meta, 100).is_empty(), "waits before letting go");
         let cancel = sent(&mut app, &sim, &meta, 100 + RESOURCE_AFTER_TICKS);
         assert!(matches!(cancel[..], [LogisticsOrderCommand::Cancel { .. }]), "{cancel:?}");
@@ -275,17 +280,18 @@ mod tests {
 
         sim.set_site_access(SiteAccess::default());
         let back = sent(&mut app, &sim, &meta, 300);
+        let [LogisticsOrderCommand::Automatic(line)] = &back[..] else { panic!("{back:?}") };
         assert!(
             matches!(
-                back[..],
-                [LogisticsOrderCommand::CreateStandingLine {
+                **line,
+                LogisticsOrderCommand::CreateStandingLine {
                     owner: OwnerId(1),
                     source: OWN,
                     sink: FRONT,
                     priority: Priority::High,
                     vehicle_cap: Some(2),
                     ..
-                }]
+                }
             ),
             "{back:?}"
         );
@@ -293,13 +299,33 @@ mod tests {
 
     #[test]
     fn a_player_line_to_a_hostile_receiver_is_left_alone() {
-        let (mut app, sim, meta) = line_to_a_receiver_turned_hostile(OwnerId::PLAYER);
+        let (mut app, sim, meta) = line_to_a_receiver_turned_hostile(OwnerId::PLAYER, true);
         assert!(sent(&mut app, &sim, &meta, 100).is_empty());
         assert!(sent(&mut app, &sim, &meta, 100 + RESOURCE_AFTER_TICKS).is_empty());
     }
 
     #[test]
-    fn a_line_from_a_source_turned_hostile_moves_to_an_allowed_one() {
+    fn an_order_from_an_old_save_loads_as_made_by_hand() {
+        let (_, sim, _) = line_to_a_receiver_turned_hostile(OwnerId::PLAYER, false);
+        let order = sim.orders.values().next().expect("the line");
+        assert!(order.auto_made);
+        let mut saved = serde_json::to_value(order).expect("serializes");
+        saved.as_object_mut().expect("a map").remove("auto_made");
+        let loaded: crate::economy::logistics::orders::model::Order =
+            serde_json::from_value(saved).expect("old save loads");
+        assert!(!loaded.auto_made);
+    }
+
+    #[test]
+    fn an_auto_player_line_to_a_hostile_receiver_is_released() {
+        let (mut app, sim, meta) = line_to_a_receiver_turned_hostile(OwnerId::PLAYER, false);
+        assert!(sent(&mut app, &sim, &meta, 100).is_empty());
+        let cancel = sent(&mut app, &sim, &meta, 100 + RESOURCE_AFTER_TICKS);
+        assert!(matches!(cancel[..], [LogisticsOrderCommand::Cancel { .. }]), "{cancel:?}");
+    }
+
+    /// The player's depot line to their front, drawing on an ally who has turned hostile.
+    fn player_line_from_a_source_turned_hostile(by_hand: bool) -> (App, LogisticsOrderSim, BTreeMap<SiteId, SiteMeta>) {
         let cargo = CargoKind::new("ammo");
         let mut sim = LogisticsOrderSim::new(SimConfig::default());
         let mut meta = BTreeMap::new();
@@ -319,14 +345,15 @@ mod tests {
             draw_rate_per_min: 0,
             priority: Priority::Normal,
         });
-        sim.apply(LogisticsOrderCommand::CreateStandingLine {
+        let line = LogisticsOrderCommand::CreateStandingLine {
             owner: OwnerId::PLAYER,
             source: ALLY,
             sink: FRONT,
             cargo,
             priority: Priority::Normal,
             vehicle_cap: None,
-        });
+        };
+        sim.apply(if by_hand { line } else { LogisticsOrderCommand::automatic(line) });
         sim.set_site_access(SiteAccess {
             holders: [(ALLY, OwnerId(2))].into(),
             hostile: [(OwnerId::PLAYER, OwnerId(2))].into(),
@@ -338,14 +365,28 @@ mod tests {
         app.add_message::<LogisticsOrderRequest>()
             .init_resource::<AutoSupplyPolicy>()
             .add_systems(Update, auto_supply_unserved_system);
+        (app, sim, meta)
+    }
+
+    #[test]
+    fn a_hand_line_on_a_hostile_source_stays() {
+        let (mut app, sim, meta) = player_line_from_a_source_turned_hostile(true);
+        assert!(sent(&mut app, &sim, &meta, 100).is_empty());
+        assert!(sent(&mut app, &sim, &meta, 100 + RESOURCE_AFTER_TICKS).is_empty());
+    }
+
+    #[test]
+    fn an_auto_line_from_a_source_turned_hostile_moves_to_an_allowed_one() {
+        let (mut app, mut sim, meta) = player_line_from_a_source_turned_hostile(false);
         assert!(sent(&mut app, &sim, &meta, 100).is_empty(), "waits before giving up on the source");
         let cancel = sent(&mut app, &sim, &meta, 100 + RESOURCE_AFTER_TICKS);
         assert!(matches!(cancel[..], [LogisticsOrderCommand::Cancel { .. }]), "{cancel:?}");
 
         sim.apply(cancel[0].clone());
         let next = sent(&mut app, &sim, &meta, 200);
+        let [LogisticsOrderCommand::Automatic(line)] = &next[..] else { panic!("{next:?}") };
         assert!(
-            matches!(next[..], [LogisticsOrderCommand::CreateStandingLine { source: OWN, sink: FRONT, .. }]),
+            matches!(**line, LogisticsOrderCommand::CreateStandingLine { source: OWN, sink: FRONT, .. }),
             "{next:?}"
         );
     }

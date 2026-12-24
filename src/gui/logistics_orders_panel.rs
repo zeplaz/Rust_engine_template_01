@@ -611,7 +611,7 @@ pub fn apply_panel_action(
                 state.ok("nothing to supply: every demand has a line or no depot holds the cargo");
             } else {
                 state.ok(format!("Started {} supply line(s)", advice.commands.len()));
-                out = advice.commands;
+                out = advice.commands.into_iter().map(LogisticsOrderCommand::automatic).collect();
             }
         }
         PanelAction::ToggleAutoSupply => {}
@@ -1164,6 +1164,9 @@ fn build_order_row(root: &mut ChildSpawnerCommands<'_>, look: &Look, snap: &Logi
             label(c, look, advice, look.status_color(row.status));
         }
         label(c, look, order_title(row), look.text_color());
+        if snap.auto_made.contains(&row.id) {
+            label(c, look, "Supplied automatically", look.text_color());
+        }
         progress_bar(c, look, row.progress(), look.status_color(row.status));
         label(
             c,

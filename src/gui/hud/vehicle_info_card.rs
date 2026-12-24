@@ -32,7 +32,14 @@ pub struct TripMotion {
 /// of its trip (`None` when it is not on one): the card shows what it is doing, not its rated speed.
 #[must_use]
 pub fn vehicle_card_lines(v: &Vehicle, site_name: &dyn Fn(u32) -> String, selected: usize, motion: Option<TripMotion>) -> Vec<String> {
-    let doing = if v.unknown_legacy_held { "Position unknown · legacy save".to_string() } else { match &v.phase {
+    let turned = v.turned_back_to().map(|yard| {
+        let done = v.driving().map_or(0.0, |(_, l)| l.fraction()) * 100.0;
+        let to = v.driving().map_or(yard, |((_, to), _)| to);
+        // A train meeting another head-on first clears the line the other way.
+        let aside = if to == yard { "" } else { ", first clearing the line for another train" };
+        format!("Turned back to {} ({done:.0} %){aside}", site_name(yard.0))
+    });
+    let doing = if v.unknown_legacy_held { "Position unknown · legacy save".to_string() } else if let Some(turned) = turned { turned } else { match &v.phase {
         VehiclePhase::Idle => "idle".to_string(),
         VehiclePhase::ToPickup(l) => format!("driving to pick up ({:.0} %)", l.fraction() * 100.0),
         VehiclePhase::Loading(_) if v.signal_hold => "loaded, held at the signal (track ahead occupied)".to_string(),
@@ -52,7 +59,9 @@ pub fn vehicle_card_lines(v: &Vehicle, site_name: &dyn Fn(u32) -> String, select
     match &v.assignment {
         Some(a) => {
             lines.push(format!("Cargo:     {} × {} of {}", a.cargo.as_str(), a.load, v.capacity_units));
-            lines.push(format!("Route:     {} → {}", site_name(a.source.0), site_name(a.sink.0)));
+            // A turned-back load is booked source == sink: show the line it really runs.
+            let (from, to) = v.turned_back_to().and_then(|_| v.driving()).map_or((a.source, a.sink), |(way, _)| way);
+            lines.push(format!("Route:     {} → {}", site_name(from.0), site_name(to.0)));
         }
         None => lines.push(format!("Cargo:     empty (capacity {})", v.capacity_units)),
     }
@@ -164,6 +173,14 @@ pub fn sync_vehicle_info_card_system(
         .and_then(|b| b.tracks.get(&v.id))
         .map(|t| TripMotion { speed_mps: t.speed_mps, stuck: t.rung() });
     let mut lines = vehicle_card_lines(&v, &site_name, selected.0.len(), motion);
+    // Why a train turned: only what the sim still knows.
+    if let (Some(s), Some((from, _))) = (sim.as_ref(), v.turned_back) {
+        if s.sim.site_access.hostile_holder(v.owner, from).is_some() {
+            lines.push(format!("Reason:    {} is in enemy hands", site_name(from.0)));
+        } else if v.assignment.is_none() {
+            lines.push("Reason:    its job was called off".to_string());
+        }
+    }
     if let Some(wear) = sim.as_ref().and_then(|s| s.sim.vehicle_flood_wear.get(&v.id)) {
         lines.push(format!("Flood damage: {:.0} % · slower; repaired while parked at a stop", wear * 100.0));
     }
@@ -267,6 +284,11 @@ mod tests {
         let stuck = TripMotion { speed_mps: 0.0, stuck: Some(crate::economy::logistics::orders::stuck_watchdog::StuckRung::Replan) };
         assert!(vehicle_card_lines(&v, &name, 1, Some(stuck)).join("\n").contains("stuck (replan)"));
         assert!(vehicle_card_lines(&v, &name, 1, None).join("\n").contains("Speed:     stopped"));
+        let mut back = v.clone();
+        back.turned_back = Some((SiteId(2), SiteId(1)));
+        back.assignment = Some(Assignment { order: OrderId(3), source: SiteId(1), sink: SiteId(1), cargo: CargoKind::new("Gravel"), load: 40 });
+        let text = vehicle_card_lines(&back, &name, 1, None).join("\n");
+        assert!(text.contains("Turned back to HQ") && text.contains("Works 2 → HQ"), "{text}");
         let mut held = v.clone();
         held.unknown_legacy_held = true;
         let text = vehicle_card_lines(&held, &name, 1, Some(stuck)).join("\n");

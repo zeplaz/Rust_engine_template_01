@@ -966,6 +966,7 @@ impl Plugin for FrontControlsPlugin {
             .init_resource::<crate::gui::logistics_focus::HudRoadFocus>()
             .init_resource::<crate::gui::logistics_focus::HudRoadReport>()
             .init_resource::<crate::gui::hud::road_info_card::HudRoadLampReport>()
+            .init_resource::<crate::gui::hud::road_info_card::HudRoadRepairReport>()
             .init_resource::<crate::gui::hud::power_line_card::HudPowerLineFocus>()
             .init_resource::<crate::gui::hud::power_line_card::HudPowerLineReport>()
             .init_resource::<crate::gui::hud::ruin_card::HudRuinFocus>()

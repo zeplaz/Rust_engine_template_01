@@ -188,6 +188,8 @@ pub fn build_incremental_save_manifest(
             overlays.extend(crate::io::save::build_atmos_clipmap_overlay_refs());
             overlays.extend(crate::io::save::build_transport_overlay_refs());
             overlays.extend(crate::io::save::build_corridor_network_overlay_refs());
+            overlays.extend(crate::io::save::build_corridor_books_overlay_refs());
+            overlays.extend(crate::io::save::build_road_repairs_overlay_refs());
             overlays.extend(crate::io::save::build_utility_overlay_refs());
             overlays.extend(crate::io::save::build_weather_overlay_refs());
             overlays.extend(crate::io::save::build_destruction_overlay_refs());
@@ -506,6 +508,16 @@ impl Plugin for WorldSaveSpinePlugin {
             .init_resource::<crate::io::save::DestructionOverlayHydrateState>()
             .init_resource::<crate::io::save::StreetLampsHydrateState>()
             .init_resource::<crate::construction::site_staging::SavedYardQueue>()
+            .init_resource::<crate::combat::FormationRoster>()
+            .init_resource::<crate::combat::FormationLoadQueue>()
+            // After the load re-arms it, so sites are restored in the load frame itself.
+            .configure_sets(
+                Update,
+                crate::io::save::ConstructionSitesRestoreSet
+                    .after(crate::io::save::apply_play_hydrate_reset_b_system)
+                    .before(crate::strategic::InfrastructureSiteSet::Planning)
+                    .before(crate::economy::logistics::orders::LogisticsOrdersSet::TagSites),
+            )
             // Infrastructure overlays (roads/rails/power lines): write before the manifest flush,
             // hydrate once per bundle dir like the settlement books.
             .add_systems(
@@ -516,6 +528,8 @@ impl Plugin for WorldSaveSpinePlugin {
                     (
                         crate::io::save::write_transport_overlay_on_save_flush,
                         crate::io::save::write_corridor_network_overlay_on_save_flush,
+                        crate::io::save::write_corridor_books_overlay_on_save_flush,
+                        crate::io::save::write_road_repairs_overlay_on_save_flush,
                     )
                         .after(crate::io::save::dirty_queue::arm_save_flush_from_requests)
                         .after(crate::io::save::autosave::tick_world_save_autosave)
@@ -545,6 +559,12 @@ impl Plugin for WorldSaveSpinePlugin {
                         crate::construction::corridor_network::restore_corridor_network_on_play_load
                             .after(crate::io::save::apply_play_hydrate_reset_a_system)
                             .before(crate::io::save::apply_play_hydrate_reset_b_system),
+                        // What stands on those lines: bridges, works, links.
+                        crate::io::save::restore_corridor_books_on_play_load
+                            .before(crate::io::save::apply_play_hydrate_reset_b_system),
+                        // After the works book is emptied: its repair rows come back from these.
+                        crate::io::save::restore_road_repairs_on_play_load
+                            .before(crate::io::save::apply_play_hydrate_reset_b_system),
                         crate::io::save::try_hydrate_transport_overlay_on_bundle_dir,
                     )
                         .chain()
@@ -554,7 +574,8 @@ impl Plugin for WorldSaveSpinePlugin {
                     crate::io::save::try_hydrate_stand_overlay_on_bundle_dir,
                     crate::io::save::try_hydrate_voxel_occupation_on_bundle_dir,
                     crate::io::save::try_hydrate_faction_relations_on_bundle_dir,
-                    crate::io::save::try_hydrate_construction_sites_on_bundle_dir,
+                    crate::io::save::try_hydrate_construction_sites_on_bundle_dir
+                        .in_set(crate::io::save::ConstructionSitesRestoreSet),
                     crate::io::save::try_hydrate_facility_buffers_on_bundle_dir,
                     crate::io::save::try_hydrate_street_lamps_on_bundle_dir,
                 ),
@@ -562,6 +583,14 @@ impl Plugin for WorldSaveSpinePlugin {
             .add_systems(
                 Update,
                 crate::io::save::try_hydrate_fire_overlay_on_bundle_dir,
+            )
+            // The old world's works yards go before the order sim hands its saved sites out by name.
+            .add_systems(
+                Update,
+                crate::construction::corridor_works::clear_corridor_works_sites_on_play_load
+                    .after(crate::io::save::drain_play_load_pending_system)
+                    .before(crate::io::save::restore_corridor_books_on_play_load)
+                    .before(crate::economy::logistics::orders::plugin::try_hydrate_logistics_orders_overlay_on_bundle_dir),
             )
             // VD-2 destruction: load once per bundle, then each owner's slice in order. Ground
             // deltas ride the terrain queue ahead of the sole-writer drain.
@@ -587,6 +616,20 @@ impl Plugin for WorldSaveSpinePlugin {
                 crate::io::save::restore_sim_clock_on_play_load
                     .after(crate::io::save::drain_play_load_pending_system)
                     .before(crate::systems::sim_control::SimControlSystemSet::ApplyOperatorInput),
+            )
+            // Formations: read on the load flag; their owner in `combat::formation` replaces the live ones.
+            .add_systems(
+                Update,
+                (
+                    crate::io::save::write_formations_overlay_on_save_flush
+                        .after(crate::io::save::dirty_queue::arm_save_flush_from_requests)
+                        .after(crate::io::save::autosave::tick_world_save_autosave)
+                        .before(flush_dirty_chunk_save_queue),
+                    crate::io::save::read_formations_on_play_load
+                        .after(crate::io::save::drain_play_load_pending_system)
+                        .before(crate::io::save::apply_play_hydrate_reset_b_system)
+                        .before(crate::combat::restore_saved_formations_system),
+                ),
             )
             // Truck lots and depot yards: the load flag, not the bundle dir, so startup and save-as
             // leave the live yards alone. Restored before a new depot would pick a yard itself.

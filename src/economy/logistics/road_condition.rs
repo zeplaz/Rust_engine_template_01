@@ -8,8 +8,9 @@
 //!   through and routes go round it until it is rebuilt.
 //! - **Blast damage**: a blast near a road breaks its surface (`damage` by the blast's falloff at
 //!   the road; paved roads take half). Craters deep enough to close it stay with the debris book.
-//! - A damaged road is slower (`1 + damage_slow × damage`) until rebuilt: an upgrade order (player
-//!   or AI, RD-8) changes the edge's profile and the damage resets. Repair proper stays with D-7.
+//! - A damaged road is slower (`1 + damage_slow × damage`) until it is mended: a repair order
+//!   (`construction::corridor_works::road_repair`) hauls the material and hands the finished stretch
+//!   in as a [`RoadMend`]. An upgrade order changes the edge's profile and the damage resets.
 //!
 //! Sole writer of [`RoadConditionBook`]: [`publish_road_condition_system`]. The road traffic
 //! publisher folds [`RoadConditionBook::time_mul`] into each edge's travel time.
@@ -17,7 +18,9 @@
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
 
+use crate::construction::bridges::BridgeBook;
 use crate::infrastructure::RoadTier;
 use crate::systems::transport::{TransportEdgeDirectory, TransportEdgeId};
 use crate::terrain::world_scale_contract::{CHUNK_TILES_SIM, TILE_METRES_GAMEPLAY};
@@ -42,9 +45,75 @@ pub struct RoadConditionBook {
     buckets: BTreeMap<u64, u16>,
     blast_seq: u64,
     last_step: u64,
+    /// Damage from a loaded save, until the loaded roads are there to carry it.
+    loaded: Vec<SavedRoadDamage>,
+}
+
+/// Damage of one road edge in a play save. By its ends: edge ids are given out anew on a load.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedRoadDamage {
+    pub head_key: String,
+    pub tail_key: String,
+    pub profile: String,
+    pub damage: f32,
+}
+
+/// A repaired stretch: this much damage comes off the edge between the two tiles.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoadMend {
+    pub head_key: String,
+    pub tail_key: String,
+    pub damage: f32,
+}
+
+/// Finished repairs on their way into the [`RoadConditionBook`], which its writer drains.
+#[derive(Resource, Debug, Default)]
+pub struct RoadMendQueue {
+    pub mends: Vec<RoadMend>,
+}
+
+fn same_ends(meta: &crate::systems::transport::TransportEdgeMeta, head: &str, tail: &str) -> bool {
+    (meta.head_key == head && meta.tail_key == tail) || (meta.head_key == tail && meta.tail_key == head)
 }
 
 impl RoadConditionBook {
+    /// Every damaged edge, for a play save.
+    #[must_use]
+    pub fn to_save(&self, directory: &TransportEdgeDirectory) -> Vec<SavedRoadDamage> {
+        self.by_edge
+            .iter()
+            .filter(|(_, c)| c.damage > 0.0)
+            .filter_map(|(id, c)| {
+                let meta = directory.by_edge.get(&TransportEdgeId(*id))?;
+                Some(SavedRoadDamage {
+                    head_key: meta.head_key.clone(),
+                    tail_key: meta.tail_key.clone(),
+                    profile: c.profile.clone(),
+                    damage: c.damage,
+                })
+            })
+            .chain(self.loaded.iter().cloned())
+            .collect()
+    }
+
+    /// Drops the replaced world's condition and takes a loaded save's damage. The next publish only
+    /// notes the time, so the loaded roads are in place before the damage is laid on them.
+    pub fn restore(&mut self, saved: Vec<SavedRoadDamage>) {
+        *self = Self {
+            revision: self.revision.wrapping_add(1),
+            blast_seq: self.blast_seq,
+            last_step: u64::MAX,
+            loaded: saved,
+            ..Self::default()
+        };
+    }
+
+    /// Whether the damage of a loaded save is on its roads (always, without a load).
+    #[must_use]
+    pub fn settled(&self) -> bool {
+        self.loaded.is_empty()
+    }
+
     /// Travel-time multiplier on `id` from mud and damage (1 = good road, dry).
     #[must_use]
     pub fn time_mul(&self, id: TransportEdgeId) -> f32 {
@@ -132,23 +201,37 @@ fn dist_to_segment(a: Vec2, b: Vec2, p: Vec2) -> f32 {
     (a + d * t).distance(p)
 }
 
+/// Whether a bridge carries the road at `tile` above the water: the river under a deck does no harm
+/// to the road on it, a flood over the deck does.
+fn deck_keeps_dry(book: &BridgeBook, tile: IVec2) -> bool {
+    let p = tile.as_vec2() + 0.5;
+    book.bridges.iter().any(|b| !b.is_overpass && !b.overtopped && b.distance_to(p) < 0.75)
+}
+
 /// Weather the publisher reads (soil moisture per chunk).
 type ChunkMoisture<'w, 's> = Query<'w, 's, (&'static crate::terrain::generation::Chunk, &'static crate::systems::weather::ChunkWeather)>;
 
-/// Recompute mud, erosion and blast damage per road edge every `condition.interval_steps` sim steps.
+/// Recompute mud, erosion, blast damage and finished repairs per road edge every
+/// `condition.interval_steps` sim steps.
 pub fn publish_road_condition_system(
     clock: Option<Res<crate::systems::sim_control::SimStepClock>>,
     directory: Option<Res<TransportEdgeDirectory>>,
     flood: Option<Res<crate::systems::water::FloodRouteBlockBook>>,
     blasts: Option<Res<crate::construction::BlastCraterBook>>,
     weather: ChunkMoisture,
+    bridges: Option<Res<BridgeBook>>,
+    mends: Option<ResMut<RoadMendQueue>>,
     mut book: ResMut<RoadConditionBook>,
 ) {
     let (Some(clock), Some(directory)) = (clock, directory) else {
         return;
     };
     let t = &crate::infrastructure::road_tier_table().condition;
-    if clock.steps < book.last_step + t.interval_steps {
+    if clock.steps < book.last_step {
+        book.last_step = clock.steps;
+        return;
+    }
+    if clock.steps < book.last_step.saturating_add(t.interval_steps) {
         return;
     }
     let minutes = (clock.steps - book.last_step) as f32 * clock.step_micros as f32 / 60e6;
@@ -161,6 +244,9 @@ pub fn publish_road_condition_system(
     if let Some(b) = blasts.as_deref() {
         book.blast_seq = b.recent.iter().map(|(s, ..)| *s).max().unwrap_or(book.blast_seq).max(book.blast_seq);
     }
+    let mended = mends.filter(|m| !m.mends.is_empty()).map(|mut m| std::mem::take(&mut m.mends)).unwrap_or_default();
+    // No roads yet: the loaded damage waits for them.
+    let loaded = if directory.by_edge.is_empty() { Vec::new() } else { std::mem::take(&mut book.loaded) };
     let mut edges: Vec<(&TransportEdgeId, &_)> = directory.by_edge.iter().collect();
     edges.sort_by_key(|(id, _)| id.0);
     let mut next: BTreeMap<u64, RoadCondition> = BTreeMap::new();
@@ -170,12 +256,24 @@ pub fn publish_road_condition_system(
         };
         let mut c = match book.by_edge.get(&id.0) {
             Some(old) if old.profile == meta.profile => old.clone(),
-            _ => RoadCondition { profile: meta.profile.clone(), mud_mul: 1.0, damage: 0.0 },
+            _ => {
+                let saved = loaded.iter().find(|s| s.profile == meta.profile && same_ends(meta, &s.head_key, &s.tail_key));
+                RoadCondition { profile: meta.profile.clone(), mud_mul: 1.0, damage: saved.map_or(0.0, |s| s.damage) }
+            }
         };
         let mid = (a + b) / 2;
         let chunk = mid.div_euclid(IVec2::splat(CHUNK_TILES_SIM as i32));
         c.mud_mul = mud_time_mul(tier, moisture.get(&(chunk.x, chunk.y)).copied().unwrap_or(0.0));
-        let flooded = flood.as_deref().is_some_and(|f| f.blocks_key(&meta.head_key) || f.blocks_key(&meta.tail_key));
+        // A repair takes off what it was billed for: damage done since then stays.
+        for m in mended.iter().filter(|m| same_ends(meta, &m.head_key, &m.tail_key)) {
+            c.damage = (c.damage - m.damage).max(0.0);
+        }
+        // Deep water on the tile reaches the road only where no bridge holds it up out of the river.
+        let wet = |key: &str, tile: IVec2| {
+            flood.as_deref().is_some_and(|f| f.blocks_key(key))
+                && !bridges.as_deref().is_some_and(|book| deck_keeps_dry(book, tile))
+        };
+        let flooded = wet(&meta.head_key, a) || wet(&meta.tail_key, b);
         if flooded {
             c.damage += erosion_per_min(tier) * minutes;
         }
@@ -186,8 +284,6 @@ pub fn publish_road_condition_system(
         c.damage = c.damage.clamp(0.0, 1.0);
         if c.mud_mul > 1.0 || c.damage > 0.0 {
             next.insert(id.0, c);
-        } else if let Some(old) = book.by_edge.get(&id.0).filter(|o| o.profile == meta.profile && o.damage > 0.0) {
-            next.insert(id.0, old.clone());
         }
     }
     let buckets: BTreeMap<u64, u16> = next
@@ -231,6 +327,66 @@ mod tests {
         assert!((near - 1.0).abs() < 1e-3);
         assert!((blast_road_damage(RoadTier::Paved, 0.0, 20.0, full) - 0.5).abs() < 1e-3);
         assert_eq!(blast_road_damage(RoadTier::Gravel, 1000.0, 20.0, full), 0.0, "out of reach");
+    }
+
+    #[test]
+    fn a_repair_takes_off_its_share_and_damage_comes_back_from_a_save() {
+        use crate::systems::transport::TransportEdgeMeta;
+        let road = |id: u64| {
+            let mut dir = TransportEdgeDirectory::default();
+            dir.by_edge.insert(
+                TransportEdgeId(id),
+                TransportEdgeMeta { profile: RoadTier::Paved.profile_id().into(), head_key: "t0_0".into(), tail_key: "t8_0".into(), ..Default::default() },
+            );
+            dir
+        };
+        let mut old = RoadConditionBook::default();
+        old.by_edge.insert(7, RoadCondition { profile: RoadTier::Paved.profile_id().into(), mud_mul: 1.0, damage: 0.9 });
+        let saved = old.to_save(&road(7));
+
+        let mut app = App::new();
+        let mut book = RoadConditionBook::default();
+        book.restore(saved);
+        app.insert_resource(road(3))
+            .insert_resource(book)
+            .init_resource::<RoadMendQueue>()
+            .insert_resource(crate::systems::sim_control::SimStepClock::default())
+            .add_systems(Update, publish_road_condition_system);
+        let step = |app: &mut App, steps: u64| {
+            app.world_mut().resource_mut::<crate::systems::sim_control::SimStepClock>().steps = steps;
+            app.update();
+            app.world().resource::<RoadConditionBook>().damage(TransportEdgeId(3))
+        };
+        step(&mut app, 100);
+        assert!(!app.world().resource::<RoadConditionBook>().settled());
+        assert_eq!(step(&mut app, 10_000), 0.9, "on the road's new id");
+        let mend = |damage| RoadMend { head_key: "t8_0".into(), tail_key: "t0_0".into(), damage };
+        app.world_mut().resource_mut::<RoadMendQueue>().mends.push(mend(0.6));
+        assert!((step(&mut app, 20_000) - 0.3).abs() < 1e-5, "what came after the bill stays");
+        app.world_mut().resource_mut::<RoadMendQueue>().mends.push(mend(0.6));
+        assert_eq!(step(&mut app, 30_000), 0.0);
+        assert!(app.world().resource::<RoadMendQueue>().mends.is_empty());
+    }
+
+    #[test]
+    fn the_river_under_a_deck_leaves_the_road_alone_and_a_flood_over_it_does_not() {
+        let mut book = BridgeBook::default();
+        book.bridges.push(crate::construction::bridges::BridgeRecord {
+            segment_id: 1,
+            a: Vec2::new(4.5, 2.5),
+            b: Vec2::new(9.5, 2.5),
+            bridge_type: crate::infrastructure::bridge_types::BridgeType::SteelGirder,
+            deck_m: 10.0,
+            sections: Vec::new(),
+            overtopped: false,
+            peak_load: 0.0,
+            rail: false,
+            is_overpass: false,
+        });
+        assert!(deck_keeps_dry(&book, IVec2::new(7, 2)), "mid-river, on the deck");
+        assert!(!deck_keeps_dry(&book, IVec2::new(12, 2)), "past the bridge");
+        book.bridges[0].overtopped = true;
+        assert!(!deck_keeps_dry(&book, IVec2::new(7, 2)), "water over the deck");
     }
 
     #[test]

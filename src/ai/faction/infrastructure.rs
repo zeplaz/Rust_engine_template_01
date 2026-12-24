@@ -4,10 +4,11 @@
 //!
 //! 1. **Clear rubble** off a road or railway near its sites that rubble or a crater blocks
 //!    (cut roads reroute by themselves â€” the router treats them as walls â€” this reopens them).
-//! 2. **Upgrade** a busy road near its sites (volume / capacity â‰¥ `upgrade_vc`; track â†’ dirt â†’
+//! 2. **Repair** its own washed-out or blast-broken road, one being supplied at a time.
+//! 3. **Upgrade** a busy road near its sites (volume / capacity â‰¥ `upgrade_vc`; track â†’ dirt â†’
 //!    gravel â†’ paved; worn tracks included).
-//! 3. **Pave** a long truck leg that runs mostly off-road: a gravel road along the route assist.
-//! 4. **Rail link** a heavy long haul with no yards: a freight yard near each end and a railway
+//! 4. **Pave** a long truck leg that runs mostly off-road: a gravel road along the route assist.
+//! 5. **Rail link** a heavy long haul with no yards: a freight yard near each end and a railway
 //!    between them (route assist); hauls then go by rail (RD-7 intermodal).
 //!
 //! Pure planner [`plan_infrastructure`] over an [`InfraView`]; [`ai_infrastructure_system`] builds
@@ -21,6 +22,7 @@ use bevy::prelude::*;
 use super::FactionAiController;
 use crate::construction::corridor_network::{CorridorKind, CorridorNetwork};
 use crate::construction::corridor_link::{CorridorLinkRequest, LinkKind};
+use crate::construction::corridor_works::road_repair::{RoadRepairQueue, RoadRepairRequest};
 use crate::construction::{ConstructionPlanQueue, ConstructionIntent, ConstructionType};
 use crate::economy::logistics::orders::snapshot::{LogisticsOrdersSnapshot, SiteRole};
 use crate::economy::logistics::orders::{LogisticsOrdersSnapshotRes, OwnerId, SiteLegRouteBook};
@@ -34,6 +36,7 @@ use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 #[derive(Clone, Debug, PartialEq)]
 pub enum InfraAction {
     ClearRubble { tiles: Vec<IVec2> },
+    Repair { a: BuildSiteTile, b: BuildSiteTile },
     Upgrade { a: BuildSiteTile, b: BuildSiteTile, to: RoadTier },
     PaveLeg { from: Vec2, to: Vec2 },
     RailLink { from: Vec2, to: Vec2 },
@@ -46,8 +49,9 @@ pub struct InfraView {
     pub sites: Vec<Vec2>,
     /// Road stretches near its sites: ends, tier, volume / capacity.
     pub roads: Vec<(BuildSiteTile, BuildSiteTile, RoadTier, f32)>,
-    /// Road stretches near its sites damaged enough to rebuild (RD-10): ends, tier.
-    pub damaged: Vec<(BuildSiteTile, BuildSiteTile, RoadTier)>,
+    /// Stretches of its own roads near its sites damaged enough to repair (RD-10) that no repair is
+    /// on yet. Empty while it may not order another.
+    pub damaged: Vec<(BuildSiteTile, BuildSiteTile)>,
     /// Blocked stretches near its sites and the rubble / crater tiles on them.
     pub blocked: Vec<Vec<IVec2>>,
     /// Its truck legs: ends, metres on roads, metres off-road.
@@ -75,9 +79,9 @@ pub fn plan_infrastructure(v: &InfraView, t: &AiRoadTuning, rail_reach: f32, rai
     if let Some(tiles) = v.blocked.iter().find(|t| !t.is_empty()) {
         return Some(InfraAction::ClearRubble { tiles: tiles.clone() });
     }
-    // RD-10: a washed-out or blast-broken road is rebuilt by an upgrade order (repair is D-7).
-    if let Some((a, b, tier)) = v.damaged.first() {
-        return Some(InfraAction::Upgrade { a: *a, b: *b, to: crate::construction::next_road_tier(*tier) });
+    // RD-10: a washed-out or blast-broken road is mended before anything new is built.
+    if let Some((a, b)) = v.damaged.first() {
+        return Some(InfraAction::Repair { a: *a, b: *b });
     }
     // A site no truck can reach starves (12-10: an AI coal plant across a ridge from its HQ had
     // coal and water orders "waiting: no route" all game): ask for a road to it, once.
@@ -132,6 +136,7 @@ pub struct InfraInputs<'w> {
     directory: Option<Res<'w, crate::systems::transport::TransportEdgeDirectory>>,
     debris: Option<Res<'w, crate::economy::logistics::debris_block::DebrisRouteBlockBook>>,
     condition: Option<Res<'w, crate::economy::logistics::road_condition::RoadConditionBook>>,
+    repairs: Option<Res<'w, RoadRepairQueue>>,
     delta: Option<Res<'w, crate::terrain::ground_deform::GroundDeltaBook>>,
     links: Option<Res<'w, crate::construction::corridor_link::CorridorLinkBook>>,
 }
@@ -149,6 +154,7 @@ pub struct InfraSinks<'w> {
     commits: Option<ResMut<'w, Messages<CommitConstructionSiteEvent>>>,
     deform: Option<ResMut<'w, crate::terrain::ground_deform::GroundDeformQueue>>,
     link_requests: Option<MessageWriter<'w, CorridorLinkRequest>>,
+    repair_requests: Option<MessageWriter<'w, RoadRepairRequest>>,
 }
 
 fn centre(t: BuildSiteTile) -> Vec2 {
@@ -169,6 +175,8 @@ impl InfraInputs<'_> {
         let mut roads = Vec::new();
         let mut blocked = Vec::new();
         let mut damaged = Vec::new();
+        let may_repair = self.repairs.as_deref().is_some_and(|r| r.ai_may_order(slot));
+        let on_repair = |a, b| self.repairs.as_deref().is_some_and(|r| r.job_on(a, b).is_some());
         let rebuild = crate::infrastructure::road_tier_table().condition.rebuild_damage;
         let rubble: HashSet<IVec2> = self
             .debris
@@ -200,8 +208,12 @@ impl InfraInputs<'_> {
                     if let CorridorKind::Road { tier, .. } = seg.kind {
                         let id = dir.and_then(|d| crate::construction::find_edge_id_for_segment(d, a, b));
                         let vc = id.and_then(|id| self.flow.as_deref().and_then(|f| f.by_edge.get(&id))).map_or(0.0, |f| f.vc());
-                        if id.is_some_and(|id| self.condition.as_deref().is_some_and(|c| c.damage(id) >= rebuild)) {
-                            damaged.push((a, b, tier));
+                        if may_repair
+                            && seg.owner_slot == slot
+                            && id.is_some_and(|id| self.condition.as_deref().is_some_and(|c| c.damage(id) >= rebuild))
+                            && !on_repair(a, b)
+                        {
+                            damaged.push((a, b));
                         }
                         roads.push((a, b, tier, vc));
                     }
@@ -313,6 +325,10 @@ fn carry_out(slot: u8, owner: Entity, action: &InfraAction, inputs: &InfraInputs
                 deform.push(crate::terrain::ground_deform::GroundDeformOp::Grade { cells });
             }
         }
+        InfraAction::Repair { a, b } => {
+            let Some(repairs) = sinks.repair_requests.as_mut() else { return };
+            repairs.write(RoadRepairRequest { owner_slot: slot, a: *a, b: *b });
+        }
         InfraAction::Upgrade { a, b, to } => {
             let Some(queue) = sinks.queue.as_deref_mut() else { return };
             queue.enqueue(ConstructionIntent {
@@ -394,8 +410,8 @@ mod tests {
         let mut v = InfraView { sites: vec![Vec2::ZERO], ..Default::default() };
         v.roads = vec![(tile(0, 0), tile(8, 0), RoadTier::Dirt, 0.9), (tile(8, 0), tile(16, 0), RoadTier::Gravel, 0.7), (tile(0, 4), tile(8, 4), RoadTier::Paved, 2.0)];
         assert_eq!(plan_infrastructure(&v, &t(), 10.0, 60.0), Some(InfraAction::Upgrade { a: tile(0, 0), b: tile(8, 0), to: RoadTier::Gravel }), "paved roads are not upgraded here");
-        v.damaged = vec![(tile(0, 4), tile(8, 4), RoadTier::Paved)];
-        assert_eq!(plan_infrastructure(&v, &t(), 10.0, 60.0), Some(InfraAction::Upgrade { a: tile(0, 4), b: tile(8, 4), to: crate::construction::next_road_tier(RoadTier::Paved) }), "a damaged road is rebuilt first");
+        v.damaged = vec![(tile(0, 4), tile(8, 4))];
+        assert_eq!(plan_infrastructure(&v, &t(), 10.0, 60.0), Some(InfraAction::Repair { a: tile(0, 4), b: tile(8, 4) }), "a damaged road is mended first");
         v.blocked = vec![vec![IVec2::new(3, 0)]];
         assert_eq!(plan_infrastructure(&v, &t(), 10.0, 60.0), Some(InfraAction::ClearRubble { tiles: vec![IVec2::new(3, 0)] }));
     }

@@ -44,7 +44,7 @@ pub struct SiteAccessTrack {
     pub waypoints: Vec<Vec2>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AuthoredServicePath {
     pub facing: Vec2,
     pub waypoints: Vec<Vec2>,
@@ -463,8 +463,38 @@ pub fn depot_yard_link_key(depot: Entity) -> u64 {
     depot.to_bits() | 1 << 63
 }
 
+/// Whether a driveway key is one of [`depot_yard_link_key`]: an entity, so no use in another session.
+#[must_use]
+pub fn is_depot_yard_link_key(key: u64) -> bool {
+    key >> 63 == 1
+}
+
+/// Sim steps the roads must stand unchanged before a depot's first yard is laid beside them.
+const YARD_ROADS_SETTLE_STEPS: u64 = 20;
+/// Sim steps a depot waits for its first road before the yard is laid without one.
+const YARD_ROAD_WAIT_STEPS: u64 = 60;
+/// A road node this near a depot (tiles) is its road.
+const DEPOT_ROAD_NEAR_TILES: f32 = 6.0;
+
+/// Steps seen by [`attach_depot_yard_system`]: when it first could lay a yard, and when the roads
+/// last changed.
+#[derive(Default)]
+pub struct YardWait {
+    since: Option<u64>,
+    roads_at: u64,
+}
+
+/// Whether a depot's first yard can be laid now. Roads come first: a yard laid before the base's
+/// first road was drawn sat in that road's way, and moved across the base with every truck.
+#[must_use]
+fn first_yard_may_be_laid(now: u64, wait: &YardWait, road_near: bool) -> bool {
+    let Some(since) = wait.since else { return false };
+    let waited = now.saturating_sub(since);
+    waited >= YARD_ROAD_WAIT_STEPS || (road_near && now.saturating_sub(wait.roads_at) >= YARD_ROADS_SETTLE_STEPS)
+}
+
 /// Depots (faction HQs) get a truck yard ([`SiteStagingArea`], with an access track to the road
-/// like any site). Re-sited when a road is built through it.
+/// like any site), unless their owner lays the first one by hand. Re-sited when a road is built through it.
 pub fn attach_depot_yard_system(
     mut commands: Commands,
     depots: Query<
@@ -473,31 +503,57 @@ pub fn attach_depot_yard_system(
             &crate::economy::logistics::orders::LogisticsOrderSite,
             Option<&crate::economy::logistics::orders::FactionSlot>,
             Option<&SiteStagingArea>,
+            Option<&crate::economy::logistics::orders::HandLaidFirstYard>,
         ),
         Without<SiteFootprint>,
     >,
     water: WaterTileProbe,
     network: Option<Res<CorridorNetwork>>,
     heights: GroundHeights,
+    clock: Option<Res<crate::systems::sim_control::SimStepClock>>,
     mut driveways: MessageWriter<super::corridor_link::CorridorLinkCommand>,
-    mut seen_revision: Local<Option<u64>>,
+    (mut seen_revision, mut wait): (Local<Option<u64>>, Local<YardWait>),
 ) {
     if depots.is_empty() || !water.ready() {
+        // No world to lay a yard in: the next one waits for its own roads.
+        *wait = YardWait::default();
         return;
     }
     let revision = network.as_deref().map_or(0, |n| n.revision);
     let roads_changed = *seen_revision != Some(revision);
+    if let Some(clock) = clock.as_deref() {
+        wait.since.get_or_insert(clock.steps);
+        if roads_changed {
+            wait.roads_at = clock.steps;
+        }
+    }
     // Roads plus a one-tile verge: the yard keeps clear of them, so its driveway is always a
     // stretch of real road with a junction on the main road.
     let roads = road_and_verge_tiles(network.as_deref());
     let unusable = |t: IVec2| t.x < 0 || t.y < 0 || water.is_water(t.x, t.y) || roads.contains(&t);
-    for (e, site, slot, yard) in &depots {
+    for (e, site, slot, yard, by_hand) in &depots {
         if site.role != crate::economy::logistics::orders::SiteRole::Depot {
+            continue;
+        }
+        // Its owner paints this one ([`lay_lot_plans_system`]).
+        if yard.is_none() && by_hand.is_some_and(|h| h.needed) {
             continue;
         }
         let Some([x, z]) = site.position_m else { continue };
         let tm = crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
         let depot = IVec2::new((x / tm).floor() as i32, (z / tm).floor() as i32);
+        // Without a clock (tools) there is nothing to wait for.
+        let waiting = yard.is_none()
+            && clock.as_deref().is_some_and(|clock| {
+                let at = depot.as_vec2() + 0.5;
+                let road_near = network
+                    .as_deref()
+                    .is_some_and(|n| road_nodes(n).any(|node| node.distance(at) <= DEPOT_ROAD_NEAR_TILES));
+                !first_yard_may_be_laid(clock.steps, &wait, road_near)
+            });
+        if waiting {
+            continue;
+        }
         // A placed yard stays put (re-siting left a levelled scar at every old spot): it moves only
         // when water covers it or another road runs over it — never for its own driveway.
         let keep = yard.is_some_and(|y| {
@@ -925,6 +981,15 @@ mod tests {
     }
 
     #[test]
+    fn a_lot_is_priced_by_the_tile_and_paving_costs_the_difference() {
+        let own = |rows: &[(&str, u32)]| rows.iter().map(|(c, n)| ((*c).to_owned(), *n)).collect::<Vec<_>>();
+        let plan = LotPlan::between(IVec2::new(3, 4), IVec2::new(4, 6), 0);
+        assert_eq!(lot_bill(&plan, YardTier::Gravel), own(&[("Gravel", 60)]));
+        assert_eq!(lot_bill(&plan, YardTier::Paved), own(&[("Gravel", 78), ("Cement", 12)]));
+        assert_eq!(pave_bill(plan.tile_count()), own(&[("Gravel", 18), ("Cement", 12)]));
+    }
+
+    #[test]
     fn a_depot_parks_in_lots_touching_its_yard() {
         let yard = DepotYard::over(&rect(20, 30, 3, 3)).expect("yard");
         let touching = DepotYard::over(&rect(23, 30, 2, 3)).expect("lot");
@@ -1000,6 +1065,40 @@ mod tests {
     }
 
     #[test]
+    fn the_first_plan_near_a_depot_is_its_free_yard_and_the_next_is_billed() {
+        use crate::economy::logistics::orders::{HandLaidFirstYard, LogisticsOrderSite, OwnerId, SiteRole};
+        let mut app = App::new();
+        app.insert_resource(crate::systems::water::WorldStaticWaterDepth {
+            width: 64,
+            height: 64,
+            depth_m: vec![0.0; 64 * 64],
+            stamp: 1,
+        })
+        .init_resource::<LotPlanQueue>()
+        .add_message::<super::super::corridor_link::CorridorLinkCommand>()
+        .add_systems(Update, (attach_depot_yard_system, lay_lot_plans_system).chain());
+        let site = LogisticsOrderSite {
+            name: "HQ".into(),
+            owner: OwnerId::PLAYER,
+            role: SiteRole::Depot,
+            position_m: Some([20.5 * 16.0, 20.5 * 16.0]),
+        };
+        let hq = app.world_mut().spawn((site, HandLaidFirstYard { needed: true })).id();
+        app.update();
+        assert!(app.world().get::<DepotYard>(hq).is_none(), "the player's yard does not lay itself");
+
+        let plan = |x: i32, z: i32, owner_slot| LotPlan { lo: IVec2::new(x, z), hi: IVec2::new(x + 4, z + 3), owner_slot };
+        // Over the HQ itself (refused), out of reach, another side's, the first yard, and one more.
+        app.world_mut().resource_mut::<LotPlanQueue>().pending =
+            vec![plan(18, 19, 0), plan(50, 50, 0), plan(14, 14, 1), plan(24, 20, 0), plan(24, 26, 0)];
+        app.update();
+        let yard = app.world().get::<DepotYard>(hq).expect("laid at once, nothing hauled");
+        assert_eq!(yard_box(yard), (IVec2::new(24, 20), IVec2::new(28, 23)));
+        let billed: Vec<IVec2> = app.world().resource::<LotPlanQueue>().waiting.iter().map(|w| w.plan.lo).collect();
+        assert_eq!(billed, [IVec2::new(50, 50), IVec2::new(14, 14), IVec2::new(24, 26)]);
+    }
+
+    #[test]
     fn a_depot_yard_is_never_put_on_a_road() {
         // Roads all round the near ring: the yard goes further out, fully clear.
         let depot = IVec2::new(50, 50);
@@ -1008,6 +1107,18 @@ mod tests {
         assert!(yard.tiles.iter().all(|t| !road(*t)));
         // Nowhere clear: no yard rather than one on the road.
         assert!(choose_depot_yard(depot, |_| true).is_none());
+    }
+
+    #[test]
+    fn the_first_yard_waits_for_the_bases_first_road_but_not_for_ever() {
+        let mut wait = YardWait { since: Some(26), roads_at: 26 };
+        assert!(!first_yard_may_be_laid(50, &wait, false), "no road yet");
+        // The first road lands just before the wait is over; more follow.
+        wait.roads_at = 56;
+        assert!(!first_yard_may_be_laid(70, &wait, true), "roads still being laid");
+        assert!(first_yard_may_be_laid(76, &wait, true));
+        assert!(first_yard_may_be_laid(86, &wait, false), "a base without a road gets its yard too");
+        assert!(!first_yard_may_be_laid(500, &YardWait::default(), true), "nothing seen yet");
     }
 
     #[test]
@@ -1200,12 +1311,186 @@ impl LotPlan {
     pub fn size(&self) -> IVec2 {
         self.hi - self.lo
     }
+
+    #[must_use]
+    pub fn tile_count(&self) -> u32 {
+        let s = self.size().max(IVec2::ZERO);
+        (s.x * s.y) as u32
+    }
 }
 
-/// Lot plans waiting for the owner (tool commit, AI overflow).
+/// Surface of a depot yard or truck lot. A yard without this component is gravel.
+#[derive(
+    Component, Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub enum YardTier {
+    #[default]
+    Gravel,
+    Paved,
+}
+
+impl YardTier {
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Gravel => "gravel",
+            Self::Paved => "paved",
+        }
+    }
+
+    /// What the tier gives, for the yard card.
+    #[must_use]
+    pub fn gives(self) -> &'static str {
+        match self {
+            Self::Gravel => "Parking bays",
+            Self::Paved => "A paved surface; truck speed stays the same for now",
+        }
+    }
+}
+
+/// `per_tile` prices over `tiles` tiles.
+fn price(per_tile: &[(String, u32)], tiles: u32) -> Vec<(String, u32)> {
+    per_tile.iter().map(|(cargo, n)| (cargo.clone(), n * tiles)).collect()
+}
+
+/// What laying `plan` with a `tier` surface costs (cargo, units).
+#[must_use]
+pub fn lot_bill(plan: &LotPlan, tier: YardTier) -> Vec<(String, u32)> {
+    let prices = &crate::infrastructure::road_tier_table().truck_lot;
+    price(if tier == YardTier::Paved { &prices.paved_per_tile } else { &prices.gravel_per_tile }, plan.tile_count())
+}
+
+/// What paving `tiles` gravel tiles costs: the difference between the two surfaces.
+#[must_use]
+pub fn pave_bill(tiles: u32) -> Vec<(String, u32)> {
+    let prices = &crate::infrastructure::road_tier_table().truck_lot;
+    let laid = |cargo: &str| prices.gravel_per_tile.iter().find(|(c, _)| c == cargo).map_or(0, |(_, n)| *n);
+    let extra: Vec<(String, u32)> = prices
+        .paved_per_tile
+        .iter()
+        .map(|(cargo, n)| (cargo.clone(), n.saturating_sub(laid(cargo))))
+        .filter(|(_, n)| *n > 0)
+        .collect();
+    price(&extra, tiles)
+}
+
+/// A bill as the player reads it ("90 Gravel, 18 Cement").
+#[must_use]
+pub fn bill_text(bill: &[(String, u32)]) -> String {
+    bill.iter().map(|(cargo, n)| format!("{n} {cargo}")).collect::<Vec<_>>().join(", ")
+}
+
+/// Lot work waiting for its material ([`super::corridor_works`] hauls it): a new lot, or the
+/// paving of a yard that stays in use meanwhile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WaitingLot {
+    /// Row in the works book.
+    pub works_id: u32,
+    /// The lot to lay, or the box of the yard to pave.
+    pub plan: LotPlan,
+    /// Surface it is billed for.
+    pub tier: YardTier,
+    /// Paves a yard that stands already.
+    pub upgrade: bool,
+    /// Called off: held until what was delivered is back in its owner's stock.
+    pub closing: bool,
+}
+
+impl WaitingLot {
+    #[must_use]
+    pub fn owner(&self) -> crate::economy::logistics::orders::OwnerId {
+        crate::economy::logistics::orders::OwnerId(self.plan.owner_slot)
+    }
+
+    /// Where its material is unloaded (tile units): the middle of its own ground.
+    #[must_use]
+    pub fn anchor(&self) -> Vec2 {
+        (self.plan.lo.as_vec2() + self.plan.hi.as_vec2()) * 0.5
+    }
+
+    /// Name of its works site. The same in every session, so a loaded game finds the material
+    /// already delivered there.
+    #[must_use]
+    pub fn site_name(&self) -> String {
+        format!("{} {},{}", if self.upgrade { "Paving" } else { "Truck lot" }, self.plan.lo.x, self.plan.lo.y)
+    }
+
+    #[must_use]
+    pub fn bill(&self) -> Vec<(String, u32)> {
+        if self.upgrade { pave_bill(self.plan.tile_count()) } else { lot_bill(&self.plan, self.tier) }
+    }
+}
+
+/// Works row ids of lots start here, clear of network segment ids.
+const LOT_WORKS_ID_BASE: u32 = 1 << 31;
+
+/// Whether a works row belongs to a truck lot, not to a line.
+#[must_use]
+pub fn is_lot_works(id: u32) -> bool {
+    id >= LOT_WORKS_ID_BASE
+}
+
+/// Lot plans and requests for the owner (tool, yard card, AI overflow), and the lots it has taken
+/// on that wait for material.
 #[derive(Resource, Debug, Default)]
 pub struct LotPlanQueue {
     pub pending: Vec<LotPlan>,
+    /// Yards to pave, as the box each has now.
+    pub upgrades: Vec<LotPlan>,
+    /// Works ids of waiting lots to call off.
+    pub cancels: Vec<u32>,
+    /// Taken on, not laid yet: no bays or driveway. Written by the yard owner only.
+    pub waiting: Vec<WaitingLot>,
+    /// What had been delivered when the game was saved, for waiting lots that came from a save (by
+    /// works id): their works rows start from it.
+    pub delivered_before: std::collections::BTreeMap<u32, Vec<(String, f32)>>,
+    /// Lots taken on so far (works row ids).
+    accepted: u32,
+}
+
+impl LotPlanQueue {
+    /// Take on checked work; it is done once its bill has arrived.
+    pub(crate) fn accept(&mut self, plan: LotPlan, tier: YardTier, upgrade: bool) {
+        self.waiting.push(WaitingLot {
+            works_id: LOT_WORKS_ID_BASE + self.accepted,
+            plan,
+            tier,
+            upgrade,
+            closing: false,
+        });
+        self.accepted += 1;
+    }
+
+    /// Put a loaded save's waiting lots in place of the ones here.
+    fn replace(&mut self, waiting: Vec<(WaitingLot, Vec<(String, f32)>)>) {
+        self.pending.clear();
+        self.upgrades.clear();
+        self.cancels.clear();
+        self.waiting.clear();
+        self.delivered_before.clear();
+        for (lot, delivered) in waiting {
+            self.accept(lot.plan, lot.tier, lot.upgrade);
+            if let Some(last) = self.waiting.last_mut() {
+                last.closing = lot.closing;
+                self.delivered_before.insert(last.works_id, delivered);
+            }
+        }
+    }
+
+    /// Tiles held for lots that are not laid yet.
+    pub fn waiting_tiles(&self) -> impl Iterator<Item = IVec2> + '_ {
+        self.waiting.iter().filter(|w| !w.upgrade).flat_map(|w| w.plan.tiles())
+    }
+
+    /// Whether the yard with this box is being paved.
+    #[must_use]
+    pub fn paving(&self, (lo, hi): (IVec2, IVec2)) -> bool {
+        self.waiting.iter().any(|w| w.upgrade && (w.plan.lo, w.plan.hi) == (lo, hi))
+    }
+
+    fn is_idle(&self) -> bool {
+        self.pending.is_empty() && self.upgrades.is_empty() && self.cancels.is_empty() && self.waiting.is_empty()
+    }
 }
 
 /// Why a lot plan cannot be laid.
@@ -1262,57 +1547,203 @@ pub fn site_bays<'a>(yard: &DepotYard, lots: impl Iterator<Item = &'a DepotYard>
     out
 }
 
-/// Lay queued lot plans (sole writer of yards and lots): a plan that squares off a depot's yard
-/// grows it (bays re-laid over the whole box, levelled again); any other free plan becomes a
-/// standalone [`TruckLot`] with its own gravel driveway. Blocked plans are dropped.
+/// The yard `plan` squares off, if any: its entity, the box it grows to and its surface.
+#[must_use]
+pub fn grow_target<'a>(
+    plan: &LotPlan,
+    yards: impl Iterator<Item = (Entity, &'a DepotYard, Option<&'a YardTier>)>,
+) -> Option<(Entity, (IVec2, IVec2), YardTier)> {
+    yards
+        .filter_map(|(e, y, tier)| Some((e, grown_box(yard_box(y), plan)?, tier.copied().unwrap_or_default())))
+        .next()
+}
+
+/// What stands on the ground a lot may want (construction domain, read only).
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct LotGround<'w, 's> {
+    water: WaterTileProbe<'w>,
+    network: Option<Res<'w, CorridorNetwork>>,
+    footprints: Query<'w, 's, &'static SiteFootprint>,
+    pads: Query<'w, 's, (&'static SiteStagingArea, Option<&'static super::corridor_works::CorridorWorksSite>)>,
+    yardless: Query<
+        'w,
+        's,
+        (Entity, &'static crate::economy::logistics::orders::LogisticsOrderSite),
+        (Without<DepotYard>, Without<SiteFootprint>),
+    >,
+}
+
+/// A plan this near a depot (tiles, from the depot to the plan's edge) can be its first yard. The
+/// automatic chooser looks about as far.
+pub const FIRST_YARD_REACH_TILES: f32 = 16.0;
+
+/// What a plan is to its owner's nearest depot without a yard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FirstYard {
+    /// Every depot has its yard: an ordinary, billed lot.
+    NotNeeded,
+    /// A depot has none, but the plan is out of its reach: billed too.
+    TooFar,
+    /// The first yard of this depot: free, since no truck exists yet to haul its gravel.
+    Of(Entity),
+}
+
+impl LotGround<'_, '_> {
+    /// Tiles of roads and their verges, buildings, yards and pads. The pads `waiting` lots unload
+    /// on are left out: they stand on the lots' own ground.
+    pub(super) fn taken(&self, waiting: &[WaitingLot]) -> std::collections::HashSet<IVec2> {
+        let mut out = road_and_verge_tiles(self.network.as_deref());
+        out.extend(self.footprints.iter().flat_map(|f| f.tiles.iter().copied()));
+        for (pad, works) in &self.pads {
+            let own = works.is_some_and(|s| waiting.iter().any(|w| w.anchor() == s.anchor && w.owner() == s.owner));
+            if !own {
+                out.extend(pad.tiles.iter().copied());
+            }
+        }
+        out
+    }
+
+    /// Whether `plan` is the first yard of a depot of its owner; depots in `served` have theirs.
+    pub(super) fn first_yard(&self, plan: &LotPlan, served: &[Entity]) -> FirstYard {
+        let (lo, hi) = (plan.lo.as_vec2(), plan.hi.as_vec2());
+        self.yardless
+            .iter()
+            .filter(|(e, site)| {
+                site.role == crate::economy::logistics::orders::SiteRole::Depot
+                    && site.owner.0 == plan.owner_slot
+                    && !served.contains(e)
+            })
+            .filter_map(|(e, site)| {
+                let at = site_tile(site)?.as_vec2() + 0.5;
+                Some((at.distance(at.clamp(lo, hi)), e))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map_or(FirstYard::NotNeeded, |(away, e)| {
+                if away <= FIRST_YARD_REACH_TILES { FirstYard::Of(e) } else { FirstYard::TooFar }
+            })
+    }
+
+    /// What is wrong with `plan` on this ground.
+    pub(super) fn problem(&self, plan: &LotPlan, taken: &std::collections::HashSet<IVec2>) -> Option<LotProblem> {
+        // The point a depot's roads start from, and the tiles round it, stay clear.
+        let depots: Vec<IVec2> = self
+            .yardless
+            .iter()
+            .filter(|(_, site)| site.role == crate::economy::logistics::orders::SiteRole::Depot)
+            .filter_map(|(_, site)| site_tile(site))
+            .collect();
+        lot_plan_problem(plan, |t| {
+            if depots.iter().any(|d| (t - *d).abs().max_element() <= 1) {
+                return true;
+            }
+            t.x < 0 || t.y < 0 || (self.water.ready() && self.water.is_water(t.x, t.y)) || taken.contains(&t)
+        })
+    }
+}
+
+/// Frames between two looks at whether something took a waiting lot's ground.
+const LOT_GROUND_CHECK_FRAMES: u32 = 60;
+
+/// Sole writer of lots and of what they wait for. A queued plan on free ground is taken on and
+/// billed as works; once its material is there it is laid: a plan that squares off a yard of the
+/// same surface grows it (bays re-laid over the whole box, levelled again); any other becomes a
+/// standalone [`TruckLot`] with its own gravel driveway. A paved yard only changes its surface.
+/// Work that is cancelled, or whose ground was taken, stays until its material is back in stock.
+/// The first plan near a depot without a yard is that depot's yard, laid at once and free
+/// ([`FirstYard`]).
 pub fn lay_lot_plans_system(
     mut commands: Commands,
     mut queue: ResMut<LotPlanQueue>,
-    mut yards: Query<(Entity, &mut SiteStagingArea, &mut DepotYard)>,
-    footprints: Query<&SiteFootprint>,
-    pads: Query<&SiteStagingArea, Without<DepotYard>>,
-    water: WaterTileProbe,
-    network: Option<Res<CorridorNetwork>>,
+    yards: Query<(Entity, &DepotYard, Option<&YardTier>)>,
+    ground: LotGround,
+    works: Option<Res<super::corridor_works::CorridorWorksBook>>,
+    saved: Option<Res<SavedYardQueue>>,
     mut driveways: MessageWriter<super::corridor_link::CorridorLinkCommand>,
+    mut unchecked_frames: Local<u32>,
 ) {
-    if queue.pending.is_empty() || !water.ready() {
+    if queue.is_idle() || !ground.water.ready() {
         return;
     }
-    let roads = road_and_verge_tiles(network.as_deref());
-    let mut built: std::collections::HashSet<IVec2> = footprints.iter().flat_map(|f| f.tiles.iter().copied()).collect();
-    for (_, area, _) in &yards {
-        built.extend(area.tiles.iter().copied());
+    if !queue.cancels.is_empty() {
+        let ids = std::mem::take(&mut queue.cancels);
+        for lot in queue.waiting.iter_mut().filter(|w| ids.contains(&w.works_id)) {
+            lot.closing = true;
+        }
     }
-    for pad in &pads {
-        built.extend(pad.tiles.iter().copied());
+    let settled = |w: &WaitingLot| w.closing && works.as_ref().is_some_and(|b| b.returned.contains(&w.works_id));
+    if queue.waiting.iter().any(settled) {
+        queue.waiting.retain(|w| !settled(w));
     }
-    for plan in std::mem::take(&mut queue.pending) {
-        let blocked = |t: IVec2| t.x < 0 || t.y < 0 || water.is_water(t.x, t.y) || roads.contains(&t) || built.contains(&t);
-        if let Some(problem) = lot_plan_problem(&plan, blocked) {
-            info!(target: "construction::lots", "lot {:?}..{:?} not laid: {problem:?}", plan.lo, plan.hi);
+    let supplied = |w: &WaitingLot| {
+        !w.closing && works.as_ref().and_then(|b| b.works.get(&w.works_id)).is_some_and(|row| row.closed)
+    };
+    *unchecked_frames += 1;
+    if queue.pending.is_empty()
+        && queue.upgrades.is_empty()
+        && !queue.waiting.iter().any(supplied)
+        && *unchecked_frames < LOT_GROUND_CHECK_FRAMES
+    {
+        return;
+    }
+    *unchecked_frames = 0;
+
+    let mut taken = ground.taken(&queue.waiting);
+    let (mut done, mut given_up) = (Vec::new(), Vec::new());
+    let mut grown: Vec<Entity> = Vec::new();
+    for &lot in queue.waiting.iter().filter(|w| !w.closing) {
+        let plan = lot.plan;
+        if lot.upgrade {
+            match yards.iter().find(|(_, y, _)| yard_box(y) == (plan.lo, plan.hi)) {
+                Some((e, ..)) if supplied(&lot) => {
+                    commands.entity(e).try_insert(lot.tier);
+                    done.push(lot.works_id);
+                }
+                Some(_) => {}
+                // A loaded base is placed some frames after its save was read.
+                None if saved.as_ref().is_some_and(|s| !s.yards.is_empty()) => {}
+                None => given_up.push(lot.works_id),
+            }
             continue;
         }
-        let grow = yards.iter().find_map(|(e, _, y)| grown_box(yard_box(y), &plan).map(|b| (e, b)));
-        if let Some((e, (lo, hi))) = grow {
-            if let Ok((_, mut area, mut yard)) = yards.get_mut(e) {
-                let tiles = LotPlan { lo, hi, owner_slot: plan.owner_slot }.tiles();
-                if let Some(next) = DepotYard::over(&tiles) {
-                    area.centre = (lo.as_vec2() + hi.as_vec2()) * 0.5;
-                    area.tiles = tiles;
-                    *yard = next;
-                }
+        if let Some(problem) = ground.problem(&plan, &taken) {
+            info!(target: "construction::lots", "lot {:?}..{:?} given up: {problem:?}", plan.lo, plan.hi);
+            given_up.push(lot.works_id);
+            continue;
+        }
+        if !supplied(&lot) {
+            continue;
+        }
+        // One surface per yard, and a yard being paved keeps the box its bill was made for.
+        let open = yards
+            .iter()
+            .filter(|(_, y, tier)| tier.copied().unwrap_or_default() == lot.tier && !queue.paving(yard_box(y)));
+        if let Some((e, (lo, hi), _)) = grow_target(&plan, open) {
+            // A second row on the same yard waits until the first one shows.
+            if grown.contains(&e) {
+                continue;
             }
-            built.extend(plan.tiles());
+            let tiles = LotPlan { lo, hi, owner_slot: plan.owner_slot }.tiles();
+            if let Some(next) = DepotYard::over(&tiles) {
+                let centre = (lo.as_vec2() + hi.as_vec2()) * 0.5;
+                commands.entity(e).try_insert((SiteStagingArea { tiles, centre }, next));
+            }
+            grown.push(e);
+            done.push(lot.works_id);
             info!(target: "construction::lots", "yard grown to {lo:?}..{hi:?}");
             continue;
         }
+        done.push(lot.works_id);
         let tiles = plan.tiles();
-        let Some(lot) = DepotYard::over(&tiles) else { continue };
-        let centre = (plan.lo.as_vec2() + plan.hi.as_vec2()) * 0.5;
-        let way_in = network.as_deref().and_then(|n| yard_way_in(lot.lo, lot.hi, n));
-        let (lot_lo, lot_hi) = (lot.lo, lot.hi);
+        let Some(yard) = DepotYard::over(&tiles) else { continue };
+        let (lot_lo, lot_hi) = (yard.lo, yard.hi);
+        let way_in = ground.network.as_deref().and_then(|n| yard_way_in(lot_lo, lot_hi, n));
         let e = commands
-            .spawn((TruckLot { owner_slot: plan.owner_slot }, SiteStagingArea { tiles: tiles.clone(), centre }, lot))
+            .spawn((
+                TruckLot { owner_slot: plan.owner_slot },
+                SiteStagingArea { tiles, centre: lot.anchor() },
+                yard,
+                lot.tier,
+            ))
             .id();
         if let Some((from, to)) = way_in {
             driveways.write(super::corridor_link::CorridorLinkCommand::Driveway {
@@ -1325,8 +1756,66 @@ pub fn lay_lot_plans_system(
                 painted_approaches: Vec::new(),
             });
         }
-        built.extend(tiles);
         info!(target: "construction::lots", "truck lot laid {:?}..{:?}", plan.lo, plan.hi);
+    }
+
+    if !queue.pending.is_empty() {
+        taken.extend(queue.waiting_tiles());
+        for plan in std::mem::take(&mut queue.pending) {
+            if let Some(problem) = ground.problem(&plan, &taken) {
+                info!(target: "construction::lots", "lot {:?}..{:?} not laid: {problem:?}", plan.lo, plan.hi);
+                continue;
+            }
+            taken.extend(plan.tiles());
+            if let FirstYard::Of(depot) = ground.first_yard(&plan, &grown) {
+                let tiles = plan.tiles();
+                let Some(yard) = DepotYard::over(&tiles) else { continue };
+                let centre = (yard.lo + yard.hi) * 0.5;
+                let way_in = ground.network.as_deref().and_then(|n| yard_way_in(yard.lo, yard.hi, n));
+                if let Some((from, to)) = way_in {
+                    driveways.write(super::corridor_link::CorridorLinkCommand::Driveway {
+                        owner_slot: plan.owner_slot,
+                        site_id: depot_yard_link_key(depot),
+                        footprint: (yard.lo, yard.hi),
+                        kind: super::corridor_link::LinkKind::Road(crate::infrastructure::RoadTier::Gravel),
+                        from,
+                        to,
+                        painted_approaches: Vec::new(),
+                    });
+                }
+                commands.entity(depot).try_insert((
+                    SiteStagingArea { tiles, centre },
+                    yard,
+                    YardTier::default(),
+                    SiteAccessTrack::default(),
+                ));
+                grown.push(depot);
+                info!(target: "construction::lots", "first yard laid {:?}..{:?}", plan.lo, plan.hi);
+                continue;
+            }
+            // An extension is billed for the surface of the yard it joins.
+            let tier = grow_target(&plan, yards.iter()).map_or(YardTier::default(), |(_, _, tier)| tier);
+            queue.accept(plan, tier, false);
+        }
+    }
+    if !queue.upgrades.is_empty() {
+        for plan in std::mem::take(&mut queue.upgrades) {
+            let yard_box_now = (plan.lo, plan.hi);
+            let gravel = yards
+                .iter()
+                .any(|(_, y, tier)| yard_box(y) == yard_box_now && tier.copied().unwrap_or_default() == YardTier::Gravel);
+            if gravel && !queue.paving(yard_box_now) {
+                queue.accept(plan, YardTier::Paved, true);
+            }
+        }
+    }
+    if !done.is_empty() {
+        queue.waiting.retain(|w| !done.contains(&w.works_id));
+    }
+    if !given_up.is_empty() {
+        for lot in queue.waiting.iter_mut().filter(|w| given_up.contains(&w.works_id)) {
+            lot.closing = true;
+        }
     }
 }
 
@@ -1339,14 +1828,15 @@ pub struct DepotYardPlan {
     pub depot_tile: IVec2,
     pub lo: IVec2,
     pub hi: IVec2,
+    pub tier: YardTier,
 }
 
 impl DepotYardPlan {
     /// The plan of a yard `depot` has now (`None` for a depot without an explicit position).
     #[must_use]
-    pub fn of(depot: &crate::economy::logistics::orders::LogisticsOrderSite, yard: &DepotYard) -> Option<Self> {
+    pub fn of(depot: &crate::economy::logistics::orders::LogisticsOrderSite, yard: &DepotYard, tier: YardTier) -> Option<Self> {
         let (lo, hi) = yard_box(yard);
-        Some(Self { owner_slot: depot.owner.0, depot: depot.name.clone(), depot_tile: site_tile(depot)?, lo, hi })
+        Some(Self { owner_slot: depot.owner.0, depot: depot.name.clone(), depot_tile: site_tile(depot)?, lo, hi, tier })
     }
 
     fn belongs_to(&self, depot: &crate::economy::logistics::orders::LogisticsOrderSite) -> bool {
@@ -1367,7 +1857,10 @@ fn site_tile(site: &crate::economy::logistics::orders::LogisticsOrderSite) -> Op
 #[derive(Resource, Debug, Default)]
 pub struct SavedYardQueue {
     /// Every truck lot of the save; `None` when there is nothing to restore.
-    pub lots: Option<Vec<LotPlan>>,
+    pub lots: Option<Vec<(LotPlan, YardTier)>>,
+    /// Lots and pavings of the save still short of material, with what was delivered for each
+    /// (cargo, units); taken over with `lots`.
+    pub waiting: Vec<(WaitingLot, Vec<(String, f32)>)>,
     /// Yards whose depot does not stand yet (bases are placed some frames after a load).
     pub yards: Vec<DepotYardPlan>,
 }
@@ -1381,6 +1874,7 @@ pub fn restore_saved_yards_system(
     plans: Option<ResMut<LotPlanQueue>>,
     lots: Query<(Entity, &TruckLot, &DepotYard)>,
     depots: Query<(Entity, &crate::economy::logistics::orders::LogisticsOrderSite, Option<&DepotYard>), Without<TruckLot>>,
+    by_hand: Query<(), With<crate::economy::logistics::orders::HandLaidFirstYard>>,
 ) {
     if saved.lots.is_none() && saved.yards.is_empty() {
         return;
@@ -1393,21 +1887,32 @@ pub fn restore_saved_yards_system(
     if let Some(mut missing) = saved.lots.take() {
         // Plans still waiting belong to the replaced world.
         if let Some(mut plans) = plans {
-            plans.pending.clear();
+            plans.replace(std::mem::take(&mut saved.waiting));
         }
         for (e, lot, yard) in &lots {
             let (lo, hi) = yard_box(yard);
             // A lot the save also has stays: its driveway request is keyed by its entity.
-            match missing.iter().position(|p| *p == LotPlan { lo, hi, owner_slot: lot.owner_slot }) {
+            match missing.iter().position(|(p, _)| *p == LotPlan { lo, hi, owner_slot: lot.owner_slot }) {
                 Some(i) => {
-                    missing.swap_remove(i);
+                    let (_, tier) = missing.swap_remove(i);
+                    commands.entity(e).try_insert(tier);
                 }
                 None => commands.entity(e).despawn(),
             }
         }
-        for plan in missing {
+        // Saved before its owner laid the first yard: the trucks of that save wait for it again.
+        for (e, site, yard) in &depots {
+            let kept = saved.yards.iter().any(|p| p.owner_slot == site.owner.0 && p.depot == site.name);
+            if yard.is_some() && by_hand.contains(e) && !kept {
+                commands
+                    .entity(e)
+                    .remove::<(DepotYard, SiteStagingArea, SiteAccessTrack, YardTier)>()
+                    .try_insert(crate::economy::logistics::orders::HandLaidFirstYard { needed: true });
+            }
+        }
+        for (plan, tier) in missing {
             if let Some((area, yard)) = laid(plan.lo, plan.hi) {
-                commands.spawn((TruckLot { owner_slot: plan.owner_slot }, area, yard));
+                commands.spawn((TruckLot { owner_slot: plan.owner_slot }, area, yard, tier));
             }
         }
     }
@@ -1415,6 +1920,7 @@ pub fn restore_saved_yards_system(
         let Some((e, _, now)) = depots.iter().find(|(_, site, _)| plan.belongs_to(site)) else {
             return true;
         };
+        commands.entity(e).try_insert(plan.tier);
         if now.is_none_or(|y| yard_box(y) != (plan.lo, plan.hi)) {
             if let Some((area, yard)) = laid(plan.lo, plan.hi) {
                 commands.entity(e).try_insert((area, yard, SiteAccessTrack::default()));
@@ -1430,6 +1936,10 @@ const PLAYER_SLOT: u8 = 0;
 /// Sim steps a non-player depot must run over its bays before its owner asks for more yard.
 const AI_YARD_OVERFLOW_STEPS: u32 = 120;
 
+/// Sim steps (1 s) an AI lot may wait for material. Then its owner takes back what has arrived and
+/// may try another side of the yard later, so a shortage never holds ground or stock for good.
+const AI_LOT_PATIENCE_STEPS: u64 = 1800;
+
 /// The AI grows a depot's yard when more trucks stand there than it has bays (TY-4): one row
 /// (or column) along a side of the yard, a side per try; the owner drops plans that do not fit.
 pub fn ai_extend_full_yards_system(
@@ -1440,12 +1950,24 @@ pub fn ai_extend_full_yards_system(
     clock: Option<Res<crate::systems::sim_control::SimStepClock>>,
     mut queue: ResMut<LotPlanQueue>,
     mut over: Local<std::collections::HashMap<u32, (u32, u64, u8)>>,
+    mut waiting_since: Local<std::collections::HashMap<u32, u64>>,
 ) {
     use crate::economy::logistics::orders::VehiclePhase;
     let (Some(sim), Some(registry), Some(clock)) = (sim, registry, clock) else {
         return;
     };
     let step = clock.steps;
+    waiting_since.retain(|id, _| queue.waiting.iter().any(|w| w.works_id == *id));
+    let late: Vec<u32> = queue
+        .waiting
+        .iter()
+        .filter(|w| w.plan.owner_slot != PLAYER_SLOT && !w.closing)
+        .filter(|w| step.saturating_sub(*waiting_since.entry(w.works_id).or_insert(step)) >= AI_LOT_PATIENCE_STEPS)
+        .map(|w| w.works_id)
+        .collect();
+    if !late.is_empty() {
+        queue.cancels.extend(late);
+    }
     let mut standing: std::collections::HashMap<u32, usize> = std::collections::HashMap::new();
     for v in sim.sim.vehicles.values() {
         if !v.mode.is_rail() && matches!(v.phase, VehiclePhase::Idle | VehiclePhase::Loading(_) | VehiclePhase::Unloading(_)) {
@@ -1461,7 +1983,8 @@ pub fn ai_extend_full_yards_system(
             continue;
         };
         let owner = slot.map_or(0, |s| s.0);
-        if owner == PLAYER_SLOT {
+        // One lot at a time: a side still short of material is not asked for again.
+        if owner == PLAYER_SLOT || queue.waiting.iter().any(|w| w.plan.owner_slot == owner) {
             continue;
         }
         let cap = site_bays(yard, lots.iter()).len();

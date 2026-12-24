@@ -10,7 +10,6 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 
-use super::orders::model::VehiclePhase;
 use super::orders::{LogisticsOrderSimRes, SiteRailLegBook};
 use crate::construction::corridor_network::CorridorNetwork;
 use crate::systems::transport::{TransportEdgeDirectory, TransportEdgeId};
@@ -113,11 +112,8 @@ pub fn publish_level_crossings_system(
             .vehicles
             .values()
             .filter(|v| v.mode.is_rail())
-            .filter_map(|v| match (&v.phase, &v.assignment) {
-                (VehiclePhase::Hauling(_), Some(a)) => rail.legs.get(&(a.source, a.sink)),
-                (VehiclePhase::ToPickup(_), Some(a)) => rail.legs.get(&(v.at, a.source)),
-                _ => None,
-            })
+            // The line it is really on, also when called back or running empty.
+            .filter_map(|v| rail.legs.get(&v.driving()?.0))
             .map(|l| l.route.points.as_slice())
             .collect(),
         _ => Vec::new(),
@@ -156,6 +152,63 @@ mod tests {
             Some(Vec2::new(5.0, 0.0)),
             "a road node on the track is a crossing"
         );
+    }
+
+    #[test]
+    fn a_returning_train_closes_the_crossing() {
+        use super::super::orders::model::{CargoClassMask, Leg, OwnerId, SiteId, Vehicle, VehicleId, VehicleMode, VehiclePhase};
+        use super::super::orders::PlannedLeg;
+        let train = Vehicle {
+            id: VehicleId(1),
+            owner: OwnerId::PLAYER,
+            class_mask: CargoClassMask(1),
+            capacity_units: 200,
+            speed_mps: 22.0,
+            home: SiteId(1),
+            at: SiteId(1),
+            phase: VehiclePhase::Returning(Leg::new(10)),
+            assignment: None,
+            mode: VehicleMode::Rail { wagons: 4 },
+            signal_hold: false,
+            no_route_retries: 0,
+            road_trip: None,
+            stands_m: None,
+            unknown_legacy_held: false,
+            turned_back: Some((SiteId(2), SiteId(1))),
+        };
+        let mut sim = LogisticsOrderSimRes::default();
+        sim.sim.vehicles.insert(train.id, train);
+        let mut leg = PlannedLeg::default();
+        leg.route.points = vec![Vec2::new(10.5, 0.5), Vec2::new(10.5, 20.5)];
+        let mut rail = SiteRailLegBook::default();
+        rail.legs.insert((SiteId(2), SiteId(1)), leg);
+        let mut net = CorridorNetwork::default();
+        let tile = |x, z| crate::strategic::BuildSiteTile { x, z };
+        net.add_segment(crate::construction::corridor_network::CorridorKind::Rail { profile: "default_rail".into() }, tile(10, 0), tile(10, 20))
+            .expect("rail");
+        net.add_segment(
+            crate::construction::corridor_network::CorridorKind::Road { tier: crate::infrastructure::RoadTier::Gravel, lanes: 2 },
+            tile(3, 9),
+            tile(17, 9),
+        )
+        .expect("road");
+        let snap = net.bake_snapshot(10.25);
+        let mut dir = TransportEdgeDirectory::default();
+        crate::systems::transport::hydrate_transport_from_snapshot(
+            &mut crate::systems::transport::TransportTopology::default(),
+            &mut crate::systems::transport::TransportFieldStore::default(),
+            &mut dir,
+            &snap,
+        )
+        .unwrap();
+        let mut app = App::new();
+        app.insert_resource(net).insert_resource(dir).insert_resource(sim).insert_resource(rail).init_resource::<LevelCrossingBook>();
+        app.add_systems(Update, publish_level_crossings_system);
+        app.update();
+        let tuning = &crate::infrastructure::road_tier_table().rail;
+        let shut = tuning.crossing_base_s + tuning.crossing_per_train_s;
+        let book = app.world().resource::<LevelCrossingBook>();
+        assert!(book.by_edge.values().any(|c| (c.delay_s - shut).abs() < 1e-3), "{:?}", book.by_edge);
     }
 
     #[test]

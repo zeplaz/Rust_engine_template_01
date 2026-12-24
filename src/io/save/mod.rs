@@ -17,6 +17,8 @@ mod fire_overlay;
 mod stand_overlay;
 mod atmosphere_clipmap_overlay;
 mod transport_overlay;
+mod corridor_books_overlay;
+mod road_repairs_overlay;
 mod corridor_network_overlay;
 mod voxel_occupation_overlay;
 mod utility_overlay;
@@ -31,6 +33,7 @@ mod facility_buffers_overlay;
 mod destruction_overlay;
 mod street_lamps_overlay;
 mod truck_lots_overlay;
+mod formations_overlay;
 mod sim_clock_overlay;
 
 pub use autosave::{tick_world_save_autosave, WorldSaveAutosaveSettings};
@@ -107,6 +110,14 @@ pub use transport_overlay::{
     write_transport_overlay_to_bundle, write_transport_snapshot_ron,
     TransportOverlayHydrateState, TRANSPORT_OVERLAY_NAME, TRANSPORT_OVERLAY_REL_PATH,
 };
+pub use corridor_books_overlay::{
+    build_corridor_books_overlay_refs, read_corridor_books_overlay, restore_corridor_books_on_play_load,
+    write_corridor_books_overlay_on_save_flush, CorridorBooksOverlaySnapshot, CORRIDOR_BOOKS_OVERLAY_NAME,
+    CORRIDOR_BOOKS_OVERLAY_REL_PATH,
+};
+pub use road_repairs_overlay::{
+    build_road_repairs_overlay_refs, restore_road_repairs_on_play_load, write_road_repairs_overlay_on_save_flush,
+};
 pub use corridor_network_overlay::{
     build_corridor_network_overlay_refs, read_corridor_network_overlay,
     write_corridor_network_overlay_on_save_flush, CorridorNetworkOverlaySnapshot,
@@ -161,7 +172,7 @@ pub use play_session::{
 pub use construction_sites_overlay::{
     build_construction_sites_overlay_refs, try_hydrate_construction_sites_on_bundle_dir,
     write_construction_sites_overlay_on_save_flush, ConstructionSitesHydrateState,
-    ConstructionSitesOverlaySnapshot, CONSTRUCTION_SITES_OVERLAY_NAME,
+    ConstructionSitesOverlaySnapshot, ConstructionSitesRestoreSet, CONSTRUCTION_SITES_OVERLAY_NAME,
     CONSTRUCTION_SITES_OVERLAY_REL_PATH,
 };
 pub use destruction_overlay::{
@@ -189,6 +200,10 @@ pub use street_lamps_overlay::{
 pub use truck_lots_overlay::{
     build_truck_lots_overlay_refs, read_truck_lots_on_play_load, write_truck_lots_overlay_on_save_flush,
     TruckLotsOverlaySnapshot, TRUCK_LOTS_OVERLAY_NAME, TRUCK_LOTS_OVERLAY_REL_PATH,
+};
+pub use formations_overlay::{
+    read_formations_on_play_load, write_formations_overlay_on_save_flush, FormationsOverlaySnapshot,
+    FORMATIONS_OVERLAY_REL_PATH,
 };
 pub use sim_clock_overlay::{
     build_sim_clock_overlay_refs, restore_sim_clock_on_play_load,

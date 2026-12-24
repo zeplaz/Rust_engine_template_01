@@ -19,6 +19,7 @@ use crate::entities::production::core::{
 use crate::entities::types::p_enumz::ResourceType;
 use crate::systems::sim_control::{SimControlSystemSet, SimStepClock};
 
+use super::fleet_arrival::HandLaidFirstYard;
 use super::model::{CargoClassMask, CargoKind, OwnerId, SiteId};
 use super::sim::{CommandOutcome, LogisticsOrderCommand, LogisticsOrderSim, SimConfig};
 use super::snapshot::{LogisticsOrdersSnapshot, SiteMeta, SiteRole};
@@ -111,7 +112,8 @@ pub struct FactionSlot(pub u8);
 pub struct DepotStartingStock(pub Vec<(String, u32)>);
 
 /// Fleet a depot starts with instead of the global [`DepotFleetSeed`]:
-/// `(class_mask, capacity_units, speed_mps, count)`.
+/// `(class_mask, capacity_units, speed_mps, count)`. It arrives once the depot has its truck yard
+/// ([`super::fleet_arrival`]).
 #[derive(Component, Clone, Debug, Default, PartialEq)]
 pub struct DepotStartingFleet(pub Vec<(CargoClassMask, u32, f32, u32)>);
 
@@ -127,6 +129,7 @@ fn owner_of(slots: &Query<&FactionSlot>, entity: Entity) -> OwnerId {
 /// Starting vehicles granted to each newly registered depot.
 ///
 /// Interim until vehicle production feeds the pool (plan LO-5); `AddVehicle` requests work any time.
+/// Given at once: these depots (built hubs, tools) are placed by a transform and never get a yard.
 #[derive(Resource, Clone, Debug)]
 pub struct DepotFleetSeed {
     pub enabled: bool,
@@ -391,6 +394,8 @@ pub struct LogisticsOrdersHydrateState {
     pub last_bundle_dir: Option<std::path::PathBuf>,
     pub hydrate_attempted: bool,
     pub hydrated: bool,
+    /// A play load happened and the requests still queued for the old world are not dropped yet.
+    pub drop_queued_requests: bool,
 }
 
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -495,7 +500,10 @@ impl Plugin for LogisticsOrdersPlugin {
                     (
                         sync_logistics_order_sites_system,
                         super::access::publish_order_site_access_system,
+                        drop_queued_requests_on_play_load_system,
                         apply_logistics_order_requests_system,
+                        super::fleet_arrival::arrive_waiting_fleets_system,
+                        super::fleet_arrival::report_missing_first_yard_system,
                         step_logistics_orders_system,
                         super::stuck_watchdog::truck_stuck_watchdog_system,
                     )
@@ -721,6 +729,7 @@ pub fn sync_logistics_order_sites_system(
             Option<&DepotStartingStock>,
             Option<&DepotStartingFleet>,
             Option<&YardStartingTrains>,
+            Has<HandLaidFirstYard>,
         ),
         Without<LogisticsOrderSiteId>,
     >,
@@ -745,7 +754,7 @@ pub fn sync_logistics_order_sites_system(
         }
     }
 
-    for (entity, site, t, g, start_stock, start_fleet, start_trains) in &new_sites {
+    for (entity, site, t, g, start_stock, start_fleet, start_trains, by_hand) in &new_sites {
         let Some(xz) = site_xz(site, t, g) else {
             continue;
         };
@@ -784,18 +793,8 @@ pub fn sync_logistics_order_sites_system(
                 });
             }
         }
-        if rebound.is_none() && site.role == SiteRole::Depot && start_fleet.is_some() {
-            for &(class_mask, capacity_units, speed_mps, count) in &start_fleet.unwrap().0 {
-                for _ in 0..count {
-                    res.sim.apply(LogisticsOrderCommand::AddVehicle {
-                        owner: site.owner,
-                        home: id,
-                        class_mask,
-                        capacity_units,
-                        speed_mps,
-                    });
-                }
-            }
+        if let (None, SiteRole::Depot, Some(fleet)) = (rebound, site.role, start_fleet) {
+            res.sim.expect_fleet(site.owner, id, &fleet.0);
         } else if let (None, SiteRole::Yard, Some(&YardStartingTrains(count, wagons))) = (rebound, site.role, start_trains) {
             let rail = &crate::infrastructure::road_tier_table().rail;
             for _ in 0..count {
@@ -819,6 +818,11 @@ pub fn sync_logistics_order_sites_system(
                     });
                 }
             }
+        }
+        if by_hand {
+            // A save from before trucks waited for a yard has its trucks: its yard lays itself.
+            let needed = res.sim.trucks_waiting_at(id) > 0;
+            commands.entity(entity).insert(HandLaidFirstYard { needed });
         }
     }
 
@@ -970,7 +974,18 @@ pub fn reset_logistics_orders_hydrate_on_play_load(
     mut state: ResMut<LogisticsOrdersHydrateState>,
 ) {
     if flag.is_some_and(|f| f.0) {
-        *state = LogisticsOrdersHydrateState::default();
+        *state = LogisticsOrdersHydrateState { drop_queued_requests: true, ..Default::default() };
+    }
+}
+
+/// Requests queued before a play load name sites and orders of the replaced world; the loaded
+/// order sim reuses those ids, so they are dropped before the first one is applied.
+pub fn drop_queued_requests_on_play_load_system(
+    mut state: ResMut<LogisticsOrdersHydrateState>,
+    mut requests: ResMut<Messages<LogisticsOrderRequest>>,
+) {
+    if std::mem::take(&mut state.drop_queued_requests) {
+        requests.clear();
     }
 }
 
@@ -1058,6 +1073,7 @@ mod reload_tests {
                     reset_logistics_orders_hydrate_on_play_load,
                     try_hydrate_logistics_orders_overlay_on_bundle_dir,
                     sync_logistics_order_sites_system,
+                    drop_queued_requests_on_play_load_system,
                     apply_logistics_order_requests_system,
                 )
                     .chain(),
@@ -1099,7 +1115,9 @@ mod reload_tests {
             load(&mut app);
             assert_eq!(held(&app), 5.0);
             assert_eq!(app.world().resource::<LogisticsSiteRegistry>().meta.len(), 2);
-            assert_eq!(app.world().resource::<LogisticsOrderSimRes>().sim.vehicles.len(), 2);
+            let sim = &app.world().resource::<LogisticsOrderSimRes>().sim;
+            let waiting: u32 = sim.waiting_fleets.values().flatten().map(|w| w.count).sum();
+            assert_eq!((sim.vehicles.len(), waiting), (0, 2), "no yard yet: the trucks still wait, once");
             // A later live change stays.
             app.world_mut().get_mut::<ResourceFlowNode>(plant).unwrap().buffer_by_tag.insert("Gravel".into(), 9.0);
             app.update();
@@ -1147,6 +1165,7 @@ mod demand_reload_tests {
                     reset_demand_book_on_play_load::<DepotStockDemandBook>,
                     try_hydrate_logistics_orders_overlay_on_bundle_dir,
                     sync_logistics_order_sites_system,
+                    drop_queued_requests_on_play_load_system,
                     apply_logistics_order_requests_system,
                     publish_logistics_orders_snapshot_system,
                     sync_construction_site_demands_system,
@@ -1232,6 +1251,53 @@ mod demand_reload_tests {
         asked.dedup();
         assert_eq!(asked.len(), 3);
         assert_eq!(app.world().resource::<LogisticsOrderSimRes>().sim.demands.len(), 3);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn depot_demand(app: &App) -> Option<SiteId> {
+        let demands = &app.world().resource::<LogisticsOrderSimRes>().sim.demands;
+        demands.values().find(|d| d.consumer == super::super::model::ConsumerKind::Depot).map(|d| d.site)
+    }
+
+    #[test]
+    fn a_request_of_the_old_world_has_no_effect_after_a_load() {
+        let dir = std::env::temp_dir().join(format!("demand_stale_request_{}", std::process::id()));
+        let (mut app, _) = world(&dir);
+        for _ in 0..3 {
+            app.update();
+        }
+        let depot = depot_demand(&app).expect("depot demand");
+        save(&app, &dir);
+        app.world_mut().write_message(LogisticsOrderRequest(LogisticsOrderCommand::AddStock {
+            site: depot,
+            cargo: CargoKind::new("Steel"),
+            amount: 20,
+        }));
+        load(&mut app);
+        let snap = &app.world().resource::<LogisticsOrdersSnapshotRes>().0;
+        assert!(snap.site(depot).unwrap().stock.iter().all(|r| r.cargo != "Steel"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_saved_depot_demand_goes_with_its_missing_plant() {
+        let dir = std::env::temp_dir().join(format!("demand_orphan_{}", std::process::id()));
+        let (mut app, _) = world(&dir);
+        for _ in 0..3 {
+            app.update();
+        }
+        assert!(depot_demand(&app).is_some());
+        save(&app, &dir);
+        let mut sites = app.world_mut().query::<(Entity, &LogisticsOrderSite)>();
+        let plant = sites.iter(app.world()).find(|(_, s)| s.role == SiteRole::Plant).unwrap().0;
+        app.world_mut().despawn(plant);
+        load(&mut app);
+        assert!(depot_demand(&app).is_some(), "the plant may still come back");
+        app.world_mut().resource_mut::<LogisticsSiteRegistry>().rebind_frames_left = 1;
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(depot_demand(&app), None);
         let _ = std::fs::remove_dir_all(dir);
     }
 

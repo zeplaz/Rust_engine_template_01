@@ -172,6 +172,7 @@ pub fn dump_truck_yards_section(
     yards: Query<(
         &crate::construction::site_staging::DepotYard,
         Has<crate::construction::site_staging::TruckLot>,
+        Option<&crate::construction::site_staging::YardTier>,
     )>,
     mut dump: ResMut<SimRunDump>,
 ) {
@@ -183,11 +184,12 @@ pub fn dump_truck_yards_section(
     };
     let rows: Vec<_> = yards
         .iter()
-        .map(|(y, lot)| {
+        .map(|(y, lot, tier)| {
             json!({
                 "lo": [y.lo.x, y.lo.y],
                 "hi": [y.hi.x, y.hi.y],
                 "lot": lot,
+                "surface": tier.copied().unwrap_or_default().label(),
                 "bays": y.bays.len(),
                 "way_in": crate::construction::site_staging::yard_has_way_in(y.lo, y.hi, &network),
             })

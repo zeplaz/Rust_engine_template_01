@@ -494,6 +494,15 @@ impl Vehicle {
         }
     }
 
+    /// The yard a vehicle turned round for, while it is still on its way there: a called-back
+    /// train, or a truck bringing its load back. `None` on an ordinary trip.
+    #[must_use]
+    pub fn turned_back_to(&self) -> Option<SiteId> {
+        let loaded_back = matches!(&self.assignment, Some(a) if a.source == a.sink)
+            && matches!(self.phase, VehiclePhase::Hauling(_));
+        (self.turned_back.is_some() || loaded_back).then(|| self.called_back_to())
+    }
+
     /// The yard a train called back is bound for: where its load is booked, or, empty, the yard
     /// it set out from.
     pub(super) fn called_back_to(&self) -> SiteId {
@@ -650,6 +659,10 @@ pub struct Order {
     pub waiting_ticks: u32,
     /// Standing-line hysteresis: true between reorder trigger and reaching buffer target.
     pub refilling: bool,
+    /// Made by auto supply. Missing in older saves, which reads as made by hand so a player
+    /// line is never taken away.
+    #[serde(default)]
+    pub auto_made: bool,
 }
 
 impl Order {

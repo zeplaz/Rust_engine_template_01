@@ -45,6 +45,10 @@ fn dam_site_receives_its_material_bill() {
     for _ in 0..3 {
         frame(&mut app);
     }
+    super::fleet_arrival::lay_yards_at_bases(&mut app);
+    for _ in 0..30 {
+        frame(&mut app);
+    }
     let owner = app.world_mut().spawn_empty().id();
     app.world_mut().write_message(CommitConstructionSiteEvent {
         site_id: crate::strategic::SiteId::UNASSIGNED,
@@ -110,6 +114,10 @@ fn dam_finishes_without_over_delivery() {
     app.insert_resource(start);
     app.add_plugins(crate::ai::faction::FactionStartPlugin);
     for _ in 0..3 {
+        frame(&mut app);
+    }
+    super::fleet_arrival::lay_yards_at_bases(&mut app);
+    for _ in 0..30 {
         frame(&mut app);
     }
     let owner = app.world_mut().spawn_empty().id();
