@@ -210,10 +210,15 @@ impl Plugin for InGameHudPlugin {
                     .run_if(in_simulation_or_editor),
             )
             .init_resource::<crate::gui::hud::panel_drag::HudCardPlacements>()
+            .init_resource::<crate::gui::hud::plant_info_card::HudSiteShortage>()
             .add_systems(
                 Update,
                 (
-                    crate::gui::hud::plant_info_card::sync_facility_info_card_system,
+                    (
+                        crate::gui::hud::plant_info_card::sync_site_shortage_system,
+                        crate::gui::hud::plant_info_card::sync_facility_info_card_system,
+                    )
+                        .chain(),
                     crate::gui::hud::panel_drag::place_hud_cards_system
                         .after(crate::gui::hud::panel_drag::drag_hud_panels_system),
                     // RD-7: freight-yard section (trains, materials, Build train).

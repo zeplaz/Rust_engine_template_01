@@ -13,6 +13,7 @@ pub mod refinery_forecast;
 pub mod refinery_operation;
 pub mod logistics_bridge;
 pub mod resource_flow;
+pub mod shortage_hint;
 pub mod production_metrics;
 pub mod site_placement;
 pub mod spatial_district;

@@ -16,8 +16,10 @@ use crate::construction::corridor_works::road_repair::{
 };
 use crate::construction::corridor_works::CorridorWorksBook;
 use crate::construction::site_staging::bill_text;
-use crate::construction::{find_edge_id_for_segment, ActiveBuildTool, CorridorNetwork};
+use crate::construction::{find_edge_id_for_segment, ActiveBuildTool, BuildingDefinitionRegistry, CorridorNetwork};
 use crate::economy::logistics::orders::model::OwnerId;
+use crate::economy::logistics::orders::plugin::LogisticsOrdersSnapshotRes;
+use crate::economy::shortage_hint::shortage_lines;
 use crate::gui::DeprecatedInteraction;
 use crate::render::pixel_world::street_lamps::{
     lamp_run_label, StreetLampCorridorBook, StreetLampPaintBook, StreetLampResidualBook, StreetLampStroke,
@@ -234,6 +236,8 @@ pub fn sync_road_repair_report_system(
     roads: RoadDamageRead,
     repairs: Option<Res<RoadRepairQueue>>,
     works: Option<Res<CorridorWorksBook>>,
+    snapshot: Option<Res<LogisticsOrdersSnapshotRes>>,
+    catalog: Option<Res<BuildingDefinitionRegistry>>,
     mut report: ResMut<HudRoadRepairReport>,
 ) {
     let next = focus
@@ -243,7 +247,14 @@ pub fn sync_road_repair_report_system(
             let damage = roads.damage_map();
             let surface = format!("Surface: {:.0}% damaged", damage.at(a, b) * 100.0);
             if let Some(job) = repairs.as_deref().and_then(|r| r.job_on(a, b)) {
-                let status = repair_status(job, works.as_deref(), roads.wait_on(&job.spans));
+                let mut status = repair_status(job, works.as_deref(), roads.wait_on(&job.spans));
+                let open = works.as_deref().and_then(|w| w.works.get(&job.works_id)).filter(|row| !row.closed && !job.closing);
+                if let (Some(row), Some(snapshot)) = (open, snapshot.as_deref()) {
+                    for l in shortage_lines(&snapshot.0, catalog.as_deref(), row.owner, &row.short()) {
+                        status.push('\n');
+                        status.push_str(&l);
+                    }
+                }
                 let own = job.owner_slot == OwnerId::PLAYER.0 && !job.mended && !job.closing;
                 return HudRoadRepairReport {
                     line: format!("{surface}\n{status}"),

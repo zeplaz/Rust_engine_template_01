@@ -18,6 +18,11 @@ use crate::gui::hud::panel_drag::HudCardPlacements;
 use crate::economy::activation::BuildingDefinitionRef;
 use crate::economy::facility_inputs::FacilityInputs;
 use crate::economy::facility_report::facility_report_lines;
+use crate::economy::logistics::orders::construction_demand::{
+    manifest_material, site_accepts_materials, CONSTRUCTION_MATERIALS,
+};
+use crate::economy::logistics::orders::plugin::{LogisticsOrderSiteId, LogisticsOrdersSnapshotRes};
+use crate::economy::shortage_hint::shortage_lines;
 use crate::economy::resource_flow::{FacilityFlowState, ResourceFlowNode};
 use crate::gui::logistics_focus::HudLogisticsFocus;
 use crate::gui::style::{CmdUiMonoFont, UiPalette};
@@ -54,13 +59,50 @@ pub(crate) struct RefitButton {
     to_catalog: String,
 }
 
+/// Material the focused building site waits for that the player has none of anywhere.
+#[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
+pub struct HudSiteShortage {
+    pub site: Option<Entity>,
+    pub lines: Vec<String>,
+}
+
+/// Sole writer of [`HudSiteShortage`].
+pub fn sync_site_shortage_system(
+    focus: Res<HudLogisticsFocus>,
+    snapshot: Option<Res<LogisticsOrdersSnapshotRes>>,
+    catalog: Option<Res<BuildingDefinitionRegistry>>,
+    sites: Query<(&ConstructionSite, &SiteResourceManifest, &LogisticsOrderSiteId)>,
+    mut shortage: ResMut<HudSiteShortage>,
+) {
+    let next = focus
+        .tracked_entity
+        .zip(snapshot)
+        .and_then(|(e, snapshot)| {
+            let (site, manifest, id) = sites.get(e).ok()?;
+            let owner = snapshot.0.site(id.0).filter(|_| site_accepts_materials(site.phase))?.owner;
+            let missing: Vec<(String, f32)> = CONSTRUCTION_MATERIALS
+                .iter()
+                .map(|&tag| {
+                    let (required, delivered) = manifest_material(manifest, tag);
+                    (tag.to_owned(), required - delivered)
+                })
+                .collect();
+            let lines = shortage_lines(&snapshot.0, catalog.as_deref(), owner, &missing);
+            Some(HudSiteShortage { site: Some(e), lines })
+        })
+        .unwrap_or_default();
+    if *shortage != next {
+        *shortage = next;
+    }
+}
+
 /// Default distance of the card from the window's top-right corner (logical px).
 const CARD_ANCHOR_RIGHT_TOP: Vec2 = Vec2::new(12.0, 120.0);
 
 #[allow(clippy::type_complexity)]
 pub fn sync_facility_info_card_system(
     mut commands: Commands,
-    focus: Res<HudLogisticsFocus>,
+    focus: (Res<HudLogisticsFocus>, Option<Res<HudSiteShortage>>),
     sites: (
         Query<(
         &ConstructionSite,
@@ -93,6 +135,7 @@ pub fn sync_facility_info_card_system(
     style: (Option<Res<UiPalette>>, Option<Res<CmdUiMonoFont>>, Res<HudCardPlacements>),
 ) {
     let (palette, mono, placements) = style;
+    let (focus, shortage) = focus;
     let (field, flooding) = water;
     let (sites, other_sites) = sites;
     let (registry, upgrades) = refits;
@@ -145,6 +188,9 @@ pub fn sync_facility_info_card_system(
                 if let Some(area) = cols.and_then(damaged_area_line) {
                     lines.insert(2, area);
                 }
+            }
+            if let Some(s) = shortage.as_deref().filter(|s| s.site == Some(entity)) {
+                lines.extend(s.lines.iter().cloned());
             }
             lines.extend(hazard_lines(fire, flooding.as_deref(), footprint.map_or(&[], |f| f.tiles.as_slice())));
             if let Some(note) = recall {
@@ -484,6 +530,49 @@ mod tests {
         );
         let note = SiteRecallNote { from_revision: 2, to_revision: 3, reason: "blocked door".into() };
         assert_eq!(recall_line(&note), "Revision 2 recalled · revision 3 applied (blocked door)");
+    }
+
+    #[test]
+    fn a_building_site_nobody_can_supply_says_so() {
+        use crate::economy::logistics::orders::model::{OwnerId, SiteId};
+        use crate::economy::logistics::orders::snapshot::{LogisticsOrdersSnapshot, SiteRole, SiteRow};
+        let snap = LogisticsOrdersSnapshot {
+            sites: vec![SiteRow {
+                id: SiteId(3),
+                name: "site".into(),
+                owner: OwnerId::PLAYER,
+                role: SiteRole::Construction,
+                world_xz: [0.0; 2],
+                tile: [0; 2],
+                stock: Vec::new(),
+                priority: 8,
+            }],
+            ..Default::default()
+        };
+        let mut app = App::new();
+        app.insert_resource(LogisticsOrdersSnapshotRes(snap))
+            .init_resource::<HudLogisticsFocus>()
+            .init_resource::<HudSiteShortage>()
+            .add_systems(Update, sync_site_shortage_system);
+        let site = app
+            .world_mut()
+            .spawn((
+                ConstructionSite {
+                    site_id: 1,
+                    owner: Entity::PLACEHOLDER,
+                    archetype: crate::strategic::SiteArchetype::Factory,
+                    phase: crate::strategic::SiteConstructionPhase::Foundation,
+                    operational_readiness: 0.0,
+                },
+                SiteResourceManifest { steel_required: 30.0, delivered_steel: 10.0, ..Default::default() },
+                LogisticsOrderSiteId(SiteId(3)),
+            ))
+            .id();
+        app.world_mut().resource_mut::<HudLogisticsFocus>().tracked_entity = Some(site);
+        app.update();
+        let shortage = app.world().resource::<HudSiteShortage>();
+        assert_eq!(shortage.site, Some(site));
+        assert!(shortage.lines.iter().any(|l| l.contains("any Steel left: 20 t missing")), "{:?}", shortage.lines);
     }
 
     #[test]

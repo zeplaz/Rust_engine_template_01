@@ -9,6 +9,7 @@ use bevy::prelude::*;
 
 use crate::construction::corridor_works::{merged_bill, CorridorWorksBook, CorridorWorksSite};
 use crate::construction::lots::{YardExtension, YardExtensions};
+use crate::construction::BuildingDefinitionRegistry;
 use crate::construction::site_staging::{
     bill_text, boxes_touch, pave_bill, yard_box, DepotYard, LotPlan, LotPlanQueue, TruckLot, YardTier,
 };
@@ -16,6 +17,7 @@ use crate::economy::logistics::orders::model::{CargoKind, OwnerId, SiteId};
 use crate::economy::logistics::orders::plugin::{LogisticsOrderRequest, LogisticsOrderSiteId, LogisticsOrdersSnapshotRes};
 use crate::economy::logistics::orders::sim::LogisticsOrderCommand;
 use crate::economy::logistics::orders::snapshot::{LogisticsOrdersSnapshot, SiteRole};
+use crate::economy::shortage_hint::shortage_lines;
 use crate::gui::logistics_focus::HudLogisticsFocus;
 use crate::gui::style::widgets::{spawn_button, spawn_section_header, UiButton, UiButtonVariant, UiKit, FONT_SMALL, GAP};
 use crate::gui::DeprecatedInteraction;
@@ -98,6 +100,7 @@ pub struct YardIds<'w, 's> {
     >,
     lots: Query<'w, 's, (&'static TruckLot, &'static DepotYard, Option<&'static YardTier>)>,
     works: Option<Res<'w, CorridorWorksBook>>,
+    catalog: Option<Res<'w, BuildingDefinitionRegistry>>,
     plans: Option<Res<'w, LotPlanQueue>>,
     extensions: Option<Res<'w, YardExtensions>>,
 }
@@ -276,15 +279,24 @@ pub fn truck_yard_lines(snap: &LogisticsOrdersSnapshot, depot: SiteId, capacity:
     )
 }
 
-/// Road works yard readout: each line it serves with its delivered share, what is still short, and
-/// the trucks heading there.
+/// Road works yard readout: each line it serves with its delivered share, what is still short (and
+/// what the player has none of anywhere), and the trucks heading there.
 #[must_use]
-pub fn works_yard_lines(book: &CorridorWorksBook, yard: CorridorWorksSite, snap: &LogisticsOrdersSnapshot, id: SiteId) -> String {
+pub fn works_yard_lines(
+    book: &CorridorWorksBook,
+    yard: CorridorWorksSite,
+    snap: &LogisticsOrdersSnapshot,
+    id: SiteId,
+    catalog: Option<&BuildingDefinitionRegistry>,
+) -> String {
     let lines: Vec<String> = book
         .open_at(yard)
         .map(|w| format!("  {:<14} {:>5.0} m  {:>3.0}% supplied", w.what, w.length_m, (w.delivered_ratio() * 100.0).floor()))
         .collect();
-    let short: Vec<String> = merged_bill(None, book.open_at(yard))
+    let bill = merged_bill(None, book.open_at(yard));
+    let missing: Vec<(String, f32)> = bill.iter().map(|m| (m.cargo.clone(), m.needed - m.delivered)).collect();
+    let none_left: String = shortage_lines(snap, catalog, yard.owner, &missing).iter().map(|l| format!("\n{l}")).collect();
+    let short: Vec<String> = bill
         .iter()
         .filter(|m| m.delivered < m.needed)
         .map(|m| format!("  {:<12} {:>5.0} of {:.0}", m.cargo, m.delivered, m.needed))
@@ -293,7 +305,7 @@ pub fn works_yard_lines(book: &CorridorWorksBook, yard: CorridorWorksSite, snap:
     let ending = if is_lot { "Done when all of it is here" } else { "Cleared away when these lines are supplied" };
     let coming = snap.vehicles.iter().filter(|v| v.to == id && v.at != id).count();
     format!(
-        "Building ({}):\n{}\nStill short, delivered so far:\n{}\nTrucks on the way: {coming}\n{ending}",
+        "Building ({}):\n{}\nStill short, delivered so far:\n{}\nTrucks on the way: {coming}\n{ending}{none_left}",
         lines.len(),
         lines.join("\n"),
         if short.is_empty() { "  nothing".to_owned() } else { short.join("\n") },
@@ -357,7 +369,7 @@ pub fn sync_yard_card_section_system(
             )
         }
         YardKind::Works(site) => {
-            ids.works.as_deref().map(|book| works_yard_lines(book, site, &snapshot.0, yard)).unwrap_or_default()
+            ids.works.as_deref().map(|book| works_yard_lines(book, site, &snapshot.0, yard, ids.catalog.as_deref())).unwrap_or_default()
         }
     };
     if sections.iter().any(|(_, s, shown, sides)| s.0 == yard && *shown == offer && *sides == extend) {
@@ -456,6 +468,47 @@ pub fn yard_offer_button_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_works_yard_says_what_nobody_has_and_who_makes_it() {
+        use crate::construction::corridor_works::{CorridorWorks, WorksMaterial};
+        use crate::economy::logistics::orders::snapshot::SiteRow;
+        let at = Vec2::new(10.0, 0.0);
+        let mut book = CorridorWorksBook::default();
+        book.works.insert(1, CorridorWorks {
+            segment_id: 7,
+            owner: OwnerId::PLAYER,
+            what: "Gravel road".into(),
+            mid: at,
+            yard: at,
+            other_bank: None,
+            length_m: 100.0,
+            bill: vec![WorksMaterial { cargo: "Gravel".into(), needed: 60.0, delivered: 0.0 }],
+            last_source: None,
+            site: None,
+            closed: false,
+        });
+        let snap = LogisticsOrdersSnapshot {
+            sites: vec![SiteRow {
+                id: SiteId(1),
+                name: "yard".into(),
+                owner: OwnerId::PLAYER,
+                role: SiteRole::Construction,
+                world_xz: [0.0; 2],
+                tile: [0; 2],
+                stock: Vec::new(),
+                priority: 8,
+            }],
+            ..Default::default()
+        };
+        let catalog = crate::construction::building_definitions::load_building_definitions_from_dir(
+            &crate::construction::building_definitions::default_buildings_dir(),
+        );
+        let yard = CorridorWorksSite { owner: OwnerId::PLAYER, anchor: at };
+        let text = works_yard_lines(&book, yard, &snap, SiteId(1), Some(&catalog));
+        assert!(text.contains("any Gravel left: 60 t missing"), "{text}");
+        assert!(text.contains("Aggregate quarry / mine"), "{text}");
+    }
 
     #[test]
     fn yard_section_systems_have_disjoint_queries() {
