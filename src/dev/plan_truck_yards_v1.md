@@ -26,6 +26,23 @@ off-road ramp.
 - Narrow systems (≤ 8 params): tool input, validation, commit, bay layout and drawing are separate
   systems.
 
+## Yard tiers
+
+Proposed 2026-12-23 at the user's request; numbers are a first pass and not yet confirmed.
+
+| Tier | Price | What it gives |
+|---|---|---|
+| Gravel | 10 Gravel a tile, the same as a gravel road. The base's own yard is free | Parking bays |
+| Paved | 13 Gravel and 2 Cement a tile, the same as a paved road; an upgrade pays the difference | Trucks pull in and out faster, and rain does not slow them in the yard |
+| Yard buildings | Each its own bill | Workshop: faster truck repairs. Shed: trucks under cover. A fuel point only makes sense once trucks use fuel; today they do not |
+
+- Buildings are placed one by one inside a paved lot and take bay space, so a player trades parking
+  for service.
+- The base yard keeps basic repairs, so nobody is locked out without a workshop.
+- Agency: players choose which yard to improve. Room: buildings use the yard's own ground.
+  Readability: surface and buildings show the tier without opening a card.
+- Build order: gravel price (TY-LOTS), paved surface, workshop, then the others if they earn a place.
+
 ## Still open
 
 - [Truck continuity](plan_roads_v1.md#truck-continuity-and-surface-contact) at arrival, bay assignment and departure. Preserve the existing idle overflow policy. Verify a truck waits at an identifiable access point or is accounted for in the shed. The bay card must reconcile occupied, waiting and on-road counts even when actors are hidden.
