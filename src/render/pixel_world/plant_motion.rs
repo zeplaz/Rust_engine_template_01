@@ -3,6 +3,8 @@
 //!
 //! **Read only.** Both follow [`PlantOutlets`] (sole writer: the exhaust domain), the same outlets
 //! the plumes and the flare flame rise from, so a fan stops and a flare goes dark with its plant.
+//! With reduced motion the blades and the firelight hold still; the exhaust domain's still mark
+//! keeps showing which plants run.
 
 use std::collections::HashMap;
 
@@ -112,6 +114,15 @@ fn spin(angle: f32, speed: f32, target: f32, dt: f32) -> (f32, f32) {
     ((angle + speed * dt).rem_euclid(std::f32::consts::TAU), speed)
 }
 
+/// [`spin`], or with reduced motion the blades held where they are. The speed still follows the
+/// load, so turning the option off shows the right motion at once.
+fn turn_fan(angle: f32, speed: f32, target: f32, dt: f32, still: bool) -> (f32, f32) {
+    if still {
+        return (angle, target);
+    }
+    spin(angle, speed, target, dt)
+}
+
 /// Where an outlet stands in the voxel world, on the highest ground under its site.
 fn outlet_pos(o: &PlantOutlet, field: &PixelWorldTerrainField, above_m: f32) -> Option<Vec3> {
     let mut ground = f32::NEG_INFINITY;
@@ -138,6 +149,7 @@ pub(crate) fn sync_plant_fans(
     let secs = time.as_deref().map_or(0.0, |t| t.secs);
     let dt = state.last_secs.replace(secs).map_or(0.0, |last| (secs - last).rem_euclid(SIM_VISUAL_WRAP_S));
     let on = pixel_world_on(&mode, &cam, &field) && cam.px_per_tile >= FAN_MIN_PX_PER_TILE;
+    let still = outlets.as_deref().is_some_and(|o| o.still);
     let fans: Vec<&PlantOutlet> = outlets.as_deref().filter(|_| on)
         .map_or_else(Vec::new, |o| o.rows.iter().filter(|o| o.fan).collect());
     let PlantFanState { mesh, material, fans: known, .. } = &mut *state;
@@ -158,7 +170,7 @@ pub(crate) fn sync_plant_fans(
             scale: Vec3::new(across, field.units_per_metre, across),
         };
         if let Some(fan) = known.get_mut(&(o.site, o.slot)) {
-            (fan.angle, fan.speed) = spin(fan.angle, fan.speed, target, dt);
+            (fan.angle, fan.speed) = turn_fan(fan.angle, fan.speed, target, dt, still);
             if let Ok((mut tf, mut vis)) = placed.get_mut(fan.entity) {
                 tf.set_if_neq(pose(fan.angle));
                 vis.set_if_neq(Visibility::Inherited);
@@ -190,6 +202,11 @@ fn flare_flicker(secs: f32, phase: f32) -> f32 {
     0.85 + 0.09 * (t * 9.1).sin() + 0.06 * (t * 15.7 + 1.3).sin()
 }
 
+/// Firelight brightness; reduced motion holds it at the flicker's middle.
+fn flare_brightness(secs: f32, phase: f32, still: bool) -> f32 {
+    if still { 0.85 } else { flare_flicker(secs, phase) }
+}
+
 /// Night firelight under the burning flares nearest the camera.
 pub(crate) fn sync_flare_lights(
     mut commands: Commands,
@@ -203,6 +220,7 @@ pub(crate) fn sync_flare_lights(
     let night_k = lamp_night_strength(night.as_deref().map_or(0.0, |n| n.night_factor));
     // By day the sun drowns the flame's light, as it does the lamps'.
     let on = cam.active && field.is_ready() && night_k > 0.4;
+    let still = outlets.as_deref().is_some_and(|o| o.still);
     let mut burning: Vec<&PlantOutlet> = outlets.as_deref().filter(|_| on).map_or_else(Vec::new, |o| {
         o.rows.iter().filter(|o| o.kind == EmitterKind::Flare && o.work > 0.0).collect()
     });
@@ -236,7 +254,7 @@ pub(crate) fn sync_flare_lights(
             continue;
         };
         tf.translation = at;
-        light.intensity = FLARE_LUMENS * night_k * o.work.min(1.0).sqrt() * flare_flicker(secs, f32::from(o.slot));
+        light.intensity = FLARE_LUMENS * night_k * o.work.min(1.0).sqrt() * flare_brightness(secs, f32::from(o.slot), still);
         vis.set_if_neq(Visibility::Inherited);
     }
 }
@@ -261,6 +279,15 @@ mod tests {
         }
         assert!(speed < 0.01);
         assert_eq!(spin(1.0, full, full, 0.0).0, 1.0, "a paused game holds the blades still");
+    }
+
+    #[test]
+    fn reduced_motion_holds_the_blades_and_the_firelight() {
+        let full = fan_target_speed(1.0);
+        assert_eq!(turn_fan(1.0, full, full, 0.5, true).0, 1.0, "a running fan stands still");
+        assert!(turn_fan(1.0, full, full, 0.1, false).0 > 1.0, "and turns again with the option off");
+        assert_eq!(turn_fan(1.0, full, 0.0, 0.5, true), (1.0, 0.0), "a plant that stopped stays stopped");
+        assert!((0..50).all(|i| flare_brightness(i as f32 * 0.05, 0.0, true) == 0.85));
     }
 
     #[test]

@@ -182,6 +182,8 @@ pub struct PlantOutlet {
 #[derive(Resource, Default, Debug)]
 pub struct PlantOutlets {
     pub rows: Vec<PlantOutlet>,
+    /// The player's Reduced motion option: moving parts and firelight hold still.
+    pub still: bool,
 }
 
 impl ExhaustOutlet {
@@ -364,9 +366,12 @@ fn standing_outlets(row: &SiteOperatingRow, packages: Option<&StudioPackageBook>
 pub fn publish_plant_outlets(
     frame: Res<SiteOperatingFrame>,
     packages: Option<Res<StudioPackageBook>>,
+    motion: Option<Res<ReducedMotionSettings>>,
     mut out: ResMut<PlantOutlets>,
     mut seen: Local<Option<u64>>,
 ) {
+    // Ahead of the early return: the option can change while no plant does.
+    out.still = motion.is_some_and(|m| m.enabled);
     if *seen == Some(frame.revision) && !packages.as_ref().is_some_and(|p| p.is_changed()) {
         return;
     }
@@ -1053,6 +1058,20 @@ mod tests {
         app.world_mut().resource_mut::<SimControlState>().paused = false;
         step(&mut app, 0.5);
         assert_eq!(book(&app).live[0].age_s, ages[0] + 0.5);
+    }
+
+    #[test]
+    fn the_outlets_follow_the_reduced_motion_option_at_once() {
+        let mut app = exhaust_app(1.0);
+        app.init_resource::<PlantOutlets>();
+        app.add_systems(Update, publish_plant_outlets);
+        step(&mut app, 0.1);
+        assert!(!app.world().resource::<PlantOutlets>().still);
+        for enabled in [true, false] {
+            app.insert_resource(ReducedMotionSettings { enabled });
+            step(&mut app, 0.1);
+            assert_eq!(app.world().resource::<PlantOutlets>().still, enabled);
+        }
     }
 
     #[test]
