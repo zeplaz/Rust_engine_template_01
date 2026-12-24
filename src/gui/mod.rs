@@ -50,6 +50,8 @@ mod options_keybindings_ui;
 mod options_day_length_ui;
 mod options_street_lights_ui;
 mod options_reduced_motion_ui;
+mod options_toggle_section;
+mod options_window_ui;
 mod panel_presence;
 mod logistics_focus;
 mod authoritative_viewport;

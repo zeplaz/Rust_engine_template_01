@@ -149,6 +149,8 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 | Minimap heat | src/render/minimap_compositor/pass.rs | run_minimap_compositor_pass consumes the snapshot via fill_operational_heat_layers in src/render/minimap_compositor/composite.rs |
 | HUD markers | src/gui/hud/minimap_markers.rs | collect_minimap_markers_system and collect_minimap_air_markers_system feed sync_minimap_marker_nodes_system independently of the heat layers. |
 | Clouds over the voxel view | src/render/weather_vfx/cloud_field.rs | CloudPopulation, written only by advance_cloud_population. src/render/pixel_world/clouds.rs draws it and src/render/weather_vfx/cloud_shade.rs dims the sun with it. |
+| Two-way player options (shared section) | src/gui/options_toggle_section.rs | OptionToggle, add_option_toggle; used by reduced motion and the window option |
+| Framed or full-screen window (Alt+Enter) | src/gui/options_window_ui.rs | WindowSettings (writers: its section, window_shortcut); apply_window_mode is the sole writer of the primary window's mode |
 | Reduced motion option | src/gui/options_reduced_motion_ui.rs | ReducedMotionSettings, set from the player options; read by src/render/particle_domains/exhaust.rs. |
 | Faction relations load | src/io/save/faction_relations_overlay.rs | FactionRelationsHydrateState: relations are read once per load; reset by apply_play_hydrate_reset_a_system. |
 | Logistics window advice | src/gui/logistics_orders_advice.rs | Wording for held-up orders, focus after a refresh, scroll limit. Pure functions used by logistics_orders_panel.rs. |
