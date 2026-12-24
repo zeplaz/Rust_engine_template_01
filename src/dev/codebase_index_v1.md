@@ -94,9 +94,14 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Yard placement and capacity | src/construction/site_staging.rs | SiteStagingArea, DepotYard, TruckLot, LotPlanQueue, GroundHeights, YardWait, YardTier, WaitingLot, FirstYard |
 | Free sides a yard can grow to | src/construction/lots.rs | YardExtensions, YardExtension |
 | First truck arrivals (sole owner) | src/economy/logistics/orders/fleet_arrival.rs | HandLaidFirstYard, WaitingTrucks |
-| Road repair orders (sole writer of the queue) | src/construction/corridor_works/road_repair.rs | RoadRepairQueue, RoadRepairRequest, RoadRepairJob |
+| Paved yard loading time | src/economy/logistics/orders/yard_surface.rs | PAVED_YARD_HANDLING_MUL, `sync_paved_yards_system` writes `LogisticsOrderSim::paved_yards` |
+| Trains whose yard is gone or hostile | src/economy/logistics/orders/train_care.rs | `LogisticsOrderSim::train_hold`, `RailBoard::reach` |
+| AI yard extension for waiting trucks | src/ai/faction/truck_yard.rs | `ai_extend_yard_for_waiting_trucks_system` queues in `LotPlanQueue` |
+| Strikes that can never fire | src/combat/fire_mission/stuck.rs | `end_impossible_strikes_system`, `release_ended_fire_tasks_system`; `FirePlatformStand` keeps a battery's place |
+| Stored ground of ready-made maps | src/terrain/generation/stored_ground.rs | `OpenPremadeMap` opens one in a single pass |
+| Road repair orders (sole writer of the queue) | src/construction/corridor_works/road_repair.rs | RoadRepairQueue, RoadRepairRequest, RoadRepairCancel, RoadRepairJob |
 | Road damage; drains finished repairs | src/economy/logistics/road_condition.rs | RoadConditionBook, RoadMendQueue |
-| Saved bridges, links, road damage and formations | src/io/save/corridor_books_overlay.rs, road_repairs_overlay.rs, formations_overlay.rs | CorridorBooksOverlaySnapshot, FormationsOverlaySnapshot |
+| Saved bridges, links, road damage and formations | src/io/save/corridor_books_overlay.rs, road_repairs_overlay.rs, formations_overlay.rs | CorridorBooksOverlaySnapshot, FormationsOverlaySnapshot, SavedVehicleDamage, SavedDroneMissions |
 | Truck road entry and exit | src/economy/logistics/routes.rs | truck_road_route ranks passable road connections for RoadRouteWorld. The planner in src/systems/navigation/road_vehicles_motion.rs still compares the result with cross-country travel. |
 | Industrial activation | src/economy/activation/bridge.rs | IndustrialActivationPlugin |
 | Backup power | src/economy/backup_power.rs | BackupPower (sole writer update_backup_power_system), BackupUnit, BackupRating, BackupFuel. Solar, gas and diesel units carry what the grid does not; facility_inputs adds the share. |

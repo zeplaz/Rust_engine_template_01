@@ -3504,6 +3504,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** The shared fixture holds the preview and the game to one shape. [Plan](plan_vehicle_parts_v1.md).
 - **Acceptance & Verification Gate:** Turn the turret and raise the gun in the preview. Move pivots with undo. The page warns when the gun passes through the hull, which `ifv_01` does today. Posing never changes the saved vehicle.
 - **Evidence 2026-12-23:** In code: turret and gun pose in the preview, pivots move with undo, and the page warns when the gun passes through the hull. Tests pass. `ifv_01` and `recon_01` warn; their files are untouched. Open: a look at the page.
+- **Evidence 2026-12-24:** In code already: turret and gun sliders, pivots with undo, hull warnings; 19 Python tests pass. Left: a look at the live page, and whether to change `ifv_01` and `recon_01`, whose level guns sit inside the hull.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_voxel_mesher
@@ -3884,6 +3885,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Trade-off:** Agency: the player orders each repair and sees its price first. Room: material is dropped at the end of the break, clear of junctions. Readability: the road card names what is missing or what it waits for.
 - **Acceptance & Verification Gate:** A repair waits for the water to go, is hauled, then takes off the damage it was billed for. Play check: break a road, order its repair, watch it reopen.
 - **Evidence 2026-12-24:** Tests pass. Left: a repair seen finished in a game. A repair cannot be cancelled, and trucks on a flooded stretch stay held.
+- **Evidence 2026-12-24:** In code: a repair can be cancelled from the road card and its material goes back to the nearest depot; damage stays on its road when roads are split or merged. Left: a game check.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_repair
@@ -3919,6 +3921,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** Same rules for every yard. The view does not move simulated trucks.
 - **Acceptance & Verification Gate:** Trucks go bay, entrance, road. Bare ground is no wider than the slope needs. Play check: watch the dam opening for a minute; no truck crosses grass beside a yard.
 - **Found 2026-12-24 (pictures `open2`):** The yard stands beside the road with a short road in. Trucks still leave over its top edge. Wide bare strips lie above and below it, and brown squares follow the slanted road. The AI yard still has no way in.
+- **Evidence 2026-12-24:** In code: trucks at a works yard stand in bays and leave by the side facing the road; new works clear only their own trees, and stands age by game days instead of frames. 3,852 tests pass; 3 river tests of other open work fail. Left: a game check of both; trucks still cross the grass between a works yard and its road; burning may move unburnt trees nearby; the AI's first yard is chosen without asking whether a road can reach it (`attach_depot_yard_system`).
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib truck_view
