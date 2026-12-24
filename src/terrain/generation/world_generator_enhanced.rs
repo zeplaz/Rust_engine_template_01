@@ -55,7 +55,7 @@ pub use crate::terrain::generation::polygon_world_semantics::{
 };
 
 // World generation parameters structure
-#[derive(Resource, Clone)]
+#[derive(Resource, Clone, Debug)]
 pub struct WorldGenParams {
     // General settings
     pub width: u32,
@@ -300,13 +300,13 @@ pub(crate) struct TileSpawnData {
 }
 
 /// Raster produced on a background thread (`rayon` per row), then consumed for batched ECS spawns.
-struct PrecomputedTiling {
-    height_grid: Vec<f32>,
+pub(super) struct PrecomputedTiling {
+    pub(super) height_grid: Vec<f32>,
     /// Same layout as `height_grid` — feeds moisture-weighted flow accumulation in hydrology.
-    moisture_grid: Vec<f32>,
-    cells: Vec<TileSpawnData>,
+    pub(super) moisture_grid: Vec<f32>,
+    pub(super) cells: Vec<TileSpawnData>,
     /// What the ice left, when the glacial pass ran.
-    ice: Option<GlacialHistory>,
+    pub(super) ice: Option<GlacialHistory>,
 }
 
 #[inline]
@@ -1088,6 +1088,7 @@ fn world_gen_pipeline_tick(
         let tiles = (run_params.width as u64).saturating_mul(run_params.height as u64);
 
         if phase == WorldGenPhase::Full
+        let keep_ground = std::mem::take(&mut pending.2);
             && (tiles > MAX_WORLD_GEN_TILES
                 || run_params.width > MAX_WORLD_GEN_AXIS
                 || run_params.height > MAX_WORLD_GEN_AXIS)
@@ -1181,14 +1182,21 @@ fn world_gen_pipeline_tick(
         let height_thread = run_params.height;
         let (tx, rx) = unbounded();
         std::thread::spawn(move || {
-            let pre = compute_tiling_parallel(
-                run_params_thread,
-                regions_thread,
-                kernels_thread,
-                w,
-                height_thread,
-                edited.as_ref(),
-            );
+            let make = || {
+                compute_tiling_parallel(
+                    run_params_thread.clone(),
+                    regions_thread,
+                    kernels_thread.clone(),
+                    w,
+                    height_thread,
+                    edited.as_ref(),
+                )
+            };
+            let pre = if keep_ground {
+                super::stored_ground::stored_or_made(&run_params_thread, &kernels_thread, make)
+            } else {
+                make()
+            };
             let _ = tx.send(pre);
         });
 
@@ -1539,7 +1547,37 @@ pub struct GenerateWorldEvent {
 
 /// When `Some`, `generate_world` will run once for that phase and then clear.
 #[derive(Resource, Default)]
-struct WorldGenPending(Option<WorldGenPhase>, Option<EditedGround>);
+struct WorldGenPending(
+    Option<WorldGenPhase>,
+    Option<EditedGround>,
+    /// Read the ground from disk, or store it there once made.
+    bool,
+);
+
+/// Make a map with fixed settings the world in one pass, without the generator's preview.
+#[derive(Message)]
+pub struct OpenPremadeMap {
+    pub params: WorldGenParams,
+    /// The same map opens on every launch, so its ground is kept on disk.
+    pub keep_ground: bool,
+}
+
+fn apply_open_premade_map(
+    mut events: MessageReader<OpenPremadeMap>,
+    mut params: ResMut<WorldGenParams>,
+    mut pending: ResMut<WorldGenPending>,
+    job: Res<WorldGenJobSlot>,
+) {
+    let Some(ev) = events.read().last() else {
+        return;
+    };
+    if job.0.is_some() {
+        warn!("World generation already running; the ready-made map was not opened.");
+        return;
+    }
+    params.clone_from(&ev.params);
+    *pending = WorldGenPending(Some(WorldGenPhase::Full), None, ev.keep_ground);
+}
 
 /// Lay rivers, water and towns on ground from the map editor and make it the world.
 #[derive(Message)]
@@ -1559,7 +1597,7 @@ fn apply_play_edited_ground(
         return;
     }
     params.field_storage = TerrainFieldStorage::ChunkCellMatrixAuthoritative;
-    *pending = WorldGenPending(Some(WorldGenPhase::Full), Some(ev.0.clone()));
+    *pending = WorldGenPending(Some(WorldGenPhase::Full), Some(ev.0.clone()), false);
 }
 
 #[derive(Message)]
@@ -1610,6 +1648,7 @@ impl Plugin for WorldGeneratorPlugin {
                 (
                     apply_generate_world_request,
                     apply_play_edited_ground,
+            .add_message::<OpenPremadeMap>()
                     cancel_active_world_gen_on_request,
                     world_gen_pipeline_tick,
                     super::world_chunks::sync_world_chunks,
@@ -1618,6 +1657,7 @@ impl Plugin for WorldGeneratorPlugin {
                         // The water takes its bed from the chunks, so they must hold the ground first.
                         .before(crate::systems::water::seed_surface_water_system),
                     world_gen_apply_completion,
+                    apply_open_premade_map,
                 )
                     .chain(),
             );
@@ -1715,7 +1755,7 @@ fn apply_generate_world_request(
             NextState::set_if_different(&mut *next_flow, WorldGenFlowState::NewWorldSetup);
         }
         params.clone_from(&ev.params);
-        *pending = WorldGenPending(Some(ev.phase), None);
+        *pending = WorldGenPending(Some(ev.phase), None, false);
     }
 }
 
@@ -1727,6 +1767,14 @@ pub(crate) fn generated_world_for_tests(
 ) -> (WorldGenParams, HydrologyResult, super::water_class::WorldWaterGrid, WorldGenDenseTerrainCache) {
     edited_world_for_tests(seed, extent, None)
 }
+/// The ground step of world generation on its own.
+#[cfg(test)]
+pub(super) fn made_ground_for_tests(p: &WorldGenParams) -> PrecomputedTiling {
+    let regions = generate_regions(p, &mut StdRng::seed_from_u64(p.seed));
+    let kernels = build_world_noise_kernels(p, &p.noise_sampling);
+    compute_tiling_parallel(p.clone(), regions, kernels, p.width as usize, p.height, None)
+}
+
 
 /// [`generated_world_for_tests`] on ground from the map editor.
 #[cfg(test)]

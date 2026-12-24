@@ -42,7 +42,7 @@ use crate::terrain::fire::fuel_depot_profile;
 use crate::terrain::world_map_scale::TileExtentPreset;
 use crate::terrain::world_map_scale::TerrainFieldStorage;
 use crate::terrain::generation::world_generator_enhanced::{
-    despawn_generated_world_entities, GenerateWorldEvent, WorldGenJobSlot, WorldGenParams,
+    despawn_generated_world_entities, GenerateWorldEvent, OpenPremadeMap, WorldGenJobSlot, WorldGenParams,
     WorldGenPhase, WorldGenProgress, WorldMarker,
 };
 use crate::terrain::generation::{chunk_world_origin, Chunk, ChunkCellMatrix};
@@ -186,7 +186,7 @@ fn post_enter_sim_frame_at_least(n: u32) -> impl Fn(Res<TestWorldHarness>) -> bo
 /// Road chain tiles for LOG-E01 / **S7P-LOG-001** (matches logistics live_proof harness).
 pub const S7P_LOGISTICS_CHAIN_TILES: [(u32, u32); 3] = [(0, 0), (1, 0), (2, 0)];
 
-/// Menu debug maneuver bootstrap — auto preview → full → enter world (UI stays open unless mode ② CLI).
+/// Menu debug maneuver bootstrap — make the world → enter it (UI stays open unless mode ② CLI).
 #[derive(Resource, Debug, Default)]
 pub struct DebugQuickWorldGenPending {
     pub active: bool,
@@ -196,7 +196,7 @@ pub struct DebugQuickWorldGenPending {
     pub test_scene: TestScene,
 }
 
-/// Arm menu debug flow: preview → full → sim. Caller should despawn world roots first.
+/// Arm menu debug flow: world → sim. Caller should despawn world roots first.
 pub fn arm_debug_quick_world_gen(
     pending: &mut DebugQuickWorldGenPending,
     harness: &mut TestWorldHarness,
@@ -225,7 +225,7 @@ impl Plugin for TestHarnessStatePlugin {
     }
 }
 
-/// Main-menu debug maneuver bootstrap only (preview → full → enter world).
+/// Main-menu debug maneuver bootstrap only (make the world → enter it).
 pub struct TestHarnessMenuPlugin;
 
 impl Plugin for TestHarnessMenuPlugin {
@@ -352,6 +352,33 @@ struct TestHarnessEnterWorld<'w> {
     next_wg: ResMut<'w, NextState<WorldGenState>>,
     next_pause: ResMut<'w, NextState<PauseState>>,
     next_base: ResMut<'w, NextState<BaseState>>,
+    open_map: MessageWriter<'w, OpenPremadeMap>,
+}
+
+/// Largest map whose ground is kept on disk (about 20 MB); the stress maps above it are made fresh.
+const KEPT_GROUND_MAX_TILES: u32 = 1024 * 1024;
+
+impl TestHarnessEnterWorld<'_> {
+    /// Make a fixed map the world in one pass, without the generator's panels or its preview.
+    fn open_premade_map(
+        &mut self,
+        next_flow: &mut NextState<WorldGenFlowState>,
+        params: &WorldGenParams,
+        fixed_scene: bool,
+    ) {
+        self.latch.reset_for_new_flow();
+        self.next_app.set(AppState::WorldGen);
+        self.next_wg.set(WorldGenState::Ready);
+        NextState::set_if_different(&mut *self.next_base, BaseState::Editor);
+        next_flow.set(WorldGenFlowState::PreviewReady);
+        self.world_gen_ui.visible = false;
+        self.preview_ui.window_open = false;
+        self.open_map.write(OpenPremadeMap {
+            params: params.clone(),
+            keep_ground: fixed_scene
+                && params.width.saturating_mul(params.height) <= KEPT_GROUND_MAX_TILES,
+        });
+    }
 }
 
 /// UI menu path: drive world-gen after **Debug: quick world gen** (does not use CLI `--test visual`).
@@ -363,7 +390,6 @@ fn debug_quick_world_bootstrap(
     progress: Res<WorldGenProgress>,
     job: Res<WorldGenJobSlot>,
     params: Res<WorldGenParams>,
-    mut gen_ev: MessageWriter<GenerateWorldEvent>,
     mut next_flow: ResMut<NextState<WorldGenFlowState>>,
     mut enter_world: TestHarnessEnterWorld,
     mut script_panel: ResMut<ScenarioScriptPanelState>,
@@ -413,38 +439,15 @@ fn debug_quick_world_bootstrap(
         harness.last_fire_rearm_frame = 0;
         harness.fire_rearm_fail_streak = 0;
             }
-            gen_ev.write(GenerateWorldEvent {
-                params: params.clone(),
-                phase: WorldGenPhase::Preview,
-            });
+            enter_world.open_premade_map(&mut next_flow, &params, pending.test_scene != TestScene::None);
             pending.phase = 1;
             info!(
                 target: "app_shell",
                 test_scene = pending.test_scene.menu_label(),
-                "Debug bootstrap: preview generation started"
+                "Debug bootstrap: world generation started"
             );
         }
         1 => {
-            if *flow.get() == WorldGenFlowState::NewWorldSetup {
-                if !busy {
-                    gen_ev.write(GenerateWorldEvent {
-                        params: params.clone(),
-                        phase: WorldGenPhase::Preview,
-                    });
-                }
-                return;
-            }
-            if *flow.get() != WorldGenFlowState::PreviewReady || busy {
-                return;
-            }
-            gen_ev.write(GenerateWorldEvent {
-                params: params.clone(),
-                phase: WorldGenPhase::Full,
-            });
-            pending.phase = 2;
-            info!(target: "app_shell", "Debug bootstrap: full generation started");
-        }
-        2 => {
             if *flow.get() != WorldGenFlowState::FullReady || busy {
                 return;
             }
@@ -691,6 +694,12 @@ fn test_world_bootstrap(
                     );
                 }
                 DebugManeuver::None => {}
+            }
+            // Only the panel layout check wants the generator on screen.
+            if maneuver != DebugManeuver::FrameScreen {
+                enter_world.open_premade_map(&mut next_flow, &params, true);
+                harness.phase = 3;
+                return;
             }
             ux_begin_world_gen_from_menu(
                 &mut enter_world.next_app,

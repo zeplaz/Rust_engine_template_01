@@ -13,6 +13,7 @@ pub mod glacial;
 pub mod river_channels;
 mod river_network;
 mod river_links;
+mod stored_ground;
 mod coast;
 pub mod edited_ground;
 pub mod world_chunks;

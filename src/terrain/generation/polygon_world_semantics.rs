@@ -32,6 +32,23 @@ pub enum MacroStrategicKind {
     AridBasin,
 }
 
+impl MacroStrategicKind {
+    /// Reads back `self as u8`. `None` for a number no kind has.
+    #[must_use]
+    pub const fn from_u8(v: u8) -> Option<Self> {
+        Some(match v {
+            0 => Self::Mixed,
+            1 => Self::MountainBarrier,
+            2 => Self::ValleyCorridor,
+            3 => Self::Floodplain,
+            4 => Self::HighPlateau,
+            5 => Self::CoastalLowland,
+            6 => Self::AridBasin,
+            _ => return None,
+        })
+    }
+}
+
 /// More accurate mental model: **terrain** semantics, not maneuver / operational strategy.
 pub type MacroTerrainSemantics = MacroStrategicKind;
 
