@@ -18,6 +18,7 @@ mod stand_overlay;
 mod atmosphere_clipmap_overlay;
 mod transport_overlay;
 mod corridor_books_overlay;
+mod power_damage_overlay;
 mod road_repairs_overlay;
 mod corridor_network_overlay;
 mod voxel_occupation_overlay;
@@ -114,6 +115,9 @@ pub use corridor_books_overlay::{
     build_corridor_books_overlay_refs, read_corridor_books_overlay, restore_corridor_books_on_play_load,
     write_corridor_books_overlay_on_save_flush, CorridorBooksOverlaySnapshot, CORRIDOR_BOOKS_OVERLAY_NAME,
     CORRIDOR_BOOKS_OVERLAY_REL_PATH,
+};
+pub use power_damage_overlay::{
+    build_power_damage_overlay_refs, restore_power_damage_on_play_load, write_power_damage_overlay_on_save_flush,
 };
 pub use road_repairs_overlay::{
     build_road_repairs_overlay_refs, restore_road_repairs_on_play_load, write_road_repairs_overlay_on_save_flush,

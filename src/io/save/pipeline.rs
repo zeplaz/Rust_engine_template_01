@@ -191,6 +191,7 @@ pub fn build_incremental_save_manifest(
             overlays.extend(crate::io::save::build_corridor_books_overlay_refs());
             overlays.extend(crate::io::save::build_road_repairs_overlay_refs());
             overlays.extend(crate::io::save::build_utility_overlay_refs());
+            overlays.extend(crate::io::save::build_power_damage_overlay_refs());
             overlays.extend(crate::io::save::build_weather_overlay_refs());
             overlays.extend(crate::io::save::build_destruction_overlay_refs());
             overlays.extend(crate::io::save::build_construction_sites_overlay_refs());
@@ -535,6 +536,9 @@ impl Plugin for WorldSaveSpinePlugin {
                         .after(crate::io::save::autosave::tick_world_save_autosave)
                         .before(crate::io::save::try_hydrate_transport_overlay_on_bundle_dir),
                     crate::io::save::write_utility_overlay_on_save_flush,
+                    crate::io::save::write_power_damage_overlay_on_save_flush
+                        .after(crate::io::save::dirty_queue::arm_save_flush_from_requests)
+                        .after(crate::io::save::autosave::tick_world_save_autosave),
                     crate::io::save::write_weather_overlay_on_save_flush,
                     crate::io::save::write_stand_overlay_on_save_flush,
                     crate::io::save::write_fire_overlay_on_save_flush,
@@ -569,7 +573,12 @@ impl Plugin for WorldSaveSpinePlugin {
                     )
                         .chain()
                         .before(crate::construction::execute_construction_plans_system),
-                    crate::io::save::try_hydrate_utility_overlay_on_bundle_dir,
+                    // Loaded in the load frame itself: power damage looks its nodes up by key.
+                    crate::io::save::try_hydrate_utility_overlay_on_bundle_dir
+                        .after(crate::io::save::apply_play_hydrate_reset_a_system),
+                    crate::io::save::restore_power_damage_on_play_load
+                        .after(crate::io::save::try_hydrate_utility_overlay_on_bundle_dir)
+                        .before(crate::io::save::apply_play_hydrate_reset_b_system),
                     crate::io::save::try_hydrate_weather_overlay_on_bundle_dir,
                     crate::io::save::try_hydrate_stand_overlay_on_bundle_dir,
                     crate::io::save::try_hydrate_voxel_occupation_on_bundle_dir,
