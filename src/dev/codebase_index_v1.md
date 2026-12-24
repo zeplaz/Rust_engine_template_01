@@ -73,6 +73,7 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Transport topology | src/infrastructure/transport/graph.rs | TransportGraph resource |
 | Road widths and cross-section bands | src/construction/road_look.rs | RoadBand, RoadBandKind, tier_width, road_cross_section |
 | Grid node health and knockout preview | src/construction/power_lines/node_damage.rs | PowerNodeDamageBook, PowerNodeHealth, PowerNodeKind, preview_island_offline_from_node_knockout |
+| What damaged a grid node | src/construction/power_lines/node_damage.rs | `PowerNodeHealth::causes`, `damage_node_by`, `damage_cause_line` |
 | Edge construction state | src/strategic/construction_book.rs | CorridorConstructionBook resource |
 | Transport simulation | src/systems/transport/mod.rs | TransportSimulationPlugin |
 | Freight routing and dispatch | src/economy/logistics/mod.rs | LogisticsThroughputPlugin, LogisticsSimulationSet |
@@ -96,8 +97,11 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | First truck arrivals (sole owner) | src/economy/logistics/orders/fleet_arrival.rs | HandLaidFirstYard, WaitingTrucks |
 | Paved yard loading time | src/economy/logistics/orders/yard_surface.rs | PAVED_YARD_HANDLING_MUL, `sync_paved_yards_system` writes `LogisticsOrderSim::paved_yards` |
 | Trains and trucks with no friendly end for their load | src/economy/logistics/orders/train_care.rs | `LogisticsOrderSim::vehicle_hold`, `RailBoard::reach` |
+| Why a truck stands | src/economy/logistics/orders/train_care.rs | `LogisticsOrderSim::idle_reason` → `IdleReason`; read by the vehicle card (`idle_line`) and the truck dump |
+| Broken trucks on the verge (view only) | src/presentation/truck_view.rs | `pull_broken_trucks_onto_verge`, `VergePull` |
 | AI yard extension for waiting trucks | src/ai/faction/truck_yard.rs | `ai_extend_yard_for_waiting_trucks_system` queues in `LotPlanQueue` |
 | Strikes that can never fire | src/combat/fire_mission/stuck.rs | `end_impossible_strikes_system`, `release_ended_fire_tasks_system`; `FirePlatformStand` keeps a battery's place |
+| Strikes waiting for dry firing ground | src/combat/fire_mission/stuck.rs | `wait_for_dry_ground_system` is the sole writer of `StrikePackage::dry_wait` (`DryWait`): retry every 5 s, give up after 300 s of sim time |
 | What a strike was aimed at | src/combat/fire_mission/types.rs | `AimedAt` on `TargetEntry`; `remember_strike_aim_system`, `finish_destroyed_targets_system` (stuck.rs) |
 | Stored ground of ready-made maps | src/terrain/generation/stored_ground.rs | `OpenPremadeMap` opens one in a single pass |
 | Road repair orders (sole writer of the queue) | src/construction/corridor_works/road_repair.rs | RoadRepairQueue, RoadRepairRequest, RoadRepairCancel, RoadRepairJob |
@@ -121,6 +125,7 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Trips | src/entities/production/power/trips.rs | PowerTripBook |
 | Power persistence | src/systems/production/serialization.rs | PowerSerializationPlugin |
 | Faction decisions | src/ai/faction/mod.rs | FactionAiPlugin, FactionAiSet |
+| AI answer to missing material | src/ai/faction/economy.rs | `shortages` reads demands and open road jobs (`EconomyView::works`); one site over the limit is allowed for a maker |
 | Faction start: bases, fleets, first formations | src/ai/faction/start.rs, start_ground.rs | FactionStartConfig, HqPlacement, FactionStartGround (one writer: survey_start_ground_system), StartGround, FactionHq. `NearestGoodGround` for generated worlds, `Tile` for authored maps |
 | Research | src/research/mod.rs | ResearchCapabilityPlugin, ResearchCommandQueue, ResearchSystemSet |
 | Combat registration | src/combat/mod.rs | CombatPlugin |
@@ -151,6 +156,7 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 | Clouds over the voxel view | src/render/weather_vfx/cloud_field.rs | CloudPopulation, written only by advance_cloud_population. src/render/pixel_world/clouds.rs draws it and src/render/weather_vfx/cloud_shade.rs dims the sun with it. |
 | Two-way player options (shared section) | src/gui/options_toggle_section.rs | OptionToggle, add_option_toggle; used by reduced motion and the window option |
 | Framed or full-screen window (Alt+Enter) | src/gui/options_window_ui.rs | WindowSettings (writers: its section, window_shortcut); apply_window_mode is the sole writer of the primary window's mode |
+| Loading cover at the start of play | src/gui/splash.rs | LoadingCover, LoadingCoverSet; lifts when `visible_world_built` (src/render/pixel_world/measure.rs) holds, or after 10 s; off under captures |
 | Reduced motion option | src/gui/options_reduced_motion_ui.rs | ReducedMotionSettings, set from the player options; read by src/render/particle_domains/exhaust.rs. |
 | Faction relations load | src/io/save/faction_relations_overlay.rs | FactionRelationsHydrateState: relations are read once per load; reset by apply_play_hydrate_reset_a_system. |
 | Logistics window advice | src/gui/logistics_orders_advice.rs | Wording for held-up orders, focus after a refresh, scroll limit. Pure functions used by logistics_orders_panel.rs. |

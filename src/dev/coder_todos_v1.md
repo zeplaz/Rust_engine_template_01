@@ -159,6 +159,7 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 76](#wave-76) - Truck yard tiers, road repair: TY-TIERS, ROAD-REPAIR
 - [Wave 77](#wave-77) - First yard, then trucks: FIRST-YARD
 - [Wave 78](#wave-78) - Yard entrance and ground: YARD-LOOK
+- [Wave 79](#wave-79) - Faults found on 2026-12-24: CLICK-OFFSET, WATER-FRAMES, START-HITCH, COVER-EDGE, POWER-DMG-SAVE
 
 ## Wave 1
 
@@ -1108,8 +1109,8 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** Cold-load a menu save starting with zero chunk entities. Verify restored chunks and overlays once creation completes. Requires a populated save and manual menu pass.
 - **Evidence 2026-12-23:** Finding, no code changed: loading from the menu despawns the world (`src/gui/app_shell.rs`) and no caller was found that rebuilds terrain; saved jobs for missing chunks are dropped silently (`src/io/save/apply.rs`). Decide which owner rebuilds the world on load. Also: `LogisticsOrdersHydrateState` is not reset by a load, so loading the same folder twice skips the orders, and `hydrate_strike_package_overlay_system` restores strike packages only once per program start.
-- **Note 2026-12-23:** Order and strike package reloads are fixed (SAVE-RELOAD). Still not reset on a load: the construction and plant demand books. If a load ever rebuilds terrain, it must do so before clearing jobs are restored, or they are dropped as belonging to an older world.
-- **Evidence 2026-12-23 (batch):** Checked: the order and strike package faults were already fixed. Found: the three delivery demand lists are not cleared on a load.
+- **Note 2026-12-23:** Order and strike package reloads are fixed (SAVE-RELOAD). If a load ever rebuilds terrain, it must do so before clearing jobs are restored, or they are dropped as belonging to an older world.
+- **Evidence 2026-12-23 (batch):** Checked: the order and strike package faults were already fixed. The three delivery demand lists are cleared on a load too (`reset_demand_book_on_play_load`, `orders/plugin.rs`; `demand_reload_tests` pass).
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib post_load_rebuild
@@ -1495,7 +1496,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/strategic/settlement/growth.rs`, `src/gui/construction_growth_inspector.rs` → `pub fn growth_proposal_tick_system(district_book: Res<DistrictBook>, pressure_book: Res<DevelopmentPressureBook>, saturation_book: Res<MarketSaturationBook>, mut queue: ResMut<GrowthProposalQueue>)`
 - **Hard Constraints (Bevy 0.20):** Keep the change local. Consume published state only. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** Expose independent Pr/Pc/Pi pressure toggles from existing district data. Confirm each layer and reset visually. See [the original growth plan](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_organic_growth_exec_001_v1.md).
-- **Evidence 2026-12-23 (batch):** In code: Homes, Shops, Industry and Clear switches show pressure per district on the minimap. Left: the main map; a look in play.
+- **Evidence 2026-12-23 (batch):** In code: Homes, Shops, Industry and Clear switches show pressure per district on the minimap, the top-down map and the voxel view (`src/render/world_map_front_mesh.rs`). Left: a look in play.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib settlement::
@@ -2297,6 +2298,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/io/save/stand_overlay.rs`, `src/systems/ecology/cell_stand.rs` → `pub fn capture_chunk_cell_stand(`
 - **Hard Constraints (Bevy 0.20):** Save the age since the burn and rebuild the absolute time on load. Do not restore sim time: combat relaxation, bridge fire damage and the water solver cannot take a jump. Keep negative values as never burnt.
 - **Acceptance & Verification Gate:** First reproduce it with a save at a late sim time loaded into a fresh app. Test: the stand keeps its age and regrowth stage after a restart and after loading an earlier save in the same session.
+- **Evidence 2026-12-24:** In code: schema 2 saves the age, `NEVER_BURNT` marks an unburnt cell and the regrowth seed survives a restart. Three tests. Left: test run.
 - **Evidence 2026-12-23:** Blocked, no code changed: a negative `burnt_at` means "never burnt", and regrowth noise is seeded from its bits (`src/systems/ecology/cell_stand.rs`). Needs a separate never-burnt marker, a seed that survives a restart, and `cell_stand.rs` and `fuel_break.rs` in scope.
 
 ```powershell
@@ -3926,4 +3928,66 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib truck_view
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+
+## Wave 79
+
+### [CLICK-OFFSET] Find why clicks land beside the pointer
+- **Track:** B | **Wave:** 79 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/gui/front_controls.rs` | **Edit Scope:** `src/gui`
+- **Contract / Entry Points:** `src/gui/options_window_ui.rs`
+- **Hard Constraints (Bevy 0.20):** No offset constant that hides the fault.
+- **Acceptance & Verification Gate:** The player clicks a truck and a button in a window and both respond under the pointer.
+- **Found 2026-12-24:** The player sees clicks to the lower right of the pointer. 930 pictures over two 240 s runs showed no shift. Full screen (Alt+Enter) has no frame and is the way round it until the cause is known.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib options_
+```
+
+### [WATER-FRAMES] Shorten the longest water step
+- **Track:** B | **Wave:** 79 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/systems/water/solver_tick.rs` | **Edit Scope:** `src/systems/water`
+- **Contract / Entry Points:** `src/systems/water/solver_tick.rs`, `src/systems/water/step_kernel.rs`
+- **Hard Constraints (Bevy 0.20):** Results stay the same to the bit. `sources.rs` belongs to the rivers work.
+- **Acceptance & Verification Gate:** No water step over 50 ms in a 90 s dam run, and the same water as before.
+- **Found 2026-12-24:** `step_surface_water_system` took 100 to 151 ms in the slowest frames of a dam run; the computer was busy at the time.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib systems::water
+```
+
+### [START-HITCH] Find the two long frames at the start
+- **Track:** B | **Wave:** 79 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/render/probes/frame_hitch.rs` | **Edit Scope:** `src`
+- **Contract / Entry Points:** `src/render/probes/frame_hitch.rs`
+- **Hard Constraints (Bevy 0.20):** Measure first. No change to what is generated.
+- **Acceptance & Verification Gate:** Both frames are named by system, and the avoidable part is gone or explained.
+- **Found 2026-12-24:** A dam start has one frame of 630 ms and one of 1.5 s.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib frame_hitch
+```
+
+### [COVER-EDGE] Close the gaps of the loading cover
+- **Track:** B | **Wave:** 79 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/gui/splash.rs` | **Edit Scope:** `src/gui/splash.rs`, `src/render/pixel_world/measure.rs`
+- **Contract / Entry Points:** `src/gui/splash.rs`
+- **Hard Constraints (Bevy 0.20):** The simulation is not held back. The 10 s limit stays.
+- **Acceptance & Verification Gate:** A map without trees lifts the cover as soon as its ground is ready. Shortcuts do nothing under the cover. Loading a save during play shows it.
+- **Found 2026-12-24:** The cover waits for trees, so a treeless map keeps it for 10 s, and keys still work under it.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib splash
+```
+
+### [POWER-DMG-SAVE] Keep power line and node damage in saves
+- **Track:** B | **Wave:** 79 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/construction/power_lines/node_damage.rs` | **Edit Scope:** `src/construction/power_lines`, `src/io/save`
+- **Contract / Entry Points:** `src/construction/power_lines/damage.rs`, `src/construction/power_lines/node_damage.rs`
+- **Hard Constraints (Bevy 0.20):** Older saves load undamaged. Reset on load, so damage of the last session does not stay.
+- **Acceptance & Verification Gate:** Save and load keep line and node damage with its cause.
+- **Found 2026-12-24:** Neither power damage book is saved, so a load repairs the grid.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib power_lines
 ```
