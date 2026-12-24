@@ -2193,3 +2193,38 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ai::faction::
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
 ```
+
+### [RIVER-CROSS] Keep trucks off an unfinished bridge standing in water
+- **Track:** B | **Wave:** 75 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/construction/bridges.rs` | **Edit Scope:** `src/construction/bridges.rs`, `src/construction/corridor_works.rs`
+- **Contract / Entry Points:** `src/construction/bridges.rs` → `pub fn `
+- **Hard Constraints (Bevy 0.20):** No scene-specific fixes. The bridge owner says what can be driven; routing only reads it.
+- **Acceptance & Verification Gate:** A road section in deep water is not driven before its bridge stands, and a finished bridge ends on dry ground. Trucks already there get off. Play check: draw a road over a river; trucks go round or wait until the bridge is built.
+- **Found 2026-12-23 (dam run `20261223_182646`):** Line 10 over the river was 18 % supplied yet open to trucks. Its sections washed out (damage 1.0). Six trucks ended up shut in at the crossing, tiles (320 to 332, 258 to 260), and one was lost to 0.4 m of water at (327,260), next to the end of the neighbouring bridge.
+- **Evidence 2026-12-23 (dam4, dam5, seed 77):** Still open. A truck now leaves a bridge by the other bank when the near one is under water, but 6 and then 5 trucks were lost. All 5 in dam5 (41, 63, 64, 66, 78) stood at tile (326,260) in 1.2 to 2.1 m of water with no deck there.
+- **Lead, not proven:** Finished bridge 10 ends at (326.5,260.5), where short bridge 11 to (327.43,260.23) begins. Bridge 11 may be unfinished. Next step: record why those trucks are held and whether bridge 11 is done.
+- **Evidence 2026-12-23 (batch):** In code: a bridge that would end over water with no road on is held back, joined bridges share a drop-off on land, and the loss log has exact positions. Cause: bridge 10 opened while bridge 11 was never built. Left: a dam run (earlier runs lost 8, 6 and 5 trucks).
+- **Evidence 2026-12-24 (batch):** In code: a truck under an unbuilt deck steps back onto the standing one. Left: a dam run that loses no truck.
+- **Done 2026-12-24:** `batch_1224l`, dam seed 77, breach at tick 17,298: both river bridges finished, the short end piece to dry ground too; no truck was held or lost at the crossing. The three lost trucks stood on land beside the AI base when the flood wave came, 11 to 26 s after the breach.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib bridges
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+
+### [FA-5] Water mismatch
+- **Track:** C | **Wave:** 5 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/render/pixel_world/measure.rs` | **Edit Scope:** `Read only`
+- **Contract / Entry Points:** `src/render/pixel_world/measure.rs` → `fn measure_water_view_system(field: Res<super::field::PixelWorldTerrainField>, surface: Option<Res<crate::systems::water::SurfaceWaterField>>, gpu: Option<Res<crate::systems::water::SurfaceWaterGpuField>>, images: Res<Assets<Image>>, mut frames: Local<u32>, mut book: ResMut<PixelWorldMeasure>)`
+- **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Compare pixel_world.water_view_mismatch_cells, water_bed_mismatch_cells and water_gpu_mismatch_cells with water_layers rasters, dam_line.png and minimap at one tick. Localize drift before changing any layer.
+- **Evidence 2026-12-23:** Close: drawn and simulated water differed in 642 to 828 cells in four runs of 2026-12-22 and 23, and in 4 cells in `20261223_005820`. Left: the 4 cells, drawn 3.6 m deep against 0.44 m, at the south map edge (z = 2).
+- **Evidence 2026-12-23 (later):** `20261223_193800` (seed 77, past the breach): 3 cells differ, (303,7), (293,2) and (294,2), all at the south map edge, drawn about 3.5 to 3.8 m deep against 0.3 to 0.5 m; 2 in the next run. Bed and GPU mismatch are 0.
+- **Evidence 2026-12-24 (second batch):** The water was right. The drawn ground of those cells stands 3.2 to 3.5 m over the true ground (terrace rounding), and the check counted that as water; it no longer does. Left: a run past the breach with the new check. `view3d_depth_m` in the water layer dump still counts the old way.
+- **Evidence 2026-12-24 (third dam run):** Dam run to tick 21,018 with the new check: 0 cells where the drawn water differs from the simulated depth. Left: the same past the breach.
+- **Done 2026-12-24:** `batch_1224l`, dam seed 77, breach at tick 17,298: drawn, bed and GPU mismatch are 0 cells at the end. At the peak (tick 17,418) the 3D water matches all 38,042 wet cells and the GPU texture misses 9. The drift is in the minimap alone and moves to MINIMAP-FLOOD.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib dam_flood
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --seed 77 --frame 12500 --ticks 30000 --secs 1800 --min-secs 60 --charts dam_flood,water_layers
+```
