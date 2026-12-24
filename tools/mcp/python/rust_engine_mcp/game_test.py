@@ -506,7 +506,8 @@ def clock_finding(data, requested):
                        f"{clock_text(requested)}: the lighting shown is not the requested time"), reading
 
 
-# Written by observe_studio_plot_placements_system (studio_plot.rs) when no site shows up.
+# Older captures wrote this as "rejected" when no site showed up; it is not a refusal.
+# Current ones write the outcome "not_seen" (studio_plot.rs).
 _NO_SITE_REASON = "construction funnel produced no site for this request"
 
 _IDENTITY_FIELDS = ("origin", "catalog_id", "revision", "quarter_turns", "mirror_x")
@@ -592,14 +593,19 @@ def _as_asked(row, catalog_id):
     return dict(row, catalog_id=resolved, revision=revision)
 
 
+def _not_seen(row):
+    """True when the game saw no site for a copy and recorded no refusal (old or new capture)."""
+    return row.get("outcome") == "not_seen" or (
+        row.get("outcome") == "rejected" and row.get("reason") == _NO_SITE_REASON)
+
+
 def _placed_elsewhere(expected_slots, outcomes, sites, package_id):
     """Slot name to the site that evidently belongs to it but stands on another starting tile.
 
     Only an unambiguous pair counts: one copy the game saw no site for, and one site of this
     design that no build result claims and that stands on no requested tile.
     """
-    unseen = [r.get("slot") for r in outcomes
-              if r.get("outcome") == "rejected" and r.get("reason") == _NO_SITE_REASON]
+    unseen = [r.get("slot") for r in outcomes if _not_seen(r)]
     claimed = [r.get("site_id") for r in outcomes]
     requested = [list(r["origin"]) for r in expected_slots if "origin" in r]
     strays = [r for r in sites if r.get("package_id") == package_id
@@ -632,17 +638,16 @@ def _slot_findings(expected_slots, plot_rows, placements, package_id):
             outcome = rows[0]
             state = outcome.get("outcome")
             site_id = outcome.get("site_id")
-            if state == "rejected" and outcome.get("reason") == _NO_SITE_REASON:
-                # The game's placeholder for "no site seen": it is not a refusal.
+            if _not_seen(outcome):
                 status, site = ERROR, elsewhere.get(slot)
                 if site:
                     detail = (f"placed elsewhere: site {site['site_id']} stands at "
                               f"{_say('origin', site['origin'])}, requested {_say('origin', wanted.get('origin'))}")
                 else:
                     detail = "missing, cause unknown: the game saw no site and recorded no refusal"
-            elif state in ("rejected", "cancelled", "fallback"):
+            elif state in ("refused", "rejected", "cancelled", "fallback"):
                 status, detail = ERROR, f"the build was {state}: {outcome.get('reason') or 'no reason given'}"
-            elif state != "committed":
+            elif state not in ("placed", "committed"):  # "committed": older captures
                 status, detail = NOT_IN_DUMP, f"the build result is not known yet ({state})"
             elif site_id is None:
                 status, detail = NOT_IN_DUMP, "the build finished but did not say which site it made"

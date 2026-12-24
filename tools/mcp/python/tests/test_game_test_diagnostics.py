@@ -205,6 +205,27 @@ def test_missing_outcome_site_and_rejected_commit_are_distinct(tmp_path):
     assert rows[1]["status"] == gt.NOT_IN_DUMP and "measured 0 times" in rows[1]["detail"]
 
 
+def test_current_outcomes_are_read_like_the_older_ones(tmp_path):
+    source = (gt.repo_root()/"src/scenario/studio_plot.rs").read_text(encoding="utf-8")
+    assert all(f'"{word}"' in source for word in ("waiting", "placed", "refused", "not_seen"))
+    data, expected = _slot_case()
+    for row in data["studio_plot_placements"]:
+        row["outcome"] = "placed"
+    rows, _ = _slot_rows(data, expected, tmp_path)
+    assert [r["status"] for r in rows] == [gt.READS, gt.READS]
+    served = data["studio_plot_placements"][1]
+    served.update(outcome="waiting", site_id=None)
+    rows, _ = _slot_rows(data, expected, tmp_path)
+    assert rows[1]["status"] == gt.NOT_IN_DUMP and "not known yet" in rows[1]["detail"]
+    served.update(outcome="refused", reason="Not built: pick free ground")
+    rows, _ = _slot_rows(data, expected, tmp_path)
+    assert rows[1]["status"] == gt.ERROR and "was refused: Not built" in rows[1]["detail"]
+    served.update(outcome="not_seen", reason=None)
+    data["studio_placements"][1] = _placement(BASE, 1, (30, 20), [(0, 0)], 1, False, 9)
+    rows, _ = _slot_rows(data, expected, tmp_path)
+    assert "placed elsewhere: site 9" in rows[1]["detail"]
+
+
 @pytest.mark.parametrize("invalid_id", [0, -1, True, "2", [2], 2**64])
 def test_unassigned_or_invalid_site_id_never_matches(tmp_path, invalid_id):
     data, expected = _slot_case()
@@ -304,13 +325,11 @@ def test_unpinned_design_without_a_package_is_built_at_revision_one(tmp_path, mo
 
 
 def _unseen(data):
-    """The served copy as the game records it when it sees no site for the request."""
+    """The served copy as older captures record it when no site was seen for the request."""
     data["studio_plot_placements"][1].update(outcome="rejected", site_id=None, reason=gt._NO_SITE_REASON)
 
 
 def test_a_copy_without_a_site_is_only_called_what_the_data_shows(tmp_path):
-    source = (gt.repo_root()/"src/scenario/studio_plot.rs").read_text(encoding="utf-8")
-    assert gt._NO_SITE_REASON in source
     data, expected = _slot_case()
     _unseen(data)
     data["studio_placements"].pop()

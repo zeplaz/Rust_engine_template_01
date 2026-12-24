@@ -44,7 +44,9 @@ use crate::engine::test_harness::ActiveTestScene;
 use crate::entities::production::power::PowerPlant;
 use crate::infrastructure::{RoadTier, VoltageClass};
 use crate::render::pixel_world::power_lights::{BuildingPowerLights, PowerLightState};
-use crate::strategic::{BuildSiteTile, ConstructionSite, PlannedSite};
+use crate::strategic::{
+    BuildSiteTile, ConstructionSite, PlannedSite, SiteCommitRefusals, SiteRefusalReason,
+};
 use crate::systems::sim_control::{SimControlState, SimControlSystemSet, SimStepClock};
 use crate::terrain::generation::cell_matrix::ChunkCellMatrix;
 use crate::terrain::generation::chunk::Chunk;
@@ -203,6 +205,7 @@ pub struct StudioPlotPlacement {
     pub revision: u32,
     pub quarter_turns: u8,
     pub mirror_x: bool,
+    /// `waiting` (not observed yet), `placed`, `refused` (with `reason`) or `not_seen`.
     pub outcome: &'static str,
     pub site_id: Option<u64>,
     pub reason: Option<String>,
@@ -218,14 +221,14 @@ impl StudioPlotPlacement {
             revision,
             quarter_turns: turns,
             mirror_x: false,
-            outcome: "pending",
+            outcome: "waiting",
             site_id: None,
             reason: None,
         }
     }
 
-    fn reject(&mut self, reason: impl Into<String>) {
-        self.outcome = "rejected";
+    fn refuse(&mut self, reason: impl Into<String>) {
+        self.outcome = "refused";
         self.reason = Some(reason.into());
     }
 }
@@ -683,7 +686,7 @@ pub fn seed_studio_plot_sites_system(
     let Some(def) = registry.get(&catalog_id) else {
         warn!(target: "studio_plot", "unknown linked catalog row {catalog_id}");
         for request in &mut plot.placements {
-            request.reject(format!("unknown linked catalog row {catalog_id}"));
+            request.refuse(format!("unknown linked catalog row {catalog_id}"));
         }
         return;
     };
@@ -831,7 +834,7 @@ pub fn seed_studio_plot_sites_system(
         if let Err(err) = crate::construction::resolve_commit_footprint(&mut event, Some(&*registry)) {
             warn!(target: "studio_plot", "slot {}: {err}", slot.label());
             if let Some(request) = plot.placements.iter_mut().find(|r| r.slot == slot.label()) {
-                request.reject(err.to_string());
+                request.refuse(err.to_string());
             }
             continue;
         }
@@ -877,15 +880,31 @@ fn supply_plot_copy(node: &mut ResourceFlowNode, stock: &std::collections::BTree
     }
 }
 
+/// The funnel's reason in plain words, keeping the detail the sentence leaves out.
+fn refusal_text(reason: &SiteRefusalReason) -> String {
+    match reason {
+        SiteRefusalReason::FootprintMismatch(detail)
+        | SiteRefusalReason::InvalidPackage(detail)
+        | SiteRefusalReason::Access(detail) => format!("{} ({detail})", reason.player_sentence()),
+        _ => reason.player_sentence(),
+    }
+}
+
 /// Observe the construction owner's result after its commit pass and deferred spawns.
-/// The commit funnel has no rejection message, so an absent site records that limitation.
+/// A slot is only called refused when the funnel published a record for it.
 fn observe_studio_plot_placements_system(
     mut plot: ResMut<StudioPlotScene>,
     sites: Query<(&PlannedSite, &ConstructionSite)>,
+    refusals: Option<Res<SiteCommitRefusals>>,
+    mut seen: Local<u64>,
 ) {
-    let Some(owner) = plot.placement_owner else { return };
+    let Some(owner) = plot.placement_owner else {
+        // Refusals older than this plot's requests are not its own.
+        *seen = refusals.as_ref().map_or(0, |r| r.total());
+        return;
+    };
     for request in &mut plot.placements {
-        if request.outcome != "pending" {
+        if request.outcome != "waiting" {
             continue;
         }
         let site = sites.iter().find(|(site, construction)| {
@@ -894,10 +913,17 @@ fn observe_studio_plot_placements_system(
                 && site.catalog_id.as_deref() == Some(request.catalog_id.as_str())
         });
         if let Some((site, _)) = site {
-            request.outcome = "committed";
+            request.outcome = "placed";
             request.site_id = Some(site.site_id.0);
+        } else if let Some(refusal) = refusals.as_ref().and_then(|r| {
+            r.since(*seen).find(|refusal| {
+                [refusal.origin.x, refusal.origin.z] == request.origin
+                    && refusal.catalog_id.as_deref() == Some(request.catalog_id.as_str())
+            })
+        }) {
+            request.refuse(refusal_text(&refusal.reason));
         } else {
-            request.reject("construction funnel produced no site for this request");
+            request.outcome = "not_seen";
         }
     }
     plot.placement_owner = None;
@@ -1645,7 +1671,7 @@ mod tests {
                 let mut ids = std::collections::HashSet::new();
                 let mut sites = app.world_mut().query::<(&PlannedSite, &ConstructionSite)>();
                 for request in &app.world().resource::<StudioPlotScene>().placements {
-                    assert_eq!(request.outcome, "committed", "{} turn {turns}", request.slot);
+                    assert_eq!(request.outcome, "placed", "{} turn {turns}", request.slot);
                     let id = request.site_id.expect("actual site id");
                     assert!(ids.insert(id), "each slot has its own site");
                     let (site, _) = sites
@@ -1699,6 +1725,7 @@ mod tests {
             .init_resource::<crate::systems::sim_control::TimeOfDayRequest>()
             .init_resource::<SiteConstructionBook>()
             .init_resource::<SiteIdIssuer>()
+            .init_resource::<SiteCommitRefusals>()
             .add_message::<CommitConstructionSiteEvent>()
             .add_message::<PowerLineRequest>()
             .add_systems(Update, (
@@ -1709,9 +1736,28 @@ mod tests {
         app.update();
         let placements = &app.world().resource::<StudioPlotScene>().placements;
         let rejected = placements.iter().find(|p| p.origin == [blocked.x, blocked.z]).unwrap();
-        assert_eq!(rejected.outcome, "rejected");
-        assert!(rejected.site_id.is_none() && rejected.reason.is_some());
-        assert_eq!(placements.iter().filter(|p| p.outcome == "committed").count(), 4);
+        assert_eq!(rejected.outcome, "refused");
+        assert!(rejected.site_id.is_none());
+        assert!(rejected.reason.as_deref().is_some_and(|r| r.starts_with("Not built:")));
+        assert_eq!(placements.iter().filter(|p| p.outcome == "placed").count(), 4);
+    }
+
+    #[test]
+    fn a_slot_without_a_site_or_a_refusal_record_is_only_not_seen() {
+        let slot = plot_slots((3, 2), PLOT_SIDE)[1];
+        let mut app = App::new();
+        let owner = app.world_mut().spawn_empty().id();
+        app.insert_resource(StudioPlotScene {
+            placement_owner: Some(owner),
+            placements: vec![StudioPlotPlacement::requested(slot.0, slot.1, "any", 1, 0)],
+            ..Default::default()
+        })
+        .add_systems(Update, observe_studio_plot_placements_system);
+        assert_eq!(app.world().resource::<StudioPlotScene>().placements[0].outcome, "waiting");
+        app.update();
+        let request = &app.world().resource::<StudioPlotScene>().placements[0];
+        assert_eq!(request.outcome, "not_seen");
+        assert!(request.reason.is_none() && request.site_id.is_none());
     }
 
     #[test]
