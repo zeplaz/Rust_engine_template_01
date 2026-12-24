@@ -191,6 +191,8 @@ pub struct InputBindings {
     pub toggle_fire_targeting: KeyCode,
     /// Toggle `SimControlState.paused` (`systems::sim_control::keyboard_toggle_pause`).
     pub toggle_simulation_pause: KeyCode,
+    /// Advance one sim step while paused; does nothing while running.
+    pub step_simulation_paused: KeyCode,
     /// Nudge sim speed down through the operator ladder (ops strip / `[`).
     pub sim_speed_slower: KeyCode,
     /// Nudge sim speed up through the operator ladder (ops strip / `]`).
@@ -282,6 +284,7 @@ impl Default for InputBindings {
             toggle_fire_control_panel: KeyCode::F8,
             toggle_fire_targeting: KeyCode::F7,
             toggle_simulation_pause: KeyCode::KeyP,
+            step_simulation_paused: KeyCode::KeyL,
             sim_speed_slower: KeyCode::BracketLeft,
             sim_speed_faster: KeyCode::BracketRight,
             cancel_keybinding_capture: KeyCode::Escape,
@@ -499,6 +502,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A saved file from before the step key loads, and its default is free.
+    #[test]
+    fn step_key_defaults_for_old_files_and_shadows_nothing() {
+        let decoded: InputBindings = ron::from_str("(toggle_simulation_pause: KeyO)").unwrap();
+        assert_eq!(decoded.step_simulation_paused, KeyCode::KeyL);
+        let text = ron::ser::to_string_pretty(&InputBindings::default(), ron::ser::PrettyConfig::new()).unwrap();
+        assert_eq!(text.lines().filter(|l| l.trim().trim_end_matches(',').ends_with(": KeyL")).count(), 1);
     }
 
     #[test]

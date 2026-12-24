@@ -21,6 +21,7 @@
 //! UI driver:   `crate::gui::diagnostics_ui::DiagnosticsUiPlugin` (diagnostics panel).
 //!
 //! Pause hotkey: [`crate::gui::InputBindings::toggle_simulation_pause`] (Options → key bindings).
+//! Single-step hotkey while paused: [`crate::gui::InputBindings::step_simulation_paused`].
 //!
 //! **Schedule:** [`SimControlSystemSet`] — transport and other gameplay should run **after**
 //! [`SimControlSystemSet::AdvanceSimTick`] (see `TransportSimulationPlugin`).
@@ -714,6 +715,9 @@ fn keyboard_toggle_pause(
     if keys.just_pressed(bindings.sim_speed_faster) {
         ctrl.nudge_speed_faster();
     }
+    if ctrl.paused && keys.just_pressed(bindings.step_simulation_paused) {
+        ctrl.queue_steps(1);
+    }
 }
 
 pub(crate) fn advance_sim_tick(
@@ -824,6 +828,36 @@ mod tests {
         ctrl.queue_steps(1);
         assert!(ctrl.should_tick());
         assert_eq!(ctrl.dt_scale(), 1.0);
+    }
+
+    #[test]
+    fn step_key_advances_one_step_per_press_only_while_paused() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<InputBindings>()
+            .init_resource::<SimTick>()
+            .init_resource::<SimTimeMicros>()
+            .insert_resource(SimControlState { paused: true, ..Default::default() })
+            .add_systems(Update, (keyboard_toggle_pause, advance_sim_tick).chain());
+        let key = app.world().resource::<InputBindings>().step_simulation_paused;
+
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(key);
+        app.update();
+        assert_eq!(app.world().resource::<SimTick>().0, 1);
+        // Still held on the next frame: no second step.
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        app.update();
+        assert_eq!(app.world().resource::<SimTick>().0, 1);
+        assert_eq!(app.world().resource::<SimTimeMicros>().0, SIM_STEP_MICROS);
+
+        app.world_mut().resource_mut::<SimControlState>().paused = false;
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.release(key);
+        keys.clear();
+        keys.press(key);
+        app.update();
+        assert_eq!(app.world().resource::<SimControlState>().steps_remaining, 0);
     }
 
     #[test]
