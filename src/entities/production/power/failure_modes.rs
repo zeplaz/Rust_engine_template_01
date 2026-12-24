@@ -634,11 +634,18 @@ pub fn apply_variable_renewable_weather(
     }
 }
 
+/// Where a plant's alert points: its footprint, else the bare entity (no map location).
+fn plant_target_ref(sites: &Query<&crate::strategic::SiteFootprint>, plant: Entity) -> String {
+    crate::sim::effects::player_event_site_ref("tile", sites.get(plant).ok())
+        .unwrap_or_else(|| format!("entity({plant})"))
+}
+
 /// Project [`NuclearScramEvent`] into the player event log (P1 alert copy).
 pub fn project_nuclear_scram_to_player_event_log(
     mut reader: MessageReader<NuclearScramEvent>,
     tick: Option<Res<crate::systems::sim_control::SimTick>>,
     log: Option<ResMut<crate::sim::effects::PlayerEventLog>>,
+    sites: Query<&crate::strategic::SiteFootprint>,
 ) {
     let Some(mut log) = log else {
         return;
@@ -658,7 +665,7 @@ pub fn project_nuclear_scram_to_player_event_log(
                 tick,
                 category: crate::sim::effects::PlayerEventCategory::Grid,
                 severity: crate::sim::effects::PlayerEventSeverity::Warn,
-                target_ref: format!("entity({})", ev.entity),
+                target_ref: plant_target_ref(&sites, ev.entity),
                 label: label.into(),
                 effect_id: 0,
                 parent_id: None,
@@ -673,6 +680,7 @@ pub fn project_nuclear_cooling_degraded_to_player_event_log(
     mut reader: MessageReader<NuclearCoolingDegradedEvent>,
     tick: Option<Res<crate::systems::sim_control::SimTick>>,
     log: Option<ResMut<crate::sim::effects::PlayerEventLog>>,
+    sites: Query<&crate::strategic::SiteFootprint>,
 ) {
     let Some(mut log) = log else {
         return;
@@ -685,7 +693,7 @@ pub fn project_nuclear_cooling_degraded_to_player_event_log(
                 tick,
                 category: crate::sim::effects::PlayerEventCategory::Grid,
                 severity: crate::sim::effects::PlayerEventSeverity::Crit,
-                target_ref: format!("entity({})", ev.entity),
+                target_ref: plant_target_ref(&sites, ev.entity),
                 label: "Nuclear · core cooling degraded · restore power".into(),
                 effect_id: 0,
                 parent_id: None,
@@ -700,6 +708,7 @@ pub fn project_meltdown_to_player_event_log(
     mut reader: MessageReader<MeltdownEvent>,
     tick: Option<Res<crate::systems::sim_control::SimTick>>,
     log: Option<ResMut<crate::sim::effects::PlayerEventLog>>,
+    sites: Query<&crate::strategic::SiteFootprint>,
 ) {
     let Some(mut log) = log else {
         return;
@@ -712,7 +721,7 @@ pub fn project_meltdown_to_player_event_log(
                 tick,
                 category: crate::sim::effects::PlayerEventCategory::Grid,
                 severity: crate::sim::effects::PlayerEventSeverity::Crit,
-                target_ref: format!("entity({})", ev.entity),
+                target_ref: plant_target_ref(&sites, ev.entity),
                 label: "Nuclear · meltdown in progress · evacuate district".into(),
                 effect_id: 0,
                 parent_id: None,
@@ -728,6 +737,7 @@ pub fn project_containment_breach_to_player_event_log(
     mut reader: MessageReader<ContainmentBreachEvent>,
     tick: Option<Res<crate::systems::sim_control::SimTick>>,
     log: Option<ResMut<crate::sim::effects::PlayerEventLog>>,
+    sites: Query<&crate::strategic::SiteFootprint>,
 ) {
     let Some(mut log) = log else {
         return;
@@ -740,7 +750,7 @@ pub fn project_containment_breach_to_player_event_log(
                 tick,
                 category: crate::sim::effects::PlayerEventCategory::Grid,
                 severity: crate::sim::effects::PlayerEventSeverity::Crit,
-                target_ref: format!("entity({})", ev.entity),
+                target_ref: plant_target_ref(&sites, ev.entity),
                 label: "Containment breach · radiation release".into(),
                 effect_id: 0,
                 parent_id: None,

@@ -1,5 +1,5 @@
 //! Minimap markers (play UI): built roads / rail, sites, formations and trucks drawn as small UI
-//! nodes over the painted map. They live under [`MinimapMarkerLayer`] (a child of the map image),
+//! nodes over the painted map (ruins too). They live under [`MinimapMarkerLayer`] (a child of the map image),
 //! so they mirror and rotate with it.
 //!
 //! Two narrow systems: [`collect_minimap_markers_system`] reads the sim snapshots it shows (sites,
@@ -7,8 +7,11 @@
 //! UI system [`sync_minimap_marker_nodes_system`] maps them to minimap pixels and drives a pooled
 //! set of nodes. Read-only: nothing here writes back to the sim.
 
+use std::collections::BTreeMap;
+
 use bevy::prelude::*;
 
+use crate::construction::ruin::RuinBook;
 use crate::construction::CorridorNetwork;
 use crate::gui::construction_growth_inspector::{GrowthLensState, GrowthUsage};
 use crate::gui::hud::minimap_bevy_interaction::minimap_sample_uv;
@@ -37,6 +40,8 @@ pub enum MinimapMarkerKind {
     Rail,
     /// Site footprint; `dam` draws darker.
     Site { dam: bool, built: bool },
+    /// Rubble of a destroyed building that still blocks its tiles.
+    Ruin,
     Formation { faction: u8 },
     Truck,
     /// AD-11 air layer — EW / FC coverage radius (a = centre, b.x = radius tiles).
@@ -96,6 +101,7 @@ pub fn collect_minimap_markers_system(
     sites: Query<(&crate::strategic::PlannedSite, Option<&crate::strategic::ConstructionSite>)>,
     formations: Query<&crate::combat::Formation>,
     trucks: Query<&Transform, With<crate::presentation::TruckPresentation>>,
+    ruins: Option<Res<RuinBook>>,
     mut out: ResMut<MinimapMarkers>,
     mut since: Local<f32>,
 ) {
@@ -127,6 +133,17 @@ pub fn collect_minimap_markers_system(
         });
         m.push(MinimapMarker { kind: MinimapMarkerKind::Site { dam, built }, a, b: a + size });
     }
+    // One box per ruin; keyed by entity so the draw order is stable.
+    let mut boxes = BTreeMap::<Entity, (IVec2, IVec2)>::new();
+    for (&tile, &ruin) in ruins.iter().flat_map(|book| book.tiles.iter()) {
+        let b = boxes.entry(ruin).or_insert((tile, tile));
+        *b = (b.0.min(tile), b.1.max(tile));
+    }
+    m.extend(boxes.values().map(|&(lo, hi)| MinimapMarker {
+        kind: MinimapMarkerKind::Ruin,
+        a: lo.as_vec2(),
+        b: (hi + IVec2::ONE).as_vec2(),
+    }));
     for f in &formations {
         let p = f.tile.as_vec2() + Vec2::splat(0.5);
         m.push(MinimapMarker { kind: MinimapMarkerKind::Formation { faction: f.faction_slot }, a: p, b: p });
@@ -250,7 +267,7 @@ fn marker_box(mk: &MinimapMarker, to_px: &impl Fn(Vec2) -> Option<Vec2>, px_per_
             let mid = (a + b) * 0.5;
             Some((mid - Vec2::new(len * 0.5, thick * 0.5), Vec2::new(len, thick), d.y.atan2(d.x)))
         }
-        MinimapMarkerKind::Site { .. } | MinimapMarkerKind::Pressure { .. } => {
+        MinimapMarkerKind::Site { .. } | MinimapMarkerKind::Ruin | MinimapMarkerKind::Pressure { .. } => {
             let (a, b) = (to_px(mk.a)?, to_px(mk.b)?);
             let lo = a.min(b);
             let size = (a.max(b) - lo).max(Vec2::splat(3.0));
@@ -281,6 +298,7 @@ pub(crate) fn marker_colour(kind: MinimapMarkerKind) -> Color {
         MinimapMarkerKind::Site { dam: true, .. } => Color::srgb(0.45, 0.45, 0.48),
         MinimapMarkerKind::Site { built: true, .. } => Color::srgb(0.88, 0.86, 0.80),
         MinimapMarkerKind::Site { .. } => Color::srgba(0.95, 0.70, 0.25, 0.85),
+        MinimapMarkerKind::Ruin => Color::srgb(0.58, 0.36, 0.26),
         MinimapMarkerKind::Formation { faction: 0 } => Color::srgb(0.25, 0.60, 1.0),
         MinimapMarkerKind::Formation { .. } => Color::srgb(0.95, 0.25, 0.20),
         MinimapMarkerKind::Truck => Color::srgb(1.0, 0.85, 0.25),
@@ -478,6 +496,29 @@ mod tests {
         let cut = clip_area_marker(&mk, shown).expect("overlaps");
         assert_eq!((cut.a, cut.b), (Vec2::ZERO, Vec2::splat(10.0)));
         assert!(clip_area_marker(&mk, Rect::from_corners(Vec2::splat(20.0), Vec2::splat(30.0))).is_none());
+    }
+
+    #[test]
+    fn a_ruin_gives_one_marker_and_a_cleared_one_none() {
+        let mut book = RuinBook::default();
+        for tile in [IVec2::new(4, 4), IVec2::new(5, 4)] {
+            book.tiles.insert(tile, Entity::PLACEHOLDER);
+        }
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<MinimapMarkers>()
+            .insert_resource(book)
+            .add_systems(Update, collect_minimap_markers_system);
+        app.update();
+        assert_eq!(
+            app.world().resource::<MinimapMarkers>().0,
+            vec![MinimapMarker { kind: MinimapMarkerKind::Ruin, a: Vec2::new(4.0, 4.0), b: Vec2::new(6.0, 5.0) }]
+        );
+
+        app.world_mut().resource_mut::<RuinBook>().tiles.clear();
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs(1));
+        app.update();
+        assert!(app.world().resource::<MinimapMarkers>().0.is_empty());
     }
 
     #[test]

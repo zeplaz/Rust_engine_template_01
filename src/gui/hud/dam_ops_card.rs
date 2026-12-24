@@ -811,7 +811,7 @@ pub fn refresh_dam_card_section_system(
 
 /// VD-D1: push player-event rows when a dam crosses into Breached / Failed.
 pub fn log_dam_damage_status_transitions_system(
-    dams: Query<(Entity, &DamBody)>,
+    dams: Query<(Entity, &DamBody, Option<&crate::strategic::SiteFootprint>)>,
     field: Option<Res<SurfaceWaterField>>,
     tick: Option<Res<crate::systems::sim_control::SimTick>>,
     log: Option<ResMut<crate::sim::effects::PlayerEventLog>>,
@@ -822,7 +822,7 @@ pub fn log_dam_damage_status_transitions_system(
     };
     let breach = field.as_deref().map(|f| f.breach_flow_m3s).unwrap_or(0.0);
     let tick = tick.map(|t| t.0).unwrap_or(0);
-    for (e, body) in &dams {
+    for (e, body, footprint) in &dams {
         let now = crate::construction::dam_structure_damage_read(body, breach);
         let prev = last.insert(e, now);
         if prev == Some(now) || prev.is_none() && now == crate::construction::StructureDamageRead::Operational
@@ -864,7 +864,8 @@ pub fn log_dam_damage_status_transitions_system(
                 tick,
                 category: crate::sim::effects::PlayerEventCategory::Build,
                 severity,
-                target_ref: format!("dam({})", e),
+                target_ref: crate::sim::effects::player_event_site_ref("dam", footprint)
+                    .unwrap_or_else(|| format!("dam({e})")),
                 label: crate::construction::dam_damage_card_line(body, breach),
                 effect_id: 0,
                 parent_id: None,
@@ -944,6 +945,31 @@ mod tests {
         assert!(text.starts_with("Breached"), "{text}");
         assert!(text.contains("38% integrity") || text.contains("integrity"));
         assert!(text.contains("breach"));
+    }
+
+    #[test]
+    fn a_dam_event_row_has_its_place() {
+        let mut app = App::new();
+        app.init_resource::<crate::sim::effects::PlayerEventLog>()
+            .add_systems(Update, log_dam_damage_status_transitions_system);
+        app.world_mut().spawn((
+            DamBody {
+                integrity_01: 0.38,
+                damage_stage: crate::construction::DestructibleDamageStage::Compromised,
+                ..Default::default()
+            },
+            crate::strategic::SiteFootprint {
+                tiles: vec![IVec2::new(8, 3), IVec2::new(10, 3)],
+                layer: crate::strategic::LayerType::Surface,
+            },
+        ));
+        app.update();
+        let log = app.world().resource::<crate::sim::effects::PlayerEventLog>();
+        assert_eq!(log.rows.len(), 1);
+        assert_eq!(
+            crate::gui::hud::event_log_panel::player_event_target_tile(&log.rows[0].target_ref),
+            Some(Vec2::new(9.5, 3.5))
+        );
     }
 
     #[test]

@@ -136,7 +136,8 @@ pub fn player_event_target_tile(target_ref: &str) -> Option<Vec2> {
     let chunk = || Some(IVec2::new(a.parse().ok()?, b.parse().ok()?));
     let size = UVec2::splat(CHUNK_TILES_SIM);
     match kind {
-        "tile" => Some(chunk()?.as_vec2() + Vec2::splat(0.5)),
+        // A dam row keeps its own word so its states group together.
+        "tile" | "dam" => Some(chunk()?.as_vec2() + Vec2::splat(0.5)),
         "ch" => Some(chunk_world_center(chunk()?, size)),
         "cell" => {
             let cell = parts.next()?.strip_prefix('#')?.parse().ok()?;

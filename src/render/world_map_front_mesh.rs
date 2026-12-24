@@ -7,7 +7,8 @@
 //! * **Territory** — soft per-cell ownership wash from [`FrontlineState::ownership`] (alpha by control;
 //!   contested cells hatch in the rival colour). Toggle: Digit6 / front controls.
 //! * **Growth pressure** — light district bands while a Homes / Shops / Industry switch is on: the
-//!   minimap's own bands and hues ([`MinimapPressureMarkers`]), washed on the ground.
+//!   minimap's own bands and hues ([`MinimapPressureMarkers`]), washed on the ground. It is its own
+//!   cached mesh, so a front pulse never rebuilds it.
 //! * **ZoC** — faint control-radius rings per formation (kind radius × strength). Toggle: Digit7.
 //! * **Fronts** — Chaikin-smoothed two-tone ribbons (left/right faction colours + soft glow);
 //!   contested stretches pulse/dash; firm stretches get push chevrons; thickness scales with flux.
@@ -1015,11 +1016,71 @@ fn zoom_band(px: f32) -> i64 {
 
 #[derive(Default)]
 pub(crate) struct LayerState {
+    wash: WashLayer,
     built_key: Option<u64>,
     mesh: Option<Handle<Mesh>>,
     material: Option<Handle<ColorMaterial>>,
     /// Last build produced geometry (empty builds never reach `Assets<Mesh>`; see `upload_layer_mesh`).
     has_geometry: bool,
+}
+
+/// The district wash part: its own mesh and entity, present only while a growth switch is on.
+#[derive(Default)]
+struct WashLayer {
+    key: Option<u64>,
+    mesh: Option<Handle<Mesh>>,
+    entity: Option<Entity>,
+    shown: bool,
+}
+
+impl WashLayer {
+    /// `key` is [`FrontOverlaySources::growth_key`]; `show` is false outside the top-down view.
+    #[allow(clippy::too_many_arguments)]
+    fn sync(
+        &mut self,
+        commands: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<ColorMaterial>,
+        material: &mut Option<Handle<ColorMaterial>>,
+        key: Option<u64>,
+        show: bool,
+        build: impl FnOnce() -> Geo,
+    ) {
+        let Some(key) = key else {
+            if let Some(e) = self.entity {
+                commands.entity(e).try_despawn();
+            }
+            *self = Self::default();
+            return;
+        };
+        let want = if show { Visibility::Visible } else { Visibility::Hidden };
+        let alive = self.entity.filter(|e| commands.get_entity(*e).is_ok());
+        let mut drawn = self.mesh.as_ref().map(Handle::id);
+        if show && self.key != Some(key) && crate::render::upload_layer_mesh(meshes, &mut self.mesh, build().into_mesh()) {
+            self.key = Some(key);
+        }
+        let Some(mesh) = self.mesh.clone() else {
+            return;
+        };
+        match alive {
+            Some(e) => {
+                if drawn.replace(mesh.id()) != Some(mesh.id()) {
+                    commands.entity(e).try_insert(Mesh2d(mesh));
+                }
+                if self.shown != show {
+                    commands.entity(e).try_insert(want);
+                }
+            }
+            None if show => {
+                let material = material.get_or_insert_with(|| materials.add(ColorMaterial::from_color(Color::WHITE))).clone();
+                self.entity = Some(
+                    commands.spawn((Mesh2d(mesh), MeshMaterial2d(material), Transform::default(), want, Pickable::IGNORE)).id(),
+                );
+            }
+            None => {}
+        }
+        self.shown = show;
+    }
 }
 
 /// The controls' state this layer draws (bundled to stay under the system parameter limit).
@@ -1105,15 +1166,6 @@ impl FrontOverlaySources<'_, '_> {
         }
         if let Some(f) = self.front.as_deref() {
             key = mix64(key ^ f.revision);
-        }
-        // Empty while every growth switch is off, so the key does not move then.
-        for band in self.growth.as_deref().into_iter().flat_map(|g| g.0.iter()) {
-            let MinimapMarkerKind::Pressure { usage, level } = band.kind else {
-                continue;
-            };
-            key = mix64(key ^ (usage as u64) << 8 ^ u64::from(growth_level_step(level)));
-            key = mix64(key ^ u64::from(band.a.x.to_bits()) ^ u64::from(band.a.y.to_bits()) << 32);
-            key = mix64(key ^ u64::from(band.b.x.to_bits()) ^ u64::from(band.b.y.to_bits()) << 32);
         }
         if let Some(t) = self.theaters.as_deref() {
             key = mix64(key ^ t.source_revision ^ (t.theaters.len() as u64) << 32);
@@ -1218,6 +1270,31 @@ impl FrontOverlaySources<'_, '_> {
         key
     }
 
+    /// Content key of the district wash: switches, strength steps, district shape and zoom band (the
+    /// edge is pixel-sized). No clock, so pulses leave it alone. `None` while every switch is off.
+    pub(crate) fn growth_key(&self, px: f32) -> Option<u64> {
+        let bands = &self.growth.as_deref().filter(|g| !g.0.is_empty())?.0;
+        let mut key = mix64(zoom_band(px) as u64);
+        for band in bands {
+            let MinimapMarkerKind::Pressure { usage, level } = band.kind else {
+                continue;
+            };
+            key = mix64(key ^ (usage as u64) << 8 ^ u64::from(growth_level_step(level)));
+            key = mix64(key ^ u64::from(band.a.x.to_bits()) ^ u64::from(band.a.y.to_bits()) << 32);
+            key = mix64(key ^ u64::from(band.b.x.to_bits()) ^ u64::from(band.b.y.to_bits()) << 32);
+        }
+        Some(key)
+    }
+
+    /// The district wash alone; [`Self::build_geometry`] leaves it out so each view can cache it.
+    pub(crate) fn growth_geometry(&self, px: f32) -> Geo {
+        let mut geo = Geo::default();
+        if let Some(g) = self.growth.as_deref() {
+            build_growth_pressure_wash(&mut geo, g, px);
+        }
+        geo
+    }
+
     /// Tile-space geometry of every enabled layer at `px` screen pixels per tile.
     pub(crate) fn build_geometry(&self, px: f32, pulse_t: f32) -> Geo {
         let settings = self.settings();
@@ -1228,9 +1305,6 @@ impl FrontOverlaySources<'_, '_> {
             if let Some(f) = self.front.as_deref() {
                 build_territory_tints(&mut geo, &f.ownership);
             }
-        }
-        if let Some(g) = self.growth.as_deref() {
-            build_growth_pressure_wash(&mut geo, g, px);
         }
         if settings.zoc {
             if let Some(b) = self.balance.as_deref() {
@@ -1346,6 +1420,8 @@ pub(crate) fn sync_world_map_front_overlay(
             commands.entity(e).despawn();
         }
         state.built_key = None;
+        let LayerState { wash, material, .. } = &mut *state;
+        wash.sync(&mut commands, &mut meshes, &mut materials, material, src.growth_key(1.0), false, Geo::default);
         return;
     }
     let settings = src.settings();
@@ -1358,6 +1434,10 @@ pub(crate) fn sync_world_map_front_overlay(
     let pressure = src.pressure.as_ref();
 
     let material = state.material.get_or_insert_with(|| materials.add(ColorMaterial::from_color(Color::WHITE))).clone();
+    {
+        let LayerState { wash, material, .. } = &mut *state;
+        wash.sync(&mut commands, &mut meshes, &mut materials, material, src.growth_key(px), true, || src.growth_geometry(px));
+    }
 
     if state.built_key != Some(key) {
         let geo = src.build_geometry(px, pulse_t);
@@ -1424,7 +1504,8 @@ pub(crate) fn sync_world_map_front_overlay(
             WorldMapFrontLayer,
             Mesh2d(mesh_handle),
             MeshMaterial2d(material),
-            Transform::default(),
+            // Just above the district wash (z 0), so fronts and symbols always sort over it.
+            Transform::from_xyz(0.0, 0.0, 0.001),
             want,
             Pickable::IGNORE,
         ));
@@ -1546,7 +1627,7 @@ mod tests {
         world.init_resource::<MinimapPressureMarkers>();
         let drawn = |world: &mut World| {
             world
-                .run_system_once(|src: FrontOverlaySources| (src.build_geometry(4.0, 0.0), src.content_key(4.0, 0.0)))
+                .run_system_once(|src: FrontOverlaySources| (src.growth_geometry(4.0), src.growth_key(4.0)))
                 .unwrap()
         };
         let (off, off_key) = drawn(&mut world);
@@ -1554,7 +1635,7 @@ mod tests {
 
         world.resource_mut::<MinimapPressureMarkers>().0 = bands.to_vec();
         let (on, on_key) = drawn(&mut world);
-        assert_ne!(on_key, off_key, "the layer rebuilds when a switch turns on");
+        assert!(off_key.is_none() && on_key.is_some(), "the wash exists only while a switch is on");
         assert!(on.positions.iter().all(|p| p[2] <= TERRITORY_Z + 0.005), "stays on the ground in the voxel view");
         for tri in on.indices.chunks_exact(3) {
             let v: Vec<Vec2> = tri.iter().map(|&i| Vec2::new(on.positions[i as usize][0], on.positions[i as usize][1])).collect();
@@ -1572,6 +1653,52 @@ mod tests {
         world.resource_mut::<MinimapPressureMarkers>().0.clear();
         let (cleared, cleared_key) = drawn(&mut world);
         assert!(cleared.positions.is_empty() && cleared_key == off_key);
+    }
+
+    #[test]
+    fn a_pulse_keeps_the_district_wash_and_a_new_strength_rebuilds_it() {
+        use crate::gui::construction_growth_inspector::GrowthUsage;
+        use crate::gui::hud::minimap_markers::MinimapMarker;
+
+        let band = |level| MinimapMarker {
+            kind: MinimapMarkerKind::Pressure { usage: GrowthUsage::Homes, level },
+            a: Vec2::ZERO,
+            b: Vec2::new(80.0, 256.0),
+        };
+        let mut world = World::new();
+        world.insert_resource(State::new(BaseState::Simulation));
+        world.init_resource::<Time>();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<ColorMaterial>>();
+        world.insert_resource(front_with_margin(0.02));
+        world.insert_resource(MinimapPressureMarkers(vec![band(255)]));
+        let sync = world.register_system(sync_world_map_front_overlay);
+        world.run_system(sync).unwrap();
+
+        // The wash is the only mesh entity without the front layer marker.
+        let wash_mesh = |world: &mut World| {
+            let mut q = world.query_filtered::<&Mesh2d, Without<WorldMapFrontLayer>>();
+            q.iter(world).map(|m| m.0.clone()).next()
+        };
+        let handle = wash_mesh(&mut world).expect("wash drawn");
+        let count = |world: &World| world.resource::<Assets<Mesh>>().get(&handle).map(Mesh::count_vertices);
+        let built = count(&world);
+        // Stand-in contents: they survive unless the wash is uploaded again.
+        let mut marker = Geo::default();
+        marker.tri(Vec2::ZERO, Vec2::X, Vec2::Y, TERRITORY_Z, [1.0; 4]);
+        let _ = world.resource_mut::<Assets<Mesh>>().insert(&handle, marker.into_mesh());
+
+        world.resource_mut::<Time>().advance_by(std::time::Duration::from_millis(450));
+        world.run_system(sync).unwrap();
+        assert_eq!(count(&world), Some(3), "a pulse does not rebuild the wash");
+
+        world.resource_mut::<MinimapPressureMarkers>().0 = vec![band(0)];
+        world.run_system(sync).unwrap();
+        assert_eq!(count(&world), built, "a changed strength does");
+
+        world.resource_mut::<MinimapPressureMarkers>().0.clear();
+        world.run_system(sync).unwrap();
+        assert!(wash_mesh(&mut world).is_none(), "off leaves nothing");
     }
 
     #[test]

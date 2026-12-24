@@ -72,6 +72,9 @@ pub(crate) struct WorldMapPhaseLabel;
 pub(crate) struct WorldMapLockRing;
 
 #[derive(Component)]
+pub(crate) struct WorldMapRuinLabel;
+
+#[derive(Component)]
 pub(crate) struct WorldMapTownLabel;
 
 #[derive(Component)]
@@ -100,6 +103,7 @@ impl Plugin for WorldMapNetworkMeshPlugin {
                     .after(crate::render::pipelines::power_night::publish_power_night_districts_system),
                 sync_world_map_phase_and_locks
                     .after(crate::construction::sync_zone_visual_requests),
+                sync_world_map_ruin_labels,
                 sync_world_map_town_names_and_zone_shade,
                 default_city_zone_shade,
                 sync_world_map_bridge_marks.after(sync_world_map_path_meshes),
@@ -927,6 +931,51 @@ STALLED - needs {}",
                 Transform::from_translation(pos).with_scale(scale),
             ));
         }
+    }
+}
+
+/// Name each ruin on the 2D map, the same way a site shows its phase word.
+pub(crate) fn sync_world_map_ruin_labels(
+    mut commands: Commands,
+    base: Res<State<BaseState>>,
+    book: Option<Res<crate::construction::ruin::RuinBook>>,
+    ruins: Query<&crate::construction::ruin::Ruin>,
+    labels: Query<Entity, With<WorldMapRuinLabel>>,
+    mut stamp: Local<LayerStamp>,
+) {
+    let Some(book) = book.filter(|_| matches!(base.get(), BaseState::Simulation)) else {
+        despawn_query(&mut commands, &labels);
+        stamp.key = 0;
+        return;
+    };
+    // Offset so an untouched book still differs from the reset stamp.
+    let key = book.revision.wrapping_add(1);
+    if key == stamp.key {
+        return;
+    }
+    despawn_query(&mut commands, &labels);
+    stamp.key = key;
+    for ruin in &ruins {
+        if ruin.tiles.is_empty() {
+            continue;
+        }
+        let mut acc = Vec3::ZERO;
+        for tile in &ruin.tiles {
+            acc += world_map_tile_center(tile.x, tile.y);
+        }
+        acc /= ruin.tiles.len() as f32;
+        acc.z = PLANE_Z + 0.03;
+        commands.spawn((
+            WorldMapRuinLabel,
+            Text2d::new("RUIN"),
+            TextFont {
+                font_size: FontSize::Px(32.0),
+                ..default()
+            },
+            TextColor(Color::srgb(0.90, 0.62, 0.48)),
+            bevy::sprite::Anchor::CENTER,
+            Transform::from_translation(acc).with_scale(Vec3::splat(0.28 / 32.0)),
+        ));
     }
 }
 

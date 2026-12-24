@@ -5,6 +5,7 @@ use std::collections::{HashMap, VecDeque};
 use bevy::prelude::*;
 
 use super::event::{SimEffectEvent, SimEffectKind, SimEffectSource};
+use crate::strategic::SiteFootprint;
 
 pub const PLAYER_EVENT_LOG_CAP: usize = 512;
 pub const PLAYER_EVENT_DEDUPE_TICKS: u64 = 30;
@@ -158,18 +159,14 @@ pub fn format_player_event_tray_row_line(row: &PlayerEventRow) -> String {
     )
 }
 
+/// `target_ref` for a row about a building: `kind(x,z)` at the middle of its footprint (tiles),
+/// so the row can move the view. `None` when there is no footprint to point at.
 #[must_use]
-pub fn format_player_event_tray_body(log: &PlayerEventLog) -> String {
-    if log.rows.is_empty() {
-        return "No events yet · sim effects will appear here".into();
-    }
-    log.rows
-        .iter()
-        .rev()
-        .take(PLAYER_EVENT_TRAY_BODY_MAX_ROWS)
-        .map(format_player_event_tray_row_line)
-        .collect::<Vec<_>>()
-        .join("\n")
+pub fn player_event_site_ref(kind: &str, footprint: Option<&SiteFootprint>) -> Option<String> {
+    let tiles = &footprint?.tiles;
+    let n = i32::try_from(tiles.len()).ok().filter(|n| *n > 0)?;
+    let mid = tiles.iter().fold(IVec2::ZERO, |sum, t| sum + *t) / n;
+    Some(format!("{kind}({},{})", mid.x, mid.y))
 }
 
 fn short_label(label: &str, max_chars: usize) -> String {
