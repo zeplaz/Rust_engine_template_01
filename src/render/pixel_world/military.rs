@@ -20,6 +20,7 @@ use crate::combat::{member_heading, CombatClock, Formation, FormationMember, Los
 use crate::gui::WorldPresentationMode;
 use crate::presentation::formation_turrets::{bearing_of, turn_toward, wanted_bearing, TURN_RAD_PER_S};
 use crate::presentation::formation_view::{body_edge_tiles, body_family, living_member_set};
+use crate::presentation::vehicle_voxel_mesher::DamageLook;
 use crate::presentation::{MovingPart, VehicleMeshState, VehicleVoxelMesh, VehicleVoxelMeshCatalog, FORMATION_VEHICLE_PX_MIN};
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
@@ -47,7 +48,7 @@ enum BodyPart {
     Gun,
 }
 
-/// Meshes and measures shared by every member of one kind and faction.
+/// Meshes and measures shared by every member of one kind, faction and visible damage.
 struct BodyLook {
     parts: Vec<(BodyPart, Handle<Mesh>)>,
     length_m: f32,
@@ -57,6 +58,8 @@ struct BodyLook {
 struct Body {
     root: Entity,
     parts: Vec<(BodyPart, Entity)>,
+    /// Damage its meshes show.
+    damage: DamageLook,
     pos: Vec2,
     /// Compass bearings: 0 up the map, clockwise.
     hull: f32,
@@ -68,7 +71,7 @@ struct Body {
 
 #[derive(Default)]
 pub(crate) struct MilitaryLayerState {
-    looks: HashMap<(UnitKind, u8), BodyLook>,
+    looks: HashMap<(UnitKind, u8, DamageLook), BodyLook>,
     bodies: HashMap<Entity, Body>,
     material: Option<Handle<StandardMaterial>>,
 }
@@ -148,7 +151,13 @@ fn plain_body(kind: UnitKind, slot: u8) -> MeshBuf {
     buf
 }
 
-fn body_look(kind: UnitKind, slot: u8, catalog: &VehicleVoxelMeshCatalog, meshes: &mut Assets<Mesh>) -> BodyLook {
+fn body_look(
+    kind: UnitKind,
+    slot: u8,
+    damage: DamageLook,
+    catalog: &VehicleVoxelMeshCatalog,
+    meshes: &mut Assets<Mesh>,
+) -> BodyLook {
     let vehicle = body_family(kind).and_then(|id| catalog.get(id, VehicleMeshState::Empty));
     let parts = vehicle.map_or_else(|| vec![(BodyPart::Hull, plain_body(kind, slot))], |m| split_body(m, slot));
     let length = |buf: &MeshBuf| {
@@ -157,6 +166,11 @@ fn body_look(kind: UnitKind, slot: u8, catalog: &VehicleVoxelMeshCatalog, meshes
     };
     // A figure is measured by its height, a vehicle by its hull.
     let length_m = if kind == UnitKind::Infantry { 1.8 } else { length(&parts[0].1).max(1.0) };
+    // Measured whole, so a thrown track does not rescale the body. Damage keeps the same pieces.
+    let parts = match vehicle {
+        Some(m) if damage.any() => split_body(&m.damaged(damage), slot),
+        _ => parts,
+    };
     BodyLook { parts: parts.into_iter().map(|(p, b)| (p, meshes.add(b.into_mesh()))).collect(), length_m }
 }
 
@@ -241,14 +255,15 @@ pub(crate) fn sync_pixel_world_military(
         if !shown.contains(&e) {
             continue;
         }
+        let lost = damage.map_or(LostParts::default(), |d| d.lost);
+        let shows = DamageLook::from(lost).mesh_key();
         let look = state
             .looks
-            .entry((f.kind, f.faction_slot))
-            .or_insert_with(|| body_look(f.kind, f.faction_slot, &ctx.catalog, &mut meshes));
+            .entry((f.kind, f.faction_slot, shows))
+            .or_insert_with(|| body_look(f.kind, f.faction_slot, shows, &ctx.catalog, &mut meshes));
         let mesh = body_family(f.kind).and_then(|id| ctx.catalog.get(id, VehicleMeshState::Empty));
         let goal = member.tile.as_vec2() + Vec2::splat(0.5);
         let heading = bearing_of(member_heading(f, member, damage)).unwrap_or(0.0).rem_euclid(TAU);
-        let lost = damage.map_or(LostParts::default(), |d| d.lost);
         let firing = f.aim.is_some() && !lost.has(VehiclePart::Gun);
         let pitch = if firing && f.kind == UnitKind::Artillery { ARTILLERY_PITCH } else { 0.0 };
 
@@ -275,6 +290,7 @@ pub(crate) fn sync_pixel_world_military(
             Body {
                 parts: parts.collect(),
                 root,
+                damage: shows,
                 pos: goal,
                 hull: heading,
                 turret: wanted_bearing(f, member, damage, heading).rem_euclid(TAU),
@@ -284,6 +300,13 @@ pub(crate) fn sync_pixel_world_military(
                 fired_s: (e.to_bits() % 7) as f32 * SHOT_EVERY_S / 7.0,
             }
         });
+
+        if body.damage != shows {
+            body.damage = shows;
+            for ((_, id), (_, mesh)) in body.parts.iter().zip(&look.parts) {
+                commands.entity(*id).insert(Mesh3d(mesh.clone()));
+            }
+        }
 
         let before = body.pos;
         let gap = goal - body.pos;
@@ -491,6 +514,32 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_part_swaps_that_body_to_damaged_meshes_until_repaired() {
+        let (mut app, _) = app(UnitKind::Armor);
+        tick(&mut app, 0.0);
+        let meshes = |app: &mut App| {
+            let mut q = app.world_mut().query_filtered::<(Entity, &Mesh3d), With<MilitaryBody>>();
+            let mut rows: Vec<(Entity, AssetId<Mesh>)> = q.iter(app.world()).map(|(e, m)| (e, m.0.id())).collect();
+            rows.sort_by_key(|(e, _)| e.to_bits());
+            rows
+        };
+        let whole = meshes(&mut app);
+        let mut q = app.world_mut().query_filtered::<Entity, With<FormationMember>>();
+        let member = q.iter(app.world()).next().unwrap();
+        let mut lost = LostParts::default();
+        lost.lose(VehiclePart::LeftSide);
+        app.world_mut().entity_mut(member).insert(MemberDamage { lost, ..default() });
+        tick(&mut app, 0.0);
+        let broken = meshes(&mut app);
+        assert_eq!(broken.len(), whole.len(), "same pieces");
+        let swapped = broken.iter().zip(&whole).filter(|(a, b)| a.1 != b.1).count();
+        assert!(swapped > 0 && swapped <= whole.len() / 3, "one body of three: {swapped}");
+        app.world_mut().entity_mut(member).remove::<MemberDamage>();
+        tick(&mut app, 0.0);
+        assert_eq!(meshes(&mut app), whole, "repaired");
+    }
+
+    #[test]
     fn a_gun_kicks_back_and_settles() {
         assert_eq!(recoil_m(0.0), 0.0);
         assert!((recoil_m(0.1) - RECOIL_M).abs() < 1e-4);
@@ -507,6 +556,7 @@ mod tests {
         let mut body = Body {
             root: Entity::PLACEHOLDER,
             parts: vec![],
+            damage: DamageLook::default(),
             pos: Vec2::ZERO,
             hull: 0.0,
             turret: 0.0,

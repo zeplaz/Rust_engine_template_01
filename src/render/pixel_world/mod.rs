@@ -73,6 +73,7 @@ pub use field::PixelWorldTerrainField;
 pub(crate) use field::sync_pixel_world_terrain_field;
 pub use layers::{ray_hit_site_boxes, DeckProfile, PixelWorldSitePickBoxes, SitePickBox};
 pub use instance_cull::GroundCullRect;
+pub(crate) use roads::vehicle_draw_heading;
 pub use roads::{ray_hit_road_decks, PixelWorldRoadSurface, RoadSurfaceSeg};
 
 /// Render layer of every voxel-view entity (camera, sun, meshes).

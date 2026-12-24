@@ -184,7 +184,9 @@ impl EquipmentKitBook {
                             book.errors.push(format!("{name}: invalid piece {}", piece.piece_id));
                         }
                     }
-                    book.families.push(kit.family);
+                    if !book.families.contains(&kit.family) {
+                        book.families.push(kit.family);
+                    }
                 }
                 Err(e) => book.errors.push(format!("{name}: {e}")),
             }

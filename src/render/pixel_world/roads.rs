@@ -13,6 +13,7 @@ use super::layers::{layer, mix64, p3, pixel_world_on, road_height_at, shade};
 use super::terrain::MeshBuf;
 use crate::construction::ConstructionVisualRequests;
 use crate::gui::WorldPresentationMode;
+use crate::presentation::vehicle_voxel_mesher::DamageLook;
 use crate::presentation::{
     InDepotShed, ParkedHeading, TruckPresentation, TruckVoxelDraw, VehicleMeshState, VehicleVoxelMesh,
     VehicleVoxelMeshCatalog,
@@ -180,8 +181,8 @@ struct TruckBucketGpu {
 
 #[derive(Default)]
 pub(crate) struct TruckLayerState {
-    /// One draw entity per family × mesh state (U-2).
-    buckets: std::collections::HashMap<(String, VehicleMeshState), TruckBucketGpu>,
+    /// One draw entity per family × mesh state × visible damage (U-2).
+    buckets: std::collections::HashMap<(String, VehicleMeshState, DamageLook), TruckBucketGpu>,
     material: Option<Handle<StandardMaterial>>,
     /// Legacy single greybox entity (fallback when a family mesh is missing).
     greybox_key: Option<u64>,
@@ -193,7 +194,7 @@ pub(crate) struct TruckLayerState {
 /// else kinematics (set once per leg); rail idle → north (DamFlood west-bank yard rail is N–S).
 /// Never use Transform.rotation — iso sprites force identity.
 #[must_use]
-fn vehicle_draw_heading(
+pub(crate) fn vehicle_draw_heading(
     kin: Option<&RoadVehicleKinematics>,
     route: &[Vec2],
     pos: Vec2,
@@ -435,7 +436,7 @@ pub(crate) fn sync_pixel_world_trucks(
     const CAR_GAP: f32 = 0.95;
 
     // family × state → stamped mesh; greybox leftovers when catalog miss.
-    let mut buckets: std::collections::HashMap<(String, VehicleMeshState), MeshBuf> =
+    let mut buckets: std::collections::HashMap<(String, VehicleMeshState, DamageLook), MeshBuf> =
         std::collections::HashMap::new();
     let mut greybox = MeshBuf::default();
     let colours = [
@@ -459,15 +460,18 @@ pub(crate) fn sync_pixel_world_trucks(
             .unwrap_or("civ_truck_01");
         let mesh_state = voxel.map(|v| v.state).unwrap_or(VehicleMeshState::Empty);
 
+        let damage = voxel.map(|v| v.damage).unwrap_or_default();
+
         let mut place = |family: &str, state: VehicleMeshState, p: Vec2, heading: Vec2, grey_idx: u8, half_len: f32, tall: f32| {
             let base_h = ctx
                 .road
                 .deck_height_at(p)
                 .unwrap_or_else(|| road_height_at(&ctx.field, p));
             if let Some(mesh) = ctx.catalog.get(family, state) {
+                let broken = damage.any().then(|| mesh.damaged(damage));
                 stamp_vehicle_voxel(
-                    buckets.entry((family.to_string(), state)).or_default(),
-                    mesh,
+                    buckets.entry((family.to_string(), state, damage)).or_default(),
+                    broken.as_ref().unwrap_or(mesh),
                     p,
                     heading,
                     base_h,
@@ -516,7 +520,7 @@ pub(crate) fn sync_pixel_world_trucks(
         .clone();
 
     // Drop empty buckets' GPU entities.
-    let live: std::collections::HashSet<(String, VehicleMeshState)> =
+    let live: std::collections::HashSet<(String, VehicleMeshState, DamageLook)> =
         buckets.keys().cloned().collect();
     let stale: Vec<_> = state
         .buckets

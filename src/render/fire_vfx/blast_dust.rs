@@ -19,13 +19,28 @@
 
 use std::collections::HashSet;
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use super::pack::encode_smoke_tint;
 use super::particle_anim::{smoke_puff, FireAnim};
+use crate::combat::{member_heading, Formation, FormationMember, MemberDamage};
 use crate::construction::{CollapsePending, SiteDestroyed, SiteMaterial};
+use crate::economy::logistics::orders::LogisticsOrderSimRes;
+use crate::entities::components::Waypoints;
+use crate::gui::ReducedMotionSettings;
+use crate::presentation::formation_view::{body_family, living_member_set};
+use crate::presentation::vehicle_voxel_mesher::DamageLook;
+use crate::presentation::{
+    InDepotShed, ParkedHeading, TruckPresentation, TruckVoxelDraw, VehicleMeshState, VehicleVoxelMesh,
+    VehicleVoxelMeshCatalog,
+};
+use crate::render::pixel_world::vehicle_draw_heading;
 use crate::render::WorldFireParticleFrame;
 use crate::strategic::{ConstructionSite, SiteFootprint};
+use crate::systems::navigation::RoadVehicleKinematics;
+use crate::systems::sim_control::SimTimeMicros;
+use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 /// How long blast dust lingers (s, wall clock).
 pub const BLAST_DUST_S: f32 = 12.0;
@@ -174,13 +189,148 @@ pub fn detect_collapse_dust(
     }
 }
 
-/// Pick up new detonations and append their dust rows (after the fire particle build).
+/// Puffs over one lost engine.
+const PUFFS_PER_ENGINE: u32 = 3;
+
+/// The formation vehicles whose lost engines smoke. Read only.
+#[derive(SystemParam)]
+pub struct EngineSmokeSources<'w, 's> {
+    formations: Query<'w, 's, &'static Formation>,
+    members: Query<'w, 's, (Entity, &'static FormationMember, Option<&'static MemberDamage>)>,
+    catalog: Option<Res<'w, VehicleVoxelMeshCatalog>>,
+    sim_time: Option<Res<'w, SimTimeMicros>>,
+    motion: Option<Res<'w, ReducedMotionSettings>>,
+}
+
+/// The puffs over one lost engine, at the body's exhaust socket. `ahead` is the body's nose
+/// and `body` its place in tile units. `false` when nothing was added.
+fn push_engine_puffs(
+    frame: &mut WorldFireParticleFrame,
+    mesh: &VehicleVoxelMesh,
+    look: DamageLook,
+    body: Vec2,
+    ahead: Vec2,
+    anim: &FireAnim,
+    seed: u32,
+) -> bool {
+    let Some(at) = mesh.engine_smoke(look) else { return false };
+    let right = Vec2::new(ahead.y, -ahead.x);
+    let xy = body + (ahead * at.x + right * at.z) / TILE_METRES_GAMEPLAY;
+    let cap = frame.gpu_capacity.max(frame.instances.len());
+    let mut pushed = false;
+    for k in 0..PUFFS_PER_ENGINE {
+        if frame.instances.len() >= cap {
+            break;
+        }
+        if let Some(row) = smoke_puff(xy, at.y, 0.9, anim, seed, k, 0.8) {
+            frame.instances.push(row);
+            pushed = true;
+        }
+    }
+    pushed
+}
+
+/// Engine smoke runs on sim time, so pause holds it; with reduced motion it stands still.
+fn engine_anim(sim_time: Option<&SimTimeMicros>, motion: Option<&ReducedMotionSettings>) -> FireAnim {
+    let still = motion.is_some_and(|m| m.enabled);
+    // Wrapped hourly to keep f32 precision.
+    let micros = if still { 0 } else { sim_time.map_or(0, |t| t.0 % 3_600_000_000) };
+    FireAnim { time_s: micros as f32 / 1_000_000.0, wind_mps: Vec2::ZERO }
+}
+
+/// Smoke over the exhaust of every living vehicle with a lost engine. The puffs run on sim time,
+/// so pause holds them; with reduced motion they stand still. Repair ends them.
+fn append_engine_smoke(src: &EngineSmokeSources, frame: &mut WorldFireParticleFrame) {
+    let Some(catalog) = src.catalog.as_deref() else { return };
+    if !src.members.iter().any(|(.., d)| d.is_some_and(|d| DamageLook::from(d.lost).engine)) {
+        return;
+    }
+    let anim = engine_anim(src.sim_time.as_deref(), src.motion.as_deref());
+    let living = living_member_set(&src.formations, &src.members);
+    let mut pushed = false;
+    for (e, member, damage) in &src.members {
+        let (Some(damage), true) = (damage, living.contains(&e.to_bits())) else { continue };
+        let Ok(f) = src.formations.get(member.formation) else { continue };
+        let Some(mesh) = body_family(f.kind).and_then(|id| catalog.get(id, VehicleMeshState::Empty)) else {
+            continue;
+        };
+        let ahead = member_heading(f, member, Some(damage)).normalize_or(Vec2::Y);
+        let body = member.tile.as_vec2() + Vec2::splat(0.5);
+        let look = DamageLook::from(damage.lost);
+        pushed |= push_engine_puffs(frame, mesh, look, body, ahead, &anim, e.to_bits() as u32);
+    }
+    if pushed {
+        frame.snapshot_stamp = frame.snapshot_stamp.wrapping_add(1);
+    }
+}
+
+/// What the truck layer draws a body from. Trucks in a depot shed are out of sight.
+type SmokingTruck = (
+    Entity,
+    &'static TruckPresentation,
+    &'static Transform,
+    Option<&'static TruckVoxelDraw>,
+    Option<&'static Visibility>,
+    Option<&'static Waypoints>,
+    Option<&'static RoadVehicleKinematics>,
+    Option<&'static ParkedHeading>,
+);
+
+/// Smoke over the exhaust of every truck in sight with a lost engine, through the same puffs as
+/// formation vehicles. Reads the sim record: [`TruckVoxelDraw`] drops the engine, which changes
+/// no geometry.
+pub fn append_truck_engine_smoke(
+    trucks: Query<SmokingTruck, Without<InDepotShed>>,
+    orders: Option<Res<LogisticsOrderSimRes>>,
+    catalog: Option<Res<VehicleVoxelMeshCatalog>>,
+    sim_time: Option<Res<SimTimeMicros>>,
+    motion: Option<Res<ReducedMotionSettings>>,
+    mut frame: ResMut<WorldFireParticleFrame>,
+) {
+    let (Some(orders), Some(catalog)) = (orders, catalog) else { return };
+    let truck_damage = &orders.sim.truck_damage;
+    if !truck_damage.values().any(|d| d.engine) {
+        return;
+    }
+    let anim = engine_anim(sim_time.as_deref(), motion.as_deref());
+    let mut pushed = false;
+    for (e, truck, transform, voxel, visibility, route, kin, parked) in &trucks {
+        let Some(damage) = truck_damage.get(&truck.vehicle_id) else { continue };
+        if visibility == Some(&Visibility::Hidden) {
+            continue;
+        }
+        // Family and heading as the voxel truck layer draws them, so the smoke sits on the body.
+        let family = voxel.map_or("civ_truck_01", |v| v.family_id.as_str());
+        let Some(mesh) = catalog.get(family, VehicleMeshState::Empty) else { continue };
+        let pos = transform.translation.truncate() / TILE_METRES_GAMEPLAY;
+        let ahead = parked.map_or_else(
+            || {
+                let route: Vec<Vec2> = route
+                    .map(|w| w.points.iter().map(|p| *p / TILE_METRES_GAMEPLAY).collect())
+                    .unwrap_or_default();
+                vehicle_draw_heading(kin, &route, pos, truck.wagons > 0)
+            },
+            |h| h.0,
+        );
+        let ahead = ahead.normalize_or(Vec2::Y);
+        let look = DamageLook::from(damage);
+        pushed |= push_engine_puffs(&mut frame, mesh, look, pos, ahead, &anim, e.to_bits() as u32);
+    }
+    if pushed {
+        frame.snapshot_stamp = frame.snapshot_stamp.wrapping_add(1);
+    }
+}
+
+/// Pick up new detonations and append their dust rows (after the fire particle build), then
+/// the smoke of lost engines.
 pub fn append_blast_dust_particles(
     time: Res<Time>,
     craters: Option<Res<crate::construction::BlastCraterBook>>,
     mut book: ResMut<BlastDustBook>,
     mut frame: ResMut<WorldFireParticleFrame>,
+    engines: EngineSmokeSources,
 ) {
+    append_engine_smoke(&engines, &mut frame);
     let now = time.elapsed_secs();
     if let Some(c) = craters.as_deref() {
         let from = book.cursor;
@@ -248,7 +398,7 @@ mod tests {
             .init_resource::<WorldFireParticleFrame>()
             .add_systems(
                 Update,
-                (detect_collapse_dust, append_blast_dust_particles).chain(),
+                (detect_collapse_dust, append_blast_dust_particles, append_truck_engine_smoke).chain(),
             );
         app
     }
@@ -269,6 +419,77 @@ mod tests {
             tiles: vec![IVec2::new(40, 60), IVec2::new(41, 60), IVec2::new(40, 61), IVec2::new(41, 61)],
             layer: LayerType::Surface,
         }
+    }
+
+    #[test]
+    fn a_lost_engine_smokes_until_repaired_and_holds_still_when_paused() {
+        use crate::combat::{LostParts, OverwatchRole, UnitKind, VehiclePart};
+        use crate::presentation::vehicle_grammar::load_vehicle_grammar_registry;
+        use crate::presentation::vehicle_voxel_mesher::bake_vehicle_voxel_meshes;
+
+        let mut app = app();
+        app.insert_resource(bake_vehicle_voxel_meshes(&load_vehicle_grammar_registry()))
+            .insert_resource(SimTimeMicros(5_000_000));
+        let formation = app.world_mut().spawn(Formation::new(0, UnitKind::Armor, IVec2::new(10, 10))).id();
+        let member = app
+            .world_mut()
+            .spawn(FormationMember {
+                formation,
+                slot_id: 0,
+                slot_offset: IVec2::ZERO,
+                tile: IVec2::new(10, 10),
+                overwatch: OverwatchRole::Cover,
+            })
+            .id();
+        let rows = |app: &mut App, secs: f32| {
+            at(app, secs);
+            let frame = app.world().resource::<WorldFireParticleFrame>();
+            frame.instances.iter().map(|r| (r.world_xyz_heat, r.ember_class_radius_smoke)).collect::<Vec<_>>()
+        };
+        assert!(rows(&mut app, 1.0).is_empty(), "whole");
+        let mut lost = LostParts::default();
+        lost.lose(VehiclePart::Engine);
+        app.world_mut().entity_mut(member).insert(MemberDamage { lost, ..default() });
+        let smoking = rows(&mut app, 2.0);
+        assert!(!smoking.is_empty());
+        assert_eq!(rows(&mut app, 3.0), smoking, "paused");
+
+        app.insert_resource(ReducedMotionSettings { enabled: true });
+        let still = rows(&mut app, 4.0);
+        app.insert_resource(SimTimeMicros(8_000_000));
+        assert_eq!(rows(&mut app, 5.0), still, "reduced motion");
+
+        app.world_mut().entity_mut(member).remove::<MemberDamage>();
+        assert!(rows(&mut app, 6.0).is_empty(), "repaired");
+    }
+
+    #[test]
+    fn a_truck_with_a_lost_engine_smokes_only_while_in_sight() {
+        use crate::economy::logistics::orders::{TruckDamage, VehicleId};
+        use crate::presentation::vehicle_grammar::load_vehicle_grammar_registry;
+        use crate::presentation::vehicle_voxel_mesher::bake_vehicle_voxel_meshes;
+
+        let mut app = app();
+        app.insert_resource(bake_vehicle_voxel_meshes(&load_vehicle_grammar_registry()))
+            .init_resource::<LogisticsOrderSimRes>();
+        let vehicle_id = VehicleId(1);
+        // No `TruckVoxelDraw`: drawn as the default truck.
+        let truck = app
+            .world_mut()
+            .spawn((TruckPresentation { vehicle_id, wagons: 0 }, Transform::default()))
+            .id();
+        let rows = |app: &mut App, secs: f32| {
+            at(app, secs);
+            app.world().resource::<WorldFireParticleFrame>().instances.len()
+        };
+        assert_eq!(rows(&mut app, 1.0), 0, "whole");
+        app.world_mut().resource_mut::<LogisticsOrderSimRes>().sim.truck_damage
+            .insert(vehicle_id, TruckDamage { engine: true, ..default() });
+        assert!(rows(&mut app, 2.0) > 0);
+        app.world_mut().entity_mut(truck).insert(InDepotShed);
+        assert_eq!(rows(&mut app, 3.0), 0, "in the shed");
+        app.world_mut().entity_mut(truck).remove::<InDepotShed>().insert(Visibility::Hidden);
+        assert_eq!(rows(&mut app, 4.0), 0, "hidden");
     }
 
     #[test]

@@ -10,6 +10,8 @@ use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
 
+use crate::combat::{LostParts, VehiclePart};
+use crate::economy::logistics::orders::TruckDamage;
 use crate::presentation::vehicle_grammar::{
     BoxPart, ColorSlot, PartId, SocketName, StatePalette, VehicleGrammar, VehicleGrammarRegistry,
     VehicleGrammarRegistryRes, VehicleMeshState,
@@ -32,6 +34,62 @@ pub struct MovingGroup {
     pub part: MovingPart,
     pub vertices: std::ops::Range<usize>,
     pub pivot: Vec3,
+}
+
+/// Tyre gone: what is left of the wheel, as a share of its size.
+const BARE_RIM_SCALE: f32 = 0.5;
+const BARE_METAL: [f32; 4] = [0.35, 0.35, 0.37, 1.0];
+/// A thrown track lies flat: its thickness and how far it sits out from the vehicle (metres).
+const THROWN_TRACK_THICK_M: f32 = 0.1;
+const THROWN_TRACK_OUT_M: f32 = 0.5;
+/// Share of its length a thrown track trails behind.
+const THROWN_TRACK_BACK: f32 = 0.3;
+/// Most a lost gun hangs (radians).
+const GUN_DROOP: f32 = 0.15;
+
+/// Lost parts as a vehicle body shows them, copied from the simulation's records.
+/// The default is a whole vehicle, so a repaired one looks like new.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct DamageLook {
+    pub engine: bool,
+    /// Track or tyres of one side.
+    pub left: bool,
+    pub right: bool,
+    pub turret: bool,
+    pub gun: bool,
+}
+
+impl DamageLook {
+    /// Far out, one mark says that something is broken.
+    #[must_use]
+    pub fn any(self) -> bool {
+        self != Self::default()
+    }
+
+    /// The part of the look that changes geometry: key damaged meshes by this.
+    /// An engine only smokes and a jammed turret only stops turning.
+    #[must_use]
+    pub fn mesh_key(self) -> Self {
+        Self { engine: false, turret: false, ..self }
+    }
+}
+
+impl From<LostParts> for DamageLook {
+    fn from(lost: LostParts) -> Self {
+        Self {
+            engine: lost.has(VehiclePart::Engine),
+            left: lost.has(VehiclePart::LeftSide),
+            right: lost.has(VehiclePart::RightSide),
+            turret: lost.has(VehiclePart::Turret),
+            gun: lost.has(VehiclePart::Gun),
+        }
+    }
+}
+
+impl From<&TruckDamage> for DamageLook {
+    fn from(d: &TruckDamage) -> Self {
+        Self { engine: d.engine, left: d.left_tyres, right: d.right_tyres, ..Self::default() }
+    }
 }
 
 /// CPU mesh produced by the grammar mesher (instancing-ready in U-2).
@@ -106,6 +164,106 @@ impl VehicleVoxelMesh {
     pub fn muzzle(&self, yaw: f32, pitch: f32) -> Option<Vec3> {
         let (_, at) = self.sockets.iter().find(|(n, _)| *n == SocketName::Muzzle)?;
         Some(self.part_pose(MovingPart::Gun, yaw, pitch).transform_point(Vec3::from_array(*at)))
+    }
+
+    /// This mesh with its lost parts shown: bare rims, a thrown track, a hanging gun.
+    /// Vertices, groups and pivots keep their places in the lists, so posing works as before.
+    /// A wreck is returned as it is.
+    #[must_use]
+    pub fn damaged(&self, look: DamageLook) -> Self {
+        let mut out = self.clone();
+        let look = look.mesh_key();
+        if !look.any() || self.state == VehicleMeshState::Wreck {
+            return out;
+        }
+        let lost_side = |left: bool| if left { look.left } else { look.right };
+        for g in &self.groups {
+            match g.part {
+                MovingPart::Wheel { left, .. } if lost_side(left) => {
+                    let scale = Vec3::new(BARE_RIM_SCALE, BARE_RIM_SCALE, 1.0);
+                    for i in g.vertices.clone() {
+                        let at = Vec3::from_array(self.positions[i]);
+                        out.positions[i] = (g.pivot + (at - g.pivot) * scale).to_array();
+                        out.colors[i] = BARE_METAL;
+                    }
+                }
+                MovingPart::Track { left } if lost_side(left) => {
+                    // The first box of the group is the belt, the rest are road wheels.
+                    let belt = g.vertices.start..g.vertices.start + 24;
+                    let span = |axis: usize| {
+                        belt.clone().map(|i| self.positions[i][axis]).fold(
+                            (f32::MAX, f32::MIN),
+                            |(lo, hi), v| (lo.min(v), hi.max(v)),
+                        )
+                    };
+                    let ((back, front), (low, high)) = (span(0), span(1));
+                    let flat = THROWN_TRACK_THICK_M / (high - low).max(THROWN_TRACK_THICK_M);
+                    let outward = if left { -THROWN_TRACK_OUT_M } else { THROWN_TRACK_OUT_M };
+                    for i in belt.clone() {
+                        let p = &mut out.positions[i];
+                        p[0] -= (front - back) * THROWN_TRACK_BACK;
+                        p[1] = self.ground_contact_y + (p[1] - low) * flat;
+                        p[2] += outward;
+                    }
+                    out.colors[belt.end..g.vertices.end].fill(BARE_METAL);
+                }
+                MovingPart::Gun if look.gun => {
+                    let (lift, angle) = self.gun_droop(g);
+                    let droop = Quat::from_rotation_z(-angle);
+                    let hang = |at: [f32; 3]| {
+                        (g.pivot + Vec3::Y * lift + droop * (Vec3::from_array(at) - g.pivot)).to_array()
+                    };
+                    for i in g.vertices.clone() {
+                        out.positions[i] = hang(self.positions[i]);
+                        out.normals[i] = (droop * Vec3::from_array(self.normals[i])).to_array();
+                    }
+                    for (name, at) in &mut out.sockets {
+                        if *name == SocketName::Muzzle {
+                            *at = hang(*at);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        out.mesh_hash = hash_mesh(out.seed, out.state, &out.positions, &out.indices, &out.colors);
+        out
+    }
+
+    /// Highest point and front end of the fixed hull ahead of the turret.
+    fn front_deck(&self) -> Option<(f32, f32)> {
+        let turret = self.group(MovingPart::Turret)?;
+        let ahead = turret.vertices.clone().map(|i| self.positions[i][0]).fold(f32::MIN, f32::max);
+        (0..self.positions.len())
+            .filter(|i| self.positions[*i][0] > ahead && !self.groups.iter().any(|g| g.vertices.contains(i)))
+            .map(|i| (self.positions[i][1], self.positions[i][0]))
+            .reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)))
+    }
+
+    /// How a lost gun hangs, as (lift, angle). The barrel comes off its mount up to the turret
+    /// roof and slopes from there, no steeper than keeps it off the front deck.
+    fn gun_droop(&self, gun: &MovingGroup) -> (f32, f32) {
+        let over = |range: &std::ops::Range<usize>, axis: usize, pick: fn(f32, f32) -> f32, start: f32| {
+            range.clone().map(|i| self.positions[i][axis]).fold(start, pick)
+        };
+        let bottom = over(&gun.vertices, 1, f32::min, f32::MAX);
+        let tip = over(&gun.vertices, 0, f32::max, f32::MIN);
+        let roof = self
+            .group(MovingPart::Turret)
+            .map_or(bottom, |t| over(&t.vertices, 1, f32::max, f32::MIN));
+        let lift = (roof - bottom).max(0.0);
+        let angle = self.front_deck().map_or(GUN_DROOP, |(deck, front)| {
+            let reach = (tip.min(front) - gun.pivot.x).max(0.1);
+            ((bottom + lift - deck).max(0.0) / reach).atan().min(GUN_DROOP)
+        });
+        (lift, angle)
+    }
+
+    /// Where a lost engine smokes, in vehicle metres. `None` while the engine works.
+    #[must_use]
+    pub fn engine_smoke(&self, look: DamageLook) -> Option<Vec3> {
+        let (_, at) = self.sockets.iter().find(|(n, _)| *n == SocketName::SmokeExhaust)?;
+        look.engine.then(|| Vec3::from_array(*at))
     }
 
     #[must_use]
@@ -745,6 +903,95 @@ mod tests {
             assert!(mesh.muzzle(0.0, 0.3).expect(id).y > rest.y + 0.1, "{id}");
             assert!(turret.vertices.clone().all(|i| raised[i] == mesh.positions[i]), "{id}");
         }
+    }
+
+    fn look(parts: &[VehiclePart]) -> DamageLook {
+        let mut lost = LostParts::default();
+        for p in parts {
+            lost.lose(*p);
+        }
+        lost.into()
+    }
+
+    /// Vertices whose position or colour differ.
+    fn changed(a: &VehicleVoxelMesh, b: &VehicleVoxelMesh) -> Vec<usize> {
+        assert_eq!(a.positions.len(), b.positions.len());
+        (0..a.positions.len())
+            .filter(|&i| a.positions[i] != b.positions[i] || a.colors[i] != b.colors[i])
+            .collect()
+    }
+
+    #[test]
+    fn a_lost_side_shows_bare_rims_or_a_thrown_track_on_that_side_only() {
+        let registry = load_vehicle_grammar_registry();
+        for id in ["recon_01", "civ_truck_01", "mbt_01"] {
+            let whole = mesh_vehicle_state(registry.get(id).expect(id), VehicleMeshState::Empty);
+            for (part, lost_left) in [(VehiclePart::LeftSide, true), (VehiclePart::RightSide, false)] {
+                let broken = whole.damaged(look(&[part]));
+                let own: Vec<usize> = whole
+                    .groups
+                    .iter()
+                    .filter(|g| matches!(g.part,
+                        MovingPart::Wheel { left, .. } | MovingPart::Track { left } if left == lost_left))
+                    .flat_map(|g| g.vertices.clone())
+                    .collect();
+                assert_eq!(changed(&whole, &broken), own, "{id} {part:?}");
+                assert_ne!(whole.mesh_hash, broken.mesh_hash, "{id}");
+            }
+        }
+        let tank = mesh_vehicle_state(registry.get("mbt_01").expect("mbt_01"), VehicleMeshState::Empty);
+        let belt = tank.group(MovingPart::Track { left: true }).expect("track").vertices.start;
+        let broken = tank.damaged(look(&[VehiclePart::LeftSide]));
+        for i in belt..belt + 24 {
+            assert!(broken.positions[i][1] <= tank.ground_contact_y + THROWN_TRACK_THICK_M + 1e-4);
+        }
+    }
+
+    #[test]
+    fn a_lost_gun_slopes_down_without_passing_through_the_deck() {
+        let registry = load_vehicle_grammar_registry();
+        for id in ["mbt_01", "ifv_01", "spg_01", "aa_01", "recon_01"] {
+            let whole = mesh_vehicle_state(registry.get(id).expect(id), VehicleMeshState::Empty);
+            let broken = whole.damaged(look(&[VehiclePart::Gun]));
+            let gun = whole.group(MovingPart::Gun).expect(id).vertices.clone();
+            assert!(changed(&whole, &broken).iter().all(|i| gun.contains(i)), "{id}");
+            // Underside of the barrel at each end: (x, y).
+            let end = |breech: bool| {
+                let xs = gun.clone().map(|i| whole.positions[i][0]);
+                let x = if breech { xs.fold(f32::MAX, f32::min) } else { xs.fold(f32::MIN, f32::max) };
+                gun.clone()
+                    .filter(|i| (whole.positions[*i][0] - x).abs() < 1e-3)
+                    .map(|i| Vec2::new(broken.positions[i][0], broken.positions[i][1]))
+                    .reduce(|a, b| if b.y < a.y { b } else { a })
+                    .expect("barrel end")
+            };
+            let (breech, tip) = (end(true), end(false));
+            assert!(breech.y - tip.y > 0.1, "{id}: {breech} {tip}");
+            let (deck, front) = whole.front_deck().expect(id);
+            let t = ((front.min(tip.x) - breech.x) / (tip.x - breech.x)).clamp(0.0, 1.0);
+            assert!(breech.lerp(tip, t).y >= deck - 1e-3, "{id}: through the deck at {deck}");
+            assert_ne!(whole.muzzle(0.0, 0.0), broken.muzzle(0.0, 0.0), "{id}");
+        }
+    }
+
+    #[test]
+    fn engine_and_turret_keep_the_shape_and_repair_restores_it() {
+        let registry = load_vehicle_grammar_registry();
+        let whole = mesh_vehicle_state(registry.get("mbt_01").expect("mbt_01"), VehicleMeshState::Empty);
+        let jammed = look(&[VehiclePart::Engine, VehiclePart::Turret]);
+        assert!(jammed.any());
+        assert_eq!(jammed.mesh_key(), DamageLook::default());
+        assert!(changed(&whole, &whole.damaged(jammed)).is_empty());
+        assert!(whole.engine_smoke(jammed).is_some());
+
+        let repaired = look(&[]);
+        assert!(!repaired.any());
+        assert!(whole.engine_smoke(repaired).is_none());
+        assert_eq!(whole.damaged(repaired).mesh_hash, whole.mesh_hash);
+        assert!(changed(&whole, &whole.damaged(repaired)).is_empty());
+
+        let truck = DamageLook::from(&TruckDamage { engine: true, right_tyres: true, ..Default::default() });
+        assert_eq!(truck, look(&[VehiclePart::Engine, VehiclePart::RightSide]));
     }
 
     #[test]
