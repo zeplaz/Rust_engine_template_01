@@ -32,8 +32,9 @@ pub use runtime::{
     tick_air_sortie_system, tick_drone_loiter_system, tick_magazine_reload_gate_system,
 };
 pub use persistence::{
-    hydrate_strike_package_overlay_system, write_strike_package_overlay,
-    write_strike_package_overlay_on_save_flush,
+    hydrate_strike_package_overlay_system, reset_strike_package_hydrate_on_play_load,
+    write_strike_package_overlay, write_strike_package_overlay_on_save_flush,
+    StrikePackageHydrateState,
 };
 pub use snapshot::{
     publish_fire_control_snapshot_system, FireControlSnapshot, FireControlSnapshotRes,
@@ -54,6 +55,7 @@ pub struct FireMissionPlugin;
 impl Plugin for FireMissionPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<StrikePackageBook>()
+            .init_resource::<StrikePackageHydrateState>()
             .init_resource::<StrikePackageIntentQueue>()
             .init_resource::<FireControlSnapshotRes>()
             .init_resource::<FireControlUiState>()
@@ -84,7 +86,11 @@ impl Plugin for FireMissionPlugin {
                 Update,
                 (
                     write_strike_package_overlay_on_save_flush,
-                    hydrate_strike_package_overlay_system,
+                    reset_strike_package_hydrate_on_play_load
+                        .after(crate::io::save::drain_play_load_pending_system)
+                        .before(crate::io::save::apply_play_hydrate_reset_b_system),
+                    hydrate_strike_package_overlay_system
+                        .after(reset_strike_package_hydrate_on_play_load),
                 ),
             );
     }

@@ -8,7 +8,8 @@ use crate::io::save::dto::encode_chunk_body_ron;
 use crate::io::save::load::read_manifest_from_bundle;
 use crate::io::save::{
     chunk_artifact_path, ConstructionSitesHydrateState, DestructionOverlayHydrateState,
-    DirtyChunkSaveQueue, FacilityBuffersHydrateState, FireOverlayHydrateState, PendingSaveApplyQueue,
+    DirtyChunkSaveQueue, FacilityBuffersHydrateState, FactionRelationsHydrateState,
+    FireOverlayHydrateState, PendingSaveApplyQueue,
     RequestWorldSaveFlush, SavePipelineJob, SettlementBooksHydrateState, StandOverlayHydrateState,
     TransportOverlayHydrateState, UtilityOverlayHydrateState, VoxelOccupationHydrateState,
     WaveSShellHydrateState, WeatherOverlayHydrateState, WorldSaveBundleSettings, WorldSaveSeed,
@@ -90,6 +91,7 @@ pub fn apply_play_hydrate_reset_a_system(
     mut utility: ResMut<UtilityOverlayHydrateState>,
     mut weather: ResMut<WeatherOverlayHydrateState>,
     mut stand: ResMut<StandOverlayHydrateState>,
+    mut relations: ResMut<FactionRelationsHydrateState>,
 ) {
     if !flag.0 {
         return;
@@ -99,6 +101,7 @@ pub fn apply_play_hydrate_reset_a_system(
     *utility = UtilityOverlayHydrateState::default();
     *weather = WeatherOverlayHydrateState::default();
     *stand = StandOverlayHydrateState::default();
+    *relations = FactionRelationsHydrateState::default();
 }
 
 pub fn apply_play_hydrate_reset_b_system(
@@ -180,7 +183,8 @@ pub fn drain_play_load_pending_system(
 
     let bundle = resolve_play_bundle_dir(&path);
     let ok = prepare_play_load_from_disk(&bundle, &mut settings, &mut seed, &mut apply_queue);
-    hydrate_reset.0 = true;
+    // A failed load keeps the running game: do not re-read the current save over it.
+    hydrate_reset.0 |= ok;
     pending.loaded_bundle = ok.then(|| bundle.clone());
     if !ok {
         bevy::log::warn!(

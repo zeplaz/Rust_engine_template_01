@@ -104,14 +104,18 @@ pub fn apply_order_sim_vehicle_flood_system(
     }
     let mut hits: Vec<(VehicleId, FloodEffect)> = Vec::new();
     // Where each hit truck stood, for the loss log.
-    let mut seen: Vec<(VehicleId, IVec2, f32, f32, Option<bool>)> = Vec::new();
+    let mut seen: Vec<(VehicleId, Vec2, f32, f32, Option<bool>)> = Vec::new();
     for (id, v) in &sim.sim.vehicles {
         let Some(at) = real_position_m(v, &registry).map(|p| p / TILE_METRES_GAMEPLAY) else {
             continue;
         };
         let tile = at.floor().as_ivec2();
         let on = v.road_trip.as_ref().and_then(stretch);
-        let deck = on.and_then(|(a, b, _)| bridges.as_deref()?.deck_under(at, a, b));
+        // A truck that gave up its job on a bridge has no stretch, but the deck still carries it.
+        let deck = bridges.as_deref().and_then(|book| match on {
+            Some((a, b, _)) => book.deck_under(at, a, b),
+            None => book.deck_at(at),
+        });
         let effect = match deck {
             Some(deck) if deck.fallen => FloodEffect::Swept,
             Some(deck) => {
@@ -129,15 +133,16 @@ pub fn apply_order_sim_vehicle_flood_system(
         };
         if effect != FloodEffect::Dry {
             hits.push((*id, effect));
-            seen.push((*id, tile, water.depth_m(tile), water.flow(tile).length(), deck.map(|d| d.fallen)));
+            seen.push((*id, at, water.depth_m(tile), water.flow(tile).length(), deck.map(|d| d.fallen)));
         }
     }
     if !hits.is_empty() || !sim.sim.vehicle_flood_wear.is_empty() {
         sim.sim.apply_vehicle_flood(&hits, dt_s);
-        for (id, tile, depth, flow, fallen) in seen {
+        for (id, at, depth, flow, fallen) in seen {
             if !sim.sim.vehicles.contains_key(&id) {
                 let deck = fallen.map_or("no deck", |f| if f { "fallen deck" } else { "standing deck" });
-                info!("flood took truck {} at tile {tile}: {depth:.1} m water, flow {flow:.2}, {deck}", id.0);
+                let tile = at.floor().as_ivec2();
+                info!("flood took truck {} at tile {tile} ({:.2}, {:.2}): {depth:.1} m water, flow {flow:.2}, {deck}", id.0, at.x, at.y);
             }
         }
     }

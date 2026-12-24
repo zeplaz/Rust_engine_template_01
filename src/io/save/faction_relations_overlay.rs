@@ -95,13 +95,26 @@ pub fn write_faction_relations_overlay_on_save_flush(
     }
 }
 
+#[derive(Resource, Debug, Default)]
+pub struct FactionRelationsHydrateState {
+    pub last_bundle_dir: Option<std::path::PathBuf>,
+    pub hydrate_attempted: bool,
+}
+
 pub fn try_hydrate_faction_relations_on_bundle_dir(
     settings: Option<Res<crate::io::save::WorldSaveBundleSettings>>,
+    mut state: ResMut<FactionRelationsHydrateState>,
     mut book: ResMut<FactionRelationBook>,
 ) {
     let Some(settings) = settings else {
         return;
     };
+    // Once per bundle dir; a play load resets the latch. Later live changes must stick.
+    if state.hydrate_attempted && state.last_bundle_dir.as_ref() == Some(&settings.bundle_dir) {
+        return;
+    }
+    state.last_bundle_dir = Some(settings.bundle_dir.clone());
+    state.hydrate_attempted = true;
     let path = settings.bundle_dir.join(FACTION_RELATIONS_OVERLAY_REL_PATH);
     if !path.is_file() {
         return;
@@ -142,5 +155,82 @@ mod tests {
         assert!(restored.friendly(0, 2));
         assert!(restored.hostile_pair(2, 1));
         assert!(!restored.hostile_pair(0, 1));
+    }
+
+    fn load_app(tag: &str) -> (App, std::path::PathBuf) {
+        use crate::io::save as save;
+        let dir = std::env::temp_dir().join(format!("faction_hydrate_{tag}_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("overlays")).expect("dir");
+        let mut saved = FactionRelationBook::empty();
+        saved.set_posture(0, 2, EngagementPosture::DefendZone);
+        write_faction_relations_ron(
+            dir.join(FACTION_RELATIONS_OVERLAY_REL_PATH),
+            &FactionRelationsOverlaySnapshot::capture(&saved),
+        )
+        .expect("write");
+
+        let mut app = App::new();
+        app.insert_resource(save::WorldSaveBundleSettings {
+            bundle_dir: dir.clone(),
+        })
+        .insert_resource(FactionRelationBook::empty())
+        .init_resource::<FactionRelationsHydrateState>()
+        .init_resource::<save::PlayHydrateResetRequested>()
+        .init_resource::<save::SettlementBooksHydrateState>()
+        .init_resource::<save::TransportOverlayHydrateState>()
+        .init_resource::<save::UtilityOverlayHydrateState>()
+        .init_resource::<save::WeatherOverlayHydrateState>()
+        .init_resource::<save::StandOverlayHydrateState>()
+        .init_resource::<save::FireOverlayHydrateState>()
+        .init_resource::<save::VoxelOccupationHydrateState>()
+        .init_resource::<save::WaveSShellHydrateState>()
+        .init_resource::<save::ConstructionSitesHydrateState>()
+        .init_resource::<save::FacilityBuffersHydrateState>()
+        .init_resource::<save::DestructionOverlayHydrateState>()
+        .add_systems(
+            Update,
+            (
+                save::apply_play_hydrate_reset_a_system,
+                save::apply_play_hydrate_reset_b_system,
+                try_hydrate_faction_relations_on_bundle_dir,
+            )
+                .chain(),
+        );
+        (app, dir)
+    }
+
+    fn change_live(app: &mut App) {
+        app.world_mut()
+            .resource_mut::<FactionRelationBook>()
+            .set_posture(0, 2, EngagementPosture::Contest);
+    }
+
+    fn book(app: &App) -> &FactionRelationBook {
+        app.world().resource::<FactionRelationBook>()
+    }
+
+    #[test]
+    fn live_change_after_load_survives_later_frames() {
+        let (mut app, dir) = load_app("live");
+        app.update();
+        assert!(book(&app).friendly(0, 2));
+        change_live(&mut app);
+        app.update();
+        app.update();
+        assert!(book(&app).hostile_pair(0, 2));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn second_load_of_same_bundle_hydrates_again() {
+        let (mut app, dir) = load_app("reload");
+        app.update();
+        change_live(&mut app);
+        app.world_mut()
+            .resource_mut::<crate::io::save::PlayHydrateResetRequested>()
+            .0 = true;
+        app.update();
+        assert!(book(&app).friendly(0, 2));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

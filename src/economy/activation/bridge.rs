@@ -101,18 +101,9 @@ pub fn required_research_ids_for_catalog(
     plants: Option<&crate::entities::production::power::plant_registry::PlantDefinitionRegistry>,
     catalog_id: &str,
 ) -> Vec<String> {
-    let Some(def) = buildings.and_then(|r| r.get(catalog_id)) else {
-        return Vec::new();
-    };
-    if !def.required_research_ids.is_empty() {
-        return def.required_research_ids.clone();
-    }
-    let Some(pid) = def.plant_definition_id.as_deref() else {
-        return Vec::new();
-    };
-    plants
-        .and_then(|r| r.get(pid))
-        .map(|p| p.research.required_research_ids.clone())
+    buildings
+        .and_then(|r| r.get(catalog_id))
+        .map(|def| crate::construction::library_taxonomy::research_gates(def, plants))
         .unwrap_or_default()
 }
 

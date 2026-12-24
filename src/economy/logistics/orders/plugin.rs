@@ -8,7 +8,7 @@
 //! snapshot. Any system can make an entity a logistics endpoint by inserting
 //! [`LogisticsOrderSite`]; the adapter assigns a [`SiteId`] ([`LogisticsOrderSiteId`]).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use bevy::prelude::*;
 
@@ -156,8 +156,10 @@ pub struct LogisticsOrdersSnapshotRes(pub LogisticsOrdersSnapshot);
 /// Last order-sim on-hand written from a plant's [`ResourceFlowNode`] buffer, per `(site, tag)`.
 ///
 /// Sole writer: [`step_logistics_orders_system`] (via [`bridge_plant_stock`]).
+/// The second field holds plant sites restored by a load and not yet bridged: their saved
+/// stock replaces what the plant holds, instead of being added to it.
 #[derive(Resource, Debug, Default, Clone)]
-pub struct PlantStockMirror(pub BTreeMap<(SiteId, CargoKind), u32>);
+pub struct PlantStockMirror(pub BTreeMap<(SiteId, CargoKind), u32>, pub BTreeSet<SiteId>);
 
 /// Mirror-delta reconcile for one plant buffer (plan LO-5b).
 ///
@@ -257,7 +259,8 @@ pub fn bridge_plant_stock(
             if last == Some(sim_on_hand) && node_amount.floor() as u32 == sim_on_hand {
                 continue;
             }
-            let (node_new, sim_new, mirror_new) = reconcile_plant_stock(node_amount, sim_on_hand, last);
+            let base = last.or_else(|| mirror.1.contains(&site).then(|| node_amount.max(0.0).floor() as u32));
+            let (node_new, sim_new, mirror_new) = reconcile_plant_stock(node_amount, sim_on_hand, base);
             if (node_new - node_amount).abs() > f32::EPSILON {
                 slot.set(&mut node, node_new);
             }
@@ -310,7 +313,8 @@ pub fn bridge_mfg_output_stock(
             if last == Some(sim_on_hand) && node_amount.floor() as u32 == sim_on_hand {
                 continue;
             }
-            let (node_new, sim_new, mirror_new) = reconcile_plant_stock(node_amount, sim_on_hand, last);
+            let base = last.or_else(|| mirror.1.contains(&site).then(|| node_amount.max(0.0).floor() as u32));
+            let (node_new, sim_new, mirror_new) = reconcile_plant_stock(node_amount, sim_on_hand, base);
             if (node_new - node_amount).abs() > f32::EPSILON {
                 let cur = buf.get(&tag);
                 if node_new > cur {
@@ -377,6 +381,7 @@ pub fn install_logistics_orders_save(
     registry.revision += 1;
     registry.restore_epoch = registry.restore_epoch.wrapping_add(1);
     mirror.0.clear();
+    mirror.1 = registry.pending_rebind.iter().filter(|s| s.role == SiteRole::Plant).map(|s| s.id).collect();
     Ok(())
 }
 
@@ -447,6 +452,13 @@ impl Plugin for LogisticsOrdersPlugin {
             )
             .add_systems(
                 Update,
+                reset_logistics_orders_hydrate_on_play_load
+                    .after(crate::io::save::drain_play_load_pending_system)
+                    .before(crate::io::save::apply_play_hydrate_reset_b_system)
+                    .before(try_hydrate_logistics_orders_overlay_on_bundle_dir),
+            )
+            .add_systems(
+                Update,
                 write_logistics_orders_overlay_on_save_flush
                     .after(LogisticsOrdersSet::Step)
                     .before(crate::io::save::flush_dirty_chunk_save_queue),
@@ -465,10 +477,13 @@ impl Plugin for LogisticsOrdersPlugin {
                         .after(super::weather_haul::sync_haul_weather_mul_system),
                     super::vehicle_flood::apply_order_sim_vehicle_flood_system
                         .after(super::weather_haul::sync_haul_weather_mul_system),
+                    super::vehicle_blast::report_truck_part_losses_system
+                        .after(super::vehicle_blast::apply_order_sim_vehicle_blast_system),
                     super::vehicle_flood::report_vehicle_flood_losses_system
                         .after(super::vehicle_flood::apply_order_sim_vehicle_flood_system),
                     (
                         sync_logistics_order_sites_system,
+                        super::access::publish_order_site_access_system,
                         apply_logistics_order_requests_system,
                         step_logistics_orders_system,
                         super::stuck_watchdog::truck_stuck_watchdog_system,
@@ -842,6 +857,7 @@ pub fn apply_logistics_order_requests_system(
 
     bridge_plant_stock(&mut res.sim, registry, &mut mirror, &mut flow_nodes);
     bridge_mfg_output_stock(&mut res.sim, registry, &mut mirror, &mut mfg_buffers);
+    mirror.1.retain(|site| !registry.entity_of.contains_key(site));
 }
 
 /// The order-sim ticks due this frame, trips timed by the planned leg routes (last of the three
@@ -937,7 +953,17 @@ pub fn write_logistics_orders_overlay_on_save_flush(
     }
 }
 
-/// Hydrate order state once per bundle dir when the bundle carries the orders overlay.
+/// A play load re-arms the hydrate, so loading the same folder again restores it.
+pub fn reset_logistics_orders_hydrate_on_play_load(
+    flag: Option<Res<crate::io::save::PlayHydrateResetRequested>>,
+    mut state: ResMut<LogisticsOrdersHydrateState>,
+) {
+    if flag.is_some_and(|f| f.0) {
+        *state = LogisticsOrdersHydrateState::default();
+    }
+}
+
+/// Hydrate order state once per bundle dir (and again after a play load) when the bundle carries the orders overlay.
 #[allow(clippy::too_many_arguments)]
 pub fn try_hydrate_logistics_orders_overlay_on_bundle_dir(
     mut commands: Commands,
@@ -977,4 +1003,87 @@ pub fn try_hydrate_logistics_orders_overlay_on_bundle_dir(
         commands.entity(entity).remove::<LogisticsOrderSiteId>();
     }
     state.hydrated = true;
+}
+
+#[cfg(test)]
+mod reload_tests {
+    use super::*;
+    use crate::io::save::{PlayHydrateResetRequested, WorldSaveBundleSettings};
+
+    fn load(app: &mut App) {
+        app.world_mut().resource_mut::<PlayHydrateResetRequested>().0 = true;
+        app.update();
+        app.world_mut().resource_mut::<PlayHydrateResetRequested>().0 = false;
+        app.update();
+    }
+
+    #[test]
+    fn second_load_restores_orders_without_doubling() {
+        let dir = std::env::temp_dir().join(format!("orders_reload_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut app = App::new();
+        app.insert_resource(WorldSaveBundleSettings { bundle_dir: dir.clone() })
+            .init_resource::<PlayHydrateResetRequested>()
+            .init_resource::<LogisticsOrdersHydrateState>()
+            .init_resource::<LogisticsOrderSimRes>()
+            .init_resource::<LogisticsSiteRegistry>()
+            .init_resource::<PlantStockMirror>()
+            .init_resource::<DepotFleetSeed>()
+            .add_message::<LogisticsOrderRequest>()
+            .add_systems(
+                Update,
+                (
+                    reset_logistics_orders_hydrate_on_play_load,
+                    try_hydrate_logistics_orders_overlay_on_bundle_dir,
+                    sync_logistics_order_sites_system,
+                    apply_logistics_order_requests_system,
+                )
+                    .chain(),
+            );
+        let site = |name: &str, role, x| LogisticsOrderSite {
+            name: name.into(),
+            owner: OwnerId::PLAYER,
+            role,
+            position_m: Some([x, 0.0]),
+        };
+        app.world_mut().spawn((
+            site("depot", SiteRole::Depot, 0.0),
+            DepotStartingFleet(vec![(CargoClassMask::FREIGHT, 10, 10.0, 2)]),
+        ));
+        let plant = app
+            .world_mut()
+            .spawn((
+                site("plant", SiteRole::Plant, 160.0),
+                ResourceFlowNode {
+                    catalog_id: "plant".into(),
+                    inventory: Default::default(),
+                    buffer_by_tag: [("Gravel".to_string(), 5.0)].into_iter().collect(),
+                    throughput_limit: 1.0,
+                    production: Vec::new(),
+                    consumption: Vec::new(),
+                    output_buffer_cap: 100.0,
+                },
+            ))
+            .id();
+        app.update();
+        let save = capture_logistics_orders_save(
+            app.world().resource::<LogisticsOrderSimRes>(),
+            app.world().resource::<LogisticsSiteRegistry>(),
+        );
+        write_logistics_orders_overlay(&dir, &save).expect("write");
+
+        let held = |app: &App| app.world().get::<ResourceFlowNode>(plant).unwrap().buffer_by_tag["Gravel"];
+        for _ in 0..2 {
+            load(&mut app);
+            assert_eq!(held(&app), 5.0);
+            assert_eq!(app.world().resource::<LogisticsSiteRegistry>().meta.len(), 2);
+            assert_eq!(app.world().resource::<LogisticsOrderSimRes>().sim.vehicles.len(), 2);
+            // A later live change stays.
+            app.world_mut().get_mut::<ResourceFlowNode>(plant).unwrap().buffer_by_tag.insert("Gravel".into(), 9.0);
+            app.update();
+            app.update();
+            assert_eq!(held(&app), 9.0);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

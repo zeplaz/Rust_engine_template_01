@@ -255,6 +255,8 @@ pub struct LogisticsOrdersSnapshot {
     pub fleets: Vec<FleetRow>,
     pub events: Vec<EventRow>,
     pub rejected: Vec<String>,
+    /// `(order owner, site holder)` pairs that may not haul to or from each other.
+    pub hostile: std::collections::BTreeSet<(OwnerId, OwnerId)>,
 }
 
 impl LogisticsOrdersSnapshot {
@@ -303,6 +305,13 @@ fn site_name(meta: &BTreeMap<SiteId, SiteMeta>, sim: &LogisticsOrderSim, id: Sit
         .map(|m| m.name.clone())
         .or_else(|| sim.sites.get(&id).cloned())
         .unwrap_or_else(|| format!("site {}", id.0))
+}
+
+/// Claims a held legacy trip still owns. Shared by the truck card and the fleet tab so both show
+/// the same balances; a loaded truck's cargo has already left the source, so nothing stays reserved.
+#[must_use]
+pub fn held_claim_line(load: u32, loaded: bool) -> String {
+    format!("inbound claim {load} · source reservation {}", if loaded { 0 } else { load })
 }
 
 /// Remaining ticks until this busy vehicle finishes unloading.
@@ -394,7 +403,7 @@ pub fn build_snapshot_with_forecast(
         });
         f.total += 1;
         f.capacity_total += v.capacity_units;
-        if v.is_free() {
+        if v.is_free() && !sim.truck_out_of_service(v.id) {
             f.free += 1;
         } else {
             f.busy += 1;
@@ -418,6 +427,8 @@ pub fn build_snapshot_with_forecast(
             capacity_units: v.capacity_units,
             phase: if v.unknown_legacy_held {
                 if v.phase.is_loaded() { "Position unknown · legacy save (loaded)" } else { "Position unknown · legacy save (pickup)" }
+            } else if let Some(d) = sim.truck_damage.get(&v.id) {
+                d.label()
             } else if v.road_trip.as_ref().is_some_and(|t| t.is_held()) {
                 match v.phase {
                     VehiclePhase::Returning(_) => "driving home (road held)",
@@ -618,6 +629,7 @@ pub fn build_snapshot_with_forecast(
         });
     }
 
+    snap.hostile = sim.site_access.hostile.clone();
     snap.rejected = sim
         .rejected
         .iter()
@@ -629,6 +641,12 @@ pub fn build_snapshot_with_forecast(
 #[cfg(test)]
 mod anim03_tests {
     use super::*;
+
+    #[test]
+    fn held_claim_line_keeps_source_reservation_only_before_loading() {
+        assert_eq!(held_claim_line(40, false), "inbound claim 40 · source reservation 40");
+        assert_eq!(held_claim_line(40, true), "inbound claim 40 · source reservation 0");
+    }
 
     fn blank_order() -> OrderRow {
         OrderRow {

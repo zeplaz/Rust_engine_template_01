@@ -495,6 +495,7 @@ impl Plugin for WorldSaveSpinePlugin {
             .init_resource::<crate::io::save::WeatherOverlayHydrateState>()
             .init_resource::<crate::io::save::StandOverlayHydrateState>()
             .init_resource::<crate::io::save::FireOverlayHydrateState>()
+            .init_resource::<crate::io::save::FactionRelationsHydrateState>()
             .init_resource::<crate::io::save::VoxelOccupationHydrateState>()
             .init_resource::<crate::io::save::PlayLoadPending>()
             .init_resource::<crate::io::save::PlayHydrateResetRequested>()

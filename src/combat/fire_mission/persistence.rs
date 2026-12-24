@@ -129,14 +129,29 @@ pub fn write_strike_package_overlay_on_save_flush(
     }
 }
 
+/// Restore once, then again after each play load. Later live changes stay.
+#[derive(Resource, Debug, Default)]
+pub struct StrikePackageHydrateState {
+    pub hydrate_attempted: bool,
+}
+
+pub fn reset_strike_package_hydrate_on_play_load(
+    flag: Option<Res<crate::io::save::PlayHydrateResetRequested>>,
+    mut state: ResMut<StrikePackageHydrateState>,
+) {
+    if flag.is_some_and(|f| f.0) {
+        *state = StrikePackageHydrateState::default();
+    }
+}
+
 pub fn hydrate_strike_package_overlay_system(
     mut commands: Commands,
     mut book: ResMut<StrikePackageBook>,
     settings: Option<Res<crate::io::save::WorldSaveBundleSettings>>,
     mut platforms: Query<(Entity, &mut FireCapable, Option<&mut ArtilleryMagazine>)>,
-    mut hydrated: Local<bool>,
+    mut state: ResMut<StrikePackageHydrateState>,
 ) {
-    if *hydrated {
+    if state.hydrate_attempted {
         return;
     }
     let Some(settings) = settings else {
@@ -144,7 +159,7 @@ pub fn hydrate_strike_package_overlay_system(
     };
     let path = overlay_path(&settings.bundle_dir);
     if !path.exists() {
-        *hydrated = true;
+        state.hydrate_attempted = true;
         return;
     }
     match read_strike_package_overlay(&settings.bundle_dir) {
@@ -164,6 +179,10 @@ pub fn hydrate_strike_package_overlay_system(
                     }
                 }
             }
+            // Tasks started after the save belong to the replaced state.
+            for (e, _, _) in platforms.iter() {
+                commands.entity(e).remove::<ActiveMissionTask>();
+            }
             for t in overlay.active_tasks {
                 let entity = Entity::from_bits(t.entity_bits);
                 if commands.get_entity(entity).is_err() {
@@ -178,11 +197,11 @@ pub fn hydrate_strike_package_overlay_system(
                     timer_sec: t.timer_sec,
                 });
             }
-            *hydrated = true;
+            state.hydrate_attempted = true;
         }
         Err(e) => {
             warn!("strike_packages overlay hydrate failed: {e}");
-            *hydrated = true;
+            state.hydrate_attempted = true;
         }
     }
 }
@@ -191,6 +210,41 @@ pub fn hydrate_strike_package_overlay_system(
 mod tests {
     use super::*;
     use crate::combat::fire_mission::types::{FireDomain, StrikePackage};
+
+    #[test]
+    fn second_load_restores_and_live_changes_stay() {
+        use crate::io::save::{PlayHydrateResetRequested, WorldSaveBundleSettings};
+
+        let dir = std::env::temp_dir().join(format!("strike_reload_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut book = StrikePackageBook::default();
+        book.insert(StrikePackage::new_draft("SP-0001", "Alpha", FireDomain::Missile));
+        write_strike_package_overlay(&dir, &book, &[]).expect("write");
+
+        let mut app = App::new();
+        app.insert_resource(WorldSaveBundleSettings { bundle_dir: dir.clone() })
+            .init_resource::<PlayHydrateResetRequested>()
+            .init_resource::<StrikePackageHydrateState>()
+            .init_resource::<StrikePackageBook>()
+            .add_systems(
+                Update,
+                (reset_strike_package_hydrate_on_play_load, hydrate_strike_package_overlay_system).chain(),
+            );
+        let count = |app: &App| app.world().resource::<StrikePackageBook>().packages.len();
+        app.update();
+        for _ in 0..2 {
+            app.world_mut()
+                .resource_mut::<StrikePackageBook>()
+                .insert(StrikePackage::new_draft("SP-0002", "Bravo", FireDomain::Missile));
+            app.update();
+            assert_eq!(count(&app), 2);
+            app.world_mut().resource_mut::<PlayHydrateResetRequested>().0 = true;
+            app.update();
+            app.world_mut().resource_mut::<PlayHydrateResetRequested>().0 = false;
+            assert_eq!(count(&app), 1);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn ron_roundtrip_book() {

@@ -2,16 +2,20 @@
 //!
 //! One kernel for every place a train may be stopped: block signals on the line, the yard throat,
 //! the ends of a passing loop or a double-track stretch. A rail leg is a [`RailPath`]: blocks
-//! between signals, each with its track count. Trains are points (no length yet, RL-6).
+//! between signals, each with its track count. A train has a length: it holds every block from its
+//! locomotive back to the end of its last car.
 //!
 //! Rules (all in [`RailBoard::check_enter`]):
 //! - **Blocks.** A train enters a block only when no other train holds that block (occupies it or
-//!   has it reserved). It frees the block it leaves at once, so trains in one direction run one
-//!   block apart, and a stopped train holds the one behind at the previous signal.
+//!   has it reserved). It frees a block only when its last car has left it, so a following train
+//!   waits behind the tail, and a train longer than a block holds several. A claim on a block
+//!   another train holds fails: the first holder keeps it and the other waits.
 //! - **Single track, direction.** Entering a run of single-track blocks (a *section*) from a
 //!   passing place (yard, loop, double track), the train locks the section's direction up to the
 //!   next passing place: an opposing train waits at its end. Followers in the same direction may
-//!   enter behind it (one block apart).
+//!   enter behind it (block by block). On a line that is single track throughout, the whole
+//!   yard-to-yard run is one section, claimed before leaving the yard, so two trains can never
+//!   meet head-on inside it.
 //! - **No head-on deadlock (RL-3).** A train enters a section only if it can also reserve its own
 //!   track in the passing place at the far end (a loop's track for its direction). A yard has
 //!   room for everyone, so a section ending in a yard reserves nothing.
@@ -26,6 +30,15 @@ use bevy::math::{IVec2, Vec2};
 use serde::{Deserialize, Serialize};
 
 use super::orders::model::VehicleId;
+
+/// Length of the locomotive or of one wagon, metres (the spacing the look draws).
+pub const CAR_M: f32 = 15.2;
+
+/// Locomotive plus `wagons` wagons, metres.
+#[must_use]
+pub fn train_length_m(wagons: u8) -> f32 {
+    CAR_M * (f32::from(wagons) + 1.0)
+}
 
 /// A block of track between two signals: a `block_m` grid cell of the map (so every leg running
 /// over the same track sees the same block), split where the track count changes; or a whole
@@ -252,26 +265,47 @@ impl RailBoard {
         self.holds.clear();
     }
 
-    /// Record what a train at `pos_m` on `path` holds. At a yard (`span_at` = `None`) nothing.
-    pub fn claim(&mut self, train: VehicleId, path: &RailPath, pos_m: f32) {
-        let Some(i) = path.span_at(pos_m) else {
-            return;
+    /// [`Self::claim_train`] for a train of the length yards build.
+    pub fn claim(&mut self, train: VehicleId, path: &RailPath, pos_m: f32) -> bool {
+        let wagons = crate::infrastructure::road_tier_table().rail.build_wagons;
+        self.claim_train(train, path, pos_m, train_length_m(wagons))
+    }
+
+    /// Record what a train holds with its locomotive at `pos_m` on `path` and its last car
+    /// `length_m` behind. At a yard (`span_at` = `None`) nothing. `false` if another train already
+    /// holds a block under this one: that train keeps it, and [`Self::check_enter`] makes this
+    /// one wait.
+    pub fn claim_train(&mut self, train: VehicleId, path: &RailPath, pos_m: f32, length_m: f32) -> bool {
+        let Some(head) = path.span_at(pos_m) else {
+            return true;
         };
-        let s = path.spans[i];
-        self.held.insert(s.key(), train);
-        if s.passing() {
-            return;
-        }
-        let (run, exit) = path.section(i);
-        for j in run {
-            let sj = path.spans[j];
-            let l = self.locks.entry(sj.block).or_default();
-            if !l.iter().any(|(t, _)| *t == train) {
-                l.push((train, sj.dir));
+        // The part of the train still inside the departure yard holds no block.
+        let tail = path.span_at(pos_m - length_m).unwrap_or(0);
+        let mut clear = true;
+        for j in tail..=head {
+            let s = path.spans[j];
+            clear &= *self.held.entry(s.key()).or_insert(train) == train;
+            if !s.passing() {
+                self.lock(train, s);
             }
+        }
+        if path.spans[head].passing() {
+            return clear;
+        }
+        let (run, exit) = path.section(head);
+        for j in run {
+            self.lock(train, path.spans[j]);
         }
         if let Some(k) = exit {
             self.held.entry(k).or_insert(train);
+        }
+        clear
+    }
+
+    fn lock(&mut self, train: VehicleId, s: BlockSpan) {
+        let l = self.locks.entry(s.block).or_default();
+        if !l.iter().any(|(t, _)| *t == train) {
+            l.push((train, s.dir));
         }
     }
 
@@ -363,7 +397,7 @@ pub struct RailSignal {
 
 /// Read-only signal states for the look (RL-8) and the map. Sole writer:
 /// `publish_rail_signal_frame_system`, from the order sim's [`RailBoard`] and the rail leg book.
-#[derive(bevy::prelude::Resource, Clone, Debug, Default)]
+#[derive(bevy::prelude::Resource, Clone, Debug, Default, PartialEq)]
 pub struct RailSignalFrame {
     pub signals: Vec<RailSignal>,
     /// Track occupied or reserved, with the train.
@@ -451,10 +485,47 @@ mod tests {
         board.claim(a, &p, 200.0);
         assert_eq!(board.check_enter(b, &p, 0).map_err(|h| h.cause), Err(HoldCause::BlockOccupied));
         board.release(a);
-        board.claim(a, &p, 500.0);
+        board.claim(a, &p, 700.0);
         assert!(board.check_enter(b, &p, 0).is_ok(), "one block behind is fine");
         let back = RailPath::from_points(&[Vec2::new(100.5, 0.5), Vec2::new(0.5, 0.5)], 16.0, 400.0, &single);
         assert_eq!(board.check_enter(b, &back, 0).map_err(|h| h.cause), Err(HoldCause::OpposingTrain));
+    }
+
+    #[test]
+    fn a_follower_waits_until_the_last_car_has_cleared() {
+        let p = line();
+        let mut board = RailBoard::default();
+        let (a, b) = (VehicleId(1), VehicleId(2));
+        // The locomotive is in the second block, the last car still in the first.
+        assert!(board.claim_train(a, &p, 500.0, 200.0));
+        assert_eq!(board.check_enter(b, &p, 0).map_err(|h| h.cause), Err(HoldCause::BlockOccupied));
+        board.release(a);
+        assert!(board.claim_train(a, &p, 600.0, 200.0));
+        assert!(board.check_enter(b, &p, 0).is_ok());
+    }
+
+    #[test]
+    fn a_train_longer_than_a_block_holds_every_block_under_it() {
+        let p = line();
+        let mut board = RailBoard::default();
+        assert!(board.claim_train(VehicleId(1), &p, 1000.0, 900.0));
+        assert_eq!(board.occupied().count(), 3);
+        for i in 0..3 {
+            assert!(board.check_enter(VehicleId(2), &p, i).is_err(), "block {i}");
+        }
+    }
+
+    #[test]
+    fn a_claim_on_a_held_block_fails_and_the_first_holder_keeps_it() {
+        let p = line();
+        let mut board = RailBoard::default();
+        let (a, b) = (VehicleId(1), VehicleId(2));
+        assert!(board.claim(a, &p, 700.0));
+        assert!(!board.claim(b, &p, 700.0));
+        assert!(board.occupied().all(|(_, t)| *t == a));
+        let i = p.span_at(700.0).expect("on line");
+        assert!(board.check_enter(a, &p, i).is_ok());
+        assert_eq!(board.check_enter(b, &p, i).map_err(|h| h.cause), Err(HoldCause::BlockOccupied));
     }
 
     #[test]

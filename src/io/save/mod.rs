@@ -134,6 +134,7 @@ pub use surface_water_overlay::{
 pub use faction_relations_overlay::{
     default_faction_relations_overlay_ref, try_hydrate_faction_relations_on_bundle_dir,
     write_faction_relations_overlay_on_save_flush, write_faction_relations_ron,
+    FactionRelationsHydrateState,
     FactionRelationsOverlaySnapshot, FACTION_RELATIONS_OVERLAY_NAME,
     FACTION_RELATIONS_OVERLAY_REL_PATH,
 };

@@ -57,7 +57,7 @@ fn world() -> (LogisticsOrderSim, Distances) {
 
 fn ok(out: CommandOutcome) -> CommandOutcome {
     assert!(
-        !matches!(out, CommandOutcome::Rejected(_)),
+        !matches!(out, CommandOutcome::Rejected(_) | CommandOutcome::Refused(_)),
         "command rejected: {out:?}"
     );
     out
@@ -2691,6 +2691,33 @@ fn managed_road_truck_drives_on_from_a_job_site_that_vanished() {
     }
 }
 
+/// The dam run of 2026-12-23: a road was rebuilt while trucks were on its bridge. The road they
+/// drove no longer existed and there was water below, so they stood there until a flood came.
+#[test]
+fn managed_road_truck_on_a_bridge_drives_off_when_its_road_is_redrawn() {
+    use crate::construction::bridges::{bridge_for_run, BridgeBook, WetRun};
+    use crate::construction::CorridorKind;
+    use crate::infrastructure::RoadTier;
+    use bevy::math::{IVec2, Vec2};
+    let (mut app, vehicle, order) = provenance_app();
+    app.insert_resource(road_directory(&ORIGINAL_ROADS));
+    drive_to_edge_two(&mut app, vehicle);
+    // A river under the stretch, bridged from bank to bank.
+    for y in 0..20 { for x in 11..16 { set_provenance_wall(&mut app, IVec2::new(x, y), true); } }
+    let run = WetRun { a: Vec2::new(10.6, 10.5), b: Vec2::new(16.4, 10.5), top_m: 0.0, depth_m: 2.0, current_mps: 0.0 };
+    let road = CorridorKind::Road { tier: RoadTier::Gravel, lanes: 2 };
+    let mut book = BridgeBook::default();
+    book.bridges.push(bridge_for_run(1, &road, run, 5.0, None));
+    app.insert_resource(book);
+    for _ in 0..100 {
+        let trip = provenance_sim(&app).vehicles[&vehicle].road_trip.as_ref().expect("on its way");
+        if trip.confirmed_pose_m()[0] > 11.5 * crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY { break; }
+        provenance_frame(&mut app);
+    }
+    app.insert_resource(road_directory(&[(1, "t4_10", "t10_10"), (7, "t10_10", "t22_10")]));
+    deliver_without_jumping(&mut app, vehicle, order, &[]);
+}
+
 /// With no open ground in reach the truck holds, keeps its cargo and says why, without planning
 /// again until something changes.
 #[test]
@@ -3253,6 +3280,44 @@ fn a_truck_with_no_way_on_turns_back() {
     }
 }
 
+/// Dam run, 2026-12-23: one empty truck shut in at the river kept the dam's last 24 t of concrete
+/// on its order for good. It stays where it is, but another truck can fetch the load.
+#[test]
+fn an_empty_truck_shut_in_gives_its_job_back() {
+    use super::stuck_watchdog::{truck_stuck_watchdog_system, TruckStuckBook, TruckStuckTuning};
+    use super::travel::LegReplanRequests;
+    use bevy::math::IVec2;
+    use bevy::prelude::{IntoScheduleConfigs, Update};
+
+    let (mut app, vehicle, order) = provenance_app();
+    app.init_resource::<TruckStuckBook>()
+        .init_resource::<TruckStuckTuning>()
+        .init_resource::<LegReplanRequests>()
+        .add_systems(Update, truck_stuck_watchdog_system.after(super::plugin::step_logistics_orders_system));
+    app.insert_resource(road_directory(&ORIGINAL_ROADS));
+    let mut res = app.world_mut().resource_mut::<super::plugin::LogisticsOrderSimRes>();
+    ok(res.sim.apply(LogisticsOrderCommand::Cancel { order }));
+    ok(res.sim.apply(LogisticsOrderCommand::SetStock { site: SITE, cargo: cement(), on_hand: 10 }));
+    ok(res.sim.apply(LogisticsOrderCommand::CreateOneOffRun {
+        owner: OwnerId::PLAYER, source: SITE, sink: DEPOT, cargo: cement(), quantity: 10,
+        priority: Priority::Normal, vehicle_cap: None,
+    }));
+    let stood = drive_to_edge_two(&mut app, vehicle).confirmed_pose_m();
+    app.insert_resource(road_directory(&[]));
+    for y in 0..20 { for x in 0..40 { set_provenance_wall(&mut app, IVec2::new(x, y), true); } }
+    for _ in 0..600 { provenance_frame(&mut app); }
+    let sim = provenance_sim(&app);
+    let v = &sim.vehicles[&vehicle];
+    assert!(v.assignment.is_none(), "{:?}", v.phase);
+    let pose = v.road_trip.as_ref().expect("still standing there").confirmed_pose_m();
+    assert!((pose[0] - stood[0]).hypot(pose[1] - stood[1]) <= 20.0, "moved {stood:?} -> {pose:?}");
+    let site = sim.stock.get(SITE, &cement());
+    assert_eq!((site.on_hand, site.reserved_out), (10, 0));
+    for o in sim.orders.values().filter(|o| !o.status.is_terminal()) {
+        assert_eq!((o.stats.in_flight, o.stats.trips_in_flight), (0, 0));
+    }
+}
+
 /// Water edges move walls on most steps. A truck with no way on must not search the whole map
 /// each time, and still leaves soon after a way opens.
 #[test]
@@ -3315,4 +3380,62 @@ fn rubble_re_plans_only_the_routes_it_lands_on() {
     ruin(&mut app, IVec2::new(22, 10));
     provenance_frame(&mut app);
     assert_ne!(version(&app), planned, "rubble on the road");
+}
+
+// ── relations turning hostile ───────────────────────────────────────────────────
+
+fn hostile_to_player(site: SiteId) -> SiteAccess {
+    SiteAccess {
+        holders: BTreeMap::from([(site, OwnerId(1))]),
+        hostile: [(OwnerId::PLAYER, OwnerId(1))].into(),
+        ..SiteAccess::default()
+    }
+}
+
+#[test]
+fn hostility_brings_the_load_home_and_recovery_resumes_the_line() {
+    let (mut sim, d) = world();
+    let vid = truck(&mut sim, OwnerId::PLAYER, 10);
+    stock(&mut sim, DEPOT, ammo(), 100);
+    demand(&mut sim, FRONT, ammo(), 30, 10, 0, Priority::Normal);
+    let id = line(&mut sim, ammo(), FRONT, Priority::Normal);
+    for _ in 0..20 {
+        if matches!(sim.vehicles[&vid].phase, VehiclePhase::Hauling(_)) {
+            break;
+        }
+        sim.tick(&d);
+    }
+    assert_eq!(sim.stock.get(DEPOT, &ammo()).on_hand, 90, "load is on board");
+
+    sim.set_site_access(hostile_to_player(FRONT));
+    step(&mut sim, &d, 200);
+    assert_eq!(sim.stock.get(DEPOT, &ammo()).on_hand, 100, "load came home once");
+    assert_eq!(sim.stock.get(DEPOT, &ammo()).inbound, 0);
+    assert_eq!(sim.stock.get(FRONT, &ammo()), StockEntry::default());
+    let o = &sim.orders[&id];
+    assert_eq!(o.status, OrderStatus::Waiting(WaitReason::HostileSite));
+    assert_eq!((o.stats.delivered, o.stats.in_flight, o.stats.trips_in_flight, o.stats.lost), (0, 0, 0, 0));
+    assert!(sim.vehicles[&vid].is_free());
+
+    sim.set_site_access(SiteAccess::default());
+    step(&mut sim, &d, 400);
+    assert_eq!(sim.stock.get(FRONT, &ammo()).on_hand, 30);
+    assert_eq!(sim.stock.get(DEPOT, &ammo()).on_hand, 70);
+}
+
+#[test]
+fn hostility_calls_off_an_unloaded_pickup_and_releases_its_claims() {
+    let (mut sim, d) = world();
+    let vid = truck(&mut sim, OwnerId::PLAYER, 10);
+    stock(&mut sim, DEPOT, cement(), 50);
+    let id = run(&mut sim, cement(), SITE, 20);
+    sim.tick(&d);
+    assert!(sim.vehicles[&vid].assignment.is_some() && !sim.vehicles[&vid].phase.is_loaded());
+
+    sim.set_site_access(hostile_to_player(SITE));
+    step(&mut sim, &d, 50);
+    assert!(sim.vehicles[&vid].assignment.is_none(), "no new trips");
+    assert_eq!(sim.stock.get(DEPOT, &cement()), StockEntry { on_hand: 50, ..StockEntry::default() });
+    assert_eq!(sim.stock.get(SITE, &cement()), StockEntry::default());
+    assert_eq!(sim.orders[&id].status, OrderStatus::Waiting(WaitReason::HostileSite));
 }

@@ -5,6 +5,7 @@
 //! Writes go only through [`sim::LogisticsOrderCommand`] (in-app: [`plugin::LogisticsOrderRequest`]);
 //! UI, overlay and AI read only [`snapshot::LogisticsOrdersSnapshot`].
 
+pub mod access;
 pub mod advisor;
 pub mod demand_advert;
 pub mod auto_supply;
@@ -24,6 +25,7 @@ pub mod suffix;
 pub mod snapshot;
 pub mod source_pick;
 pub mod travel;
+pub mod truck_parts;
 pub mod haul_amplify;
 pub mod vehicle_blast;
 pub mod vehicle_fire;
@@ -35,6 +37,8 @@ mod tests;
 #[cfg(test)]
 mod dam_supply_tests;
 
+pub use access::{OrderEnd, OrderRefusal, SiteAccess};
+pub use truck_parts::{TruckDamage, TruckPart};
 pub use haul_amplify::{
     haul_capacity_mul_by_owner, unit_kind_haul_capacity_mul, sync_haul_amplify_mul_system,
 };

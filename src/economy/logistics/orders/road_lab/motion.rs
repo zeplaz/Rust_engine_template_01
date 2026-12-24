@@ -6,6 +6,7 @@ use super::disruptions::{
 };
 use super::*;
 use crate::economy::logistics::orders::plugin::step_logistics_orders_system;
+use crate::economy::logistics::orders::suffix::SuffixFailure;
 use crate::economy::logistics::orders::stuck_watchdog::{
     TruckStuckBook, TruckStuckTuning, trip_of, trip_position_m, truck_stuck_watchdog_system,
 };
@@ -232,6 +233,16 @@ fn road_lab_scale_64_motion() {
 #[ignore = "opt-in 256 order-sim vehicles; not a rigid-body simulation"]
 fn road_lab_scale_256_motion() {
     stable_motion(256);
+}
+
+/// Every truck is held, and each reports the same cause.
+fn assert_hold_reason(app: &App, ids: &[VehicleId], reason: SuffixFailure) {
+    let sim = &app.world().resource::<LogisticsOrderSimRes>().sim;
+    for id in ids {
+        let trip = sim.vehicles[id].road_trip.as_ref().expect("held trip");
+        assert!(trip.is_held(), "hold for {id:?}");
+        assert_eq!(trip.hold_reason, Some(reason), "hold reason for {id:?}");
+    }
 }
 
 // Check both physical stock and the bookkeeping for assigned and loaded cargo.
@@ -469,6 +480,8 @@ fn active_closure_motion(city: Option<bool>) {
         assert_proxy(&mut app);
     }
     assert!(!app.world().resource::<SiteLegRouteBook>().legs[&(DEPOT, SITE)].is_reachable());
+    // Policy: a truck standing on a shut road stays where it is, bypass or not.
+    assert_hold_reason(&app, &ids, SuffixFailure::BlockedOccupied);
     report(
         "window",
         ticks,
@@ -493,6 +506,7 @@ fn active_closure_motion(city: Option<bool>) {
         plan.route.points, original,
         "bypass must have different geometry"
     );
+    assert_hold_reason(&app, &ids, SuffixFailure::BlockedOccupied);
     report(
         "window",
         ticks,
@@ -631,6 +645,77 @@ fn road_lab_exact_pose_suffix_recovery_distinct_fleet() {
         assert_eq!(awaiting_delivery(&app), fleet as u32 * 10);
         assert_eq!(app.world().resource::<LogisticsOrderSimRes>().sim.stock.get(SITE, &cement()).inbound, 0);
     }
+}
+
+/// Policy for a road removed (not shut) under a truck on dry ground: with no crossing it holds in
+/// place; once a bypass exists it finishes the old stretch off-road, then follows the bypass.
+#[test]
+fn road_lab_removed_occupied_road_isolates_then_bypasses() {
+    use crate::economy::logistics::routes::RoadSpan;
+    let (mut app, ids) = app(16, false);
+    leave_together(&mut app);
+    let before = loop {
+        frame(&mut app);
+        assert!(app.world().resource::<SimStepClock>().steps < 150, "fleet must reach the approach road");
+        assert_closure_conservation(&app);
+        let sim = &app.world().resource::<LogisticsOrderSimRes>().sim;
+        if ids.iter().all(|id| sim.vehicles[id].road_trip.as_ref().is_some_and(|t|
+            matches!(t.provenance.get(t.segment), Some(RoadSpan::Edge { id: TransportEdgeId(1), .. }))
+            && t.confirmed_pose_m()[0] > 8.0 * TILE_METRES_GAMEPLAY)) {
+            break ids.iter().map(|id| position(&app, *id).unwrap()).collect::<Vec<_>>();
+        }
+    };
+    let mut removed = directory();
+    removed.by_edge.remove(&TransportEdgeId(1));
+    removed.by_edge.remove(&PRIMARY);
+    let mut isolated = directory();
+    isolated.by_edge.remove(&TransportEdgeId(1));
+    isolated.by_edge.remove(&PRIMARY);
+    isolated.by_edge.remove(&BYPASS);
+    app.world_mut().insert_resource(isolated);
+    for _ in 0..60 {
+        frame(&mut app);
+        assert_closure_conservation(&app);
+        for (id, pos) in ids.iter().zip(&before) {
+            assert_eq!(position(&app, *id), Some(*pos), "isolated truck moved: {id:?}");
+        }
+    }
+    assert_eq!(awaiting_delivery(&app), 0);
+    assert_hold_reason(&app, &ids, SuffixFailure::NoRoute);
+
+    app.world_mut().insert_resource(removed);
+    let mut previous = before;
+    let mut crossed = std::collections::BTreeSet::new();
+    let mut first_divergence = None;
+    for elapsed in 1..=3000u64 {
+        frame(&mut app);
+        assert_closure_conservation(&app);
+        let sim = &app.world().resource::<LogisticsOrderSimRes>().sim;
+        for (i, id) in ids.iter().enumerate() {
+            let v = &sim.vehicles[id];
+            // Once unloaded, the empty drive home is not part of this case.
+            if !matches!(v.phase, VehiclePhase::Hauling(_)) { continue; }
+            let Some(trip) = &v.road_trip else { continue; };
+            let pose = Vec2::from_array(trip.confirmed_pose_m());
+            assert!(pose.distance(previous[i]) <= v.speed_mps + 0.02, "jump after removal for {id:?}");
+            previous[i] = pose;
+            let tile = pose / TILE_METRES_GAMEPLAY;
+            if (tile.y - 12.5).abs() > 0.01 && first_divergence.is_none() {
+                first_divergence = Some((elapsed, *id, tile));
+            }
+            if (30.0..35.0).contains(&tile.x) {
+                assert!((tile.y - 40.5).abs() < 0.01, "crossed the removed bridge");
+                crossed.insert(*id);
+            }
+        }
+        if awaiting_delivery(&app) == 160 { break; }
+    }
+    let (tick, id, tile) = first_divergence.expect("bypass leaves the original line");
+    println!("first divergence: tick {tick} after bypass, {id:?}, tile {tile:?}");
+    assert!((tile.x - 29.5).abs() < 0.01, "left the old stretch before its junction: {tile:?}");
+    assert_eq!(crossed.len(), ids.len(), "every truck used the bypass");
+    assert_eq!(awaiting_delivery(&app), 160);
+    assert_eq!(app.world().resource::<LogisticsOrderSimRes>().sim.stock.get(SITE, &cement()).inbound, 0);
 }
 
 #[test]

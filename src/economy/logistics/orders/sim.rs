@@ -9,7 +9,9 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
 use serde::{Deserialize, Serialize};
 
+use super::access::{OrderEnd, OrderRefusal, SiteAccess};
 use super::model::*;
+use super::truck_parts::TruckDamage;
 
 /// Free vehicles of one tick's allocation: owner → current site → ids ascending.
 type FreePool = BTreeMap<OwnerId, BTreeMap<SiteId, Vec<VehicleId>>>;
@@ -416,6 +418,8 @@ pub enum CommandOutcome {
     CreatedOrder(OrderId),
     CreatedVehicle(VehicleId),
     Rejected(String),
+    /// An order turned down for a reason the player can act on.
+    Refused(OrderRefusal),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -476,6 +480,17 @@ pub struct LogisticsOrderSim {
     /// Flood wear per truck (0..1, 1 = ruined); a missing row is a sound truck.
     #[serde(default)]
     pub vehicle_flood_wear: BTreeMap<VehicleId, f32>,
+    /// Lost parts per truck; a missing row is a sound truck.
+    #[serde(default)]
+    pub truck_damage: BTreeMap<VehicleId, TruckDamage>,
+    /// Parts lost to blasts this session, and the last truck hit (player report). Not persisted.
+    #[serde(skip)]
+    pub truck_parts_lost: u64,
+    #[serde(skip)]
+    pub last_truck_hit: Option<VehicleId>,
+    /// Damaged trucks a depot is working on this tick. Not persisted.
+    #[serde(skip)]
+    pub(super) in_workshop: BTreeSet<VehicleId>,
     /// Trucks (and their loads) floods and falling bridges took. Not persisted.
     #[serde(skip)]
     pub vehicles_lost_to_flood: u64,
@@ -500,6 +515,12 @@ pub struct LogisticsOrderSim {
     idle_ticks: BTreeMap<VehicleId, u32>,
     next_order: u32,
     next_vehicle: u32,
+    /// Who holds each site, published by the adapter. Not persisted.
+    #[serde(skip)]
+    pub site_access: SiteAccess,
+    /// `site_access` changed since the trips under way were last checked.
+    #[serde(skip)]
+    access_changed: bool,
 }
 
 impl LogisticsOrderSim {
@@ -652,6 +673,7 @@ impl LogisticsOrderSim {
         let v = self.vehicles.remove(&vid)?;
         self.vehicle_fire_accum.remove(&vid);
         self.vehicle_flood_wear.remove(&vid);
+        self.truck_damage.remove(&vid);
         let mut cargo_lost = 0u32;
         if let Some(a) = v.assignment {
             if v.phase.is_loaded() {
@@ -679,11 +701,89 @@ impl LogisticsOrderSim {
 
     // ── commands ────────────────────────────────────────────────────────────────
 
+    /// Take a new picture of who holds what; the next tick rechecks the trips under way.
+    pub fn set_site_access(&mut self, access: SiteAccess) {
+        if self.site_access != access {
+            self.site_access = access;
+            self.access_changed = true;
+            self.command_seq = self.command_seq.wrapping_add(1);
+        }
+    }
+
+    fn hostile_order(&self, o: &Order) -> bool {
+        [o.source, o.sink].iter().any(|&s| self.site_access.hostile_holder(o.owner, s).is_some())
+    }
+
+    /// Call off pickups to or from a hostile site, and bring home loads bound for one.
+    fn recheck_access(&mut self, travel: &dyn TravelModel) {
+        let ids: Vec<VehicleId> = self.vehicles.keys().copied().collect();
+        for vid in ids {
+            let v = &self.vehicles[&vid];
+            let Some(a) = v.assignment.as_ref().filter(|_| !v.unknown_legacy_held) else {
+                continue;
+            };
+            let hostile = |site| self.site_access.hostile_holder(v.owner, site).is_some();
+            if !v.phase.is_loaded() {
+                if hostile(a.source) || hostile(a.sink) {
+                    self.abort_unloaded_trip(vid);
+                }
+                continue;
+            }
+            if !hostile(a.sink) {
+                // A load leaving a hostile site is already on its way to safety.
+                continue;
+            }
+            let goal = if hostile(a.source) { v.home } else { a.source };
+            if goal == a.sink || hostile(goal) || !self.sites.contains_key(&goal) {
+                continue;
+            }
+            self.rebook_load(vid, goal);
+            let v = self.vehicles.get_mut(&vid).expect("listed");
+            v.signal_hold = false;
+            v.no_route_retries = 0;
+            if let Some(trip) = v.road_trip.as_mut() {
+                // Turns round where it is on the road.
+                v.phase = VehiclePhase::Hauling(Leg::new(1));
+                trip.pair = (goal, goal);
+                trip.accepted_revision = 0;
+                trip.held = true;
+                trip.hold_reason = None;
+                continue;
+            }
+            let ticks = match v.phase {
+                VehiclePhase::Hauling(l) => l.total.saturating_sub(l.remaining).max(1),
+                _ => mode_travel_ticks(travel, v.mode, v.at, goal, v.speed_mps).unwrap_or(UNREACHABLE_RETRY_TICKS),
+            };
+            v.phase = VehiclePhase::Hauling(Leg::new(ticks));
+            let _ = self.advance_road_vehicle(vid, travel, false);
+        }
+    }
+
+    /// Book a load on board to `goal` instead. `source == sink` marks a load on its way back: no
+    /// order starts out like that, and unloading it is not a delivery.
+    fn rebook_load(&mut self, vid: VehicleId, goal: SiteId) {
+        let Some(a) = self.vehicles.get_mut(&vid).and_then(|v| v.assignment.as_mut()) else {
+            return;
+        };
+        let old_sink = std::mem::replace(&mut a.sink, goal);
+        a.source = goal;
+        let (cargo, load) = (a.cargo.clone(), a.load);
+        let dst = self.stock.entry_mut(old_sink, &cargo);
+        dst.inbound = dst.inbound.saturating_sub(load);
+        let back = self.stock.entry_mut(goal, &cargo);
+        back.inbound = back.inbound.saturating_add(load);
+    }
+
     pub fn apply(&mut self, cmd: LogisticsOrderCommand) -> CommandOutcome {
         self.command_seq = self.command_seq.wrapping_add(1);
         let out = self.apply_inner(cmd);
-        if let CommandOutcome::Rejected(why) = &out {
-            self.rejected.push((self.tick, why.clone()));
+        let why = match &out {
+            CommandOutcome::Rejected(why) => Some(why.clone()),
+            CommandOutcome::Refused(why) => Some(why.to_string()),
+            _ => None,
+        };
+        if let Some(why) = why {
+            self.rejected.push((self.tick, why));
             if self.rejected.len() > 32 {
                 self.rejected.drain(0..16);
             }
@@ -988,6 +1088,12 @@ impl LogisticsOrderSim {
         if vehicle_cap == Some(0) {
             return CommandOutcome::Rejected("vehicle cap must be > 0".into());
         }
+        for (end, site) in [(OrderEnd::Source, source), (OrderEnd::Destination, sink)] {
+            if let Some(holder) = self.site_access.hostile_holder(owner, site) {
+                let name = self.sites.get(&site).cloned().unwrap_or_default();
+                return CommandOutcome::Refused(OrderRefusal::HostileSite { end, site, name, holder });
+            }
+        }
         self.next_order += 1;
         let id = OrderId(self.next_order);
         self.orders.insert(
@@ -1127,15 +1233,8 @@ impl LogisticsOrderSim {
         }
         let mut trip = v.road_trip.take().expect("checked");
         if v.phase.is_loaded() {
-            // `source == sink` marks a load on its way back: no order starts out like that.
-            let a = v.assignment.as_mut().expect("checked");
-            let old_sink = std::mem::replace(&mut a.sink, a.source);
-            let (cargo, load) = (a.cargo.clone(), a.load);
             v.phase = VehiclePhase::Hauling(Leg::new(1));
-            let dst = self.stock.entry_mut(old_sink, &cargo);
-            dst.inbound = dst.inbound.saturating_sub(load);
-            let back = self.stock.entry_mut(goal, &cargo);
-            back.inbound = back.inbound.saturating_add(load);
+            self.rebook_load(vid, goal);
         } else {
             self.abort_unloaded_trip(vid);
             self.vehicles.get_mut(&vid).expect("listed").phase = VehiclePhase::Returning(Leg::new(1));
@@ -1239,7 +1338,11 @@ impl LogisticsOrderSim {
 
     /// Advance one sim tick: trips → consumption → order closure → allocation → prune.
     pub fn tick(&mut self, travel: &dyn TravelModel) {
+        if std::mem::take(&mut self.access_changed) {
+            self.recheck_access(travel);
+        }
         self.advance_vehicles(travel);
+        self.repair_trucks(travel);
         self.consume_demands();
         self.close_finished_orders();
         self.advance_demand_adverts();
@@ -1260,7 +1363,7 @@ impl LogisticsOrderSim {
         }
         let mut leaving = Vec::new();
         for v in self.vehicles.values() {
-            if v.mode.is_rail() || !v.is_free() || !matches!(v.phase, VehiclePhase::Idle) {
+            if v.mode.is_rail() || !v.is_free() || !matches!(v.phase, VehiclePhase::Idle) || self.truck_out_of_service(v.id) {
                 continue;
             }
             // At home, unless its job site vanished and left it standing out on the road.
@@ -1298,9 +1401,14 @@ impl LogisticsOrderSim {
 
     fn advance_vehicles(&mut self, travel: &dyn TravelModel) {
         self.claim_rail_positions(travel);
-        self.road_queue.rebuild(self.vehicles.iter());
+        // A stopped truck is off the carriageway: nobody queues behind it.
+        self.road_queue.rebuild(self.vehicles.iter().filter(|(id, _)| !self.truck_damage.get(*id).is_some_and(TruckDamage::stopped)));
         let ids: Vec<VehicleId> = self.vehicles.keys().copied().collect();
         for vid in ids {
+            // A stopped truck keeps its phase, load and claims until it is repaired.
+            if self.truck_stopped(vid) {
+                continue;
+            }
             // Zero-length legs chain within the same tick (bounded: four phases).
             let mut steps = 0;
             let mut counted = false;
@@ -1338,6 +1446,13 @@ impl LogisticsOrderSim {
                 }
                 if remaining > 0 {
                     if counted {
+                        break;
+                    }
+                    // A timed leg on flat tyres counts down every other tick.
+                    if self.tick % 2 == 1
+                        && self.truck_damage.contains_key(&vid)
+                        && !matches!(self.vehicles[&vid].phase, VehiclePhase::Loading(_) | VehiclePhase::Unloading(_))
+                    {
                         break;
                     }
                     if rail_travel && !self.rail_may_step(vid, travel) {
@@ -1454,7 +1569,6 @@ impl LogisticsOrderSim {
                 trip.points_m = route.points.iter().map(point_m).collect();
                 trip.pose_m = trip.points_m[0];
                 trip.length_m = trip.points_m.windows(2).map(|w| road_distance(w[0], w[1])).sum();
-                if route.provenance.len() == route.caps_mps.len() { trip.provenance = route.provenance.clone(); }
                 // One at a time out of the gate.
                 let gap = gate_gap_ticks(&route.caps_mps, v.speed_mps, plan.seconds_per_tick, self.config.road_exit_gap_m);
                 let free = self.road_exit_free.entry(pair.0).or_insert(self.tick);
@@ -1462,6 +1576,8 @@ impl LogisticsOrderSim {
                 trip.delay_ticks = trip.delay_ticks.saturating_add(u32::try_from(leaves - self.tick).unwrap_or(0));
                 *free = leaves + Tick::from(gap);
             }
+            // Also for the same path: roads merged or rebuilt under it carry other edge ids.
+            if route.provenance.len() == route.caps_mps.len() { trip.provenance.clone_from(&route.provenance); }
             trip.caps_mps.clone_from(&route.caps_mps);
             trip.accepted_revision = plan.leg.version;
             plan.seconds_per_tick
@@ -1503,7 +1619,8 @@ impl LogisticsOrderSim {
         }
         let weather = if self.weather_haul_mul <= 0.0 { 1.0 } else { self.weather_haul_mul.clamp(0.25, 1.0) };
         let worn = self.vehicle_flood_wear.get(&vid).map_or(1.0, |w| super::vehicle_flood::worn_speed_mul(*w));
-        let speed = f64::from(v.speed_mps * weather * worn);
+        let parts = self.truck_damage.get(&vid).map_or(1.0, TruckDamage::speed_mul);
+        let speed = f64::from(v.speed_mps * weather * worn * parts);
         let mut seconds = f64::from(seconds_per_tick);
         let gap = self.road_queue.gap_ahead(vid, trip);
         let stand_m = f64::from(self.config.road_exit_gap_m);
@@ -1554,6 +1671,14 @@ impl LogisticsOrderSim {
         }
     }
 
+    /// Length of this train, metres.
+    fn train_m(&self, vid: VehicleId) -> f32 {
+        match self.vehicles.get(&vid).map(|v| v.mode) {
+            Some(VehicleMode::Rail { wagons }) => crate::economy::logistics::rail_dispatch::train_length_m(wagons),
+            _ => 0.0,
+        }
+    }
+
     /// Record every rail train already on a trip, before anyone moves this tick.
     fn claim_rail_positions(&mut self, travel: &dyn TravelModel) {
         self.rail_board.begin_tick();
@@ -1563,7 +1688,7 @@ impl LogisticsOrderSim {
                 continue;
             };
             let path = self.rail_path_of(pair.0, pair.1, travel);
-            self.rail_board.claim(vid, &path, frac * path.length_m());
+            self.rail_board.claim_train(vid, &path, frac * path.length_m(), self.train_m(vid));
         }
     }
 
@@ -1607,7 +1732,7 @@ impl LogisticsOrderSim {
         let next = 1.0 - (remaining.saturating_sub(1) as f32 / total as f32);
         let _ = frac;
         self.rail_board.release(vid);
-        self.rail_board.claim(vid, &path, next.clamp(0.0, 1.0) * len);
+        self.rail_board.claim_train(vid, &path, next.clamp(0.0, 1.0) * len, self.train_m(vid));
     }
 
     fn rail_span_clear(&self, vid: VehicleId, pair: (SiteId, SiteId), travel: &dyn TravelModel, span: usize) -> bool {
@@ -1624,7 +1749,7 @@ impl LogisticsOrderSim {
                 // that follows may not claim until a later iteration, and two departures
                 // would otherwise both see an empty board.
                 let pos = path.spans.first().map(|s| s.start_m + (s.end_m - s.start_m) * 0.5).unwrap_or(0.5);
-                self.rail_board.claim(vid, &path, pos);
+                self.rail_board.claim_train(vid, &path, pos, self.train_m(vid));
                 true
             }
             Err(h) => {
@@ -1866,6 +1991,9 @@ impl LogisticsOrderSim {
     /// Units this order still wants assigned right now (0 = nothing to do).
     fn need(&mut self, id: OrderId) -> Result<u32, WaitReason> {
         let o = &self.orders[&id];
+        if self.hostile_order(o) {
+            return Err(WaitReason::HostileSite);
+        }
         match o.kind {
             OrderKind::OneOffRun { .. } => Ok(o.run_remaining()),
             OrderKind::StandingLine => {
@@ -1966,7 +2094,7 @@ impl LogisticsOrderSim {
         if self.config.priority_reserve_vehicles == 0 {
             return out;
         }
-        for o in self.orders.values().filter(|o| o.status.accepts_trips()) {
+        for o in self.orders.values().filter(|o| o.status.accepts_trips() && !self.hostile_order(o)) {
             if self.base_weight(o) < Priority::High.weight() {
                 continue;
             }
@@ -2013,7 +2141,7 @@ impl LogisticsOrderSim {
                     compatible.insert((v.owner, class));
                 }
             }
-            if v.is_free() {
+            if v.is_free() && !v.boxed_in() && !self.truck_out_of_service(v.id) {
                 pool.entry(v.owner)
                     .or_default()
                     .entry(v.at)
@@ -2239,6 +2367,8 @@ impl LogisticsOrderSim {
                 o.waiting_ticks = 0;
             }
             o.status = match r {
+                // Shown even while loads are still coming home.
+                Some(WaitReason::HostileSite) => OrderStatus::Waiting(WaitReason::HostileSite),
                 Some(r) if o.stats.trips_in_flight == 0 => {
                     if r != WaitReason::NoDemand {
                         o.waiting_ticks = o.waiting_ticks.saturating_add(1);

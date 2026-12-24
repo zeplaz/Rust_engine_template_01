@@ -4,17 +4,21 @@
 //! whose interpolated trip position lies where the blast is still lethal to a truck. Same
 //! bookkeeping as a fire loss (cargo in flight, reservations) through
 //! [`LogisticsOrderSim::apply_vehicle_blast_losses`]; the logistics sim stays the sole writer of
-//! its fleet. Parked vehicles are not modelled (no position of their own).
+//! its fleet. Weaker hits break a part instead ([`super::truck_parts`]). Parked vehicles are not
+//! modelled (no position of their own).
 
 use bevy::prelude::*;
 
 use super::model::VehicleId;
 use super::plugin::{LogisticsOrderSimRes, LogisticsSiteRegistry};
+use super::truck_parts::TruckPart;
 use super::vehicle_fire::travel_xz;
 use crate::construction::{blast_radius_falloff, BlastCraterBook};
 
 /// Effective blast damage (after falloff) that destroys a loaded or empty truck (a building needs 50).
 pub const VEHICLE_BLAST_KILL_DAMAGE: f32 = 25.0;
+/// Effective damage that breaks a part without destroying the truck.
+pub const VEHICLE_BLAST_PART_DAMAGE: f32 = 8.0;
 
 /// Vehicles from `positions` destroyed by one detonation.
 #[must_use]
@@ -28,6 +32,30 @@ pub fn blast_victims(
         .iter()
         .filter(|(_, at)| damage * blast_radius_falloff(at.distance(centre_m), radius_m) >= VEHICLE_BLAST_KILL_DAMAGE)
         .map(|(v, _)| *v)
+        .collect()
+}
+
+/// Parts broken by detonation `seq` on trucks it damages but does not destroy. The part is picked
+/// from `(seq, vehicle)`, so the same run loses the same parts.
+#[must_use]
+pub fn blast_part_hits(
+    positions: &[(VehicleId, Vec2)],
+    seq: u64,
+    centre_m: Vec2,
+    radius_m: f32,
+    damage: f32,
+) -> Vec<(VehicleId, TruckPart)> {
+    positions
+        .iter()
+        .filter(|(_, at)| {
+            let effective = damage * blast_radius_falloff(at.distance(centre_m), radius_m);
+            (VEHICLE_BLAST_PART_DAMAGE..VEHICLE_BLAST_KILL_DAMAGE).contains(&effective)
+        })
+        .map(|(v, _)| {
+            let mixed = (seq ^ (u64::from(v.0) << 32)).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32;
+            let part = [TruckPart::Engine, TruckPart::LeftTyres, TruckPart::RightTyres][(mixed % 3) as usize];
+            (*v, part)
+        })
         .collect()
 }
 
@@ -54,7 +82,46 @@ pub fn apply_order_sim_vehicle_blast_system(
         if !victims.is_empty() {
             sim.sim.apply_vehicle_blast_losses(&victims);
         }
+        let hits = blast_part_hits(&positions, seq, centre_m, radius_m, damage);
+        if !hits.is_empty() {
+            sim.sim.apply_truck_part_hits(&hits);
+        }
     }
+}
+
+/// Tells the player why a truck stopped or slowed (one line per step, however many were hit).
+pub fn report_truck_part_losses_system(
+    sim: Option<Res<LogisticsOrderSimRes>>,
+    tick: Option<Res<crate::systems::sim_control::SimTick>>,
+    log: Option<ResMut<crate::sim::effects::PlayerEventLog>>,
+    mut told: Local<u64>,
+) {
+    use crate::sim::effects::{push_player_event_row, PlayerEventCategory, PlayerEventRow, PlayerEventSeverity};
+    let (Some(sim), Some(mut log)) = (sim, log) else {
+        return;
+    };
+    let lost = sim.sim.truck_parts_lost;
+    let new = lost.saturating_sub(std::mem::replace(&mut *told, lost));
+    let Some((id, damage)) = sim.sim.last_truck_hit.and_then(|id| Some((id, sim.sim.truck_damage.get(&id)?))) else {
+        return;
+    };
+    if new == 0 {
+        return;
+    }
+    let more = if new > 1 { format!(" (+{} more parts)", new - 1) } else { String::new() };
+    push_player_event_row(
+        &mut log,
+        PlayerEventRow {
+            tick: tick.map_or(0, |t| t.0),
+            category: PlayerEventCategory::Combat,
+            severity: PlayerEventSeverity::Warn,
+            target_ref: format!("blast_truck_parts_{lost}"),
+            label: format!("Blast hit truck {}, {}{more}", id.0, damage.label()),
+            effect_id: 0,
+            parent_id: None,
+            dispatch_ok: true,
+        },
+    );
 }
 
 #[cfg(test)]
@@ -72,6 +139,16 @@ mod tests {
         let far = (VehicleId(3), Vec2::new(900.0, 100.0));
         let v = blast_victims(&[near, edge, far], Vec2::new(100.0, 100.0), 100.0, 80.0);
         assert_eq!(v, vec![VehicleId(1)]);
+    }
+
+    #[test]
+    fn weaker_hits_break_a_part_and_the_same_blast_breaks_the_same_one() {
+        let at = [(VehicleId(1), Vec2::new(100.0, 100.0)), (VehicleId(2), Vec2::new(900.0, 100.0))];
+        let hits = blast_part_hits(&at, 7, Vec2::new(100.0, 100.0), 100.0, 20.0);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits, blast_part_hits(&at, 7, Vec2::new(100.0, 100.0), 100.0, 20.0));
+        assert!(blast_part_hits(&at, 7, Vec2::new(100.0, 100.0), 100.0, 80.0).is_empty(), "destroyed, not damaged");
+        assert!(blast_part_hits(&at, 7, Vec2::new(100.0, 100.0), 100.0, 2.0).is_empty());
     }
 
     #[test]

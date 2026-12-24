@@ -450,13 +450,25 @@ impl Vehicle {
         !self.unknown_legacy_held && matches!(self.phase, VehiclePhase::Idle | VehiclePhase::Returning(_)) && self.assignment.is_none()
     }
 
-    /// Held on a job with no way on, and not already bringing its load back.
+    /// Held where it stands without a way on being found yet, or with none because the ground
+    /// under it closed: no use for a new job.
+    #[must_use]
+    pub fn boxed_in(&self) -> bool {
+        self.road_trip.as_ref().is_some_and(|t| t.held && t.hold_reason != Some(super::suffix::SuffixFailure::NoRoute))
+    }
+
+    /// Held on a job with no way on, and not already bringing its load back. An empty truck also
+    /// gives up its job when the ground under it closed: someone else can fetch that load.
     #[must_use]
     pub fn can_turn_back(&self) -> bool {
+        use super::suffix::SuffixFailure::{BlockedOccupied, NoRoute};
+        let empty = matches!(self.phase, VehiclePhase::ToPickup(_));
         !self.unknown_legacy_held
             && matches!(self.phase, VehiclePhase::ToPickup(_) | VehiclePhase::Hauling(_))
             && self.assignment.as_ref().is_some_and(|a| a.source != a.sink)
-            && self.road_trip.as_ref().is_some_and(|t| t.held && t.hold_reason == Some(super::suffix::SuffixFailure::NoRoute))
+            && self.road_trip.as_ref().is_some_and(|t| {
+                t.held && (t.hold_reason == Some(NoRoute) || empty && t.hold_reason == Some(BlockedOccupied))
+            })
     }
 
     /// The site pair this vehicle is driving between now, and how far along it is.
@@ -516,6 +528,8 @@ pub enum WaitReason {
     VehicleCap,
     /// Batching: the sink is not short and the source / deficit does not yet fill a truck.
     FillingLoad,
+    /// Source or sink is held by a faction hostile to the owner: no new trips until that changes.
+    HostileSite,
 }
 
 impl WaitReason {
@@ -529,6 +543,7 @@ impl WaitReason {
             Self::NoDemand => "no demand at sink",
             Self::VehicleCap => "vehicle cap reached",
             Self::FillingLoad => "waiting for a full load",
+            Self::HostileSite => "site is hostile",
         }
     }
 }
