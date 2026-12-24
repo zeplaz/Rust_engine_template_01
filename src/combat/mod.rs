@@ -278,7 +278,7 @@ impl Plugin for CombatPlugin {
                     .before(crate::strategic::StrategicFieldPipeline::ZoneAndReadModel)
                     .before(fire_mission::hydrate_strike_package_overlay_system),
             );
-        // Not saved yet, so a load must not carry the old world's over.
+        // A load must not carry the old world's over; saved books are filled in after this reset.
         {
             use crate::economy::logistics::orders::plugin::reset_demand_book_on_play_load as reset;
             app.add_systems(
@@ -296,6 +296,7 @@ impl Plugin for CombatPlugin {
                 )
                     .after(crate::io::save::drain_play_load_pending_system)
                     .before(crate::io::save::apply_play_hydrate_reset_b_system)
+                    .before(crate::io::save::read_formations_on_play_load)
                     .before(crate::strategic::StrategicFieldPipeline::ZoneAndReadModel),
             );
         }

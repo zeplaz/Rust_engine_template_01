@@ -31,7 +31,7 @@ use crate::systems::weather::{
 use crate::terrain::generation::Chunk;
 
 /// Drone role in a formation package / AO (RON/data identity).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum DroneRole {
     FpvStrike = 0,
     ReconLoiter = 1,
@@ -87,7 +87,7 @@ impl DroneRole {
 }
 
 /// Mission class for a [`DroneAo`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum DroneMissionKind {
     Hunt,
     Recon,
@@ -194,7 +194,7 @@ impl DronePackage {
 }
 
 /// Optional air-ops zone (AABB tiles). Intent surface for manned/pool air later.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AirOpZone {
     pub id: u64,
     pub faction_slot: u8,
@@ -212,7 +212,7 @@ impl AirOpZone {
 }
 
 /// Drone area of operations + mission type / primary role (D1: one role per AO).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DroneAo {
     pub id: u64,
     pub faction_slot: u8,

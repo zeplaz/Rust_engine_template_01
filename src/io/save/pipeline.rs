@@ -629,6 +629,9 @@ impl Plugin for WorldSaveSpinePlugin {
                         .after(crate::io::save::drain_play_load_pending_system)
                         .before(crate::io::save::apply_play_hydrate_reset_b_system)
                         .before(crate::combat::restore_saved_formations_system),
+                    crate::io::save::restore_saved_vehicle_damage_system
+                        .after(crate::combat::restore_saved_formations_system)
+                        .before(crate::strategic::StrategicFieldPipeline::ZoneAndReadModel),
                 ),
             )
             // Truck lots and depot yards: the load flag, not the bundle dir, so startup and save-as

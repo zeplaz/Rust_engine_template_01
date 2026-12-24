@@ -202,7 +202,8 @@ pub use truck_lots_overlay::{
     TruckLotsOverlaySnapshot, TRUCK_LOTS_OVERLAY_NAME, TRUCK_LOTS_OVERLAY_REL_PATH,
 };
 pub use formations_overlay::{
-    read_formations_on_play_load, write_formations_overlay_on_save_flush, FormationsOverlaySnapshot,
+    read_formations_on_play_load, restore_saved_vehicle_damage_system, write_formations_overlay_on_save_flush,
+    FormationsOverlaySnapshot, PendingVehicleDamage, SavedDroneMissions, SavedVehicleDamage,
     FORMATIONS_OVERLAY_REL_PATH,
 };
 pub use sim_clock_overlay::{
