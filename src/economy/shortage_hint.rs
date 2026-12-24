@@ -23,7 +23,7 @@ pub fn producer_names<'a>(catalog: &'a BuildingDefinitionRegistry, cargo: &str) 
 
 /// No site of `owner` holds `cargo` and no truck of theirs carries it. Material already at a
 /// works or building site is spoken for and does not count.
-fn none_left(snap: &LogisticsOrdersSnapshot, owner: OwnerId, cargo: &str) -> bool {
+pub(crate) fn none_left(snap: &LogisticsOrdersSnapshot, owner: OwnerId, cargo: &str) -> bool {
     let stored = snap
         .sites
         .iter()

@@ -239,6 +239,7 @@ pub struct AiWorld<'w, 's> {
     /// Research gates per building; with `research`, the roles a faction may not build yet.
     pub library: Option<Res<'w, crate::construction::library_taxonomy::BuildingLibrary>>,
     pub research: Option<Res<'w, crate::research::ResearchCapabilityBook>>,
+    pub works: Option<Res<'w, crate::construction::corridor_works::CorridorWorksBook>>,
     pub sites: Query<'w, 's, (&'static ConstructionSite, Option<&'static BuildingDefinitionRef>)>,
     pub footprints: Query<'w, 's, &'static SiteFootprint>,
     pub raster: Option<Res<'w, StrategicRasterConfig>>,
@@ -468,12 +469,17 @@ fn run_economy_brain(
             owned.push(economy::OwnedBuilding { catalog_id: def.catalog_id.clone(), operational });
         }
     }
-    if active >= c.max_active_sites {
+    // One site over the limit is allowed for a maker of missing material: the sites under way may be
+    // the ones that wait for it.
+    let full = active >= c.max_active_sites;
+    if active > c.max_active_sites {
         return;
     }
-    let view = economy::EconomyView { owner, snapshot: snap, catalog: rows, owned: &owned };
+    let view = economy::EconomyView { owner, snapshot: snap, catalog: rows, owned: &owned, works: world.works.as_deref() };
     let wants = economy::rank_builds(&view, &c.doctrine, goal);
-    let Some(want) = wants.into_iter().next() else { return };
+    let Some(want) = wants.into_iter().find(|w| !full || matches!(w.reason, orders::BuildReason::InputShort { .. })) else {
+        return;
+    };
     if want.total < economy::BUILD_MIN_SCORE {
         out.push("economy", format!("{} — below threshold", want.subject), want.total, want.terms, None);
         return;

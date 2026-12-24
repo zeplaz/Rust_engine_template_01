@@ -75,7 +75,8 @@
                 development_focus: 0.5,
                 commitment: 0.1,
             )),
-            hq: Tile(x: 208, z: 208),
+            // On the valley floor: (208,208) is on top of the side wall, where no road gets up.
+            hq: Tile(x: 248, z: 208),
             stockpile: [
                 (cargo: "Concrete", amount: 1000),
                 (cargo: "Steel", amount: 400),

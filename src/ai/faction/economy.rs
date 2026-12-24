@@ -6,6 +6,7 @@
 //! * **Input shortage** — one of our consumers (a plant, a construction site) is short of a cargo
 //!   and nothing we own or are building produces it: build a catalog producer of that cargo. Each
 //!   producer in turn publishes its own input demands, so a short chain grows one link per decision.
+//!   Road jobs publish no demands, so their open bills count here too.
 //! * **Bootstrap** — a faction with no productive building starts with the cheapest producer of a
 //!   construction staple.
 //!
@@ -14,12 +15,14 @@
 
 use bevy::prelude::IVec2;
 
+use crate::construction::corridor_works::CorridorWorksBook;
 use crate::construction::library_taxonomy::BuildingLibrary;
 use crate::construction::{parametric_placement_snapshot, BuildingDefinitionRegistry};
 use crate::research::ResearchCapabilityBook;
 use crate::strategic::{BuildSiteTile, CommittedPlacementSnapshot, SiteArchetype};
 use crate::economy::logistics::orders::construction_demand::CONSTRUCTION_MATERIALS;
 use crate::economy::logistics::orders::plant_demand::is_cargo_tag;
+use crate::economy::shortage_hint::none_left;
 use crate::economy::logistics::orders::{
     best_source_for, DemandHealth, LogisticsOrdersSnapshot, OwnerId, SiteRole,
 };
@@ -110,6 +113,8 @@ pub struct EconomyView<'a> {
     pub snapshot: &'a LogisticsOrdersSnapshot,
     pub catalog: &'a [CatalogRow],
     pub owned: &'a [OwnedBuilding],
+    /// Line works with their material bills.
+    pub works: Option<&'a CorridorWorksBook>,
 }
 
 /// A cargo one of our consumers is short of with no producer of ours behind it.
@@ -169,7 +174,8 @@ impl EconomyView<'_> {
     }
 }
 
-/// Cargo our consumers are short of that no source of ours can serve and nothing of ours makes.
+/// Cargo our consumers and road jobs are short of that no source of ours can serve and nothing of
+/// ours makes.
 #[must_use]
 pub fn shortages(view: &EconomyView<'_>) -> Vec<Shortage> {
     let mut out: Vec<Shortage> = Vec::new();
@@ -182,17 +188,28 @@ pub fn shortages(view: &EconomyView<'_>) -> Vec<Shortage> {
         }
         let sev = if d.health == DemandHealth::Starving { 1.0 } else { 0.5 };
         let is_construction = u32::from(d.consumer == crate::economy::logistics::orders::ConsumerKind::Construction);
-        match out.iter_mut().find(|s| s.cargo == d.cargo) {
-            Some(s) => {
-                s.severity = (s.severity * s.waiting as f32 + sev) / (s.waiting + 1) as f32;
-                s.waiting += 1;
-                s.construction += is_construction;
-            }
-            None => out.push(Shortage { cargo: d.cargo.clone(), severity: sev, waiting: 1, construction: is_construction }),
+        add_waiting(&mut out, &d.cargo, sev, is_construction);
+    }
+    let jobs = view.works.into_iter().flat_map(|b| b.works.values()).filter(|w| w.owner == view.owner && !w.closed);
+    for (cargo, _) in jobs.flat_map(|w| w.short()) {
+        if is_cargo_tag(&cargo) && !view.produces(&cargo) && none_left(view.snapshot, view.owner, &cargo) {
+            add_waiting(&mut out, &cargo, 1.0, 1);
         }
     }
     out.sort_by(|a, b| a.cargo.cmp(&b.cargo));
     out
+}
+
+/// Count one more consumer waiting on `cargo`.
+fn add_waiting(out: &mut Vec<Shortage>, cargo: &str, severity: f32, construction: u32) {
+    match out.iter_mut().find(|s| s.cargo == cargo) {
+        Some(s) => {
+            s.severity = (s.severity * s.waiting as f32 + severity) / (s.waiting + 1) as f32;
+            s.waiting += 1;
+            s.construction += construction;
+        }
+        None => out.push(Shortage { cargo: cargo.to_owned(), severity, waiting: 1, construction }),
+    }
 }
 
 fn goal_term(goal: StrategicGoal) -> ScoreTerm {
@@ -419,7 +436,7 @@ mod tests {
 
     fn rank(snap: &LogisticsOrdersSnapshot, owned: &[OwnedBuilding]) -> Vec<BuildWant> {
         let cat = catalog();
-        let view = EconomyView { owner: OwnerId(1), snapshot: snap, catalog: &cat, owned, };
+        let view = EconomyView { owner: OwnerId(1), snapshot: snap, catalog: &cat, owned, works: None };
         rank_builds(&view, &FactionDoctrine::default(), StrategicGoal::Develop)
     }
 
@@ -448,7 +465,7 @@ mod tests {
         mark_locked(&mut cat, &library, Some(&book), 1);
 
         let snap = LogisticsOrdersSnapshot { sites: vec![site(1, 1, SiteRole::Depot, &[])], ..Default::default() };
-        let view = EconomyView { owner: OwnerId(1), snapshot: &snap, catalog: &cat, owned: &[] };
+        let view = EconomyView { owner: OwnerId(1), snapshot: &snap, catalog: &cat, owned: &[], works: None };
         let wants = rank_builds(&view, &FactionDoctrine::default(), StrategicGoal::Develop);
         assert!(wants.iter().all(|w| w.catalog_id != "mixer"), "{wants:?}");
 
@@ -489,6 +506,46 @@ mod tests {
         let wants = rank(&snap, &owned);
         assert_eq!(wants.len(), 1, "Cement is covered by the kiln in progress: {wants:?}");
         assert_eq!(wants[0].catalog_id, "mine");
+    }
+
+    #[test]
+    fn a_road_job_waiting_on_gravel_nobody_holds_asks_for_one_quarry() {
+        use crate::construction::corridor_works::{CorridorWorks, WorksMaterial};
+        let mut book = CorridorWorksBook::default();
+        book.works.insert(
+            7,
+            CorridorWorks {
+                segment_id: 7,
+                owner: OwnerId(1),
+                what: "Gravel road".into(),
+                mid: bevy::prelude::Vec2::ZERO,
+                yard: bevy::prelude::Vec2::ZERO,
+                other_bank: None,
+                length_m: 100.0,
+                bill: vec![WorksMaterial { cargo: "Gravel".into(), needed: 100.0, delivered: 0.0 }],
+                last_source: None,
+                site: None,
+                closed: false,
+            },
+        );
+        let cat = catalog();
+        let wants = |owner: u8, gravel: u32, owned: &[OwnedBuilding]| {
+            let snapshot = LogisticsOrdersSnapshot {
+                sites: vec![site(1, owner, SiteRole::Depot, &[("Gravel", gravel)])],
+                ..Default::default()
+            };
+            let view = EconomyView { owner: OwnerId(owner), snapshot: &snapshot, catalog: &cat, owned, works: Some(&book) };
+            rank_builds(&view, &FactionDoctrine::default(), StrategicGoal::Develop)
+        };
+        let mixer = OwnedBuilding { catalog_id: "mixer".into(), operational: true };
+        let short = wants(1, 0, std::slice::from_ref(&mixer));
+        assert_eq!(short.len(), 1, "{short:?}");
+        assert_eq!(short[0].catalog_id, "mine");
+        assert_eq!(short[0].reason, BuildReason::InputShort { cargo: "Gravel".into() });
+        assert!(wants(1, 40, std::slice::from_ref(&mixer)).is_empty(), "stock can still be trucked");
+        assert!(wants(2, 0, std::slice::from_ref(&mixer)).is_empty(), "another side's road");
+        let planned = OwnedBuilding { catalog_id: "mine".into(), operational: false };
+        assert!(wants(1, 0, &[mixer, planned]).is_empty(), "one quarry at a time");
     }
 
     #[test]
