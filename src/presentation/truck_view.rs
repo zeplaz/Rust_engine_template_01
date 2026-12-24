@@ -642,7 +642,12 @@ pub fn park_trucks_in_yard_bays(
     let tm = crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
     let mut standing: HashMap<SiteId, Vec<VehicleId>> = HashMap::new();
     for (id, v) in &sim.sim.vehicles {
-        let parked = matches!(v.phase, VehiclePhase::Idle | VehiclePhase::Loading(_) | VehiclePhase::Unloading(_))
+        // Sent to load where it already stands: it is not on the road for that.
+        let picks_up_here = v.road_trip.is_none()
+            && matches!(v.phase, VehiclePhase::ToPickup(_))
+            && v.assignment.as_ref().is_some_and(|a| a.source == v.at);
+        let parked = picks_up_here
+            || matches!(v.phase, VehiclePhase::Idle | VehiclePhase::Loading(_) | VehiclePhase::Unloading(_))
             || v.road_trip.as_ref().is_some_and(|t| t.waiting_to_pull_out());
         let away = site_xz(&registry, v.at).is_some_and(|m| v.stands_away_from(m.to_array()).is_some());
         if parked && !away && !v.mode.is_rail() {
@@ -849,6 +854,55 @@ mod parked_tests {
         }
         let hidden_after = (0..60).position(|_| !second(false).0);
         assert!(hidden_after.is_some_and(|s| s > 20), "still goes into the shed in the end: {hidden_after:?}");
+    }
+
+    /// Dam opening: trucks that arrived with a load to fetch at their own depot were first drawn on
+    /// the depot's point and drove over the grass to their bay.
+    #[test]
+    fn a_new_truck_that_loads_at_its_own_depot_is_first_seen_in_its_bay() {
+        use crate::construction::site_staging::DepotYard;
+        use crate::economy::logistics::orders::{Assignment, CargoClassMask, Leg, LogisticsOrderCommand, OrderId, OwnerId};
+        let depot = SiteId(1);
+        let mut app = App::new();
+        app.init_resource::<LogisticsOrderSimRes>()
+            .init_resource::<LogisticsSiteRegistry>()
+            .init_resource::<SimTimeMicros>()
+            .add_systems(Update, park_trucks_in_yard_bays);
+        let yard = DepotYard::over(&(0..5).flat_map(|x| (10..13).map(move |z| IVec2::new(x, z))).collect::<Vec<_>>());
+        let yard = yard.expect("a yard");
+        let bays: Vec<Vec2> =
+            yard.bays.iter().map(|b| *b * crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY).collect();
+        let site = app.world_mut().spawn(yard).id();
+        {
+            let mut registry = app.world_mut().resource_mut::<LogisticsSiteRegistry>();
+            registry.travel.positions.insert(depot, [0.0, 0.0]);
+            registry.entity_of.insert(depot, site);
+        }
+        let vehicle_id = {
+            let mut res = app.world_mut().resource_mut::<LogisticsOrderSimRes>();
+            res.sim.apply(LogisticsOrderCommand::RegisterSite { site: depot, name: "Depot".into() });
+            res.sim.apply(LogisticsOrderCommand::AddVehicle {
+                owner: OwnerId(0),
+                home: depot,
+                class_mask: CargoClassMask::FREIGHT,
+                capacity_units: 10,
+                speed_mps: 10.0,
+            });
+            let (id, truck) = res.sim.vehicles.iter_mut().next().expect("one truck");
+            truck.phase = VehiclePhase::ToPickup(Leg::new(1));
+            truck.assignment = Some(Assignment {
+                order: OrderId(1),
+                source: depot,
+                sink: SiteId(2),
+                cargo: crate::economy::logistics::orders::CargoKind::new("Gravel"),
+                load: 5,
+            });
+            *id
+        };
+        let truck = app.world_mut().spawn((TruckPresentation { vehicle_id, wagons: 0 }, Transform::default())).id();
+        app.update();
+        let place = app.world().get::<Transform>(truck).expect("truck").translation.truncate();
+        assert!(bays.iter().any(|b| b.distance(place) < 0.1), "{place} is not in a bay");
     }
 
     /// Truck #1 in DamFlood: it unloaded at the paved bridge line's works (registered mid-river
