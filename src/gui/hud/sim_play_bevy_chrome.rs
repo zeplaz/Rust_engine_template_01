@@ -39,9 +39,6 @@ pub struct SimPlayPowerHover;
 pub struct SimPlayPowerHoverText;
 
 #[derive(Component)]
-pub struct SimPlayCrosshair;
-
-#[derive(Component)]
 pub struct ContextTrayPowerRepairList;
 
 #[derive(Component)]
@@ -200,36 +197,6 @@ pub(crate) fn sync_sim_play_power_hover(
     );
     for mut t in &mut text {
         crate::gui::style::widgets::set_text_if_changed(&mut t, line.clone());
-    }
-}
-
-pub(crate) fn sync_sim_play_crosshair(
-    base: Res<State<BaseState>>,
-    gate: Res<SimulationMapPointerGate>,
-    strip: Option<Res<crate::construction::BuildStripState>>,
-    tool: Option<Res<crate::construction::ActiveBuildTool>>,
-    mut root: Query<(&mut Visibility, &mut Node), With<SimPlayCrosshair>>,
-) {
-    let placement = strip.as_ref().is_some_and(|s| {
-        crate::gui::hud::simulation_pointer_gate::simulation_build_placement_active(
-            s.as_ref(),
-            tool.as_deref(),
-        )
-    });
-    // Only the armed placement tool, on the map, with a real cursor. A missing
-    // cursor used to pin this node at the screen origin.
-    let show = matches!(base.get(), BaseState::Simulation)
-        && gate.cursor_known
-        && !gate.os_cursor_visible
-        && gate.in_play_area
-        && !gate.chrome_blocks
-        && placement;
-    for (mut vis, mut node) in &mut root {
-        *vis = if show { Visibility::Visible } else { Visibility::Hidden };
-        if show {
-            node.left = Val::Px(gate.cursor.x - 7.0);
-            node.top = Val::Px(gate.cursor.y - 7.0);
-        }
     }
 }
 
@@ -425,7 +392,7 @@ pub(crate) fn context_tray_power_repair_clicks(
     }
 }
 
-/// Play chrome bound to the pointer gate: plant card, power hover, crosshair, tray power-repair list.
+/// Play chrome bound to the pointer gate: plant card, power hover, tray power-repair list.
 pub struct SimPlayChromePlugin;
 
 impl Plugin for SimPlayChromePlugin {
@@ -435,7 +402,6 @@ impl Plugin for SimPlayChromePlugin {
             (
                 sync_sim_play_plant_card,
                 sync_sim_play_power_hover,
-                sync_sim_play_crosshair,
                 sync_context_tray_power_repair_list,
                 context_tray_power_repair_clicks,
             )

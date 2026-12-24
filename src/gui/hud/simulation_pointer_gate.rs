@@ -6,7 +6,7 @@
 
 use bevy::math::Vec2;
 use bevy::prelude::*;
-use bevy::window::{CursorOptions, PrimaryWindow};
+use bevy::window::PrimaryWindow;
 
 use crate::engine::states::BaseState;
 
@@ -15,7 +15,7 @@ use crate::gui::hud::{
     command_left_stack_footprint_px, ContextTrayState,
     CONTEXT_TRAY_BODY_H_PX, CONTEXT_TRAY_PEEK_BODY_H_PX, CONTEXT_TRAY_TAB_H_PX,
 };
-use crate::construction::{ActiveBuildTool, BuildStripState, BuildTool, ToolContext};
+use crate::construction::{ActiveBuildTool, BuildTool};
 use crate::gui::{
     CommandLeftStackState, MinimapShellState, SimulationMapViewport,
     SIMULATION_MAP_VIEWPORT_TOP_CHROME_PX,
@@ -35,8 +35,6 @@ pub struct SimulationMapPointerGate {
     pub wheel_play_area: bool,
     /// Set after egui pass — floating HUD panels / menus over the map hole.
     pub egui_blocks: bool,
-    /// Last frame OS cursor visibility (debug / witness).
-    pub os_cursor_visible: bool,
     /// `Window::cursor_position()` was `Some` this frame. A missing cursor is not `(0, 0)`.
     pub cursor_known: bool,
     /// How a map pick resolves this frame (written in [`PointerGateSet::WorldPick`]).
@@ -78,7 +76,6 @@ impl Default for SimulationMapPointerGate {
             in_play_area: false,
             wheel_play_area: false,
             egui_blocks: false,
-            os_cursor_visible: false,
             cursor_known: true,
             world_pick: MapWorldPick::TopDown,
         }
@@ -145,8 +142,6 @@ pub fn sync_simulation_map_pointer_gate_system(
         map_vp.as_ref(),
         gate.chrome_blocks_pre_egui,
     );
-    // `os_cursor_visible` is written only by `apply_simulation_unified_cursor_system`.
-    // Forcing it true here showed the OS cursor in the same frame the crosshair policy hid it.
 }
 
 /// Ordered stages of the per-frame map pointer gate. Every consumer of
@@ -161,7 +156,8 @@ pub enum PointerGateSet {
     Block,
     /// Cursor → world for the active presentation ([`resolve_map_world_pick_system`]).
     WorldPick,
-    /// Final gate state published (OS cursor policy). Consumers run after this set.
+    /// Gate state is final. Consumers run after this set. The OS cursor is never hidden: it is the
+    /// one pointer over map and chrome.
     Publish,
 }
 
@@ -179,7 +175,7 @@ pub fn configure_pointer_gate_sets(app: &mut App) {
     );
 }
 
-/// Register the three gate systems into their [`PointerGateSet`] stages (single source of truth
+/// Register the gate systems into their [`PointerGateSet`] stages (single source of truth
 /// for the production plugin and the interaction regression harness).
 pub fn add_pointer_gate_systems(app: &mut App) {
     configure_pointer_gate_sets(app);
@@ -189,7 +185,6 @@ pub fn add_pointer_gate_systems(app: &mut App) {
             sync_simulation_map_pointer_gate_system.in_set(PointerGateSet::Sync),
             apply_bevy_panel_pointer_blocks_system.in_set(PointerGateSet::Block),
             resolve_map_world_pick_system.in_set(PointerGateSet::WorldPick),
-            apply_simulation_unified_cursor_system.in_set(PointerGateSet::Publish),
         ),
     );
 }
@@ -373,63 +368,6 @@ pub fn map_wheel_play_area_allowed(
     }
 }
 
-/// **TRIAGE-CURSOR-UNIFY-001** / design_build_ux §5 — placement active when strip or tool selected.
-#[inline]
-#[must_use]
-pub fn simulation_build_placement_active(
-    strip: &BuildStripState,
-    tool: Option<&ActiveBuildTool>,
-) -> bool {
-    strip.active != ToolContext::None
-        || tool.is_some_and(|t| !matches!(t.tool, BuildTool::None))
-}
-
-/// OS cursor policy: hidden **only** while an armed placement tool is over the free map play area,
-/// where [`crate::gui::hud::sim_play_bevy_chrome::sync_sim_play_crosshair`] draws the world
-/// crosshair in its place. Over any chrome (build rail, left stack, ops strip, tray, minimap,
-/// panels) the OS cursor must stay visible: the crosshair is never drawn there, so hiding it left
-/// no cursor at all above clickable buttons (the "funny cursor" over the side bar).
-/// Menu/chrome flags must not flip this back on — that alternates OS cursor and crosshair.
-#[inline]
-#[must_use]
-pub fn armed_play_area_hides_os_cursor(
-    base: BaseState,
-    build_placement_active: bool,
-    in_play_area: bool,
-    chrome_blocks: bool,
-) -> bool {
-    matches!(base, BaseState::Simulation)
-        && build_placement_active
-        && in_play_area
-        && !chrome_blocks
-}
-
-pub fn apply_simulation_unified_cursor_system(
-    base: Res<State<BaseState>>,
-    mut gate: ResMut<SimulationMapPointerGate>,
-    mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
-    strip: Option<Res<BuildStripState>>,
-    tool: Option<Res<ActiveBuildTool>>,
-) {
-    let build_active = strip
-        .as_ref()
-        .map(|s| simulation_build_placement_active(s, tool.as_deref()))
-        .unwrap_or_else(|| tool.as_ref().is_some_and(|t| !matches!(t.tool, BuildTool::None)));
-    let hide_os = armed_play_area_hides_os_cursor(
-        *base.get(),
-        build_active,
-        gate.in_play_area,
-        gate.chrome_blocks,
-    );
-    gate.os_cursor_visible = !hide_os;
-    for mut cursor in &mut cursors {
-        cursor.visible = !hide_os;
-    }
-}
-
-/// Draw crosshair when OS cursor is hidden (TRIAGE-CURSOR-UNIFY-001).
-/// Position = gate.cursor (same logical px as map pick) converted to egui points.
-
 #[inline]
 fn rect_contains(rect: bevy::prelude::Rect, cursor: Vec2) -> bool {
     rect.contains(bevy::prelude::Vec2::new(cursor.x, cursor.y))
@@ -540,71 +478,6 @@ mod tests {
             &left,
             &minimap,
             &tray,
-        ));
-    }
-
-    #[test]
-    fn simulation_unified_cursor_hides_over_play_area() {
-        use crate::engine::states::BaseState;
-
-        assert!(armed_play_area_hides_os_cursor(
-            BaseState::Simulation,
-            true,
-            true,
-            false
-        ));
-        assert!(!armed_play_area_hides_os_cursor(
-            BaseState::Simulation,
-            false,
-            true,
-            false
-        ));
-        assert!(!armed_play_area_hides_os_cursor(
-            BaseState::MainMenu,
-            true,
-            true,
-            false
-        ));
-    }
-
-    /// The OS cursor must stay visible over the build rail / any chrome even while a tool is armed
-    /// (the crosshair is never drawn there).
-    #[test]
-    fn cursor_stays_visible_over_chrome_while_tool_armed() {
-        let left = CommandLeftStackState { collapsed: true };
-        let rail_cursor = Vec2::new(40.0, 200.0);
-        let chrome = simulation_chrome_blocks_map_pointer(
-            rail_cursor,
-            Vec2::new(1280.0, 720.0),
-            &left,
-            &MinimapShellState::default(),
-            &ContextTrayState::default(),
-        );
-        assert!(chrome, "rail position is chrome");
-        // in_play_area is false over chrome, and chrome_blocks wins even if a caller disagrees.
-        assert!(!armed_play_area_hides_os_cursor(BaseState::Simulation, true, false, chrome));
-        assert!(!armed_play_area_hides_os_cursor(BaseState::Simulation, true, true, chrome));
-    }
-
-    #[test]
-    fn cursor_hide_does_not_oscillate_over_armed_play_area() {
-        let mut seen = [false; 4];
-        for slot in &mut seen {
-            *slot = armed_play_area_hides_os_cursor(BaseState::Simulation, true, true, false);
-        }
-        assert!(seen.iter().all(|hide| *hide));
-        assert_eq!(seen[0], seen[3]);
-        assert!(!armed_play_area_hides_os_cursor(
-            BaseState::Simulation,
-            true,
-            false,
-            false
-        ));
-        assert!(!armed_play_area_hides_os_cursor(
-            BaseState::Simulation,
-            false,
-            true,
-            false
         ));
     }
 }

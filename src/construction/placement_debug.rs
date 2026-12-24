@@ -71,9 +71,6 @@ pub struct ConstructionPlacementDebugProbe {
     pub pointer_in_play_area: bool,
     pub pointer_chrome_blocks: bool,
     pub egui_blocks: bool,
-    pub os_cursor_hidden: bool,
-    /// BUILD-READ-DEBUG-001 — OS cursor visible (inverse of hidden).
-    pub cursor_visible: bool,
     /// BUILD-READ-DEBUG-001 — alias of rendered pick world XY.
     pub pick_world: Option<Vec2>,
     /// BUILD-READ-DEBUG-001 — last LMB screen position on map pick.
@@ -155,8 +152,6 @@ pub fn sync_construction_placement_debug_probe(
     probe.pointer_in_play_area = pointer_gate.in_play_area;
     probe.pointer_chrome_blocks = pointer_gate.chrome_blocks;
     probe.egui_blocks = pointer_gate.egui_blocks;
-    probe.os_cursor_hidden = !pointer_gate.os_cursor_visible;
-    probe.cursor_visible = pointer_gate.os_cursor_visible;
     probe.ortho_fixed_wh = Some(Vec2::new(ortho.fixed_width, ortho.fixed_height));
     probe.click_screen = ghost.last_click_screen;
     probe.action_tile = ghost

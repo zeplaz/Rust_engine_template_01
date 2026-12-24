@@ -1511,45 +1511,6 @@ fn spawn_simulation_command_shell(
                     crate::gui::hud::sim_play_bevy_chrome::SimPlayPowerHoverText,
                 ));
             });
-            shell.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    width: Val::Px(14.0),
-                    height: Val::Px(14.0),
-                    ..default()
-                },
-                Visibility::Hidden,
-                Pickable::IGNORE,
-                ZIndex(1200),
-                crate::gui::hud::sim_play_bevy_chrome::SimPlayCrosshair,
-            ))
-            .with_children(|cross| {
-                let gold = palette.bevy_accent_gold();
-                cross.spawn((
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: Val::Px(6.0),
-                        top: Val::Px(0.0),
-                        width: Val::Px(2.0),
-                        height: Val::Px(14.0),
-                        ..default()
-                    },
-                    BackgroundColor(gold),
-                    Pickable::IGNORE,
-                ));
-                cross.spawn((
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: Val::Px(0.0),
-                        top: Val::Px(6.0),
-                        width: Val::Px(14.0),
-                        height: Val::Px(2.0),
-                        ..default()
-                    },
-                    BackgroundColor(gold),
-                    Pickable::IGNORE,
-                ));
-            });
         });
 }
 
