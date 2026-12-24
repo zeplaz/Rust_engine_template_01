@@ -235,6 +235,9 @@ pub struct AiWorld<'w, 's> {
     pub snapshot: Option<Res<'w, LogisticsOrdersSnapshotRes>>,
     pub auto_supply: Option<Res<'w, AutoSupplyPolicy>>,
     pub catalog: Option<Res<'w, BuildingDefinitionRegistry>>,
+    /// Research gates per building; with `research`, the roles a faction may not build yet.
+    pub library: Option<Res<'w, crate::construction::library_taxonomy::BuildingLibrary>>,
+    pub research: Option<Res<'w, crate::research::ResearchCapabilityBook>>,
     pub sites: Query<'w, 's, (&'static ConstructionSite, Option<&'static BuildingDefinitionRef>)>,
     pub footprints: Query<'w, 's, &'static SiteFootprint>,
     pub raster: Option<Res<'w, StrategicRasterConfig>>,
@@ -610,7 +613,7 @@ pub fn faction_ai_tick_system(
     due.sort_by_key(|(_, c)| c.slot);
 
     let session = rng::session_seed(world.ai_seed.as_deref(), world.world_gen.as_deref());
-    let catalog_rows = world.catalog.as_deref().map(economy::catalog_rows).unwrap_or_default();
+    let mut catalog_rows = world.catalog.as_deref().map(economy::catalog_rows).unwrap_or_default();
     let snap: Option<&LogisticsOrdersSnapshot> = world.snapshot.as_deref().map(|s| &s.0);
     let mut reserved: Vec<(i32, i32)> = Vec::new();
 
@@ -666,6 +669,9 @@ pub fn faction_ai_tick_system(
         if let Some(snap) = snap {
             run_logistics_brain(&mut c, goal, now, snap, world.auto_supply.as_deref(), &mut sinks, &mut out);
             if sinks.commits.is_some() && !catalog_rows.is_empty() {
+                if let Some(library) = world.library.as_deref() {
+                    economy::mark_locked(&mut catalog_rows, library, world.research.as_deref(), slot);
+                }
                 run_economy_brain(
                     entity, &mut c, goal, &perception, now, session, snap, &catalog_rows, &world, &mut sinks,
                     &mut commands, &mut reserved, &mut out,
@@ -723,6 +729,7 @@ impl Plugin for FactionAiPlugin {
             .init_resource::<AiSeed>()
             .init_resource::<FactionAiRoster>()
             .init_resource::<LocalPlayerOwner>()
+            .init_resource::<power::PlantSpotMemory>()
             .configure_sets(
                 Update,
                 // LOOP-06 AI tier: after ZoneAndReadModel (combat); cross-tier edges also in

@@ -14,7 +14,9 @@
 
 use bevy::prelude::IVec2;
 
+use crate::construction::library_taxonomy::BuildingLibrary;
 use crate::construction::{parametric_placement_snapshot, BuildingDefinitionRegistry};
+use crate::research::ResearchCapabilityBook;
 use crate::strategic::{BuildSiteTile, CommittedPlacementSnapshot, SiteArchetype};
 use crate::economy::logistics::orders::construction_demand::CONSTRUCTION_MATERIALS;
 use crate::economy::logistics::orders::plant_demand::is_cargo_tag;
@@ -44,6 +46,8 @@ pub struct CatalogRow {
     pub cost: u32,
     pub footprint: (u32, u32),
     pub archetype: SiteArchetype,
+    /// Missing research for the deciding faction: never a build candidate.
+    pub locked: bool,
 }
 
 impl CatalogRow {
@@ -71,10 +75,26 @@ pub fn catalog_rows(reg: &BuildingDefinitionRegistry) -> Vec<CatalogRow> {
             cost: d.construction_cost,
             footprint: (d.footprint.width.max(1), d.footprint.depth.max(1)),
             archetype: d.site_archetype,
+            locked: false,
         })
         .collect();
     rows.sort_by(|a, b| a.id.cmp(&b.id));
     rows
+}
+
+/// Lock the roles whose library research gates faction `slot` has not unlocked. Without a research
+/// book nothing is gated.
+pub fn mark_locked(
+    rows: &mut [CatalogRow],
+    library: &BuildingLibrary,
+    research: Option<&ResearchCapabilityBook>,
+    slot: u8,
+) {
+    for row in rows {
+        row.locked = research.zip(library.get(&row.id)).is_some_and(|(book, entry)| {
+            !book.all_unlocked_for(slot, entry.required_research.iter().map(String::as_str))
+        });
+    }
 }
 
 /// A building the faction already has (or is building).
@@ -200,7 +220,7 @@ pub fn rank_builds(view: &EconomyView<'_>, doctrine: &FactionDoctrine, goal: Str
     let mut wants: Vec<BuildWant> = Vec::new();
 
     for s in shortages(view) {
-        for row in view.catalog.iter().filter(|r| r.produces_cargo(&s.cargo) && !view.owns(&r.id)) {
+        for row in view.catalog.iter().filter(|r| !r.locked && r.produces_cargo(&s.cargo) && !view.owns(&r.id)) {
             let mut terms = vec![
                 ScoreTerm { label: "shortage severity", input: s.severity, weight: 1.0 },
                 ScoreTerm { label: "consumers waiting", input: s.waiting as f32, weight: 0.15 },
@@ -221,7 +241,7 @@ pub fn rank_builds(view: &EconomyView<'_>, doctrine: &FactionDoctrine, goal: Str
 
     let has_productive = view.owned.iter().any(|o| view.catalog_row(&o.catalog_id).is_some());
     if !has_productive && wants.is_empty() {
-        for row in view.catalog {
+        for row in view.catalog.iter().filter(|r| !r.locked) {
             let staple = row
                 .produces
                 .iter()
@@ -344,6 +364,7 @@ mod tests {
             cost,
             footprint: (3, 2),
             archetype: SiteArchetype::Factory,
+            locked: false,
         }
     }
 
@@ -409,6 +430,31 @@ mod tests {
         assert_eq!(wants[0].reason, BuildReason::Bootstrap);
         assert_eq!(wants[0].catalog_id, "mixer", "Concrete is a construction staple: {wants:?}");
         assert!(wants[0].terms.iter().any(|t| t.label == "staple output" && t.value() > 0.0));
+    }
+
+    #[test]
+    fn locked_role_is_absent_from_candidates() {
+        let mut reg = crate::construction::building_definitions::load_building_definitions(
+            std::path::Path::new("__ai_lock_missing__"),
+            std::path::Path::new("__ai_lock_missing__"),
+        );
+        let mut def = reg.by_id.values().next().expect("builtin row").clone();
+        def.id = "mixer".into();
+        def.required_research_ids = vec!["gate".into()];
+        reg.by_id.insert(def.id.clone(), def);
+        let library = crate::construction::library_taxonomy::build_library(&reg, &Default::default(), None, None);
+        let mut cat = catalog();
+        let mut book = ResearchCapabilityBook::default();
+        mark_locked(&mut cat, &library, Some(&book), 1);
+
+        let snap = LogisticsOrdersSnapshot { sites: vec![site(1, 1, SiteRole::Depot, &[])], ..Default::default() };
+        let view = EconomyView { owner: OwnerId(1), snapshot: &snap, catalog: &cat, owned: &[] };
+        let wants = rank_builds(&view, &FactionDoctrine::default(), StrategicGoal::Develop);
+        assert!(wants.iter().all(|w| w.catalog_id != "mixer"), "{wants:?}");
+
+        book.unlock_for(1, "gate");
+        mark_locked(&mut cat, &library, Some(&book), 1);
+        assert!(cat.iter().all(|r| !r.locked));
     }
 
     #[test]

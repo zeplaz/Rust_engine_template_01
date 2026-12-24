@@ -612,6 +612,29 @@ mod tests {
     }
 
     #[test]
+    fn test_scene_bases_keep_their_exact_tiles_even_in_water() {
+        let mut app = normal_start();
+        let cfg = FactionStartConfig::load_path("assets/configs/scenario/faction_start_road_lab_v1.ron")
+            .expect("road lab start config");
+        let wanted: Vec<(u8, IVec2)> = cfg
+            .factions
+            .iter()
+            .map(|f| match f.hq {
+                HqPlacement::Tile { x, z } => (f.slot, IVec2::new(x, z)),
+                _ => panic!("{}: a test scene names exact tiles", f.name),
+            })
+            .collect();
+        app.insert_resource(cfg);
+        insert_world(&mut app, wanted[0].1, 40);
+        assert!(wet(&app, wanted[0].1), "the lake covers the scene's tile");
+        app.update();
+        app.update();
+        for (slot, tile) in wanted {
+            assert_eq!(base_tile(&mut app, slot), Some(tile));
+        }
+    }
+
+    #[test]
     fn a_world_that_never_comes_still_gets_its_bases() {
         let mut app = normal_start();
         app.world_mut().resource_mut::<FactionStartConfig>().territory_wait_frames = 3;
