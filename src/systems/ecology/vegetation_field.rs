@@ -77,6 +77,9 @@ pub struct CanopyDrivers {
     /// Share of the chunk's surface fuel (understory, litter) fire consumed. A ground fire sets this
     /// without touching `burn_canopy_loss`.
     pub burn_ground_loss: f32,
+    /// The world-start cover was applied. The per-cell stand is rated again then, so the first trees
+    /// drawn are the grown ones.
+    pub settled: bool,
 }
 
 impl Default for CanopyDrivers {
@@ -87,6 +90,7 @@ impl Default for CanopyDrivers {
             old_growth_target: None,
             clear_to: None,
             seed_to: None,
+            settled: false,
             suitability_cap: 1.0,
             growth_scale: 1.0,
             burn_canopy_loss: 0.0,
@@ -392,7 +396,9 @@ pub fn integrate_vegetation_field_step_from_aggregates(
     }
     .max(drivers.succession_floor)
     .clamp(0.0, canopy_cap);
-    let ck = (0.16 * dt_e * drivers.growth_scale.clamp(0.0, 1.0)).min(0.28);
+    // A forest that stood before the game began starts at the cover it would grow to. Climbing there
+    // in the first seconds took every tile through the size steps at the same moment.
+    let ck = if drivers.seed_to.is_some() { 1.0 } else { (0.16 * dt_e * drivers.growth_scale.clamp(0.0, 1.0)).min(0.28) };
     veg.canopy_density = veg.canopy_density * (1.0 - ck) + canopy_target * ck;
     veg.canopy_density = canopy_after_snow(veg.canopy_density, wx.snow_depth);
     veg.canopy_density = veg.canopy_density.min(canopy_cap);
@@ -537,19 +543,17 @@ pub(crate) fn vegetation_field_tick(
     >,
 ) {
     let _perf = crate::render::PerfScope::new("upd_eco_vegetation_field_tick");
-    if !ctrl.should_tick() {
-        return;
-    }
-    let dt = time.delta_secs() * ctrl.dt_scale();
-    if dt <= 0.0 {
-        return;
-    }
+    let dt = if ctrl.should_tick() { time.delta_secs() * ctrl.dt_scale() } else { 0.0 };
 
     let mut seen = 0usize;
     for (entity, matrix_opt, eco, wx, lod, fire_opt, mut drivers, mut veg) in &mut q {
         seen += 1;
+        // Paused: only the start cover is applied, so a game that opens paused shows its forests.
+        if dt <= 0.0 && drivers.seed_to.is_none() {
+            continue;
+        }
         let lod_s = lod.dt_scale();
-        let dt_e = dt * lod_s;
+        let dt_e = (dt * lod_s).max(f32::MIN_POSITIVE);
         let heat = fire_opt.map(|f| f.heat).unwrap_or(0.0);
         // Terrain reads are full-chunk passes (moisture mean, biome weights, curvature); the matrix
         // only changes on (re)materialize, so reuse the cached values until it does.
@@ -581,6 +585,7 @@ pub(crate) fn vegetation_field_tick(
         }
         if drivers.seed_to.is_some() {
             drivers.seed_to = None;
+            drivers.settled = true;
         }
     }
     if terrain_cache.len() > seen {
@@ -633,6 +638,22 @@ mod tests {
         // Population target pulls canopy above the biomass-only result.
         let biomass_only = run_canopy(CanopyDrivers::default(), 0.0, 40);
         assert!(a > biomass_only, "{a} vs {biomass_only}");
+    }
+
+    /// At game start all forests climbed from the default cover together and their trees popped.
+    #[test]
+    fn a_forest_that_stands_at_the_start_does_not_grow_in_the_first_seconds() {
+        let (eco, wx) = (drivers_test_eco(), ChunkWeather::default());
+        let mut veg = VegetationField::default();
+        let mut drivers = CanopyDrivers { population_density: Some(0.8), succession_floor: 0.5, seed_to: Some(0.9), ..Default::default() };
+        let step = |d: &CanopyDrivers, veg: &mut VegetationField| {
+            integrate_vegetation_field_step_with_drivers(0.05, None, &eco, &wx, 0.0, d, veg);
+            veg.canopy_density
+        };
+        let first = step(&drivers, &mut veg);
+        drivers.seed_to = None;
+        let later = (0..600).map(|_| step(&drivers, &mut veg)).last().unwrap();
+        assert!((first - 0.8).abs() < 1e-3 && (later - first).abs() < 1e-3, "{first} -> {later}");
     }
 
     #[test]

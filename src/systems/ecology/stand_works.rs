@@ -216,6 +216,23 @@ mod tests {
     }
 
     #[test]
+    fn cleared_cells_stop_walling_trucks_at_once() {
+        use super::super::cell_stand::{CELL_NONE, CELL_OLD, CELL_WATER};
+        let mut stand = ChunkCellStand::new(3);
+        stand.kind = vec![StandKind::Timber; 3];
+        stand.render = vec![CELL_OLD, CELL_OLD, CELL_WATER].into();
+        let drawn = stand.render_rev;
+        stand.clear_cell(0);
+        stand.clear_cell(2);
+        assert_eq!(&stand.render[..], &[CELL_NONE, CELL_OLD, CELL_WATER]);
+        assert_ne!(stand.render_rev, drawn);
+        // A load finds the mark already in the save over codes drawn before it.
+        stand.render = vec![CELL_OLD; 3].into();
+        stand.clear_cell(0);
+        assert_eq!(stand.render[0], CELL_NONE);
+    }
+
+    #[test]
     fn dedicated_clear_area_is_exact_and_idempotent() {
         let area = StandClearArea {
             tiles: vec![IVec2::new(4, 5), IVec2::new(5, 5)],

@@ -35,6 +35,7 @@ use crate::construction::ruin::{
     archetype_from_save_key, archetype_save_key, spawn_ruin, Ruin, RuinClearing,
 };
 use crate::construction::destruction::SiteMaterial;
+use crate::economy::logistics::orders::persistence::read_logistics_orders_overlay;
 use crate::economy::logistics::orders::OwnerId;
 use crate::strategic::{BuildSiteTile, SiteArchetype};
 use crate::construction::{
@@ -150,6 +151,11 @@ pub struct SavedClearing {
     pub felled: usize,
     pub timber_cut: u32,
     pub unstacked_t: f32,
+    /// [`LandClearing::stacking_t`] and [`LandClearing::stacking_seq`].
+    #[serde(default)]
+    pub stacking_t: u32,
+    #[serde(default)]
+    pub stacking_seq: u64,
 }
 
 /// Clearing jobs sorted by their loading tile.
@@ -162,6 +168,8 @@ pub fn capture_clearings<'a>(jobs: impl Iterator<Item = &'a LandClearing>) -> Ve
             felled: j.felled,
             timber_cut: j.timber_cut,
             unstacked_t: j.unstacked_t,
+            stacking_t: j.stacking_t,
+            stacking_seq: j.stacking_seq,
         })
         .collect();
     out.sort_by_key(|j| j.tiles.first().copied());
@@ -534,7 +542,8 @@ pub fn hydrate_ruins_from_destruction_overlay(
     }
 }
 
-/// Construction slice: the saved clearing jobs replace whatever jobs the world has.
+/// Construction slice: the saved clearing jobs replace whatever jobs the world has. Wood whose
+/// stacking request the saved order sim had not applied goes back to the job.
 pub fn hydrate_clearings_from_destruction_overlay(
     mut commands: Commands,
     mut state: ResMut<DestructionOverlayHydrateState>,
@@ -546,8 +555,20 @@ pub fn hydrate_clearings_from_destruction_overlay(
     for e in &existing {
         commands.entity(e).despawn();
     }
+    // Read from the bundle itself: the order sim may not be installed yet.
+    let saved_seq = state
+        .last_bundle_dir
+        .as_deref()
+        .and_then(|dir| read_logistics_orders_overlay(dir).ok().flatten())
+        .map(|orders| orders.sim.command_seq);
     for row in saved.iter().filter(|r| !r.tiles.is_empty()) {
-        commands.spawn(clearing_from_saved(row).bundle());
+        let mut job = clearing_from_saved(row);
+        if saved_seq.is_some_and(|seq| seq <= row.stacking_seq) {
+            let lost = row.stacking_t.min(job.timber_cut);
+            job.timber_cut -= lost;
+            job.unstacked_t += lost as f32;
+        }
+        commands.spawn(job.bundle());
     }
 }
 

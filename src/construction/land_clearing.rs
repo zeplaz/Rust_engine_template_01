@@ -12,7 +12,8 @@
 //! 4. [`haul_land_clearing_system`] stacks the wood as stock of the job's logistics site and orders
 //!    it to the nearest depot, where it stays as `Timber`. A finished, empty job despawns.
 //!
-//! Stopping a job keeps what is felled and still brings in the wood already cut. One writer: this
+//! Stopping a job keeps what is felled and still brings in the wood already cut. A job older than
+//! the world's terrain belongs to a replaced world and is dropped. One writer: this
 //! module owns [`LandClearing`]; logistics changes only go out as [`LogisticsOrderRequest`].
 
 use std::collections::{HashMap, HashSet};
@@ -24,7 +25,7 @@ use super::ruin::{nearest_depot, site_pile_state};
 use super::visual_authority::{ConstructionVisualRequests, FootprintTileColorKind, FootprintTileRequest};
 use crate::economy::logistics::orders::{
     CargoKind, LogisticsOrderCommand, LogisticsOrderRequest, LogisticsOrderSite, LogisticsOrderSiteId,
-    LogisticsOrdersSnapshot, LogisticsOrdersSnapshotRes, OrderStatus, OwnerId, Priority, SiteId, SiteRole,
+    LogisticsOrderSimRes, LogisticsOrdersSnapshot, LogisticsOrdersSnapshotRes, OrderStatus, OwnerId, Priority, SiteId, SiteRole,
     WaitReason,
 };
 use crate::gui::front_controls::FrontMapCursor;
@@ -34,6 +35,7 @@ use crate::systems::ecology::ChunkCellStand;
 use crate::systems::sim_control::SimStepClock;
 use crate::terrain::generation::cell_matrix::ChunkCellMatrix;
 use crate::terrain::generation::chunk::Chunk;
+use crate::terrain::generation::WorldGenDenseTerrainCache;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 /// Cargo tag of felled wood (Bulk, tonnes): timber bridges and rail sleepers use it.
@@ -66,6 +68,10 @@ pub struct LandClearing {
     pub work_s: f32,
     /// Order-sim snapshots left before the site's stock is trusted again.
     pub settle: u16,
+    /// Wood (t) of the latest stacking request, and the order sim's command count when it was
+    /// sent. A save whose order sim has not passed that count does not hold the wood yet.
+    pub stacking_t: u32,
+    pub stacking_seq: u64,
     /// The owner has no depot to take the wood.
     pub no_depot: bool,
     /// Trucks have no way to the loading place.
@@ -83,6 +89,8 @@ impl LandClearing {
             unstacked_t: 0.0,
             work_s: 0.0,
             settle: 0,
+            stacking_t: 0,
+            stacking_seq: 0,
             no_depot: false,
             no_way: false,
         }
@@ -229,21 +237,36 @@ pub fn estimate_clear_area_system(mut ghost: ResMut<ClearAreaGhost>, stands: Sta
 pub fn apply_land_clearing_requests_system(
     mut commands: Commands,
     mut requests: MessageReader<LandClearingRequest>,
-    mut jobs: Query<&mut LandClearing>,
+    mut jobs: Query<(Entity, &mut LandClearing)>,
     stands: StandChunks,
     snapshot: Option<Res<LogisticsOrdersSnapshotRes>>,
+    terrain: Option<Res<WorldGenDenseTerrainCache>>,
 ) {
+    // Terrain inserted after a job was made is another world's.
+    let stale = |added| terrain.as_ref().is_some_and(|t| t.added().is_newer_than(added, t.this_run()));
+    let mut dropped = HashSet::new();
+    for (e, job) in &mut jobs {
+        if stale(job.added()) {
+            commands.entity(e).try_despawn();
+            dropped.insert(e);
+        }
+    }
     for req in requests.read() {
         match req {
             LandClearingRequest::Stop { job } => {
-                if let Ok(mut job) = jobs.get_mut(*job) {
+                if let Ok((e, mut job)) = jobs.get_mut(*job) {
                     let felled = job.felled;
-                    job.tiles.truncate(felled.max(1));
-                    job.felled = job.tiles.len();
+                    if felled == 0 {
+                        // Nothing cut, so nothing to haul; a kept tile would read as felled.
+                        commands.entity(e).try_despawn();
+                    } else {
+                        job.tiles.truncate(felled);
+                    }
                 }
             }
             LandClearingRequest::Start { tiles, owner } => {
-                let taken: HashSet<IVec2> = jobs.iter().flat_map(|j| j.remaining().iter().copied()).collect();
+                let kept = jobs.iter().filter(|(e, _)| !dropped.contains(e));
+                let taken: HashSet<IVec2> = kept.flat_map(|(_, j)| j.remaining().iter().copied()).collect();
                 let map = StandMap::read(&stands);
                 let mut todo: Vec<IVec2> =
                     tiles.iter().copied().filter(|t| !taken.contains(t) && map.cell(*t).is_some()).collect();
@@ -349,6 +372,7 @@ pub fn haul_land_clearing_system(
     snapshot: Option<Res<LogisticsOrdersSnapshotRes>>,
     mut jobs: Query<(Entity, &mut LandClearing, &LogisticsOrderSite, &LogisticsOrderSiteId)>,
     mut requests: MessageWriter<LogisticsOrderRequest>,
+    orders: Option<Res<LogisticsOrderSimRes>>,
 ) {
     let Some(snapshot) = snapshot.filter(|s| s.is_changed()) else {
         return;
@@ -362,6 +386,8 @@ pub fn haul_land_clearing_system(
             job.unstacked_t -= whole;
             job.timber_cut += whole as u32;
             job.settle = SETTLE_SNAPSHOTS;
+            job.stacking_t = whole as u32;
+            job.stacking_seq = orders.as_ref().map_or(0, |o| o.sim.command_seq);
             requests.write(LogisticsOrderRequest(LogisticsOrderCommand::AddStock {
                 site,
                 cargo: CargoKind::new(TIMBER_CARGO),
@@ -525,6 +551,184 @@ mod tests {
         assert!(job(&mut app).is_none(), "{:?}", job(&mut app));
         assert!(!cleared(&mut app, *half.tiles.last().unwrap()));
         assert!(depot_timber(&app) > 0);
+    }
+
+    #[test]
+    fn a_save_made_halfway_carries_on_in_a_fresh_world() {
+        use crate::economy::logistics::orders::plugin::PlantStockMirror;
+        use crate::economy::logistics::orders::{
+            capture_logistics_orders_save, install_logistics_orders_save, LogisticsOrderSimRes, LogisticsSiteRegistry,
+        };
+        use crate::io::save;
+
+        let dir = std::env::temp_dir().join(format!("land_clearing_halfway_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("tmpdir");
+
+        let mut a = wooded_app(true);
+        order(&mut a, IVec2::new(8, 0), IVec2::new(15, 7));
+        step(&mut a, 120);
+        // Let the last stacking request land before the save.
+        a.update();
+        let (_, half) = job(&mut a).expect("job");
+        assert!(half.felled > 0 && !half.done_felling());
+        a.insert_resource(save::SaveFlushRequested(true))
+            .insert_resource(save::WorldSaveBundleSettings { bundle_dir: dir.clone() })
+            .add_systems(
+                Last,
+                (save::write_destruction_overlay_on_save_flush, save::write_stand_overlay_on_save_flush),
+            );
+        a.update();
+        let orders = capture_logistics_orders_save(
+            a.world().resource::<LogisticsOrderSimRes>(),
+            a.world().resource::<LogisticsSiteRegistry>(),
+        );
+
+        // A fresh world: all trees standing, the order sim installed, then the sites come back.
+        let mut b = wooded_app(false);
+        b.world_mut().resource_scope(|world, mut res: Mut<LogisticsOrderSimRes>| {
+            world.resource_scope(|world, mut registry: Mut<LogisticsSiteRegistry>| {
+                let mut mirror = world.resource_mut::<PlantStockMirror>();
+                install_logistics_orders_save(&mut res, &mut registry, &mut mirror, orders, false).expect("orders");
+            });
+        });
+        b.world_mut().spawn((
+            LogisticsOrderSite { name: "Depot".into(), owner: OwnerId::PLAYER, role: SiteRole::Depot, position_m: Some([24.0, 88.0]) },
+            Transform::default(),
+        ));
+        b.insert_resource(save::WorldSaveBundleSettings { bundle_dir: dir.clone() })
+            .init_resource::<save::DestructionOverlayHydrateState>()
+            .init_resource::<save::StandOverlayHydrateState>()
+            .add_systems(
+                Update,
+                (
+                    save::load_destruction_overlay_on_bundle_dir,
+                    save::hydrate_clearings_from_destruction_overlay,
+                    save::try_hydrate_stand_overlay_on_bundle_dir,
+                )
+                    .chain()
+                    .before(LogisticsOrdersSet::TagSites),
+            );
+        b.update();
+        let (e, loaded) = job(&mut b).expect("the job comes back");
+        assert_eq!((loaded.felled, &loaded.tiles), (half.felled, &half.tiles));
+        assert!(cleared(&mut b, half.tiles[0]) && !cleared(&mut b, *half.tiles.last().unwrap()));
+        for _ in 0..8000 {
+            if b.world().get_entity(e).is_err() {
+                break;
+            }
+            step(&mut b, 1);
+        }
+        assert!(b.world().get_entity(e).is_err(), "{:?}", job(&mut b));
+        let expected = 64.0 * crate::systems::ecology::stand_works::TIMBER_T_PER_TILE;
+        assert!((depot_timber(&b) as f32 - expected).abs() <= 1.0, "{} of {expected} t", depot_timber(&b));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stopping_before_anything_is_felled_leaves_no_job_to_save() {
+        let mut app = wooded_app(true);
+        order(&mut app, IVec2::new(8, 0), IVec2::new(11, 3));
+        step(&mut app, 2);
+        let (e, fresh) = job(&mut app).expect("job");
+        assert_eq!(fresh.felled, 0);
+        app.world_mut().write_message(LandClearingRequest::Stop { job: e });
+        step(&mut app, 2);
+        assert!(job(&mut app).is_none(), "{:?}", job(&mut app));
+        assert!(!cleared(&mut app, fresh.tiles[0]));
+    }
+
+    #[test]
+    fn a_save_made_while_wood_is_being_stacked_keeps_it() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        use crate::economy::logistics::orders::persistence::write_logistics_orders_overlay;
+        use crate::economy::logistics::orders::plugin::PlantStockMirror;
+        use crate::economy::logistics::orders::{
+            capture_logistics_orders_save, install_logistics_orders_save, LogisticsSiteRegistry,
+        };
+        use crate::io::save;
+
+        let dir = std::env::temp_dir().join(format!("land_clearing_stacking_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("tmpdir");
+
+        let mut a = wooded_app(true);
+        order(&mut a, IVec2::new(8, 0), IVec2::new(15, 7));
+        let mut pending = false;
+        for _ in 0..400 {
+            step(&mut a, 1);
+            let seq = a.world().resource::<LogisticsOrderSimRes>().sim.command_seq;
+            if job(&mut a).is_some_and(|(_, j)| j.stacking_t > 0 && j.stacking_seq == seq) {
+                pending = true;
+                break;
+            }
+        }
+        assert!(pending, "a stacking request is on its way");
+        // Save now, before the order sim has applied it.
+        let orders = capture_logistics_orders_save(
+            a.world().resource::<LogisticsOrderSimRes>(),
+            a.world().resource::<LogisticsSiteRegistry>(),
+        );
+        write_logistics_orders_overlay(&dir, &orders).expect("orders file");
+        a.insert_resource(save::SaveFlushRequested(true))
+            .insert_resource(save::WorldSaveBundleSettings { bundle_dir: dir.clone() });
+        a.world_mut().run_system_once(save::write_destruction_overlay_on_save_flush).expect("write");
+
+        let mut b = wooded_app(false);
+        b.world_mut().resource_scope(|world, mut res: Mut<LogisticsOrderSimRes>| {
+            world.resource_scope(|world, mut registry: Mut<LogisticsSiteRegistry>| {
+                let mut mirror = world.resource_mut::<PlantStockMirror>();
+                install_logistics_orders_save(&mut res, &mut registry, &mut mirror, orders, false).expect("orders");
+            });
+        });
+        b.world_mut().spawn((
+            LogisticsOrderSite { name: "Depot".into(), owner: OwnerId::PLAYER, role: SiteRole::Depot, position_m: Some([24.0, 88.0]) },
+            Transform::default(),
+        ));
+        b.insert_resource(save::WorldSaveBundleSettings { bundle_dir: dir.clone() })
+            .init_resource::<save::DestructionOverlayHydrateState>()
+            .add_systems(
+                Update,
+                (save::load_destruction_overlay_on_bundle_dir, save::hydrate_clearings_from_destruction_overlay)
+                    .chain()
+                    .before(LogisticsOrdersSet::TagSites),
+            );
+        b.update();
+        let (e, _) = job(&mut b).expect("the job comes back");
+        for _ in 0..8000 {
+            if b.world().get_entity(e).is_err() {
+                break;
+            }
+            step(&mut b, 1);
+        }
+        assert!(b.world().get_entity(e).is_err(), "{:?}", job(&mut b));
+        let expected = 64.0 * crate::systems::ecology::stand_works::TIMBER_T_PER_TILE;
+        assert!((depot_timber(&b) as f32 - expected).abs() <= 1.0, "{} of {expected} t", depot_timber(&b));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_newly_generated_world_drops_the_old_clearing_jobs() {
+        let terrain = || WorldGenDenseTerrainCache {
+            width: 1,
+            height: 1,
+            elevation: vec![0.5],
+            moisture: vec![0.5],
+            temperature: vec![0.5],
+            family: vec![crate::terrain::family::DEFAULT_TERRAIN_FAMILY_ID],
+            region_index: vec![0],
+        };
+        let mut app = wooded_app(true);
+        app.insert_resource(terrain());
+        order(&mut app, IVec2::new(8, 0), IVec2::new(11, 3));
+        step(&mut app, 2);
+        assert!(job(&mut app).is_some(), "a job of this world stays");
+        app.world_mut().remove_resource::<WorldGenDenseTerrainCache>();
+        step(&mut app, 1);
+        app.insert_resource(terrain());
+        step(&mut app, 1);
+        assert!(job(&mut app).is_none(), "{:?}", job(&mut app));
     }
 
     #[test]

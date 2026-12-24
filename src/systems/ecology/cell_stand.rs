@@ -338,6 +338,8 @@ pub struct ChunkCellStand {
     pub render_rev: u32,
     /// Whether capacities have been rated at least once (persisted with the stand).
     pub seeded: bool,
+    /// Rated since the chunk's start cover was applied ([`CanopyDrivers::settled`]).
+    settled: bool,
     /// Sim seconds when flood submergence began; negative while dry (DF-5).
     pub submerged_since: Vec<f32>,
     /// Flood-killed standing dead (keeps woody `fuel_cap`).
@@ -363,6 +365,7 @@ impl ChunkCellStand {
             lit: vec![false; n],
             render_rev: 0,
             seeded: false,
+            settled: false,
             submerged_since: vec![-1.0; n],
             flood_dead: vec![false; n],
             cleared: vec![false; n],
@@ -376,6 +379,14 @@ impl ChunkCellStand {
     pub fn clear_cell(&mut self, i: usize) {
         if i >= self.kind.len() {
             return;
+        }
+        // The drawn code changes with the mark: trucks are walled by it, and an idle chunk is not
+        // re-snapshotted for a long while.
+        if self.render.get(i).is_some_and(|c| *c != CELL_NONE && *c != CELL_WATER) {
+            let mut codes = self.render.to_vec();
+            codes[i] = CELL_NONE;
+            self.render = codes.into();
+            self.render_rev = self.render_rev.wrapping_add(1);
         }
         if self.cleared.len() != self.kind.len() {
             self.cleared.resize(self.kind.len(), false);
@@ -602,9 +613,7 @@ pub(crate) fn cell_stand_tick(
     )>,
 ) {
     let _perf = crate::render::PerfScope::new("upd_eco_cell_stand_tick");
-    if !ctrl.should_tick() {
-        return;
-    }
+    let running = ctrl.should_tick();
     let default_cfg = StandBurnConfig::default();
     let cfg = cfg.as_deref().unwrap_or(&default_cfg);
     let now = (sim_time.0 as f64 / 1_000_000.0) as f32;
@@ -617,7 +626,15 @@ pub(crate) fn cell_stand_tick(
         if stand.kind.len() != n {
             *stand = ChunkCellStand::new(n);
         }
-        let reseed = !stand.seeded || matrix.is_changed();
+        let settles = drivers.settled && !stand.settled;
+        let reseed = !stand.seeded || settles || matrix.is_changed();
+        // Paused: only the first look of a chunk is made.
+        if !running && !(settles || !stand.seeded) {
+            continue;
+        }
+        if settles {
+            stand.settled = true;
+        }
         // Spread idle-chunk refreshes over time instead of all on the same tick.
         let stagger = u64::from(entity.index_u32()) % CAPACITY_REFRESH_TICKS;
         let periodic = tick.0.wrapping_sub(stand.last_refresh) >= CAPACITY_REFRESH_TICKS;
