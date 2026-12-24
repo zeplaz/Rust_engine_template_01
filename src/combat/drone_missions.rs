@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
 
 use super::ballistics::MissileBallisticWind;
 use super::capability_toe::MissileClass;
@@ -99,7 +100,7 @@ pub enum DroneMissionKind {
 ///
 /// DR-3: [`Self::by_catalog`] tracks air-vehicle catalog generations alongside role slots
 /// so G1/G2 stock can mix without a second package type.
-#[derive(Component, Clone, Debug, PartialEq)]
+#[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DronePackage {
     pub counts: [u32; 6],
     pub modality: LinkModality,

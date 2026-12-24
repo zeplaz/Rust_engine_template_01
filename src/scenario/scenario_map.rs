@@ -332,6 +332,7 @@ pub fn commit_scenario_faction_sites_system(
 }
 
 /// Spawn map formations (dry-snap when a water grid is present). Optional `missiles` → cruise mag.
+/// Nothing is spawned once a loaded save has decided which formations exist.
 pub fn apply_scenario_map_formations(
     map: &ScenarioMapV1,
     commands: &mut Commands,
@@ -346,6 +347,7 @@ pub fn apply_scenario_map_formations(
         grid.map(|g| crate::systems::water::nearest_dry_tile(g, o, 24))
             .unwrap_or(o)
     };
+    let mut units = Vec::new();
     for f in &map.formations {
         let Some(kind) = parse_unit_kind(&f.kind) else {
             warn!(
@@ -356,27 +358,38 @@ pub fn apply_scenario_map_formations(
             continue;
         };
         let tile = dry(f.tile.0, f.tile.1);
-        let entity = crate::combat::formation::spawn_formation(
-            commands,
+        units.push((
             crate::combat::formation::Formation::new(0, kind, tile),
-            balance,
-        );
-        if let Some(n) = f.missiles.filter(|n| *n > 0) {
-            commands.entity(entity).insert(
-                crate::combat::missile_supply::MissilePackage::with_count(
-                    crate::combat::capability_toe::MissileClass::GenericCruise,
-                    n,
-                ),
-            );
-        }
-        if let Some(n) = f.drones.filter(|n| *n > 0) {
-            commands.entity(entity).insert(crate::combat::DronePackage::with_catalog(
-                crate::entities::production::core::UAS_DEFAULT_PRODUCT_ID,
-                crate::combat::DroneRole::AttritCruise,
-                n,
-            ));
-        }
+            f.missiles.filter(|n| *n > 0),
+            f.drones.filter(|n| *n > 0),
+        ));
     }
+    let balance = balance.clone();
+    commands.queue(move |world: &mut World| {
+        if world.get_resource::<crate::combat::FormationRoster>().is_some_and(|r| r.from_save()) {
+            return;
+        }
+        let mut commands = world.commands();
+        for (formation, missiles, drones) in units {
+            let entity = crate::combat::formation::spawn_formation(&mut commands, formation, &balance);
+            if let Some(n) = missiles {
+                commands.entity(entity).insert(
+                    crate::combat::missile_supply::MissilePackage::with_count(
+                        crate::combat::capability_toe::MissileClass::GenericCruise,
+                        n,
+                    ),
+                );
+            }
+            if let Some(n) = drones {
+                commands.entity(entity).insert(crate::combat::DronePackage::with_catalog(
+                    crate::entities::production::core::UAS_DEFAULT_PRODUCT_ID,
+                    crate::combat::DroneRole::AttritCruise,
+                    n,
+                ));
+            }
+        }
+        world.flush();
+    });
 }
 
 #[cfg(test)]

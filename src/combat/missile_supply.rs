@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
 
 use super::capability_toe::{CapabilityToeRegistry, MissileClass};
 use super::drone_missions::{AirOpZone, MissionBook};
@@ -21,7 +22,7 @@ use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 /// Formation-local missile magazine counts (not airframe entities).
 /// Index order matches [`MissileClass`] (`GenericCruise`…`AbmTerminal`).
-#[derive(Component, Clone, Debug, PartialEq)]
+#[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MissilePackage {
     pub counts: [u32; 4],
 }

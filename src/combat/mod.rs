@@ -71,12 +71,14 @@ pub use pressure::{
     PressurePointBook,
 };
 pub use formation::{
-    advance_combat_clock_system, advance_formations_system, dig_in_system, formation_supply_system, spawn_formation,
-    sync_formation_zones_system, CombatClock, Formation, FormationFireZone, Posture,
+    advance_combat_clock_system, advance_formations_system, dig_in_system, formation_supply_system,
+    restore_saved_formations_system, spawn_formation, sync_formation_zones_system, CombatClock, Formation,
+    FormationFireZone, FormationId, FormationLoad, FormationLoadQueue, FormationRoster, Posture, SavedFormation,
+    SavedFormations,
 };
 pub use formation_parts::{
     formation_parts_system, living_members, member_heading, visible_body_count, FormationCondition, FormationLoss,
-    LostParts, MemberDamage, RunningGear, VehiclePart,
+    LostParts, MemberDamage, RunningGear, SavedCondition, VehiclePart,
 };
 pub use formation_members::{
     assign_member_slots_system, assign_slots_by_cost, bounding_overwatch_pairs,
@@ -266,6 +268,37 @@ impl Plugin for CombatPlugin {
                 .before(combat_resolve_system)
                 .in_set(crate::strategic::StrategicFieldPipeline::ZoneAndReadModel),
         );
+        // A load replaces formations before anything reads them this frame, and before strike tasks
+        // are put back, so no command lands on a formation that is being removed.
+        app.init_resource::<FormationRoster>()
+            .init_resource::<FormationLoadQueue>()
+            .add_systems(
+                Update,
+                restore_saved_formations_system
+                    .before(crate::strategic::StrategicFieldPipeline::ZoneAndReadModel)
+                    .before(fire_mission::hydrate_strike_package_overlay_system),
+            );
+        // Not saved yet, so a load must not carry the old world's over.
+        {
+            use crate::economy::logistics::orders::plugin::reset_demand_book_on_play_load as reset;
+            app.add_systems(
+                Update,
+                (
+                    reset::<PersonnelRestockBook>,
+                    reset::<MissionBook>,
+                    reset::<MissionIntentQueue>,
+                    reset::<DroneCombatModifiers>,
+                    reset::<DroneSortieLaunchQueue>,
+                    reset::<MissileSortieLaunchQueue>,
+                    reset::<DeploymentOrderQueue>,
+                    reset::<DeploymentOutcomes>,
+                    reset::<FortifyPlans>,
+                )
+                    .after(crate::io::save::drain_play_load_pending_system)
+                    .before(crate::io::save::apply_play_hydrate_reset_b_system)
+                    .before(crate::strategic::StrategicFieldPipeline::ZoneAndReadModel),
+            );
+        }
         app.init_resource::<CombatClock>()
             .init_resource::<ArtilleryWeatherDump>()
             .init_resource::<MissionIntentQueue>()

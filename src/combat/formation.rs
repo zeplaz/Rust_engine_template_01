@@ -9,16 +9,19 @@
 use std::collections::HashMap;
 
 use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
 
 use super::balance::{FrontBalance, UnitKind};
-use super::formation_parts::FormationCondition;
-use super::formation_members::{spawn_formation_members, FormationOverwatchClock};
+use super::drone_missions::DronePackage;
+use super::formation_parts::{FormationCondition, SavedCondition};
+use super::formation_members::{spawn_formation_members, FormationMember, FormationOverwatchClock};
+use super::missile_supply::MissilePackage;
 use super::supply::FrontSupplyCoverage;
 use super::theater::TheaterBook;
 use crate::strategic::{ChunkStrategicOverlay, Zone, ZoneKind, MAX_STRATEGIC_FACTION_SLOTS};
 use crate::systems::sim_control::SimTimeMicros;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum Posture {
     #[default]
     Hold,
@@ -75,14 +78,156 @@ impl Formation {
     }
 }
 
+/// Identity of a formation that outlives its entity: the same in a save and after loading it.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct FormationId(pub u64);
+
+/// Hands out [`FormationId`]s and remembers whether a save decided which formations exist.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct FormationRoster {
+    /// Next free id. Saved, so the id of a lost formation is never given to another one.
+    next_id: u64,
+    /// The formations came from a save, so a faction without any has lost them all.
+    from_save: bool,
+    /// Counts new worlds, so each one gets its own start force.
+    world: u32,
+}
+
+impl FormationRoster {
+    /// Another world is played now: what a save said about formations no longer holds.
+    fn begin_new_world(&mut self) {
+        self.from_save = false;
+        self.world = self.world.wrapping_add(1);
+    }
+
+    #[must_use]
+    pub fn world(&self) -> u32 {
+        self.world
+    }
+
+    fn allocate(&mut self) -> FormationId {
+        let id = FormationId(self.next_id);
+        self.next_id += 1;
+        id
+    }
+
+    #[must_use]
+    pub fn next_id(&self) -> u64 {
+        self.next_id
+    }
+
+    #[must_use]
+    pub fn from_save(&self) -> bool {
+        self.from_save
+    }
+}
+
+/// What a save keeps of one formation. Per-step values (`engaged`, `aim`) are left out.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedFormation {
+    pub id: FormationId,
+    pub faction_slot: u8,
+    pub kind: UnitKind,
+    pub strength: f32,
+    pub morale: f32,
+    pub supply: f32,
+    pub posture: Posture,
+    pub tile: [i32; 2],
+    pub target: Option<[i32; 2]>,
+    pub move_progress: f32,
+    pub fortify: bool,
+    pub dug_in: f32,
+    pub condition: SavedCondition,
+    pub drones: Option<DronePackage>,
+    pub missiles: Option<MissilePackage>,
+}
+
+impl SavedFormation {
+    #[must_use]
+    pub fn of(
+        id: FormationId,
+        f: &Formation,
+        condition: &FormationCondition,
+        drones: Option<&DronePackage>,
+        missiles: Option<&MissilePackage>,
+    ) -> Self {
+        Self {
+            id,
+            faction_slot: f.faction_slot,
+            kind: f.kind,
+            strength: f.strength,
+            morale: f.morale,
+            supply: f.supply,
+            posture: f.posture,
+            tile: f.tile.to_array(),
+            target: f.target.map(|t| t.to_array()),
+            move_progress: f.move_progress,
+            fortify: f.fortify,
+            dug_in: f.dug_in,
+            condition: condition.to_saved(),
+            drones: drones.cloned(),
+            missiles: missiles.cloned(),
+        }
+    }
+
+    fn formation(&self) -> Formation {
+        Formation {
+            strength: self.strength,
+            morale: self.morale,
+            supply: self.supply,
+            posture: self.posture,
+            target: self.target.map(IVec2::from),
+            move_progress: self.move_progress,
+            fortify: self.fortify,
+            dug_in: self.dug_in,
+            ..Formation::new(self.faction_slot, self.kind, self.tile.into())
+        }
+    }
+}
+
+/// Every formation of a save. An empty list means all were lost.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SavedFormations {
+    pub next_id: u64,
+    pub units: Vec<SavedFormation>,
+}
+
+/// What a play load, or a new world, means for the live formations.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FormationLoad {
+    Saved(SavedFormations),
+    /// A save from before formations were kept: live ones stay and the start force still spawns.
+    NotInSave,
+    /// A new world replaced the one the live formations stood on: they go with it.
+    NewWorld,
+}
+
+/// A play load or new world waiting for [`restore_saved_formations_system`].
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct FormationLoadQueue(pub Option<FormationLoad>);
+
 /// Artillery's `Zone{Fire}` child.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FormationFireZone {
     pub owner: Entity,
 }
 
-/// Spawn a formation with its control zone (and a fire zone for artillery).
+/// Spawn a new formation with its control zone (and a fire zone for artillery) and a fresh
+/// [`FormationId`].
 pub fn spawn_formation(commands: &mut Commands, formation: Formation, balance: &FrontBalance) -> Entity {
+    let e = spawn_formation_body(commands, formation, balance);
+    commands.queue(move |world: &mut World| {
+        world.init_resource::<FormationRoster>();
+        let id = world.resource_mut::<FormationRoster>().allocate();
+        if let Ok(mut formation) = world.get_entity_mut(e) {
+            formation.insert(id);
+        }
+    });
+    e
+}
+
+/// Everything [`spawn_formation`] spawns except the id, which a restored formation brings along.
+fn spawn_formation_body(commands: &mut Commands, formation: Formation, balance: &FrontBalance) -> Entity {
     let zone = control_zone(&formation, balance);
     let fire = formation.kind == UnitKind::Artillery;
     let tile = formation.tile;
@@ -101,6 +246,53 @@ pub fn spawn_formation(commands: &mut Commands, formation: Formation, balance: &
     }
     spawn_formation_members(commands, e, &formation);
     e
+}
+
+/// Replace all live formations with those of a loaded save, once per load. Their members and fire
+/// zones go with them. Waits until the balance table is there.
+pub fn restore_saved_formations_system(
+    mut commands: Commands,
+    mut queue: ResMut<FormationLoadQueue>,
+    mut roster: ResMut<FormationRoster>,
+    balance: Option<Res<FrontBalance>>,
+    formations: Query<Entity, With<Formation>>,
+    members: Query<Entity, With<FormationMember>>,
+    fires: Query<Entity, With<FormationFireZone>>,
+) {
+    if queue.0.is_none() {
+        return;
+    }
+    let Some(balance) = balance else { return };
+    let saved = match queue.0.take() {
+        Some(FormationLoad::Saved(saved)) => Some(saved),
+        Some(FormationLoad::NewWorld) => None,
+        Some(FormationLoad::NotInSave) => {
+            roster.from_save = false;
+            return;
+        }
+        None => return,
+    };
+    for e in formations.iter().chain(members.iter()).chain(fires.iter()) {
+        commands.entity(e).despawn();
+    }
+    let Some(saved) = saved else {
+        roster.begin_new_world();
+        return;
+    };
+    let mut next_id = roster.next_id.max(saved.next_id);
+    for unit in saved.units {
+        next_id = next_id.max(unit.id.0.saturating_add(1));
+        let e = spawn_formation_body(&mut commands, unit.formation(), &balance);
+        commands.entity(e).insert((unit.id, FormationCondition::from_saved(&unit.condition)));
+        if let Some(drones) = unit.drones {
+            commands.entity(e).insert(drones);
+        }
+        if let Some(missiles) = unit.missiles {
+            commands.entity(e).insert(missiles);
+        }
+    }
+    roster.next_id = next_id;
+    roster.from_save = true;
 }
 
 fn control_zone(f: &Formation, b: &FrontBalance) -> Zone {
@@ -407,6 +599,25 @@ mod tests {
         let ov = q.single(app.world()).unwrap();
         let c = &ov.faction_control[x];
         (c[0].max(c[1]) >= 0.25).then(|| usize::from(c[1] > c[0]))
+    }
+
+    #[test]
+    fn a_play_load_leaves_no_credits_missions_or_orders_of_the_old_world() {
+        use crate::combat::{MissionBook, PersonnelRestockBook};
+        let mut app = world([1.0, 1.0]);
+        let e = spawn(&mut app, Formation::new(0, UnitKind::Infantry, IVec2::new(5, 0)));
+        app.init_resource::<crate::io::save::PlayHydrateResetRequested>();
+        app.world_mut().resource_mut::<PersonnelRestockBook>().by_side.insert(0, 40);
+        app.world_mut().resource_mut::<MissionBook>().supply_share.insert((0, 1), 0.5);
+        app.update();
+        assert_eq!(app.world().resource::<PersonnelRestockBook>().by_side.get(&0), Some(&40), "kept without a load");
+        let order = DeploymentOrder { formation: e, kind: DeploymentKind::Move(IVec2::new(9, 0)), issued_by: 0, priority: 0 };
+        app.world_mut().resource_mut::<DeploymentOrderQueue>().enqueue(order).unwrap();
+        app.world_mut().resource_mut::<crate::io::save::PlayHydrateResetRequested>().0 = true;
+        app.update();
+        assert!(app.world().resource::<PersonnelRestockBook>().by_side.is_empty());
+        assert!(app.world().resource::<MissionBook>().supply_share.is_empty());
+        assert_eq!(app.world().get::<Formation>(e).unwrap().target, None, "the old order was dropped");
     }
 
     #[test]

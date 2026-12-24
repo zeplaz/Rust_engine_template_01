@@ -181,6 +181,43 @@ impl Default for FormationCondition {
     }
 }
 
+/// [`FormationCondition`] as a save keeps it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedCondition {
+    pub speed: f32,
+    pub fire: f32,
+    pub fixed_guns: Vec<[f32; 2]>,
+    pub gun_share: f32,
+    pub carry: f32,
+    pub hits: u64,
+}
+
+impl FormationCondition {
+    #[must_use]
+    pub fn to_saved(&self) -> SavedCondition {
+        SavedCondition {
+            speed: self.speed,
+            fire: self.fire,
+            fixed_guns: self.fixed_guns.iter().map(|g| g.to_array()).collect(),
+            gun_share: self.gun_share,
+            carry: self.carry,
+            hits: self.hits,
+        }
+    }
+
+    #[must_use]
+    pub fn from_saved(s: &SavedCondition) -> Self {
+        Self {
+            speed: s.speed,
+            fire: s.fire,
+            fixed_guns: s.fixed_guns.iter().map(|g| Vec2::from_array(*g)).collect(),
+            gun_share: s.gun_share,
+            carry: s.carry,
+            hits: s.hits,
+        }
+    }
+}
+
 /// How many member bodies stand for this strength. Full strength keeps the kind's 2–4 bodies;
 /// losses drop bodies, never below one while the formation lives.
 #[must_use]

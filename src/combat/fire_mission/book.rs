@@ -363,14 +363,7 @@ fn apply_one(book: &mut StrikePackageBook, intent: StrikePackageIntent) {
         }
         StrikePackageIntent::Abort { package_id } => {
             if let Some(p) = book.get_mut(&package_id) {
-                if !matches!(p.status, PackageStatus::Completed | PackageStatus::Aborted) {
-                    p.status = PackageStatus::Aborted;
-                    for t in &mut p.targets {
-                        if matches!(t.row_status, super::types::RowStatus::Engaging) {
-                            t.row_status = super::types::RowStatus::Done;
-                        }
-                    }
-                }
+                p.abort();
             }
         }
         StrikePackageIntent::CloneCompleted { package_id } => {

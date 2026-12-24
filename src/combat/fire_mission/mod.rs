@@ -89,8 +89,11 @@ impl Plugin for FireMissionPlugin {
                     reset_strike_package_hydrate_on_play_load
                         .after(crate::io::save::drain_play_load_pending_system)
                         .before(crate::io::save::apply_play_hydrate_reset_b_system),
+                    // Restored formations are platforms again only once the bootstrap has run.
                     hydrate_strike_package_overlay_system
-                        .after(reset_strike_package_hydrate_on_play_load),
+                        .after(reset_strike_package_hydrate_on_play_load)
+                        .after(ensure_fire_capable_platforms_system)
+                        .before(apply_strike_package_intents_system),
                 ),
             );
     }

@@ -4,10 +4,23 @@ use bevy::prelude::*;
 
 use super::capable::{AirbaseSite, ArtilleryMagazine, FireCapable};
 use crate::combat::drone_missions::DronePackage;
-use crate::combat::formation::Formation;
+use crate::combat::formation::{Formation, FormationId};
 use crate::combat::missile_supply::MissilePackage;
 use crate::strategic::{ConstructionSite, SiteArchetype};
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+
+/// Callsign prefixes of formation platforms. Sites use `BTY-` and `AB-` with their site id.
+const FORMATION_CALLSIGNS: [&str; 3] = ["TEL-", "UAV-", "SPG-"];
+
+/// Named by [`FormationId`], so a unit keeps its callsign over a load.
+fn formation_callsign(prefix: &str, entity: Entity, id: Option<&FormationId>) -> String {
+    format!("{prefix}{}", id.map_or(entity.to_bits() % 10_000, |id| id.0))
+}
+
+#[must_use]
+pub(super) fn is_formation_callsign(callsign: &str) -> bool {
+    FORMATION_CALLSIGNS.iter().any(|p| callsign.starts_with(p))
+}
 
 /// Ensure MilitaryBase / Airbase / missile / drone formations carry FireCapable.
 pub fn ensure_fire_capable_platforms_system(
@@ -17,7 +30,7 @@ pub fn ensure_fire_capable_platforms_system(
         (Without<FireCapable>, With<ConstructionSite>),
     >,
     missile_forms: Query<
-        Entity,
+        (Entity, Option<&FormationId>),
         (
             With<Formation>,
             With<MissilePackage>,
@@ -25,11 +38,11 @@ pub fn ensure_fire_capable_platforms_system(
         ),
     >,
     drone_forms: Query<
-        Entity,
+        (Entity, Option<&FormationId>),
         (With<Formation>, With<DronePackage>, Without<FireCapable>),
     >,
     arty_forms: Query<
-        (Entity, &Formation),
+        (Entity, &Formation, Option<&FormationId>),
         (
             Without<FireCapable>,
             Without<MissilePackage>,
@@ -59,28 +72,22 @@ pub fn ensure_fire_capable_platforms_system(
         }
     }
 
-    for entity in missile_forms.iter() {
+    for (entity, id) in missile_forms.iter() {
         commands
             .entity(entity)
-            .insert(FireCapable::missile_tel(format!(
-                "TEL-{}",
-                entity.to_bits() % 10_000
-            )));
+            .insert(FireCapable::missile_tel(formation_callsign("TEL-", entity, id)));
     }
 
-    for entity in drone_forms.iter() {
+    for (entity, id) in drone_forms.iter() {
         commands
             .entity(entity)
-            .insert(FireCapable::drone_hub(format!(
-                "UAV-{}",
-                entity.to_bits() % 10_000
-            )));
+            .insert(FireCapable::drone_hub(formation_callsign("UAV-", entity, id)));
     }
 
-    for (entity, form) in arty_forms.iter() {
+    for (entity, form, id) in arty_forms.iter() {
         // Only true artillery formations get SPG mobility — not Armor.
         if matches!(form.kind, crate::combat::balance::UnitKind::Artillery) {
-            let callsign = format!("SPG-{}", entity.to_bits() % 10_000);
+            let callsign = formation_callsign("SPG-", entity, id);
             commands.entity(entity).insert((
                 FireCapable::artillery_spg(callsign),
                 ArtilleryMagazine {

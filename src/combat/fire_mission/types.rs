@@ -300,6 +300,19 @@ impl StrikePackage {
         p
     }
 
+    /// End the strike: nothing more is assigned, and rows in progress count as done.
+    pub fn abort(&mut self) {
+        if matches!(self.status, PackageStatus::Completed | PackageStatus::Aborted) {
+            return;
+        }
+        self.status = PackageStatus::Aborted;
+        for t in &mut self.targets {
+            if matches!(t.row_status, RowStatus::Engaging) {
+                t.row_status = RowStatus::Done;
+            }
+        }
+    }
+
     pub fn next_waiting_index(&self) -> Option<usize> {
         self.targets
             .iter()
