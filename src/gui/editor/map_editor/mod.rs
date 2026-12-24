@@ -19,6 +19,7 @@
 //! Sets [`TerrainType`] directly — **no** [`classify_biome`](crate::terrain::biome::classify_biome); manual paint only.
 
 mod brush;
+mod play;
 mod road_markers;
 mod transport_io;
 
@@ -571,6 +572,14 @@ pub fn sync_map_editor_bevy_shell(
                     spawn_shell_button(row, &palette, &tf, MapEditorMapIoPick(req), label);
                 }
             });
+            root.spawn(button_row()).with_children(|row| {
+                for (pick, label) in [
+                    (play::MapEditorLeavePick::Play, "Play this map"),
+                    (play::MapEditorLeavePick::MainMenu, "Main menu"),
+                ] {
+                    spawn_shell_button(row, &palette, &tf, pick, label);
+                }
+            });
 
             root.spawn((
                 Text::new("── Minimap ──"),
@@ -689,6 +698,7 @@ impl Plugin for MapEditorPlugin {
             .init_resource::<MapEditorMinimapRasterDirty>()
             .init_resource::<ScenarioScriptPanelState>()
             .add_systems(OnEnter(BaseState::Editor), on_enter_editor)
+            .add_plugins(play::MapEditorPlayPlugin)
             .add_systems(
                 Update,
                 (

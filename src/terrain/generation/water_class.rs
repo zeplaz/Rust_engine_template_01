@@ -615,7 +615,11 @@ pub(crate) mod tests {
         let frac = se_fractions(w, w);
         {
             let rhythm = LandFeatureRhythm::playquad_hydrology(frac);
-            let (p, dem, moist, hydro) = generate_hydrology_with(seed, preset, Some(rhythm));
+            let (p, dem, moist, _) = generate_hydrology_with(seed, preset, Some(rhythm));
+            // The rivers the game generates, not the neutral solve.
+            let (_, hydro) = crate::terrain::generation::world_generator_enhanced::solve_world_hydrology(
+                &p, &dem, &moist, None,
+            );
             let water_line = p.biome_tuning.shallow_water_height_max;
             let mut grid = WorldWaterGrid::from_hydrology_on_terrain(
                 &hydro, p.width, p.height, seed, &dem, water_line,
@@ -760,6 +764,7 @@ pub(crate) mod tests {
             lake_mask,
             filled_dem: vec![0.5; w * h],
             eroded_dem: vec![0.5; w * h],
+            ..HydrologyResult::default()
         };
         let c = classify_world_water(&hydro, w as u32, h as u32);
         assert_eq!(c[3 * w + 4], WaterClass::Lake);

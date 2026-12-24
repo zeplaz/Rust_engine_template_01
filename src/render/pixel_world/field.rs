@@ -63,6 +63,8 @@ pub struct PixelWorldTerrainField {
     /// The same ground before terracing (display units): the bed the water solver's depth sits
     /// on. Water draws at `ground_exact + depth` (its true level), not on the 8 m terrace.
     pub ground_exact: Vec<f32>,
+    /// Terrace step per cell: [`HEIGHT_STEP`], finer towards water.
+    step: Vec<f32>,
     /// Water surface, or [`NO_WATER`].
     pub water: Vec<f32>,
     pub class: Vec<WaterClass>,
@@ -103,7 +105,53 @@ const GROUND_PATCH_HISTORY: usize = 512;
 
 #[inline]
 fn quantize(h: f32) -> f32 {
-    (h / HEIGHT_STEP).round() * HEIGHT_STEP
+    terrace(h, HEIGHT_STEP)
+}
+
+/// `h` on terraces of `step`; true height when `step` is 0.
+#[inline]
+fn terrace(h: f32, step: f32) -> f32 {
+    if step > 0.0 { (h / step).round() * step } else { h }
+}
+
+/// Tiles over which the terraces fade in away from water.
+const SHORE_TILES: usize = 6;
+
+/// Terrace step this many tiles from water. A full step is 50 m of real height: on a shore it would
+/// draw a bank of a metre as a cliff, or a river above its own valley.
+fn shore_step(tiles: usize) -> f32 {
+    match tiles {
+        0..=2 => 0.0,
+        3..=4 => HEIGHT_STEP * 0.2,
+        5..=SHORE_TILES => HEIGHT_STEP * 0.5,
+        _ => HEIGHT_STEP,
+    }
+}
+
+/// Terrace step of every cell of `grid`.
+fn terrace_steps(grid: &WorldWaterGrid, w: usize, h: usize) -> Vec<f32> {
+    let n = w * h;
+    let mut step = vec![HEIGHT_STEP; n];
+    let mut seen: Vec<bool> = (0..n).map(|i| grid.classes[i].is_open_water()).collect();
+    let mut ring: Vec<usize> = (0..n).filter(|&i| seen[i]).collect();
+    for tiles in 0..=SHORE_TILES {
+        let mut next = Vec::new();
+        for &i in &ring {
+            step[i] = shore_step(tiles);
+            let (x, y) = (i % w, i / w);
+            for ny in y.saturating_sub(1)..=(y + 1).min(h - 1) {
+                for nx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                    let j = ny * w + nx;
+                    if !seen[j] {
+                        seen[j] = true;
+                        next.push(j);
+                    }
+                }
+            }
+        }
+        ring = next;
+    }
+    step
 }
 
 impl PixelWorldTerrainField {
@@ -243,10 +291,11 @@ impl PixelWorldTerrainField {
                 continue;
             }
             let dm = self.deform_m[i];
+            let step = self.terrace_step(i);
             let new = if dm == 0.0 {
-                quantize(dense.elevation[i] * params.elevation_range_m * upm)
+                terrace(dense.elevation[i] * params.elevation_range_m * upm, step)
             } else {
-                quantize((dense.elevation[i] * params.elevation_range_m - dm) * upm) + dm * upm
+                terrace((dense.elevation[i] * params.elevation_range_m - dm) * upm, step) + dm * upm
             };
             let moved = new - self.ground[i];
             self.ground[i] = new;
@@ -288,6 +337,13 @@ impl PixelWorldTerrainField {
             self.revision = self.revision.wrapping_add(1);
         }
         false
+    }
+
+    /// Terrace step the ground of cell `i` is drawn with.
+    #[inline]
+    #[must_use]
+    pub fn terrace_step(&self, i: usize) -> f32 {
+        self.step.get(i).copied().unwrap_or(HEIGHT_STEP)
     }
 
     /// The field is usable as the live water of this grid.
@@ -402,13 +458,14 @@ impl PixelWorldTerrainField {
         // Terraced DEM plus the (unterraced) deformation delta: a few-metre crater must not be
         // swallowed by the 8 m height terrace. No delta -> identical to `quantize(e * scale)`.
         let range_m = params.elevation_range_m;
+        self.step = terrace_steps(grid, w, h);
         self.ground = dense
             .elevation
             .iter()
             .enumerate()
             .map(|(i, e)| match self.deform_m.get(i).copied().filter(|d| *d != 0.0) {
-                Some(dm) => quantize((e * range_m - dm) * upm) + dm * upm,
-                None => quantize(e * scale),
+                Some(dm) => terrace((e * range_m - dm) * upm, self.terrace_step(i)) + dm * upm,
+                None => terrace(e * scale, self.terrace_step(i)),
             })
             .collect();
         self.ground_exact = dense.elevation.iter().map(|e| e * scale).collect();
@@ -532,8 +589,8 @@ impl PixelWorldTerrainField {
                         self.class[i] = WaterClass::Dry;
                         continue;
                     }
-                    let lift = d * upm; // metres → display units (once)
-                    self.water[i] = quantize(self.ground[i] + lift.max(SURFACE_UNDER_BANK));
+                    self.water[i] =
+                        drawn_water_surface(self.ground[i], self.ground_exact[i], d, upm);
                     let coast = matches!(self.class[i], WaterClass::Ocean);
                     // Static bootstrap has no flux — channel look stays River when bake said River.
                     let speed = if self.class[i] == WaterClass::River {
@@ -725,6 +782,46 @@ mod ground_revision_tests {
         let mut f = PixelWorldTerrainField::default();
         f.rebuild_if_stale(&params, &dense, &grid, None, None, true);
         assert!(!f.rebuild_if_stale(&params, &dense, &grid, None, None, false));
+    }
+}
+
+#[cfg(test)]
+mod shore_tests {
+    use super::*;
+
+    /// A lake in land one metre higher is drawn one metre below it, whatever the terraces do.
+    #[test]
+    fn a_low_shore_is_not_drawn_as_a_cliff() {
+        let params = WorldGenParams::default();
+        let (side, range) = (24u32, params.elevation_range_m);
+        let n = (side * side) as usize;
+        let lake = |i: usize| i % side as usize <= 4;
+        for land_m in [451.0_f32, 474.0, 476.0, 499.0] {
+            let dense = WorldGenDenseTerrainCache {
+                width: side,
+                height: side,
+                elevation: (0..n).map(|i| if lake(i) { land_m - 21.0 } else { land_m } / range).collect(),
+                moisture: vec![0.3; n],
+                temperature: vec![0.3; n],
+                family: vec![crate::terrain::family::DEFAULT_TERRAIN_FAMILY_ID; n],
+                region_index: vec![0; n],
+            };
+            let class = |i| if lake(i) { WaterClass::Lake } else { WaterClass::Dry };
+            let grid = WorldWaterGrid { width: side, height: side, classes: (0..n).map(class).collect(), stamp: 1 };
+            let depth = WorldStaticWaterDepth {
+                width: side,
+                height: side,
+                depth_m: (0..n).map(|i| if lake(i) { 20.0 } else { 0.0 }).collect(),
+                stamp: 1,
+            };
+            let mut f = PixelWorldTerrainField::default();
+            f.rebuild_if_stale(&params, &dense, &grid, Some(&depth), None, true);
+            let row = 10 * side as usize;
+            let bank_m = (f.ground[row + 5] - f.water[row + 4]) / f.units_per_metre;
+            assert!((bank_m - 1.0).abs() < 0.05, "land {land_m}: bank drawn {bank_m} m high");
+            let far = f.ground[row + 20] / HEIGHT_STEP;
+            assert!((far - far.round()).abs() < 1e-4, "inland keeps its terraces");
+        }
     }
 }
 

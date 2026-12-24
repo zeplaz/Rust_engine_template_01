@@ -4,6 +4,7 @@ use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
 use super::HydrologyParams;
+use crate::terrain::generation::glacial::GlacialHistory;
 
 /// One connected lake / depression region (local tile coordinates).
 #[derive(Clone, Debug, Default)]
@@ -11,8 +12,11 @@ pub struct LakeRegion {
     pub cells: Vec<(u32, u32)>,
 }
 
+/// [`HydrologyResult::downstream`] of a cell with no lower neighbour.
+pub const NO_FLOW: u32 = u32::MAX;
+
 /// Raster hydrology products for a `width × height` grid (row-major `dem`).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct HydrologyResult {
     pub rivers: Vec<Vec<(u32, u32)>>,
     pub lakes: Vec<LakeRegion>,
@@ -24,6 +28,8 @@ pub struct HydrologyResult {
     pub filled_dem: Vec<f32>,
     /// DEM after PCG-03 thermal→hydraulic (before flood fill). Empty when input invalid.
     pub eroded_dem: Vec<f32>,
+    /// Cell each cell drains into, or [`NO_FLOW`].
+    pub downstream: Vec<u32>,
 }
 
 #[inline]
@@ -66,7 +72,7 @@ impl Ord for OrdF32 {
 }
 
 /// Barnes-style priority flood: raises interior pits so drainage reaches the border.
-fn priority_flood_fill(dem: &[f32], w: usize, h: usize) -> Vec<f32> {
+pub(crate) fn priority_flood_fill(dem: &[f32], w: usize, h: usize) -> Vec<f32> {
     let n = w * h;
     let mut filled = dem.to_vec();
     let mut visited = vec![false; n];
@@ -119,6 +125,76 @@ fn priority_flood_fill(dem: &[f32], w: usize, h: usize) -> Vec<f32> {
     filled
 }
 
+/// Priority flood that also records how each cell was reached: `(filled, parent, visit order)`.
+///
+/// The parent is the neighbour the flood came from, so following parents always leads to the border.
+/// Equal heights are visited first in, first out, which gives short paths across flat fill.
+fn priority_flood_routes(dem: &[f32], w: usize, h: usize) -> (Vec<f32>, Vec<Option<usize>>, Vec<u32>) {
+    let n = w * h;
+    let mut filled = dem.to_vec();
+    let mut parent: Vec<Option<usize>> = vec![None; n];
+    let mut order = vec![0u32; n];
+    let mut seen = vec![false; n];
+    let mut heap = BinaryHeap::new();
+    let mut queued = 0u32;
+    for i in 0..n {
+        let (x, y) = (i % w, i / w);
+        if x == 0 || y == 0 || x + 1 == w || y + 1 == h {
+            seen[i] = true;
+            heap.push(std::cmp::Reverse((OrdF32::from_f32(dem[i]), queued, i)));
+            queued += 1;
+        }
+    }
+    let mut visited = 0u32;
+    while let Some(std::cmp::Reverse((_, _, i))) = heap.pop() {
+        order[i] = visited;
+        visited += 1;
+        let (x, y) = ((i % w) as i32, (i / w) as i32);
+        for (dx, dy) in D8 {
+            let (nx, ny) = (x + dx, y + dy);
+            if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 {
+                continue;
+            }
+            let j = idx(w, nx as u32, ny as u32);
+            if !seen[j] {
+                seen[j] = true;
+                filled[j] = dem[j].max(filled[i]);
+                parent[j] = Some(i);
+                heap.push(std::cmp::Reverse((OrdF32::from_f32(filled[j]), queued, j)));
+                queued += 1;
+            }
+        }
+    }
+    (filled, parent, order)
+}
+
+/// Where each cell drains, and the cells ordered from upstream to downstream.
+struct FlowRoutes {
+    filled: Vec<f32>,
+    down: Vec<Option<usize>>,
+    upstream_first: Vec<usize>,
+}
+
+/// Steepest descent on the filled surface. With `drain_basins`, cells on flat fill follow the flood
+/// back to the outlet. Every hop lowers `(filled height, visit order)`, so routes cannot loop.
+fn route_flow(eroded: &[f32], w: usize, h: usize, drain_basins: bool) -> FlowRoutes {
+    let mut upstream_first: Vec<usize> = (0..w * h).collect();
+    if !drain_basins {
+        let filled = priority_flood_fill(eroded, w, h);
+        let down = d8_downstream(&filled, w, h);
+        upstream_first.sort_by(|&a, &b| filled[b].total_cmp(&filled[a]));
+        return FlowRoutes { filled, down, upstream_first };
+    }
+    let (filled, parent, order) = priority_flood_routes(eroded, w, h);
+    let mut down = d8_downstream(&filled, w, h);
+    for (d, p) in down.iter_mut().zip(parent) {
+        *d = d.or(p);
+    }
+    upstream_first
+        .sort_by(|&a, &b| filled[b].total_cmp(&filled[a]).then(order[b].cmp(&order[a])));
+    FlowRoutes { filled, down, upstream_first }
+}
+
 fn d8_downstream(filled: &[f32], w: usize, h: usize) -> Vec<Option<usize>> {
     let mut down: Vec<Option<usize>> = vec![None; w * h];
     for y in 0..h as u32 {
@@ -168,20 +244,10 @@ fn accumulation_inputs(moisture: Option<&[f32]>, n: usize) -> Vec<f32> {
     (0..n).map(uniform).collect()
 }
 
-fn accumulate(
-    downstream: &[Option<usize>],
-    filled: &[f32],
-    w: usize,
-    h: usize,
-    moisture: Option<&[f32]>,
-) -> Vec<f32> {
-    let n = w * h;
-    let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by(|&a, &b| filled[b].total_cmp(&filled[a]));
-
-    let mut acc = accumulation_inputs(moisture, n);
-    for &i in &order {
-        if let Some(ds) = downstream[i] {
+fn accumulate(routes: &FlowRoutes, runoff: Vec<f32>) -> Vec<f32> {
+    let mut acc = runoff;
+    for &i in &routes.upstream_first {
+        if let Some(ds) = routes.down[i] {
             acc[ds] += acc[i];
         }
     }
@@ -315,6 +381,24 @@ pub fn compute_hydrology_rect(
     river_traces: u32,
     moisture: Option<&[f32]>,
 ) -> HydrologyResult {
+    let mut r = solve_rect(width, height, dem, params, river_traces, moisture, None);
+    if params.drain_basins {
+        separate_rivers_and_lakes(&mut r, width as usize, params.water_line);
+    }
+    r
+}
+
+/// The solve behind [`compute_hydrology_rect`]. With `drain_basins` the river and lake masks still
+/// overlap; [`separate_rivers_and_lakes`] settles them once the kept lakes are known.
+fn solve_rect(
+    width: u32,
+    height: u32,
+    dem: &[f32],
+    params: &HydrologyParams,
+    river_traces: u32,
+    moisture: Option<&[f32]>,
+    extra_runoff: Option<&[f32]>,
+) -> HydrologyResult {
     let w = width as usize;
     let h = height as usize;
     let n = w.saturating_mul(h);
@@ -327,6 +411,7 @@ pub fn compute_hydrology_rect(
             lake_mask: Vec::new(),
             filled_dem: dem.to_vec(),
             eroded_dem: dem.to_vec(),
+            downstream: Vec::new(),
         };
     }
 
@@ -334,19 +419,35 @@ pub fn compute_hydrology_rect(
 
     // PCG-03: thermal → hydraulic incision, then D8 on the eroded surface.
     let eroded = super::erosion::erode_dem(dem, w, h, params);
-    let filled = priority_flood_fill(&eroded, w, h);
-    let down = d8_downstream(&filled, w, h);
-    let acc = accumulate(&down, &filled, w, h, moisture);
+    let routes = route_flow(&eroded, w, h, params.drain_basins);
+    let mut runoff = accumulation_inputs(moisture, n);
+    if let Some(extra) = extra_runoff.filter(|e| e.len() == n) {
+        for (r, e) in runoff.iter_mut().zip(extra) {
+            *r += e;
+        }
+    }
+    let acc = accumulate(&routes, runoff);
+    let FlowRoutes { filled, down, .. } = routes;
     let mx = max_slice(&acc).max(1.0);
     let acc_th_by_max = params.river_acc_quantile * mx;
     let q = params.river_acc_quantile.clamp(0.0, 1.0);
     let (acc_th_by_rank, acc_floor) = if n <= 1 {
         (acc[0], acc[0])
     } else {
-        let mut sorted = acc.clone();
+        // With draining basins the largest flows cross lakes and the sea, where no channel shows, so
+        // the share counts land only.
+        let on_land = |i: usize| {
+            eroded[i] > params.water_line && filled[i] - eroded[i] <= params.max_breach_depth
+        };
+        let mut sorted: Vec<f32> =
+            (0..n).filter(|&i| !params.drain_basins || on_land(i)).map(|i| acc[i]).collect();
+        if sorted.is_empty() {
+            sorted.clone_from(&acc);
+        }
         sorted.sort_by(|a, b| a.total_cmp(b));
-        let idx = ((1.0 - q) * (n - 1) as f32).round() as usize;
-        (sorted[idx.min(n - 1)], sorted[0])
+        let last = sorted.len() - 1;
+        let idx = ((1.0 - q) * last as f32).round() as usize;
+        (sorted[idx.min(last)], sorted[0])
     };
     // Rank threshold: the channel mask is the top `river_acc_quantile` of cells by drainage, i.e. the
     // trunks of the largest basins. (Taking the *lower* of this and `quantile × max` doubled the mask
@@ -373,9 +474,23 @@ pub fn compute_hydrology_rect(
             lake_mask[i] = true;
         }
     }
-    for i in 0..n {
-        if river_mask[i] {
-            lake_mask[i] = false;
+    if !params.drain_basins {
+        for i in 0..n {
+            if river_mask[i] {
+                lake_mask[i] = false;
+            }
+        }
+    }
+    if params.min_pit_depth > 0.0 {
+        // A basin holds water as a whole, up to its rim, or not at all. Cutting off its shallow margin
+        // would leave a gutter beside the lake for the river to run in.
+        for pit in label_lakes(w, h, &eroded, &filled, &lake_mask) {
+            let cells = || pit.cells.iter().map(|&(x, y)| idx(w, x, y));
+            let holds = cells()
+                .any(|i| filled[i] - eroded[i] > params.min_pit_depth || eroded[i] <= params.water_line);
+            if !holds {
+                cells().for_each(|i| lake_mask[i] = false);
+            }
         }
     }
 
@@ -390,7 +505,54 @@ pub fn compute_hydrology_rect(
         lake_mask,
         filled_dem: filled,
         eroded_dem: eroded,
+        downstream: down.iter().map(|d| d.map_or(NO_FLOW, |j| j as u32)).collect(),
     }
+}
+
+/// Give every cell one kind of water: kept lakes and ground under the water line are standing water,
+/// and a river elsewhere cuts through the pit it crosses.
+fn separate_rivers_and_lakes(r: &mut HydrologyResult, w: usize, water_line: f32) {
+    let mut standing: Vec<bool> = r.eroded_dem.iter().map(|z| *z <= water_line).collect();
+    for &(x, y) in r.lakes.iter().flat_map(|l| &l.cells) {
+        standing[idx(w, x, y)] = true;
+    }
+    for i in 0..standing.len() {
+        if standing[i] {
+            r.river_mask[i] = false;
+        } else if r.river_mask[i] {
+            r.lake_mask[i] = false;
+        }
+    }
+}
+
+/// Share of river cells whose water reaches the map edge, the sea or a kept lake without leaving
+/// the channel. `1.0` for a world without rivers.
+#[must_use]
+pub fn river_sink_fraction(r: &HydrologyResult, w: usize, h: usize, params: &HydrologyParams) -> f32 {
+    let n = w * h;
+    if n == 0 || r.river_mask.len() != n || r.eroded_dem.len() != n {
+        return 1.0;
+    }
+    let mut reaches: Vec<bool> = (0..n)
+        .map(|i| {
+            let (x, y) = (i % w, i / w);
+            let edge = x == 0 || y == 0 || x + 1 == w || y + 1 == h;
+            r.eroded_dem[i] <= params.water_line || (edge && r.river_mask[i])
+        })
+        .collect();
+    for &(x, y) in r.lakes.iter().flat_map(|l| &l.cells) {
+        reaches[idx(w, x, y)] = true;
+    }
+    let routes = route_flow(&r.eroded_dem, w, h, params.drain_basins);
+    let (mut rivers, mut connected) = (0usize, 0usize);
+    for &i in routes.upstream_first.iter().rev() {
+        if r.river_mask[i] {
+            reaches[i] |= routes.down[i].is_some_and(|d| reaches[d]);
+            rivers += 1;
+            connected += usize::from(reaches[i]);
+        }
+    }
+    if rivers == 0 { 1.0 } else { connected as f32 / rivers as f32 }
 }
 
 /// True when any cell of `lake` has a `river_mask` cell within Chebyshev distance `radius` (grid `w × h`).
@@ -462,14 +624,9 @@ pub fn compute_hydrology_world(
     river_count: u32,
     lake_count: u32,
 ) -> HydrologyResult {
-    let mut r = compute_hydrology_rect(
-        width,
-        height,
-        height_grid,
-        params,
-        river_count,
-        moisture_grid,
-    );
+    let mut r =
+        solve_rect(width, height, height_grid, params, river_count, moisture_grid, None);
+    let mut river_lakes = take_lakes(&mut r, |r, lake| is_river_filled(r, lake, width as usize, params));
     if lake_count == 0 {
         r.lakes.clear();
     } else if r.lakes.len() > lake_count as usize {
@@ -483,7 +640,83 @@ pub fn compute_hydrology_world(
         );
         r.lakes.truncate(lake_count as usize);
     }
+    r.lakes.append(&mut river_lakes);
+    if params.drain_basins {
+        separate_rivers_and_lakes(&mut r, width as usize, params.water_line);
+    }
     r
+}
+
+/// Smallest mean depth (m) and size (cells) of a basin that counts as a lake left by ice.
+const GLACIAL_LAKE_MIN_DEPTH_M: f32 = 2.0;
+const GLACIAL_LAKE_MIN_CELLS: usize = 4;
+/// Retreat melt (m) that adds half of the largest extra runoff.
+const HALF_MELT_RUNOFF_M: f32 = 60.0;
+
+/// [`compute_hydrology_world`] on ground shaped by ice: retreat meltwater adds to runoff, and basins
+/// the ice dug stay lakes on top of `lake_count`.
+pub fn compute_hydrology_world_after_ice(
+    width: u32,
+    height: u32,
+    height_grid: &[f32],
+    moisture_grid: Option<&[f32]>,
+    params: &HydrologyParams,
+    river_count: u32,
+    lake_count: u32,
+    ice: &GlacialHistory,
+) -> HydrologyResult {
+    let (w, h) = (width as usize, height as usize);
+    let melt: Vec<f32> = ice.meltwater_m.iter().map(|m| m / (m + HALF_MELT_RUNOFF_M)).collect();
+    let mut r =
+        solve_rect(width, height, height_grid, params, river_count, moisture_grid, Some(&melt));
+    let mut kept = take_lakes(&mut r, |r, lake| {
+        is_glacial_lake(lake, &ice.overdeepening_m, w) || is_river_filled(r, lake, w, params)
+    });
+    let mut others = std::mem::take(&mut r.lakes);
+    rank_lakes_by_river_attachment(
+        &mut others,
+        &r.river_mask,
+        w,
+        h,
+        params.lake_attach_radius_tiles,
+        params.lake_attach_weight,
+    );
+    others.truncate(lake_count as usize);
+    kept.append(&mut others);
+    r.lakes = kept;
+    if params.drain_basins {
+        separate_rivers_and_lakes(&mut r, w, params.water_line);
+    }
+    r
+}
+
+/// Move the lakes that match out of `r`.
+fn take_lakes(
+    r: &mut HydrologyResult,
+    matches: impl Fn(&HydrologyResult, &LakeRegion) -> bool,
+) -> Vec<LakeRegion> {
+    let (taken, left) =
+        std::mem::take(&mut r.lakes).into_iter().partition(|lake| matches(r, lake));
+    r.lakes = left;
+    taken
+}
+
+/// A river crosses this basin and it is too deep to cut through.
+fn is_river_filled(r: &HydrologyResult, lake: &LakeRegion, w: usize, params: &HydrologyParams) -> bool {
+    let cells = || lake.cells.iter().map(|&(x, y)| idx(w, x, y));
+    params.drain_basins
+        && cells().any(|i| r.river_mask[i])
+        && cells().any(|i| r.filled_dem[i] - r.eroded_dem[i] > params.max_breach_depth)
+}
+
+fn is_glacial_lake(lake: &LakeRegion, overdeepening_m: &[f32], w: usize) -> bool {
+    let depth: f32 = lake
+        .cells
+        .iter()
+        .filter_map(|&(x, y)| overdeepening_m.get(idx(w, x, y)))
+        .sum();
+    lake.cells.len() >= GLACIAL_LAKE_MIN_CELLS
+        && depth / lake.cells.len() as f32 >= GLACIAL_LAKE_MIN_DEPTH_M
 }
 
 /// D8 downstream unit flow vectors per cell (presentation-only; `[0,0]` where no downstream).
@@ -596,6 +829,81 @@ mod tests {
         let mut lakes = vec![attached, detached.clone()];
         rank_lakes_by_river_attachment(&mut lakes, &river, w, h, 2, 0.0);
         assert_eq!(lakes[0].cells, detached.cells);
+    }
+
+    /// A slope to the east edge with a deep closed pit across its middle.
+    fn slope_with_pit(w: usize, h: usize) -> Vec<f32> {
+        (0..w * h)
+            .map(|i| {
+                let (x, y) = ((i % w) as f32, (i / w) as f32);
+                let mid = (y - h as f32 * 0.5).abs();
+                let slope = 0.9 - x * 0.01 + mid * 0.004;
+                let pit = (x - w as f32 * 0.5).abs() < 5.0 && mid < 5.0;
+                if pit { slope - 0.2 } else { slope }
+            })
+            .collect()
+    }
+
+    fn draining() -> HydrologyParams {
+        HydrologyParams { apply_erosion: false, ..HydrologyParams::default() }.draining_basins(1200.0)
+    }
+
+    #[test]
+    fn draining_routes_never_climb_and_all_reach_the_edge() {
+        let (w, h) = (48usize, 32usize);
+        let routes = route_flow(&slope_with_pit(w, h), w, h, true);
+        for start in 0..w * h {
+            let (mut i, mut hops) = (start, 0);
+            while let Some(j) = routes.down[i] {
+                assert!(routes.filled[j] <= routes.filled[i], "flow climbs at {i}");
+                i = j;
+                hops += 1;
+                assert!(hops <= w * h, "loop from {start}");
+            }
+            let (x, y) = (i % w, i / w);
+            assert!(x == 0 || y == 0 || x + 1 == w || y + 1 == h, "{start} stops inland at {i}");
+        }
+    }
+
+    #[test]
+    fn all_runoff_leaves_through_the_edge_when_basins_drain() {
+        let (w, h) = (48usize, 32usize);
+        let routes = route_flow(&slope_with_pit(w, h), w, h, true);
+        let acc = accumulate(&routes, vec![1.0; w * h]);
+        let out: f32 = (0..w * h).filter(|&i| routes.down[i].is_none()).map(|i| acc[i]).sum();
+        assert_eq!(out, (w * h) as f32);
+    }
+
+    #[test]
+    fn river_leaves_a_lake_and_the_lake_stays_whole() {
+        let (w, h) = (48u32, 32u32);
+        let dem = slope_with_pit(w as usize, h as usize);
+        let p = HydrologyParams { river_acc_quantile: 0.03, ..draining() };
+        let r = compute_hydrology_world(w, h, &dem, None, &p, 2, 1);
+        assert_eq!(r.lakes.len(), 1);
+        for &(x, y) in &r.lakes[0].cells {
+            let i = idx(w as usize, x, y);
+            assert!(r.lake_mask[i] && !r.river_mask[i], "river cuts the lake at {x},{y}");
+        }
+        assert!((0..h).any(|y| r.river_mask[idx(w as usize, w - 2, y)]), "no river past the lake");
+        assert_eq!(river_sink_fraction(&r, w as usize, h as usize, &p), 1.0);
+    }
+
+    #[test]
+    fn lakes_dug_by_ice_are_kept_beyond_the_lake_count() {
+        let (w, h) = (48u32, 32u32);
+        let dem = slope_with_pit(w as usize, h as usize);
+        let n = dem.len();
+        let ice = |depth: f32| GlacialHistory {
+            overdeepening_m: vec![depth; n],
+            meltwater_m: vec![0.0; n],
+            ..GlacialHistory::default()
+        };
+        let lakes = |i: &GlacialHistory| {
+            compute_hydrology_world_after_ice(w, h, &dem, None, &draining(), 2, 0, i).lakes.len()
+        };
+        assert_eq!(lakes(&ice(30.0)), 1);
+        assert_eq!(lakes(&ice(0.0)), 0);
     }
 
     #[test]

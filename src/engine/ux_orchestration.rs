@@ -176,7 +176,8 @@ fn sync_legacy_to_ux(
         legacy_to_pause_state(*menu.get())
     };
 
-    if *app.get() != mirrored_app {
+    // The map editor shares its base state with world generation; only its own buttons leave it.
+    if *app.get() != mirrored_app && *app.get() != AppState::MapEditor {
         // Editor base while chrome dismissed must not yank AppState back to WorldGen (panel flicker).
         let block_world_gen_pull = mirrored_app == AppState::WorldGen
             && matches!(*worldgen.get(), WorldGenState::Dismissed);
@@ -234,7 +235,7 @@ fn bridge_ux_to_legacy(
         // Stale Setup while in-game must not resurrect the Bevy main-menu shell.
         AppState::Setup if latch.full_ready_dismissed => BaseState::Simulation,
         AppState::Setup => BaseState::MainMenu,
-        AppState::WorldGen => BaseState::Editor,
+        AppState::WorldGen | AppState::MapEditor => BaseState::Editor,
         AppState::InGame | AppState::Paused => BaseState::Simulation,
         AppState::Shutdown => BaseState::Shutdown,
     };
@@ -390,6 +391,9 @@ fn ux_on_enter_worldgen_full_ready(
     mut preview_ui: ResMut<crate::gui::editor::world_preview::WorldPreviewUiState>,
     mut lifecycle: ResMut<crate::gui::editor::world_preview::WorldPreviewLifecycle>,
 ) {
+    if latch.open_in_editor {
+        return;
+    }
     if pending.is_some_and(|p| p.active) {
         info!(
             target: "app_shell",
@@ -545,6 +549,42 @@ pub fn ux_begin_world_gen_from_menu(
     );
 }
 
+/// The states a player moves between when entering or leaving the map editor. Systems that use it run
+/// after [`UxBridgeSet`], so the bridge cannot put the old states back in the same frame.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct EditorTransition<'w> {
+    app: ResMut<'w, NextState<AppState>>,
+    wg: ResMut<'w, NextState<WorldGenState>>,
+    flow: ResMut<'w, NextState<WorldGenFlowState>>,
+    base: ResMut<'w, NextState<BaseState>>,
+    pause: ResMut<'w, NextState<PauseState>>,
+    pub latch: ResMut<'w, WorldGenChromeLatch>,
+}
+
+impl EditorTransition<'_> {
+    fn go(&mut self, app: AppState, wg: WorldGenState, flow: WorldGenFlowState, base: BaseState) {
+        self.latch.reset_for_new_flow();
+        self.app.set(app);
+        self.wg.set(wg);
+        self.flow.set(flow);
+        self.base.set(base);
+        self.pause.set(PauseState::Off);
+    }
+
+    pub fn open_editor(&mut self) {
+        self.go(AppState::MapEditor, WorldGenState::Idle, WorldGenFlowState::Idle, BaseState::Editor);
+    }
+
+    /// Back to the generator while it lays water on the edited ground; it then starts the game.
+    pub fn play_edited_map(&mut self) {
+        self.go(AppState::WorldGen, WorldGenState::Ready, WorldGenFlowState::PreviewReady, BaseState::Editor);
+    }
+
+    pub fn main_menu(&mut self) {
+        self.go(AppState::Setup, WorldGenState::Idle, WorldGenFlowState::Idle, BaseState::MainMenu);
+    }
+}
+
 /// Pause / shell hook: leave simulation and show the Bevy main menu again.
 pub fn ux_return_to_main_menu(
     next_app: &mut NextState<AppState>,
@@ -624,5 +664,74 @@ mod tests {
             legacy_flow_for_worldgen_generating(WorldGenFlowState::FullReady),
             WorldGenFlowState::NewWorldSetup
         );
+    }
+
+    /// The state machines of the app, without anything that draws.
+    fn state_app() -> App {
+        use crate::engine::states::MainMenuState;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .insert_state(BaseState::Editor)
+            .insert_state(WorldGenFlowState::PreviewReady)
+            .init_state::<InGameMenuState>()
+            .init_state::<MainMenuState>()
+            .init_resource::<PauseMenuPendingAction>()
+            .init_resource::<WorldGenJobSlot>()
+            .init_resource::<WorldGenUiState>()
+            .init_resource::<WorldPreviewUiState>()
+            .init_resource::<crate::gui::editor::world_preview::WorldPreviewLifecycle>()
+            .add_message::<AppExit>()
+            .add_plugins(UxOrchestrationPlugin);
+        for _ in 0..5 {
+            app.update();
+        }
+        app
+    }
+
+    fn run_after_bridge<M>(app: &mut App, system: impl IntoSystem<(), (), M> + 'static) {
+        app.world_mut().run_system_once(system).unwrap();
+        for _ in 0..10 {
+            app.update();
+        }
+    }
+
+    fn at(app: &App) -> (AppState, BaseState) {
+        let w = app.world();
+        (*w.resource::<State<AppState>>().get(), *w.resource::<State<BaseState>>().get())
+    }
+
+    use bevy::ecs::system::RunSystemOnce;
+
+    fn finish_full_world(app: &mut App) {
+        run_after_bridge(app, |mut flow: ResMut<NextState<WorldGenFlowState>>| {
+            flow.set(WorldGenFlowState::FullReady);
+        });
+    }
+
+    #[test]
+    fn a_finished_world_starts_the_game() {
+        let mut app = state_app();
+        assert_eq!(at(&app), (AppState::WorldGen, BaseState::Editor));
+        finish_full_world(&mut app);
+        assert_eq!(at(&app), (AppState::InGame, BaseState::Simulation));
+    }
+
+    #[test]
+    fn the_map_editor_stays_open_until_the_player_plays_or_leaves() {
+        let mut app = state_app();
+        app.world_mut().resource_mut::<WorldGenChromeLatch>().open_in_editor = true;
+        finish_full_world(&mut app);
+        assert_ne!(at(&app).0, AppState::InGame, "the player asked for the editor");
+        run_after_bridge(&mut app, |mut to: EditorTransition| to.open_editor());
+        assert_eq!(at(&app), (AppState::MapEditor, BaseState::Editor));
+        run_after_bridge(&mut app, |mut to: EditorTransition| to.play_edited_map());
+        assert_eq!(at(&app), (AppState::WorldGen, BaseState::Editor), "generating");
+        finish_full_world(&mut app);
+        assert_eq!(at(&app), (AppState::InGame, BaseState::Simulation));
+
+        let mut app = state_app();
+        run_after_bridge(&mut app, |mut to: EditorTransition| to.open_editor());
+        run_after_bridge(&mut app, |mut to: EditorTransition| to.main_menu());
+        assert_eq!(at(&app), (AppState::Setup, BaseState::MainMenu));
     }
 }

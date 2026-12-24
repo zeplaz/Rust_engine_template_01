@@ -97,8 +97,8 @@ pub fn generated_town_book(world_seed: u64, count: u32) -> TownBook {
     generated_town_book_on_land(world_seed, count, &|_| false)
 }
 
-/// Same book as [`generated_town_book`], then any center that `is_water` reports
-/// moves to the nearest dry cell in the seed band, or that town is skipped.
+/// Same book as [`generated_town_book`], then any town whose core reaches into water
+/// moves to the nearest place with room in the seed band, or is skipped when there is none.
 pub fn generated_town_book_on_land(
     world_seed: u64,
     count: u32,
@@ -254,7 +254,42 @@ fn in_seed_band(cell: IVec2) -> bool {
         && (SEED_BAND_MIN..=SEED_BAND_MAX).contains(&cell.y)
 }
 
-/// Nearest dry cell inside the seed band that stays at least four tiles from `blocked`.
+/// Half the side of a town core. Its first streets and blocks are laid out inside it.
+pub const TOWN_CORE_HALF_TILES: i32 = 8;
+
+/// Whether open water reaches into the core of a town centred on `cell`.
+fn core_has_water(cell: IVec2, is_water: &dyn Fn(IVec2) -> bool) -> bool {
+    let r = TOWN_CORE_HALF_TILES;
+    (-r..=r).any(|dy| (-r..=r).any(|dx| is_water(cell + IVec2::new(dx, dy))))
+}
+
+/// Water tiles in the core around every cell of the seed band, in reading order.
+fn core_water_counts(is_water: &dyn Fn(IVec2) -> bool) -> Vec<u32> {
+    let r = TOWN_CORE_HALF_TILES;
+    let band = (SEED_BAND_MAX - SEED_BAND_MIN + 1) as usize;
+    let side = band + 2 * r as usize;
+    // Summed-area table with one row and column of zeros in front.
+    let mut sums = vec![0u32; (side + 1) * (side + 1)];
+    for y in 0..side {
+        let mut row = 0;
+        for x in 0..side {
+            let origin = IVec2::splat(SEED_BAND_MIN - r);
+            row += u32::from(is_water(origin + IVec2::new(x as i32, y as i32)));
+            sums[(y + 1) * (side + 1) + x + 1] = sums[y * (side + 1) + x + 1] + row;
+        }
+    }
+    let k = 2 * r as usize + 1;
+    (0..band * band)
+        .map(|i| {
+            let (x, y) = (i % band, i / band);
+            let at = |x: usize, y: usize| sums[y * (side + 1) + x];
+            at(x + k, y + k) + at(x, y) - at(x + k, y) - at(x, y + k)
+        })
+        .collect()
+}
+
+/// Nearest cell inside the seed band whose whole town core is dry and that stays at least four tiles
+/// from `blocked`. On a map with no such room, the dry cell with the least water in its core.
 #[must_use]
 pub fn nearest_dry_town_center(
     origin: IVec2,
@@ -262,27 +297,29 @@ pub fn nearest_dry_town_center(
     is_water: &dyn Fn(IVec2) -> bool,
 ) -> Option<IVec2> {
     let origin = IVec2::new(seed_band_axis(origin.x), seed_band_axis(origin.y));
-    let mut best: Option<(i32, i32, i32)> = None;
+    let water = core_water_counts(is_water);
+    let band = SEED_BAND_MAX - SEED_BAND_MIN + 1;
+    let mut best: Option<(u32, i32, i32, i32)> = None;
     for y in SEED_BAND_MIN..=SEED_BAND_MAX {
         for x in SEED_BAND_MIN..=SEED_BAND_MAX {
             let cell = IVec2::new(x, y);
-            if is_water(cell) {
+            let in_core = water[((y - SEED_BAND_MIN) * band + x - SEED_BAND_MIN) as usize];
+            let key = (in_core, chebyshev(origin, cell), x, y);
+            if best.is_some_and(|current| key >= current)
+                || is_water(cell)
+                || blocked.iter().any(|placed| towns_need_separation(*placed, cell))
+            {
                 continue;
             }
-            if blocked.iter().any(|placed| towns_need_separation(*placed, cell)) {
-                continue;
-            }
-            let key = (chebyshev(origin, cell), x, y);
-            if best.is_none_or(|current| key < current) {
-                best = Some(key);
-            }
+            best = Some(key);
         }
     }
-    best.map(|(_, x, y)| IVec2::new(x, y))
+    best.map(|(_, _, x, y)| IVec2::new(x, y))
 }
 
+/// Move every generated center whose town core reaches into water, in generation order.
 fn settle_centers_onto_dry(book: &mut TownBook, is_water: &dyn Fn(IVec2) -> bool) {
-    if !book.towns.values().any(|town| is_water(town.center_tile)) {
+    if !book.towns.values().any(|town| core_has_water(town.center_tile, is_water)) {
         return;
     }
     let mut ids: Vec<_> = book.towns.keys().cloned().collect();
@@ -297,7 +334,7 @@ fn settle_centers_onto_dry(book: &mut TownBook, is_water: &dyn Fn(IVec2) -> bool
         let blocked = placed
             .iter()
             .any(|placed| towns_need_separation(*placed, cell));
-        if !is_water(cell) && !blocked && in_seed_band(cell) {
+        if !blocked && in_seed_band(cell) && !core_has_water(cell, is_water) {
             placed.push(cell);
             continue;
         }
@@ -321,7 +358,7 @@ fn settle_centers_onto_dry(book: &mut TownBook, is_water: &dyn Fn(IVec2) -> bool
     }
 }
 
-/// One-shot: generated centers that sit on wet depth move to dry land.
+/// One-shot: generated towns whose core reaches into water move to dry land.
 #[derive(Resource, Debug, Default, Clone, Copy)]
 pub struct GeneratedTownDrySnap {
     pub pending: bool,
@@ -340,17 +377,6 @@ pub fn snap_generated_towns_off_water(
         return;
     }
     let is_water = |cell: IVec2| water_probe.is_water(cell.x, cell.y);
-    let wet: Vec<IVec2> = towns
-        .towns
-        .iter()
-        .filter(|(id, _)| id.0.starts_with("gen-"))
-        .map(|(_, town)| town.center_tile)
-        .filter(|cell| is_water(*cell))
-        .collect();
-    if wet.is_empty() {
-        snap.pending = false;
-        return;
-    }
     settle_centers_onto_dry(&mut towns, &is_water);
     refresh_generated_zone_rects(&towns, &mut districts);
     snap.pending = false;
@@ -380,7 +406,7 @@ fn refresh_generated_zone_rects(
         if let Some(district) = districts.districts.get_mut(&id) {
             let center = town.center_tile;
             district.tile_rect =
-                IRect::from_corners(center - IVec2::new(8, 8), center + IVec2::new(8, 8));
+                IRect::from_corners(center - IVec2::splat(TOWN_CORE_HALF_TILES), center + IVec2::splat(TOWN_CORE_HALF_TILES));
             district.ring = super::district::core_ring_for_rect(district.tile_rect);
         }
     }
@@ -442,7 +468,7 @@ pub fn found_settlement(
             id: zone.clone(),
             town_id: id.clone(),
             name: format!("{} core", town.name),
-            tile_rect: IRect::from_corners(center - IVec2::new(8, 8), center + IVec2::new(8, 8)),
+            tile_rect: IRect::from_corners(center - IVec2::splat(TOWN_CORE_HALF_TILES), center + IVec2::splat(TOWN_CORE_HALF_TILES)),
             zoning_default: super::zoning::ZoningClass::Residential,
             ring: Vec::new(),
             style_rules: super::district::DistrictStyleRules::default(),
@@ -707,6 +733,28 @@ mod tests {
             }
             seen.push(town.center_tile);
         }
+    }
+
+    /// A river two tiles wide runs through every town; each moves to its bank, not across the map.
+    #[test]
+    fn a_town_core_stands_beside_the_river_not_across_it() {
+        let river = |cell: IVec2| (cell.x - cell.y).rem_euclid(48) < 2;
+        let book = generated_town_book_on_land(99_001, 4, &river);
+        let before = generated_town_book(99_001, 4);
+        assert_eq!(book.towns.len(), 4);
+        for (id, town) in &book.towns {
+            assert!(!core_has_water(town.center_tile, &river), "{:?}", town.center_tile);
+            let moved = chebyshev(town.center_tile, before.towns[id].center_tile);
+            assert!(moved <= 2 * TOWN_CORE_HALF_TILES + 4, "moved {moved} tiles");
+        }
+    }
+
+    #[test]
+    fn a_town_with_no_room_takes_the_spot_with_the_least_water() {
+        let grid = |cell: IVec2| cell.x % 10 == 0 && cell.y % 10 == 0;
+        let center = nearest_dry_town_center(IVec2::new(60, 60), &[], &grid).unwrap();
+        assert!(!grid(center));
+        assert!(core_has_water(center, &grid));
     }
 
     #[test]

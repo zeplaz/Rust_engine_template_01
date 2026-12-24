@@ -79,7 +79,7 @@ pub use tiles::{WaterTileGrid, WATER_SLEEP_STEPS, WATER_TILE_CELLS};
 pub use probe::WaterTileProbe;
 pub use river_census::{river_census, RiverCensus, MOAT_DROP_M};
 pub use salinity::WorldWaterSalinity;
-pub use static_depth::WorldStaticWaterDepth;
+pub use static_depth::{WorldStaticWaterDepth, RIVER_DEPTH_M};
 pub use nearest_dry::{nearest_dry_tile, nearest_dry_tile_depth};
 pub use rain::{sample_weather_rain_system, SoilClass, DRIFT_REPORT_M, EVAP_MM_H, RAIN_MIN_MM_H, RAIN_WAKE_MM_H, SLOW_PASS_S};
 pub use sources::{RiverSource, RIVER_MAX_SPEED_MPS};

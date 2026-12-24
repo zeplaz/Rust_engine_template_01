@@ -7,7 +7,12 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use bevy::prelude::Resource;
 use serde::Serialize;
 
-use super::hydrology::HydrologyResult;
+use super::glacial::GlacialHistory;
+use super::hydrology::{river_sink_fraction, HydrologyParams, HydrologyResult};
+use super::river_channels::lay_river_channels;
+use super::water_class::{WaterClass, WorldWaterGrid};
+use super::world_generator_enhanced::WorldGenParams;
+use crate::dev::sim_run_dump_water_layers::write_npy_f32;
 
 /// Latest run metadata for UI (path to JSON + one-line summary).
 #[derive(Resource, Default)]
@@ -266,6 +271,71 @@ pub fn write_world_gen_debug_report(
     let json = serde_json::to_string_pretty(&report)?;
     std::fs::write(&path, json)?;
     Ok((path, report))
+}
+
+/// Writes one `h × w` float raster per field and `meta.json` to
+/// `debug_runs/world_tensors/seed<seed>_<width>_<ice|noice>/`. Fields a world does not have are left out.
+pub fn write_world_tensors(
+    params: &WorldGenParams,
+    elevation: &[f32],
+    ice: Option<&GlacialHistory>,
+    hydro_params: &HydrologyParams,
+    hydro: &HydrologyResult,
+) -> std::io::Result<PathBuf> {
+    let (w, h) = (params.width, params.height);
+    let kind = if ice.is_some() { "ice" } else { "noice" };
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("debug_runs/world_tensors")
+        .join(format!("seed{}_{w}_{kind}", params.seed));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+
+    let mask = |m: &[bool]| m.iter().map(|b| f32::from(u8::from(*b))).collect::<Vec<f32>>();
+    let mut kept_lakes = vec![0.0f32; elevation.len()];
+    for &(x, y) in hydro.lakes.iter().flat_map(|l| &l.cells) {
+        kept_lakes[(y * w + x) as usize] = 1.0;
+    }
+    // The channels the game lays along the centrelines of `river_mask`.
+    let mut water = WorldWaterGrid::from_hydrology_on_terrain(
+        hydro, w, h, 0, elevation, hydro_params.water_line,
+    );
+    let range = params.elevation_range_m;
+    lay_river_channels(&mut water, hydro, elevation, range, hydro_params.water_line * range);
+    let channel: Vec<bool> = water.classes.iter().map(|c| *c == WaterClass::River).collect();
+    let mut fields = vec![
+        ("river_channel", mask(&channel)),
+        ("elevation", elevation.to_vec()),
+        ("log_discharge", hydro.accumulation.iter().map(|a| a.max(0.0).ln_1p()).collect()),
+        ("river_mask", mask(&hydro.river_mask)),
+        ("lake_mask", kept_lakes),
+    ];
+    if let Some(ice) = ice {
+        fields.extend([
+            ("bedrock_hardness", ice.bedrock_hardness.clone()),
+            ("glacial_erosion", ice.erosion_m.clone()),
+            ("glacial_overdeepening", ice.overdeepening_m.clone()),
+            ("till_thickness", ice.till_m.clone()),
+            ("meltwater_flux", ice.meltwater_m.clone()),
+            ("ice_max", ice.ice_max_m.clone()),
+        ]);
+    }
+    for (name, data) in &fields {
+        write_npy_f32(&dir.join(format!("{name}.npy")), w, h, data)?;
+    }
+    let meta = serde_json::json!({
+        "schema_version": 1,
+        "seed": params.seed,
+        "width": w,
+        "height": h,
+        "meters_per_tile": params.map_scale.meters_per_tile,
+        "elevation_range_m": params.elevation_range_m,
+        "water_line": hydro_params.water_line,
+        "lakes": hydro.lakes.len(),
+        "river_sink_fraction":
+            river_sink_fraction(hydro, w as usize, h as usize, hydro_params),
+    });
+    std::fs::write(dir.join("meta.json"), serde_json::to_string_pretty(&meta)?)?;
+    Ok(dir)
 }
 
 pub fn summary_line(path: &Path, report: &WorldGenDebugReport) -> String {

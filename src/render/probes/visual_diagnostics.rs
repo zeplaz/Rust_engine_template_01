@@ -77,6 +77,7 @@ fn tag_app(s: AppState) -> u8 {
         AppState::InGame => 2,
         AppState::Paused => 3,
         AppState::Shutdown => 4,
+        AppState::MapEditor => 5,
     }
 }
 

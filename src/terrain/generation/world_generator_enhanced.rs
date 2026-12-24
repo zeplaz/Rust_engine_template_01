@@ -21,6 +21,7 @@ use rand::rngs::StdRng;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use super::edited_ground::EditedGround;
 use super::terrain_noise::{
     build_fbm_perlin, build_height_noise, sample_height_field, HeightNoise, NoiseSamplingTuning,
 };
@@ -36,11 +37,12 @@ use crate::terrain::family::{
 };
 use crate::engine::WorldGenFlowState;
 use crate::terrain::generation::hydrology::{
-    compute_hydrology_world, HydrologyParams, HydrologyResult,
+    compute_hydrology_world, compute_hydrology_world_after_ice, HydrologyParams, HydrologyResult,
 };
+use crate::terrain::generation::glacial::{glaciate, GlacialHistory, GlacialParams, GlacialTerrain};
 use crate::render::{TileWorldFallbackRasterDirty, WaterSurfaceVisualCatalog, ChunkFireEntityIndex};
 use crate::terrain::generation::world_gen_diagnostics::{
-    summary_line, write_world_gen_debug_report, WorldGenDebugReportArgs, WorldGenLastDebugReport,
+    summary_line, write_world_gen_debug_report, write_world_tensors, WorldGenDebugReportArgs, WorldGenLastDebugReport,
     WorldGenRunTiming,
 };
 use crate::terrain::material::TagSet;
@@ -123,6 +125,10 @@ pub struct WorldGenParams {
     pub field_storage: TerrainFieldStorage,
     /// Towns requested by a full generation. Zero asks for none and is not clamped to one.
     pub settlement_count: u32,
+    /// Ice age before the rivers form. Off by default. Needs
+    /// [`TerrainFieldStorage::ChunkCellMatrixAuthoritative`], because per-tile worlds fill their
+    /// chunks from noise and would not see the new ground.
+    pub glacial: GlacialParams,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -175,6 +181,11 @@ impl Default for WorldGenParams {
             auto_symbolic_land_features: true,
             field_storage: TerrainFieldStorage::PerTileEntities,
             settlement_count: 0,
+            // `WORLD_GEN_GLACIAL=1` turns the ice age on for a capture or a tensor dump.
+            glacial: GlacialParams {
+                enabled: std::env::var("WORLD_GEN_GLACIAL").is_ok_and(|v| v.trim() == "1"),
+                ..GlacialParams::default()
+            },
         };
         p.recompute_symbolic_land_features();
         p
@@ -294,6 +305,8 @@ struct PrecomputedTiling {
     /// Same layout as `height_grid` — feeds moisture-weighted flow accumulation in hydrology.
     moisture_grid: Vec<f32>,
     cells: Vec<TileSpawnData>,
+    /// What the ice left, when the glacial pass ran.
+    ice: Option<GlacialHistory>,
 }
 
 #[inline]
@@ -312,6 +325,68 @@ fn closest_voronoi_region_index(position: Vec2, regions: &[Vec<VoronoiSite>]) ->
     closest_region_index
 }
 
+/// Run the glacial pass on the sampled elevation. `None` when it is off.
+pub(crate) fn glaciate_world(
+    params: &WorldGenParams,
+    kernels: &WorldNoiseKernels,
+) -> Option<(Vec<f32>, GlacialHistory)> {
+    if !params.glacial.enabled {
+        return None;
+    }
+    if params.field_storage != TerrainFieldStorage::ChunkCellMatrixAuthoritative {
+        warn!("world_gen: glacial history needs chunk-authoritative terrain; skipped");
+        return None;
+    }
+    let w = params.width as usize;
+    let (elevation, temperature): (Vec<f32>, Vec<f32>) = (0..w * params.height as usize)
+        .into_par_iter()
+        .map(|i| {
+            let (x, y) = ((i % w) as i32, (i / w) as i32);
+            let (e, _, t) =
+                sample_fields_at_world_tile(x, y, params, kernels, &params.noise_sampling);
+            (e, t)
+        })
+        .unzip();
+    let terrain = GlacialTerrain {
+        width: w,
+        height: params.height as usize,
+        elevation: &elevation,
+        temperature: &temperature,
+        meters_per_tile: params.map_scale.meters_per_tile,
+        elevation_range_m: params.elevation_range_m,
+        water_line: params.biome_tuning.shallow_water_height_max,
+        seed: params.seed,
+        noise_scale: params.noise_scale,
+    };
+    glaciate(&terrain, &params.glacial)
+}
+
+/// Rivers and lakes for a generated world, with the ice history when there is one.
+pub(crate) fn solve_world_hydrology(
+    params: &WorldGenParams,
+    height_grid: &[f32],
+    moisture_grid: &[f32],
+    ice: Option<&GlacialHistory>,
+) -> (HydrologyParams, HydrologyResult) {
+    let hp = HydrologyParams::from_biome_tuning(&params.biome_tuning)
+        .with_rhythm(&params.feature_rhythm, &params.map_scale)
+        .draining_basins(params.elevation_range_m);
+    let (w, h, moist) = (params.width, params.height, Some(moisture_grid));
+    let (rivers, lakes) = (params.river_count, params.lake_count);
+    match ice {
+        Some(ice) => {
+            let r = compute_hydrology_world_after_ice(
+                w, h, height_grid, moist, &hp, rivers, lakes, ice,
+            );
+            (hp, r)
+        }
+        None => {
+            let r = compute_hydrology_world(w, h, height_grid, moist, &hp, rivers, lakes);
+            (hp, r)
+        }
+    }
+}
+
 /// Parallel over world rows (CPU pool). Runs on a dedicated thread so the Bevy main thread can keep polling.
 fn compute_tiling_parallel(
     params: WorldGenParams,
@@ -319,6 +394,7 @@ fn compute_tiling_parallel(
     kernels: WorldNoiseKernels,
     w: usize,
     height: u32,
+    edited: Option<&EditedGround>,
 ) -> PrecomputedTiling {
     let h = height as usize;
     let grid_len = w * h;
@@ -336,6 +412,25 @@ fn compute_tiling_parallel(
     ];
     let tuning = &params.noise_sampling;
     let families = default_terrain_families();
+    let (iced_height, ice) = glaciate_world(&params, &kernels).unzip();
+    let sampled: Vec<(f32, f32, f32)> = (0..grid_len)
+        .into_par_iter()
+        .map(|i| {
+            let (x, y) = ((i % w) as i32, (i / w) as i32);
+            sample_fields_at_world_tile(x, y, &params, &kernels, tuning)
+        })
+        .collect();
+    let mut heights = iced_height.unwrap_or_else(|| sampled.iter().map(|s| s.0).collect());
+    let water_line = params.biome_tuning.shallow_water_height_max;
+    if params.field_storage == TerrainFieldStorage::ChunkCellMatrixAuthoritative {
+        super::coast::limit_sea(&mut heights, water_line, super::coast::max_sea_share(w, h));
+    }
+    if let Some(edited) = edited {
+        for (i, height) in heights.iter_mut().enumerate() {
+            *height = edited.height_on(i, *height);
+        }
+    }
+    let near_sea = super::coast::near_sea(&heights, w, water_line);
 
     cells
         .par_chunks_mut(w)
@@ -346,13 +441,7 @@ fn compute_tiling_parallel(
             for x in 0..w {
                 let position = Vec2::new(x as f32, y as f32);
                 let closest_region_index = closest_voronoi_region_index(position, &regions);
-                let (hv, mv, tv) = sample_fields_at_world_tile(
-                    x as i32,
-                    y as i32,
-                    &params,
-                    &kernels,
-                    tuning,
-                );
+                let (hv, (_, mv, tv)) = (heights[y * w + x], sampled[y * w + x]);
                 row_heights[x] = hv;
                 let mut mv = mv;
                 let mut tv = tv;
@@ -365,8 +454,13 @@ fn compute_tiling_parallel(
                     &mut tv,
                 );
                 row_moist[x] = mv;
-                let terrain_family =
-                    classify_biome(hv, mv, tv, &params.biome_tuning, families).terrain_family;
+                let terrain_family = edited.and_then(|e| e.family[y * w + x]).unwrap_or_else(|| {
+                    // Low ground is sand only beside the sea.
+                    let beach_top = params.biome_tuning.beach_height_max;
+                    let inland = hv > water_line && !near_sea[y * w + x];
+                    let hv = if inland { hv.max(beach_top) } else { hv };
+                    classify_biome(hv, mv, tv, &params.biome_tuning, families).terrain_family
+                });
                 row_cells[x] = TileSpawnData {
                     moisture: mv,
                     temperature: tv,
@@ -381,6 +475,7 @@ fn compute_tiling_parallel(
         height_grid,
         moisture_grid,
         cells,
+        ice,
     }
 }
 
@@ -478,6 +573,7 @@ pub fn despawn_generated_world_entities(
 ) {
     commands.remove_resource::<MacroRegionRaster>();
     commands.remove_resource::<super::world_gen_dense_cache::WorldGenDenseTerrainCache>();
+    commands.remove_resource::<super::edited_ground::OpenedWorldGround>();
     commands.insert_resource(super::world_gen_dense_cache::DenseTerrainHydrationGate::default());
     for entity in query.iter() {
         commands.entity(entity).despawn();
@@ -619,6 +715,7 @@ struct WorldGenActive {
     moisture_grid: Vec<f32>,
     /// Filled when [`WorldGenPipelineStep::TilingComputePending`] receives [`PrecomputedTiling`].
     spawn_cells: Vec<TileSpawnData>,
+    ice: Option<GlacialHistory>,
     tile_lookup: HashMap<(u32, u32), Entity>,
     next_tile_row: u32,
     step: WorldGenPipelineStep,
@@ -811,6 +908,14 @@ fn world_gen_pipeline_tick(
                         &job.run_params.map_scale,
                         &job.run_params.biome_tuning,
                     );
+                    let channels = super::river_channels::lay_river_channels(
+                        &mut water_grid,
+                        &hydro,
+                        &job.height_grid,
+                        job.run_params.elevation_range_m,
+                        job.run_params.biome_tuning.shallow_water_height_max
+                            * job.run_params.elevation_range_m,
+                    );
                     if marsh.radius_tiles > 0 {
                         water_grid.apply_marsh_belts(
                             &job.moisture_grid,
@@ -821,7 +926,15 @@ fn world_gen_pipeline_tick(
                     }
                     if chunk_authoritative {
                         if let Some(cache) = dense_cache.as_mut() {
-                            cache.apply_water_grid(&job.run_params, &water_grid);
+                            cache.apply_water_grid_with_beds(
+                                &job.run_params,
+                                &water_grid,
+                                Some(&channels.beds),
+                            );
+                            channels.shape_land(
+                                &mut cache.elevation,
+                                job.run_params.elevation_range_m,
+                            );
                         }
                         // Chunks that already hydrated from the uncarved cache copy it again.
                         commands.insert_resource(
@@ -936,6 +1049,7 @@ fn world_gen_pipeline_tick(
                     job.height_grid = pre.height_grid;
                     job.moisture_grid = pre.moisture_grid;
                     job.spawn_cells = pre.cells;
+                    job.ice = pre.ice;
                     job.region_index_raster = vec![0u32; job.height_grid.len()];
                     job.tiling_compute_rx = None;
                     job.step = WorldGenPipelineStep::TilingSpawn;
@@ -965,6 +1079,7 @@ fn world_gen_pipeline_tick(
         let Some(phase) = pending.0.take() else {
             return;
         };
+        let edited = pending.1.take();
 
         if params.auto_symbolic_land_features {
             params.recompute_symbolic_land_features();
@@ -1072,6 +1187,7 @@ fn world_gen_pipeline_tick(
                 kernels_thread,
                 w,
                 height_thread,
+                edited.as_ref(),
             );
             let _ = tx.send(pre);
         });
@@ -1085,6 +1201,7 @@ fn world_gen_pipeline_tick(
             height_grid: Vec::new(),
             moisture_grid: Vec::new(),
             spawn_cells: Vec::new(),
+            ice: None,
             tile_lookup: HashMap::with_capacity(grid_len.max(256)),
             next_tile_row: 0,
             step: WorldGenPipelineStep::TilingComputePending,
@@ -1227,16 +1344,16 @@ fn world_gen_pipeline_tick(
         let (tx, rx) = unbounded();
         let grid = job.height_grid.clone();
         let moist = job.moisture_grid.clone();
-        let gw = job.run_params.width;
-        let gh = job.run_params.height;
-        let rc = job.run_params.river_count;
-        let lc = job.run_params.lake_count;
-        let tuning = job.run_params.biome_tuning.clone();
-        let rhythm = job.run_params.feature_rhythm;
-        let map_scale = job.run_params.map_scale;
+        let run_params = job.run_params.clone();
+        let ice = job.ice.take();
         std::thread::spawn(move || {
-            let hp = HydrologyParams::from_biome_tuning(&tuning).with_rhythm(&rhythm, &map_scale);
-            let r = compute_hydrology_world(gw, gh, &grid, Some(moist.as_slice()), &hp, rc, lc);
+            let (hp, r) = solve_world_hydrology(&run_params, &grid, &moist, ice.as_ref());
+            if std::env::var("WORLD_GEN_TENSORS").is_ok_and(|v| v.trim() == "1") {
+                match write_world_tensors(&run_params, &grid, ice.as_ref(), &hp, &r) {
+                    Ok(dir) => info!("world_gen tensors: {}", dir.display()),
+                    Err(e) => warn!("world_gen tensors: {e}"),
+                }
+            }
             let _ = tx.send(r);
         });
         job.hydro_rx = Some(rx);
@@ -1422,7 +1539,28 @@ pub struct GenerateWorldEvent {
 
 /// When `Some`, `generate_world` will run once for that phase and then clear.
 #[derive(Resource, Default)]
-struct WorldGenPending(Option<WorldGenPhase>);
+struct WorldGenPending(Option<WorldGenPhase>, Option<EditedGround>);
+
+/// Lay rivers, water and towns on ground from the map editor and make it the world.
+#[derive(Message)]
+pub struct PlayEditedGround(pub EditedGround);
+
+fn apply_play_edited_ground(
+    mut events: MessageReader<PlayEditedGround>,
+    mut params: ResMut<WorldGenParams>,
+    mut pending: ResMut<WorldGenPending>,
+    job: Res<WorldGenJobSlot>,
+) {
+    let Some(ev) = events.read().last() else {
+        return;
+    };
+    if job.0.is_some() {
+        warn!("World generation already running; the edited map was not started.");
+        return;
+    }
+    params.field_storage = TerrainFieldStorage::ChunkCellMatrixAuthoritative;
+    *pending = WorldGenPending(Some(WorldGenPhase::Full), Some(ev.0.clone()));
+}
 
 #[derive(Message)]
 struct WorldGenCompletedEvent(WorldGenPhase);
@@ -1463,6 +1601,7 @@ impl Plugin for WorldGeneratorPlugin {
             .init_resource::<WorldGenLastDebugReport>()
             .init_state::<WorldGenFlowState>()
             .add_message::<GenerateWorldEvent>()
+            .add_message::<PlayEditedGround>()
             .add_message::<WorldGenCompletedEvent>()
             .add_message::<crate::gui::editor::world_gen_ui::CancelActiveWorldGenEvent>()
             .add_systems(Startup, merge_world_gen_tuning_overlay)
@@ -1470,10 +1609,14 @@ impl Plugin for WorldGeneratorPlugin {
                 Update,
                 (
                     apply_generate_world_request,
+                    apply_play_edited_ground,
                     cancel_active_world_gen_on_request,
                     world_gen_pipeline_tick,
+                    super::world_chunks::sync_world_chunks,
                     hydrate_chunk_matrices_from_dense_terrain
-                        .before(crate::systems::terrain::materialize_chunks),
+                        .before(crate::systems::terrain::materialize_chunks)
+                        // The water takes its bed from the chunks, so they must hold the ground first.
+                        .before(crate::systems::water::seed_surface_water_system),
                     world_gen_apply_completion,
                 )
                     .chain(),
@@ -1572,7 +1715,126 @@ fn apply_generate_world_request(
             NextState::set_if_different(&mut *next_flow, WorldGenFlowState::NewWorldSetup);
         }
         params.clone_from(&ev.params);
-        pending.0 = Some(ev.phase);
+        *pending = WorldGenPending(Some(ev.phase), None);
+    }
+}
+
+/// A generated world up to the carved ground, by the same steps as the world-gen job.
+#[cfg(test)]
+pub(crate) fn generated_world_for_tests(
+    seed: u64,
+    extent: TileExtentPreset,
+) -> (WorldGenParams, HydrologyResult, super::water_class::WorldWaterGrid, WorldGenDenseTerrainCache) {
+    edited_world_for_tests(seed, extent, None)
+}
+
+/// [`generated_world_for_tests`] on ground from the map editor.
+#[cfg(test)]
+pub(crate) fn edited_world_for_tests(
+    seed: u64,
+    extent: TileExtentPreset,
+    edited: Option<&EditedGround>,
+) -> (WorldGenParams, HydrologyResult, super::water_class::WorldWaterGrid, WorldGenDenseTerrainCache) {
+    let mut p = WorldGenParams::default();
+    p.apply_tile_extent_preset(extent);
+    p.seed = seed;
+    p.field_storage = TerrainFieldStorage::ChunkCellMatrixAuthoritative;
+    let regions = generate_regions(&p, &mut StdRng::seed_from_u64(seed));
+    let kernels = build_world_noise_kernels(&p, &p.noise_sampling);
+    let t = compute_tiling_parallel(p.clone(), regions, kernels, p.width as usize, p.height, edited);
+    let (_, hydro) = solve_world_hydrology(&p, &t.height_grid, &t.moisture_grid, t.ice.as_ref());
+    let mut grid = super::water_class::WorldWaterGrid::from_hydrology_on_terrain(
+        &hydro,
+        p.width,
+        p.height,
+        seed,
+        &t.height_grid,
+        p.biome_tuning.shallow_water_height_max,
+    );
+    let channels = super::river_channels::lay_river_channels(
+        &mut grid,
+        &hydro,
+        &t.height_grid,
+        p.elevation_range_m,
+        p.biome_tuning.shallow_water_height_max * p.elevation_range_m,
+    );
+    let regions = vec![0; t.cells.len()];
+    let mut cache = WorldGenDenseTerrainCache::from_world_gen_raster(
+        p.width, p.height, t.height_grid, t.moisture_grid, &t.cells, regions,
+    );
+    cache.apply_water_grid_with_beds(&p, &grid, Some(&channels.beds));
+    channels.shape_land(&mut cache.elevation, p.elevation_range_m);
+    (p, hydro, grid, cache)
+}
+
+#[cfg(test)]
+mod glacial_world_tests {
+    use super::*;
+    use crate::terrain::generation::hydrology::river_sink_fraction;
+
+    fn world(seed: u64, extent: TileExtentPreset, ice: bool) -> WorldGenParams {
+        let mut p = WorldGenParams::default();
+        p.apply_tile_extent_preset(extent);
+        p.seed = seed;
+        p.field_storage = TerrainFieldStorage::ChunkCellMatrixAuthoritative;
+        p.glacial.enabled = ice;
+        p
+    }
+
+    fn tiling(p: &WorldGenParams) -> PrecomputedTiling {
+        let regions = generate_regions(p, &mut StdRng::seed_from_u64(p.seed));
+        let kernels = build_world_noise_kernels(p, &p.noise_sampling);
+        compute_tiling_parallel(p.clone(), regions, kernels, p.width as usize, p.height, None)
+    }
+
+    #[test]
+    fn ice_is_off_by_default_and_skipped_for_per_tile_worlds() {
+        assert!(!GlacialParams::default().enabled);
+        let mut p = world(7, TileExtentPreset::TacticalSmall, true);
+        p.field_storage = TerrainFieldStorage::PerTileEntities;
+        let plain = tiling(&world(7, TileExtentPreset::TacticalSmall, false));
+        let skipped = tiling(&p);
+        assert!(skipped.ice.is_none());
+        assert_eq!(plain.height_grid, skipped.height_grid);
+    }
+
+    #[test]
+    fn rivers_of_an_iced_world_all_reach_standing_water_or_the_edge() {
+        for seed in [7, 42, 77] {
+            let p = world(seed, TileExtentPreset::TacticalSmall, true);
+            let t = tiling(&p);
+            let (hp, r) = solve_world_hydrology(&p, &t.height_grid, &t.moisture_grid, t.ice.as_ref());
+            let share = river_sink_fraction(&r, p.width as usize, p.height as usize, &hp);
+            assert_eq!(share, 1.0, "seed {seed}");
+        }
+    }
+
+    /// Writes tensors for four seeds with and without ice, then prints one line per world.
+    /// `cargo test -p proc_A_dine01 --lib glacial_tensor_sweep -- --ignored --nocapture`,
+    /// then `python tools/sim_review/world_tensors_chart.py`.
+    #[test]
+    #[ignore = "writes debug_runs/world_tensors; run by hand"]
+    fn glacial_tensor_sweep() {
+        use TileExtentPreset::{MediumSmall, Standard};
+        for seed in [7, 42, 77, 1234] {
+            for (extent, ice) in [(MediumSmall, false), (MediumSmall, true), (Standard, false)] {
+                let p = world(seed, extent, ice);
+                let t0 = Instant::now();
+                let t = tiling(&p);
+                let t1 = Instant::now();
+                let (hp, r) =
+                    solve_world_hydrology(&p, &t.height_grid, &t.moisture_grid, t.ice.as_ref());
+                let t2 = Instant::now();
+                write_world_tensors(&p, &t.height_grid, t.ice.as_ref(), &hp, &r).unwrap();
+                println!(
+                    "seed {seed} {extent:?} ice {ice}: terrain {} ms, hydrology {} ms, lakes {}, river sink share {:.3}",
+                    (t1 - t0).as_millis(),
+                    (t2 - t1).as_millis(),
+                    r.lakes.len(),
+                    river_sink_fraction(&r, p.width as usize, p.height as usize, &hp),
+                );
+            }
+        }
     }
 }
 

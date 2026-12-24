@@ -137,6 +137,7 @@ mod tests {
             integrity_01: integrity,
             damage_stage: stage,
             column_integrity: cols,
+            downstream: bevy::math::IVec2::NEG_Y,
         }
     }
 

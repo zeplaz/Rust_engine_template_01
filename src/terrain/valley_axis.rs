@@ -8,13 +8,18 @@ use bevy::prelude::IVec2;
 const SIDE_DIFF_MIN_M: f32 = 0.01;
 /// Distances (tiles) beyond the footprint's faces the ground is sampled at, each side.
 const SAMPLE_FROM: i32 = 6;
-const SAMPLE_TO: i32 = 24;
+const SAMPLE_NEAR: i32 = 12;
+/// Looked at only when the near rows are level.
+const SAMPLE_FAR: i32 = 24;
 const SAMPLE_STEP: usize = 3;
+/// The river may shift this many tiles sideways from one row to the next.
+const BEND: i32 = 2;
 
 /// Unit downstream direction (tile axes) across a footprint: the footprint's long axis spans the
 /// valley, the river crosses along the other axis toward the lower river bed. Each side is read
-/// as its thalweg: on every sample row 6..24 tiles beyond that side's face, the LOWEST ground
-/// across the span (the channel), averaged over the rows. Averaging the whole span instead let
+/// as its thalweg: from the LOWEST ground across the span at that side's face (the channel), row by
+/// row outward to the lowest ground nearby, averaged over the rows 6..12 tiles out (6..24 if those are level). The channel is
+/// followed because a river may bend away behind a hill: straight ahead would be hillside. Averaging the whole span instead let
 /// the abutment hills decide: DamFlood's abutments run 64 rows downstream but only 18 upstream,
 /// so the span mean called the reservoir side "downhill" and the reservoir drained. Falls back to −z when the ground cannot tell
 /// (flat, or no samples) — the orientation every dam had before this was read from the ground.
@@ -46,28 +51,32 @@ pub fn downstream_by_ground(tiles: &[IVec2], ground_m: impl Fn(IVec2) -> Option<
     let mut span: Vec<i32> = tiles.iter().map(|t| if along_x { t.x } else { t.y }).collect();
     span.sort_unstable();
     span.dedup();
-    let side_thalweg = |sign: i32| {
+    let side_thalweg = |sign: i32, to: i32| {
         let face = if sign > 0 { hi } else { lo };
         let (mut sum, mut n) = (0.0_f64, 0_u32);
-        for k in (SAMPLE_FROM..=SAMPLE_TO).step_by(SAMPLE_STEP) {
-            let lowest = span
+        let mut row = span.clone();
+        for k in 1..=to {
+            let lowest = row
                 .iter()
                 .filter_map(|&a| {
                     let at = if along_x { IVec2::new(a, face.y) } else { IVec2::new(face.x, a) };
-                    ground_m(at + normal * (sign * k))
+                    ground_m(at + normal * (sign * k)).map(|m| (m, a))
                 })
-                .fold(f32::INFINITY, f32::min);
-            if lowest.is_finite() {
-                sum += f64::from(lowest);
+                .min_by(|p, q| p.0.total_cmp(&q.0));
+            let Some((m, a)) = lowest else { continue };
+            // Level ground does not pull the line sideways: the same column comes first.
+            row = (0..=BEND).flat_map(|d| [a - d, a + d]).collect();
+            if k >= SAMPLE_FROM && (k - SAMPLE_FROM) as usize % SAMPLE_STEP == 0 {
+                sum += f64::from(m);
                 n += 1;
             }
         }
         (n > 0).then(|| (sum / f64::from(n)) as f32)
     };
-    match (side_thalweg(1), side_thalweg(-1)) {
-        (Some(a), Some(b)) if (a - b).abs() > SIDE_DIFF_MIN_M => Some(if a < b { normal } else { -normal }),
-        _ => None,
-    }
+    [SAMPLE_NEAR, SAMPLE_FAR].into_iter().find_map(|to| {
+        let (a, b) = (side_thalweg(1, to)?, side_thalweg(-1, to)?);
+        ((a - b).abs() > SIDE_DIFF_MIN_M).then_some(if a < b { normal } else { -normal })
+    })
 }
 
 #[cfg(test)]
@@ -92,6 +101,19 @@ mod tests {
         assert_eq!(downstream_across(&ew, |_| Some(50.0)), IVec2::NEG_Y);
         assert_eq!(downstream_across(&ew, |_| None), IVec2::NEG_Y);
         assert_eq!(downstream_across(&[], |_| Some(1.0)), IVec2::NEG_Y);
+    }
+
+    /// Below the dam the river turns aside and a hill stands straight ahead.
+    #[test]
+    fn a_river_that_bends_behind_a_hill_is_followed() {
+        let dam: Vec<IVec2> = (0..2).flat_map(|z| (0..12).map(move |x| IVec2::new(x, z))).collect();
+        let ground = |t: IVec2| {
+            // Runs toward -z and drifts one tile east per row below z = -3.
+            let centre = 6 + (-3 - t.y).max(0);
+            let bed = 100.0 + 0.1 * t.y as f32;
+            Some(if (t.x - centre).abs() <= 1 { bed } else { bed + 30.0 })
+        };
+        assert_eq!(downstream_by_ground(&dam, ground), Some(IVec2::NEG_Y));
     }
 
     /// Abutment hills that reach far down one side (DamFlood) do not decide: the river bed does.

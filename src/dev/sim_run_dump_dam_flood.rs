@@ -389,9 +389,9 @@ pub fn dump_dam_flood_history_section(
         "powerhouse_depth_m": dams
             .iter()
             .find(|(d, _)| d.powerhouse)
-            .and_then(|(_, fp)| {
+            .and_then(|(d, fp)| {
                 let f = field.as_deref()?;
-                crate::construction::dam_powerhouse_tiles(&fp.tiles)
+                crate::construction::dam_powerhouse_tiles(&fp.tiles, d.downstream)
                     .into_iter()
                     .filter_map(|t| f.depth_at_world(t.x, t.y))
                     .reduce(f32::max)

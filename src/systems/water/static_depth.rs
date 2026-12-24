@@ -10,6 +10,9 @@ use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 use super::water_runtime::WET_DEPTH_M;
 
+/// Depth (m) a river is seeded at.
+pub const RIVER_DEPTH_M: f32 = 2.5;
+
 /// Full-map initial / static water depth (metres). Written at world-gen; DamFlood author may patch.
 #[derive(Resource, Clone, Debug, Default)]
 pub struct WorldStaticWaterDepth {
@@ -68,7 +71,6 @@ impl WorldStaticWaterDepth {
             };
         }
         // Channel / standing depths in metres (vertical).
-        const RIVER_DEPTH_M: f32 = 2.5;
         const LAKE_MIN_M: f32 = 4.0;
         const OCEAN_MIN_M: f32 = 8.0;
         let range_m = elevation_range_m.max(1.0);
@@ -80,7 +82,8 @@ impl WorldStaticWaterDepth {
             let from_dem = ((water_line - elev) * range_m).max(0.0);
             depth_m[i] = match class {
                 WaterClass::Dry | WaterClass::Wetland => 0.0,
-                WaterClass::River => RIVER_DEPTH_M.max(from_dem * 0.35),
+                // A river mouth cut below sea level stands full to the sea.
+                WaterClass::River => RIVER_DEPTH_M.max(from_dem),
                 WaterClass::Lake => LAKE_MIN_M.max(from_dem),
                 WaterClass::Ocean => OCEAN_MIN_M.max(from_dem),
             };

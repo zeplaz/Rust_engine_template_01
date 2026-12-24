@@ -607,7 +607,7 @@ pub fn execute_site_upgrade_requests_system(
         match validate_powerhouse_upgrade(site, dam, from, busy, &registry) {
             Err(why) => book.last_refusal = Some((req.site, why)),
             Ok(to) => {
-                let tiles = dam_powerhouse_tiles(&fp.tiles);
+                let tiles = dam_powerhouse_tiles(&fp.tiles, dam.map_or(IVec2::NEG_Y, |d| d.downstream));
                 let at = if tiles.is_empty() {
                     Vec2::ZERO
                 } else {

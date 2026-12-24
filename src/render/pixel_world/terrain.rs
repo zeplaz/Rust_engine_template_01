@@ -42,6 +42,17 @@ pub(crate) struct MeshBuf {
 }
 
 impl MeshBuf {
+    /// Turn a mesh drawn on a dam's own axes (river toward −y) onto the map.
+    pub fn turned(mut self, turn: crate::construction::DamTurn) -> Self {
+        let at = |[x, h, z]: [f32; 3]| {
+            let p = turn.to_map(bevy::math::Vec2::new(x, -z));
+            [p.x, h, -p.y]
+        };
+        self.positions.iter_mut().for_each(|p| *p = at(*p));
+        self.normals.iter_mut().for_each(|n| *n = at(*n));
+        self
+    }
+
     /// Append another buffer (indices re-based).
     pub fn append(&mut self, other: MeshBuf) {
         let base = self.positions.len() as u32;
@@ -330,6 +341,7 @@ fn build_terrain_chunk_coarse(field: &PixelWorldTerrainField, cx: u32, cy: u32, 
             let (x0, x1) = bx(i);
             let (mut sum, mut n, mut lo) = (0.0f32, 0u32, f32::INFINITY);
             let mut wet_min = f32::INFINITY;
+            let mut terrace = HEIGHT_STEP;
             for y in y0..y1 {
                 for x in x0..x1 {
                     let Some(k) = field.index(x, y) else { continue };
@@ -337,6 +349,7 @@ fn build_terrain_chunk_coarse(field: &PixelWorldTerrainField, cx: u32, cy: u32, 
                     sum += gk;
                     n += 1;
                     lo = lo.min(gk);
+                    terrace = terrace.min(field.terrace_step(k));
                     if let Some(wk) = field.water.get(k).copied().filter(|w| w.is_finite()) {
                         wet_min = wet_min.min(wk);
                     }
@@ -345,7 +358,11 @@ fn build_terrain_chunk_coarse(field: &PixelWorldTerrainField, cx: u32, cy: u32, 
             if n == 0 {
                 continue;
             }
-            let mut top = ((sum / n as f32) / HEIGHT_STEP).round() * HEIGHT_STEP;
+            let mut top = sum / n as f32;
+            // Shores keep their true height at every distance.
+            if terrace > 0.0 {
+                top = (top / terrace).round() * terrace;
+            }
             if wet_min.is_finite() {
                 top = top.min(wet_min - COARSE_UNDER_WATER);
             }

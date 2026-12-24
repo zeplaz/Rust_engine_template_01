@@ -67,11 +67,14 @@ impl Default for NoiseSamplingTuning {
             temperature_seed_offset: 2,
             moisture_sample_freq_mul: 1.5,
             temperature_sample_freq_mul: 0.8,
-            warp_coord_frequency_mul: 0.07,
+            // About 25 tiles from bend to bend at the default relief scale. Much slower and it only shifts
+            // the map: slopes and shores then run straight for tens of tiles.
+            warp_coord_frequency_mul: 256.0,
             warp_coord_z: 2.0,
             warp_phase_offset_x: 41.7,
             warp_phase_offset_y: 19.3,
-            warp_displacement_scale: 12.0,
+            // About 7 tiles of sideways bend.
+            warp_displacement_scale: 2.2,
             detail_coord_frequency_mul: 4.2,
         }
     }
@@ -214,4 +217,78 @@ pub fn sample_height_field(
     }
 
     h.clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::terrain::generation::world_generator_enhanced::{
+        build_world_noise_kernels, sample_fields_at_world_tile, WorldGenParams,
+    };
+    use crate::terrain::world_map_scale::TileExtentPreset;
+
+    fn heights(seed: u64, warp: f64) -> (usize, Vec<f32>) {
+        let mut p = WorldGenParams::default();
+        p.apply_tile_extent_preset(TileExtentPreset::TacticalSmall);
+        p.seed = seed;
+        p.noise_sampling.warp_displacement_scale *= warp;
+        let k = build_world_noise_kernels(&p, &p.noise_sampling);
+        let w = p.width as usize;
+        let h = (0..w * p.height as usize)
+            .map(|i| {
+                sample_fields_at_world_tile((i % w) as i32, (i / w) as i32, &p, &k, &p.noise_sampling).0
+            })
+            .collect();
+        (w, h)
+    }
+
+    /// Longest run of tiles along which the contour at `level` follows one tile row or column.
+    fn longest_straight_shore(w: usize, h: &[f32], level: f32) -> usize {
+        let rows = h.len() / w;
+        let wet = |x: usize, y: usize| h[y * w + x] < level;
+        let longest = |lines: usize, len: usize, sides: &dyn Fn(usize, usize) -> (bool, bool)| {
+            let mut best = 0;
+            for line in 0..lines {
+                let (mut n, mut last) = (0, None);
+                for i in 0..len {
+                    let (a, b) = sides(line, i);
+                    let side = (a != b).then_some(a);
+                    n = match side {
+                        None => 0,
+                        Some(_) if side == last => n + 1,
+                        Some(_) => 1,
+                    };
+                    last = side;
+                    best = best.max(n);
+                }
+            }
+            best
+        };
+        longest(rows - 1, w, &|y, x| (wet(x, y), wet(x, y + 1)))
+            .max(longest(w - 1, rows, &|x, y| (wet(x, y), wet(x + 1, y))))
+    }
+
+    /// Share of contours, over 16 worlds and nine levels, that run straight for more than 14 tiles.
+    fn straight_share(warp: f64) -> f32 {
+        use rayon::prelude::*;
+        let straight: usize = (1..=16u64)
+            .into_par_iter()
+            .map(|seed| {
+                let (w, h) = heights(seed, warp);
+                let mut levels = h.clone();
+                levels.sort_by(f32::total_cmp);
+                (1..=9)
+                    .filter(|q| longest_straight_shore(w, &h, levels[levels.len() * q / 10]) > 14)
+                    .count()
+            })
+            .sum();
+        straight as f32 / (16.0 * 9.0)
+    }
+
+    #[test]
+    fn shores_bend_instead_of_following_the_tile_grid() {
+        let (bent, unbent) = (straight_share(1.0), straight_share(0.0));
+        assert!(bent < 0.1, "{bent}");
+        assert!(unbent > 0.3, "the warp is what bends them: {unbent}");
+    }
 }

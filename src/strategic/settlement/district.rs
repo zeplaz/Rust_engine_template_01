@@ -259,7 +259,10 @@ pub fn generated_districts_for_towns(towns: &super::town::TownBook) -> DistrictB
                 id,
                 town_id: town.id.clone(),
                 name: format!("{} core", town.name),
-                tile_rect: IRect::from_corners(center - IVec2::new(8, 8), center + IVec2::new(8, 8)),
+                tile_rect: IRect::from_corners(
+                    center - IVec2::splat(super::town::TOWN_CORE_HALF_TILES),
+                    center + IVec2::splat(super::town::TOWN_CORE_HALF_TILES),
+                ),
                 zoning_default: ZoningClass::Residential,
                 ring: Vec::new(),
                 style_rules: DistrictStyleRules {

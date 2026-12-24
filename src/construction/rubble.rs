@@ -152,7 +152,7 @@ pub struct DamGround<'w> {
 }
 
 impl DamGround<'_> {
-    fn height_m(&self, t: IVec2) -> Option<f32> {
+    pub(super) fn height_m(&self, t: IVec2) -> Option<f32> {
         let d = self.dense.as_deref()?;
         let range = self.params.as_deref().map_or(1.0, |p| p.elevation_range_m);
         (t.x >= 0 && t.y >= 0 && (t.x as u32) < d.width && (t.y as u32) < d.height)

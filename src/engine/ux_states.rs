@@ -12,6 +12,8 @@ pub enum AppState {
     #[default]
     Setup,
     WorldGen,
+    /// Painting terrain and roads in the map editor.
+    MapEditor,
     InGame,
     Paused,
     Shutdown,
@@ -47,11 +49,13 @@ pub enum PauseState {
 #[derive(Resource, Clone, Copy, Debug, Default)]
 pub struct WorldGenChromeLatch {
     pub full_ready_dismissed: bool,
+    /// The full world being generated opens in the map editor instead of starting the game.
+    pub open_in_editor: bool,
 }
 
 impl WorldGenChromeLatch {
     pub fn reset_for_new_flow(&mut self) {
-        self.full_ready_dismissed = false;
+        *self = Self::default();
     }
 
     pub fn mark_full_ready_dismissed(&mut self) {

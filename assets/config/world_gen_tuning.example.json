@@ -13,11 +13,11 @@
     "temperature_seed_offset": 2,
     "moisture_sample_freq_mul": 1.5,
     "temperature_sample_freq_mul": 0.8,
-    "warp_coord_frequency_mul": 0.07,
+    "warp_coord_frequency_mul": 256.0,
     "warp_coord_z": 2.0,
     "warp_phase_offset_x": 41.7,
     "warp_phase_offset_y": 19.3,
-    "warp_displacement_scale": 12.0,
+    "warp_displacement_scale": 2.2,
     "detail_coord_frequency_mul": 4.2
   },
   "biome_tuning": {

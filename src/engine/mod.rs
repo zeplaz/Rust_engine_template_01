@@ -22,7 +22,7 @@ pub mod lmodels;
 // Public exports
 pub use engine_with_worldgen::*; // Use the world generation version
 pub use ux_orchestration::{
-    legacy_flow_for_worldgen_generating, legacy_flow_for_worldgen_preview, ux_begin_world_gen_from_menu,
+    legacy_flow_for_worldgen_generating, legacy_flow_for_worldgen_preview, EditorTransition, ux_begin_world_gen_from_menu,
     ux_enter_world_from_world_gen, ux_pause_confirm_exit_to_shutdown, ux_pause_resume,
     ux_return_to_main_menu, ux_spike_active, UxBridgeSet, UxOrchestrationPlugin,
 };

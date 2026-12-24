@@ -6,9 +6,10 @@ mod flow;
 
 pub use erosion::{apply_hydraulic_erosion, apply_thermal_erosion, erode_dem};
 pub use flow::{
-    compute_hydrology_rect, compute_hydrology_world, flow_direction_grid, lake_touches_river,
-    HydrologyResult, LakeRegion,
+    compute_hydrology_rect, compute_hydrology_world, compute_hydrology_world_after_ice,
+    flow_direction_grid, lake_touches_river, river_sink_fraction, HydrologyResult, LakeRegion, NO_FLOW,
 };
+pub(crate) use flow::priority_flood_fill;
 
 use crate::terrain::biome::BiomeTuning;
 use crate::terrain::world_map_scale::{LandFeatureRhythm, WorldMapScale};
@@ -40,6 +41,14 @@ pub struct HydrologyParams {
     pub hydraulic_iters: u32,
     /// Fraction of steepest drop transported per hydraulic iter.
     pub hydraulic_capacity: f32,
+    /// Route flow across filled basins to their outlet, so a river continues past a lake or pit.
+    /// `false` keeps the old routing, where flow stops on the flat fill (existing seeds).
+    pub drain_basins: bool,
+    /// With `drain_basins`: pits shallower than this (normalized) drain and hold no water.
+    pub min_pit_depth: f32,
+    /// With `drain_basins`: a river fills a pit deeper than this (normalized) to a lake. It cuts
+    /// through shallower ones.
+    pub max_breach_depth: f32,
 }
 
 impl Default for HydrologyParams {
@@ -67,7 +76,22 @@ impl HydrologyParams {
             thermal_rate: 0.35,
             hydraulic_iters: 2,
             hydraulic_capacity: 0.2,
+            drain_basins: false,
+            min_pit_depth: 0.0,
+            max_breach_depth: 0.0,
         }
+    }
+
+    /// Settings for generated worlds: rivers run on through basins. Pits under 2 m hold no water, and
+    /// a river turns a pit deeper than 20 m into a lake.
+    #[must_use]
+    pub fn draining_basins(mut self, elevation_range_m: f32) -> Self {
+        self.drain_basins = true;
+        // Enough channels that streams meet and grow into larger rivers. `river_channels` drops the stubs.
+        self.river_acc_quantile = 0.012;
+        self.min_pit_depth = 2.0 / elevation_range_m.max(1.0);
+        self.max_breach_depth = 20.0 / elevation_range_m.max(1.0);
+        self
     }
 
     /// Apply the km-scale lake attachment knobs of a [`LandFeatureRhythm`].

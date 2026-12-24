@@ -176,6 +176,7 @@ enum WgAct {
     RegionMethod,
     HeightProfile,
     Island,
+    IceAge,
     Mobility,
 }
 
@@ -366,10 +367,10 @@ fn knob_bounds(knob: WgKnob) -> Option<(f64, f64)> {
         WgKnob::WarpOctaves => (2.0, 12.0),
         WgKnob::DetailScale => (0.5, 8.0),
         WgKnob::DetailOctaves => (1.0, 8.0),
-        WgKnob::WarpFreq => (0.02, 0.25),
+        WgKnob::WarpFreq => (32.0, 512.0),
         WgKnob::WarpZ => (-4.0, 8.0),
         WgKnob::WarpPhaseX | WgKnob::WarpPhaseY => (-50.0, 50.0),
-        WgKnob::WarpDisplacement => (1.0, 40.0),
+        WgKnob::WarpDisplacement => (0.0, 8.0),
         WgKnob::DetailFreq => (1.0, 12.0),
         WgKnob::DetailPersistence => (0.2, 1.0),
         WgKnob::Rivers => (0.0, 10.0),
@@ -804,7 +805,7 @@ fn build_sheet(
     });
     sheet.spawn(row(100.0)).with_children(|r| {
         grow(act_button(r, kit, "Enter world", UiButtonVariant::Normal, WgAct::EnterWorld, "Start the game in the generated world"));
-        grow(act_button(r, kit, "Edit in map editor", UiButtonVariant::Normal, WgAct::EditMap, "Open the generated world in the map editor"));
+        grow(act_button(r, kit, "Edit in map editor", UiButtonVariant::Normal, WgAct::EditMap, "Needs a preview. Builds the full world and opens it in the map editor instead of starting the game"));
     });
     sheet.spawn(row(100.0)).with_children(|r| {
         grow(act_button(r, kit, "Discard", UiButtonVariant::Danger, WgAct::Discard, "Throw away the generated preview / world"));
@@ -887,6 +888,7 @@ fn build_sheet(
                 }
                 spawn_toggle(s, kit, "Island mode", p.island_mode, WgAct::Island);
                 knob_stepper(s, kit, WgKnob::IslandFalloff, p);
+                spawn_toggle(s, kit, "Ice age", p.glacial.enabled, WgAct::IceAge);
             });
             section(body, kit, 2, c[2], |s| {
                 for k in [WgKnob::Rivers, WgKnob::Lakes, WgKnob::Settlements] {
@@ -1201,7 +1203,8 @@ fn sync_world_gen_panel(
                 ),
             ),
             WgAct::GenerateFull => (false, !(preview_ready && !is_busy), None),
-            WgAct::EnterWorld | WgAct::EditMap => (false, !(full_ready && !is_busy), None),
+            WgAct::EditMap => (false, !(preview_ready && !is_busy), None),
+            WgAct::EnterWorld => (false, !(full_ready && !is_busy), None),
             WgAct::Discard => (false, !((preview_ready || full_ready) && !is_busy), None),
             WgAct::CancelGen => (false, !is_busy, None),
             _ => continue,
@@ -1242,8 +1245,13 @@ fn sync_world_gen_panel(
         }
     }
     for (act, mut state) in &mut island {
-        if *act == WgAct::Island && state.0 != p.island_mode {
-            state.0 = p.island_mode;
+        let on = match act {
+            WgAct::Island => p.island_mode,
+            WgAct::IceAge => p.glacial.enabled,
+            _ => continue,
+        };
+        if state.0 != on {
+            state.0 = on;
         }
     }
     for (tag, mut state) in &mut tag_toggles {
@@ -1301,6 +1309,15 @@ struct FlowActRes<'w> {
     cancel: MessageWriter<'w, crate::gui::editor::world_gen_ui::CancelActiveWorldGenEvent>,
 }
 
+/// Worlds made here are played, so they use chunk storage (WS-1): the simulation then runs on the
+/// carved ground, with the rivers in their beds, instead of the raw noise.
+fn played_world_params(params: &WorldGenParams) -> WorldGenParams {
+    WorldGenParams {
+        field_storage: crate::terrain::world_map_scale::TerrainFieldStorage::ChunkCellMatrixAuthoritative,
+        ..params.clone()
+    }
+}
+
 /// Generate / enter / discard / close.
 fn world_gen_panel_flow_actions(
     mut commands: Commands,
@@ -1322,14 +1339,15 @@ fn world_gen_panel_flow_actions(
                 }
                 res.preview_ui.window_open = true;
                 res.generate.write(GenerateWorldEvent {
-                    params: (*res.params).clone(),
+                    params: played_world_params(&res.params),
                     phase: WorldGenPhase::Preview,
                 });
             }
             WgAct::GenerateFull if !is_busy && flow == WorldGenFlowState::PreviewReady => {
+                res.latch.open_in_editor = false;
                 res.preview_ui.window_open = true;
                 res.generate.write(GenerateWorldEvent {
-                    params: (*res.params).clone(),
+                    params: played_world_params(&res.params),
                     phase: WorldGenPhase::Full,
                 });
             }
@@ -1346,10 +1364,13 @@ fn world_gen_panel_flow_actions(
                     &mut r.lifecycle,
                 );
             }
-            WgAct::EditMap if !is_busy && flow == WorldGenFlowState::FullReady => {
-                NextState::set_if_different(&mut res.next_base, crate::engine::BaseState::Editor);
-                NextState::set_if_different(&mut res.next_flow, WorldGenFlowState::Idle);
-                res.ui_state.visible = false;
+            WgAct::EditMap if !is_busy && flow == WorldGenFlowState::PreviewReady => {
+                res.preview_ui.window_open = true;
+                res.latch.open_in_editor = true;
+                res.generate.write(GenerateWorldEvent {
+                    params: played_world_params(&res.params),
+                    phase: WorldGenPhase::Full,
+                });
             }
             WgAct::Discard
                 if !is_busy
@@ -1517,6 +1538,7 @@ fn world_gen_panel_param_actions(
                 params.height_noise_profile = next_profile(params.height_noise_profile);
             }
             WgAct::Island => params.island_mode = !params.island_mode,
+            WgAct::IceAge => params.glacial.enabled = !params.glacial.enabled,
             WgAct::ReloadTuning => {
                 hint.0 = match load_overlay_prefer_ron(WORLD_GEN_TUNING_RON_PATH, WORLD_GEN_TUNING_JSON_PATH) {
                     Ok(Some(overlay)) => {

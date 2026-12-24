@@ -46,6 +46,9 @@ pub struct DamBody {
     /// pouring out over it) batters it; the turbines trip with it. Construction is the only writer.
     pub powerhouse_integrity_01: f32,
     pub barrier_installed: bool,
+    /// Unit map direction the river leaves the dam in (the powerhouse side). Set from the ground by
+    /// [`aim_dam_at_its_river_system`]; not saved.
+    pub downstream: IVec2,
     /// Aggregate structural integrity 1 = intact → 0 = collapsed (DF-8).
     pub integrity_01: f32,
     pub damage_stage: DestructibleDamageStage,
@@ -62,6 +65,7 @@ impl Default for DamBody {
             powerhouse: false,
             powerhouse_integrity_01: 1.0,
             barrier_installed: false,
+            downstream: IVec2::NEG_Y,
             integrity_01: 1.0,
             damage_stage: DestructibleDamageStage::Intact,
             column_integrity: Vec::new(),
@@ -217,15 +221,22 @@ pub fn centred_span_footprint(
 pub const DAM_BANKS_ERROR: &str = "dam_must_span_banks";
 pub const DAM_KIND_SITE_ERROR: &str = "dam_kind_site_unsuitable";
 
-/// Span width in tiles (max_x − min_x).
+/// Position of a tile along the dam's long axis, whichever way the dam is turned.
+fn along_span(tiles: &[IVec2]) -> impl Fn(&IVec2) -> i32 {
+    let across_x = crate::terrain::valley_axis::span_normal(tiles) != Some(IVec2::X);
+    move |t| if across_x { t.x } else { t.y }
+}
+
+/// Span in tiles along the dam's long axis (last − first).
 #[must_use]
 pub fn dam_span_tiles(tiles: &[IVec2]) -> u32 {
     if tiles.is_empty() {
         return 0;
     }
-    let min_x = tiles.iter().map(|t| t.x).min().unwrap_or(0);
-    let max_x = tiles.iter().map(|t| t.x).max().unwrap_or(0);
-    (max_x - min_x).unsigned_abs().max(1)
+    let along = along_span(tiles);
+    let first = tiles.iter().map(&along).min().unwrap_or(0);
+    let last = tiles.iter().map(&along).max().unwrap_or(0);
+    (last - first).unsigned_abs().max(1)
 }
 
 /// Kind-specific site suitability after banks already span water.
@@ -440,18 +451,65 @@ fn turbine_availability_caps(integrity_01: f32) -> [f32; crate::systems::water::
     }
 }
 
-/// Tiles of a hydro dam's powerhouse: the row just downstream (−y) of the dam footprint, across
-/// the middle of its span (sim damage and the voxel model use the same cells).
+/// Turns between the map and a dam's own axes, in which the river always runs toward −y.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DamTurn {
+    downstream: IVec2,
+}
+
+impl DamTurn {
+    /// `downstream`: unit map direction the river leaves the dam in.
+    #[must_use]
+    pub fn new(downstream: IVec2) -> Self {
+        Self { downstream: if downstream == IVec2::ZERO { IVec2::NEG_Y } else { downstream } }
+    }
+
+    /// Map position of a point given on the dam's axes.
+    #[must_use]
+    pub fn to_map(self, p: Vec2) -> Vec2 {
+        let d = self.downstream.as_vec2();
+        p.x * Vec2::new(-d.y, d.x) - p.y * d
+    }
+
+    /// Map tile of a tile given on the dam's axes.
+    #[must_use]
+    pub fn tile_to_map(self, t: IVec2) -> IVec2 {
+        self.to_map(t.as_vec2() + Vec2::splat(0.5)).floor().as_ivec2()
+    }
+
+    /// Tile on the dam's axes of a map tile.
+    #[must_use]
+    pub fn tile_to_dam(self, t: IVec2) -> IVec2 {
+        let (d, p) = (self.downstream.as_vec2(), t.as_vec2() + Vec2::splat(0.5));
+        Vec2::new(p.dot(Vec2::new(-d.y, d.x)), -p.dot(d)).floor().as_ivec2()
+    }
+}
+
+/// Tiles of a hydro dam's powerhouse: the row just `downstream` of the dam footprint, across the
+/// middle of its span (sim damage and the voxel model use the same cells).
 #[must_use]
-pub fn dam_powerhouse_tiles(dam_tiles: &[IVec2]) -> Vec<IVec2> {
-    let Some(min_y) = dam_tiles.iter().map(|t| t.y).min() else {
+pub fn dam_powerhouse_tiles(dam_tiles: &[IVec2], downstream: IVec2) -> Vec<IVec2> {
+    let turn = DamTurn::new(downstream);
+    let own: Vec<IVec2> = dam_tiles.iter().map(|t| turn.tile_to_dam(*t)).collect();
+    let Some(min_y) = own.iter().map(|t| t.y).min() else {
         return Vec::new();
     };
-    let (x_lo, x_hi) = dam_tiles.iter().fold((i32::MAX, i32::MIN), |(a, b), t| (a.min(t.x), b.max(t.x)));
+    let (x_lo, x_hi) = own.iter().fold((i32::MAX, i32::MIN), |(a, b), t| (a.min(t.x), b.max(t.x)));
     let cx = (x_lo + x_hi + 1) as f32 * 0.5;
     let half_w = ((x_hi - x_lo + 1) as f32 * 0.3).clamp(1.0, 2.5);
     let (a, b) = ((cx - half_w).round() as i32, (cx + half_w).round() as i32);
-    (a.max(x_lo)..b.min(x_hi + 1)).map(|x| IVec2::new(x, min_y - 1)).collect()
+    (a.max(x_lo)..b.min(x_hi + 1)).map(|x| turn.tile_to_map(IVec2::new(x, min_y - 1))).collect()
+}
+
+/// Read each new (or loaded) dam's river direction from the ground, once.
+pub fn aim_dam_at_its_river_system(
+    ground: super::rubble::DamGround,
+    mut dams: Query<(&SiteFootprint, &mut DamBody), Added<DamBody>>,
+) {
+    for (fp, mut body) in &mut dams {
+        body.downstream =
+            crate::terrain::valley_axis::downstream_across(&fp.tiles, |t| ground.height_m(t));
+    }
 }
 
 /// Flood depth (m) over the powerhouse tiles that starts damage: well above normal tailwater (the
@@ -485,7 +543,7 @@ pub fn flood_damage_dam_powerhouse_system(
         if !body.powerhouse || body.powerhouse_integrity_01 <= 0.0 {
             continue;
         }
-        let depth = dam_powerhouse_tiles(&fp.tiles).into_iter().map(|t| water.depth_m(t)).fold(0.0_f32, f32::max);
+        let depth = dam_powerhouse_tiles(&fp.tiles, body.downstream).into_iter().map(|t| water.depth_m(t)).fold(0.0_f32, f32::max);
         let next = powerhouse_integrity_after_flood(body.powerhouse_integrity_01, depth, dt_s);
         if next < body.powerhouse_integrity_01 {
             body.powerhouse_integrity_01 = next;
@@ -703,7 +761,8 @@ pub fn release_barrier_of_removed_dams_system(
     }
 }
 
-/// Dam must cover ≥1 water tile and both banks (non-water at span ends).
+/// Dam must cover ≥1 water tile and reach a dry bank: not both ends of its span may be wet. The
+/// span is the footprint's long axis, so a dam may be turned to cross a river running any way.
 #[must_use]
 pub fn dam_spans_banks(
     tiles: &[IVec2],
@@ -712,29 +771,12 @@ pub fn dam_spans_banks(
     if tiles.len() < 3 {
         return false;
     }
-    let mut min_x = i32::MAX;
-    let mut max_x = i32::MIN;
-    let mut water = 0_u32;
-    for t in tiles {
-        min_x = min_x.min(t.x);
-        max_x = max_x.max(t.x);
-        if is_water(t.x, t.y) {
-            water += 1;
-        }
-    }
-    if water == 0 || max_x <= min_x {
-        return false;
-    }
-    // Ends of the span should sit on dry banks (or at least not both wet).
-    let left_wet = tiles
-        .iter()
-        .filter(|t| t.x == min_x)
-        .any(|t| is_water(t.x, t.y));
-    let right_wet = tiles
-        .iter()
-        .filter(|t| t.x == max_x)
-        .any(|t| is_water(t.x, t.y));
-    water >= 1 && !(left_wet && right_wet)
+    let along = along_span(tiles);
+    let first = tiles.iter().map(&along).min().unwrap_or(0);
+    let last = tiles.iter().map(&along).max().unwrap_or(0);
+    let wet = |t: &&IVec2| is_water(t.x, t.y);
+    let end_wet = |end: i32| tiles.iter().filter(|t| along(t) == end).any(|t| is_water(t.x, t.y));
+    last > first && tiles.iter().any(|t| wet(&t)) && !(end_wet(first) && end_wet(last))
 }
 
 /// When a dam becomes operational (and the map water field is wired), enqueue crest install. The
@@ -970,7 +1012,7 @@ mod tests {
         assert!(scar > 0.8 && scar < 1.0, "{scar}");
         // The powerhouse row sits just downstream of the dam, across the middle of its span.
         let dam: Vec<IVec2> = (154..166).flat_map(|x| [IVec2::new(x, 159), IVec2::new(x, 160)]).collect();
-        let ph = dam_powerhouse_tiles(&dam);
+        let ph = dam_powerhouse_tiles(&dam, IVec2::NEG_Y);
         assert!(!ph.is_empty() && ph.iter().all(|t| t.y == 158), "{ph:?}");
         assert!(ph.iter().any(|t| t.x == 160), "covers the river axis: {ph:?}");
     }
@@ -1079,6 +1121,29 @@ mod tests {
         assert!(!dam_spans_banks(&tiles, all_dry));
         let all_wet = |_x: i32, _z: i32| true;
         assert!(!dam_spans_banks(&tiles, all_wet));
+    }
+
+    /// A river may run any way: the same dam turned a quarter is just as good, and its powerhouse
+    /// stands on the downstream side.
+    #[test]
+    fn a_turned_dam_crosses_an_east_west_river() {
+        let dam: Vec<IVec2> = (0..12).flat_map(|y| [IVec2::new(7, y), IVec2::new(8, y)]).collect();
+        let river = |_x: i32, y: i32| (4..=8).contains(&y);
+        assert!(dam_spans_banks(&dam, river));
+        assert!(!dam_spans_banks(&dam, |_, _| true));
+        assert_eq!(dam_span_tiles(&dam), 11);
+        assert!(dam_kind_site_suitable(DamKind::Gravity, &dam, true));
+        for (downstream, x) in [(IVec2::X, 9), (IVec2::NEG_X, 6)] {
+            let hall = dam_powerhouse_tiles(&dam, downstream);
+            assert_eq!(hall.len(), 5, "{hall:?}");
+            assert!(hall.iter().all(|t| t.x == x && river(t.x, t.y)), "{downstream}: {hall:?}");
+        }
+        for downstream in [IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y] {
+            let turn = DamTurn::new(downstream);
+            let t = IVec2::new(3, -5);
+            assert_eq!(turn.tile_to_dam(turn.tile_to_map(t)), t);
+            assert_eq!(turn.to_map(Vec2::NEG_Y), downstream.as_vec2());
+        }
     }
 
     #[test]

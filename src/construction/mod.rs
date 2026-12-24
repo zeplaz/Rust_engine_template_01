@@ -24,6 +24,15 @@ mod map_pick_params;
 pub mod procedural;
 mod supply_chain_role;
 mod utility_infrastructure_role;
+
+#[cfg(test)]
+#[path = "../../tools/quality/roles.rs"]
+mod role_fuzz;
+
+#[test]
+fn quality_fuzz_industrial_roles() {
+    role_fuzz::check_inputs(&[]);
+}
 mod visual_authority;
 mod voxel_massing;
 mod world_map_frame;
@@ -120,12 +129,12 @@ pub mod water_obstacles;
 pub mod rubble;
 pub mod ruin;
 pub use dam_barrier::{
-    apply_dam_control_requests_system, attach_dam_body_on_commit_system,
+    aim_dam_at_its_river_system, apply_dam_control_requests_system, attach_dam_body_on_commit_system,
     centred_span_footprint, dam_integrity_progress_system,
     release_barrier_of_removed_dams_system, publish_dam_column_crests_system, dam_face_velocities_m_s,
     dam_column_crest_fraction,
     derate_turbines_from_dam_damage_system, flood_damage_dam_powerhouse_system,
-    dam_kind_site_suitable, dam_spans_banks, dam_powerhouse_tiles,
+    dam_kind_site_suitable, dam_spans_banks, dam_powerhouse_tiles, DamTurn,
     erode_dam_columns_by_flow, widen_breach_notch_along_span,
     install_barrier_from_operational_dam_system, leak_flow_from_integrity,
     mirror_dam_control_to_barrier_system, DamBody, DamControl, DamControlRequest, DamKind,
@@ -775,6 +784,7 @@ impl Plugin for BuildPlanningPlugin {
                     demolish::clear_destruction_mask_on_site_commit_system,
                     commit_placement_checked_sites_system,
                     attach_dam_body_on_commit_system,
+                    aim_dam_at_its_river_system.after(attach_dam_body_on_commit_system),
                     install_barrier_from_operational_dam_system
                         .after(attach_dam_body_on_commit_system),
                     dam_integrity_progress_system

@@ -692,6 +692,7 @@ mod tests {
             lake_mask,
             eroded_dem: filled_dem.clone(),
             filled_dem,
+            ..HydrologyResult::default()
         };
         let mut params = WorldGenParams::default();
         params.width = w;
@@ -741,6 +742,7 @@ mod tests {
             lake_mask,
             filled_dem: vec![0.05; n],
             eroded_dem: vec![0.05; n],
+            ..HydrologyResult::default()
         };
         let mut params = WorldGenParams::default();
         params.width = w;
@@ -787,6 +789,7 @@ mod tests {
             lake_mask,
             eroded_dem: filled_dem.clone(),
             filled_dem,
+            ..HydrologyResult::default()
         };
         let mut params = WorldGenParams::default();
         params.width = w;

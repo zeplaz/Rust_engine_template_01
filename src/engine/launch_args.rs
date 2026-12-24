@@ -175,7 +175,7 @@ impl TestScene {
     /// Fixed world seed for the quadrant world. **Scored**, not guessed: chosen by the `#[ignore]`d
     /// `water_class::tests::playquad_seed_sweep` (1..=64; criteria PQ-H2/H3 + land/ocean guards) and pinned by
     /// `playquad_world_seed_satisfies_hydrology_criteria`; re-run the sweep before changing this.
-    pub const PLAYQUAD_WORLD_SEED: u64 = 8;
+    pub const PLAYQUAD_WORLD_SEED: u64 = 50;
 
     /// Global wind + chunk wind field ([`crate::engine::test_harness`] atmosphere arm).
     #[must_use]

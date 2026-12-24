@@ -48,7 +48,7 @@ pub fn breach_fall(up_water: f32, down_water: f32, ground: f32, upm: f32) -> Opt
     (lip - foot > CURTAIN_MIN_DROP_M * upm.max(1e-6)).then_some((lip, foot))
 }
 
-/// Where a dam's powerhouse stands (tile XY, display heights): hall `x0..x1`, its downstream wall
+/// Where a dam's powerhouse stands (tiles on the dam's own axes, see `DamTurn`; display heights): hall `x0..x1`, its downstream wall
 /// at `y_down`, its back on the dam face at `y_dam`; one entry per unit in `units_x`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PowerhouseFrame {
@@ -64,9 +64,10 @@ pub struct PowerhouseFrame {
 /// The powerhouse frame for a dam (same cells as `dam_powerhouse_tiles`, same hall height the
 /// site mesh draws).
 #[must_use]
-pub fn powerhouse_frame(dam_tiles: &[IVec2], field: &PixelWorldTerrainField, integrity: f32) -> Option<PowerhouseFrame> {
-    let tiles = crate::construction::dam_powerhouse_tiles(dam_tiles);
-    let (first, last) = (tiles.first()?, tiles.last()?);
+pub fn powerhouse_frame(dam_tiles: &[IVec2], downstream: IVec2, field: &PixelWorldTerrainField, integrity: f32) -> Option<PowerhouseFrame> {
+    let tiles = crate::construction::dam_powerhouse_tiles(dam_tiles, downstream);
+    let turn = crate::construction::DamTurn::new(downstream);
+    let (first, last) = (turn.tile_to_dam(*tiles.first()?), turn.tile_to_dam(*tiles.last()?));
     let (x0, x1) = (first.x as f32, last.x as f32 + 1.0);
     let ground = tiles
         .iter()
@@ -324,19 +325,26 @@ pub(crate) fn sync_pixel_world_dam_jets(
                 continue;
             };
             let frame = (dam.powerhouse && dam.powerhouse_integrity_01 > 0.5)
-                .then(|| powerhouse_frame(&fp.tiles, field, dam.powerhouse_integrity_01))
+                .then(|| powerhouse_frame(&fp.tiles, dam.downstream, field, dam.powerhouse_integrity_01))
                 .flatten();
-            let y_face = fp.tiles.iter().map(|t| t.y).min().unwrap_or(0) as f32;
-            let y_back = fp.tiles.iter().map(|t| t.y).max().unwrap_or(0);
-            let water = |x: i32, y: i32| field.index(x, y).map_or(f32::NEG_INFINITY, |k| field.water[k]);
+            // On the dam's own axes: the river runs toward −y.
+            let turn = crate::construction::DamTurn::new(dam.downstream);
+            let own: Vec<IVec2> = fp.tiles.iter().map(|t| turn.tile_to_dam(*t)).collect();
+            let y_face = own.iter().map(|t| t.y).min().unwrap_or(0) as f32;
+            let y_back = own.iter().map(|t| t.y).max().unwrap_or(0);
+            let index = |x: i32, y: i32| {
+                let t = turn.tile_to_map(IVec2::new(x, y));
+                field.index(t.x, t.y)
+            };
+            let water = |x: i32, y: i32| index(x, y).map_or(f32::NEG_INFINITY, |k| field.water[k]);
             // A collapsed dam is gone (the site layer draws no columns, the water runs over the
             // bed and the water sheet draws it): no curtain falls from where its crest was.
             let collapsed = dam.damage_stage == crate::construction::DestructibleDamageStage::Collapsed;
             let destroyed = |t: &IVec2| {
+                let t = turn.tile_to_map(*t);
                 view.mask.as_deref().is_some_and(|m| m.cell(t.x, t.y) >= super::MASK_DESTROYED)
             };
-            let notches: Vec<(f32, f32, f32, f32)> = fp
-                .tiles
+            let notches: Vec<(f32, f32, f32, f32)> = own
                 .iter()
                 .zip(&dam.column_integrity)
                 .filter(|_| !collapsed)
@@ -346,14 +354,15 @@ pub(crate) fn sync_pixel_world_dam_jets(
                     if frac >= NOTCH_FRAC {
                         return None;
                     }
-                    let ground = field.index(t.x, t.y).map_or(lo, |k| field.ground[k]);
+                    let ground = index(t.x, t.y).map_or(lo, |k| field.ground[k]);
                     // Upstream of the dam's back face, downstream of its front face.
                     let (up, down) = (water(t.x, y_back + 1), water(t.x, t.y - 1));
                     let (lip, foot) = breach_fall(up, down, ground, field.units_per_metre)?;
                     Some((t.x as f32 + 0.5, y_face, lip, foot))
                 })
                 .collect();
-            buf.append(build_dam_water(frame.as_ref(), flows, &notches, view.time.elapsed_secs()));
+            let falls = build_dam_water(frame.as_ref(), flows, &notches, view.time.elapsed_secs());
+            buf.append(falls.turned(turn));
         }
     }
     if buf.is_empty() {
