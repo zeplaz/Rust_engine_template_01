@@ -75,6 +75,14 @@ pub fn cell_flow(field: &SurfaceWaterField, x: usize, z: usize) -> (f32, f32, f3
 /// Highest Froude number [`cell_flow`] reports.
 pub const CELL_FLOW_MAX_FROUDE: f32 = 2.0;
 
+/// A dam barrier or a standing building is on cell `i`. Wash, slump and bank erosion leave its
+/// ground alone: the structure's own failure rules own it.
+fn structure_on(field: &SurfaceWaterField, i: usize) -> bool {
+    let crest = field.hydraulics.barrier_crest_m.get(i).copied().unwrap_or(0.0);
+    let obstacle = field.obstacle_top_m.get(i).copied().unwrap_or(0.0);
+    crest > 0.0 || obstacle > 0.0
+}
+
 /// One wash step: `(from tile, to tile, metres)` for every cell fast enough to carry debris.
 #[must_use]
 pub fn wash_moves(field: &SurfaceWaterField, delta: &GroundDeltaBook, dt_s: f32) -> Vec<(IVec2, IVec2, f32)> {
@@ -87,7 +95,7 @@ pub fn wash_moves(field: &SurfaceWaterField, delta: &GroundDeltaBook, dt_s: f32)
         for x in 0..w {
             let i = z * w + x;
             let d = field.depth_m[i];
-            if d < 0.05 {
+            if d < 0.05 || structure_on(field, i) {
                 continue;
             }
             let t = IVec2::new(field.origin_x + x as i32, field.origin_z + z as i32);
@@ -158,7 +166,7 @@ pub fn slump_moves(field: &SurfaceWaterField, delta: &GroundDeltaBook) -> Vec<(I
                 }
                 let i = (nz * w + nx) as usize;
                 let step = field.bed_m[i] - field.bed_m[j];
-                if step <= SLUMP_MAX_STEP_M {
+                if step <= SLUMP_MAX_STEP_M || structure_on(field, i) {
                     continue;
                 }
                 let high = low + d;
@@ -211,9 +219,7 @@ pub fn bank_moves(field: &SurfaceWaterField, delta: &GroundDeltaBook, dt_s: f32)
                 if step <= BANK_MIN_STEP_M {
                     continue;
                 }
-                let crest = field.hydraulics.barrier_crest_m.get(i).copied().unwrap_or(0.0);
-                let obstacle = field.obstacle_top_m.get(i).copied().unwrap_or(0.0);
-                if crest > 0.0 || obstacle > 0.0 {
+                if structure_on(field, i) {
                     continue;
                 }
                 let into = ((qx * n.x as f32 + qz * n.y as f32) / (d * dx)).max(0.0);
@@ -366,6 +372,52 @@ mod tests {
         let k = f.idx(2, 1);
         f.hydraulics.barrier_crest_m[k] = 125.0;
         assert!(bank_moves(&f, &b, 10.0).iter().all(|(from, _, _)| *from != IVec2::new(2, 1)));
+    }
+
+    /// FA-4: the ground under a dam barrier or a building is not washed, loose, filled or bare.
+    #[test]
+    fn wash_leaves_the_ground_under_structures() {
+        let mut f = SurfaceWaterField::default();
+        f.allocate(0, 0, 4, 4, vec![100.0; 16], 0.0);
+        let i = f.idx(1, 1);
+        f.depth_m[i] = 2.0;
+        let q = -8.0 * 2.0 * f.dx_m;
+        f.qy_m3s[i] = q;
+        f.qy_m3s[i - 4] = q;
+        // Bare ground, loose cover, compacted fill.
+        for (delta_m, compacted_m) in [(0.0, 0.0), (2.0, 0.0), (6.0, 6.0)] {
+            let mut b = book(16);
+            b.delta_m[i] = delta_m;
+            b.compacted_m[i] = compacted_m;
+            assert!(!wash_moves(&f, &b, 10.0).is_empty(), "open ground washes");
+            f.hydraulics.barrier_crest_m[i] = 101.0;
+            assert!(wash_moves(&f, &b, 10.0).is_empty(), "under a dam");
+            f.hydraulics.barrier_crest_m[i] = 0.0;
+            f.obstacle_top_m[i] = 106.0;
+            assert!(wash_moves(&f, &b, 10.0).is_empty(), "under a building");
+            f.obstacle_top_m[i] = 0.0;
+        }
+    }
+
+    /// FA-4: a dam or building cell standing over a scoured channel does not slump into it.
+    #[test]
+    fn structures_do_not_slump_into_a_cut_channel() {
+        let mut bed = vec![100.0; 16];
+        bed[4 + 1] = 90.0;
+        let mut f = SurfaceWaterField::default();
+        f.allocate(0, 0, 4, 4, bed, 0.0);
+        let i = f.idx(1, 1);
+        f.depth_m[i] = 3.0;
+        let mut b = book(16);
+        b.delta_m[i] = -2.0;
+        let k = f.idx(2, 1);
+        let sheds = |f: &SurfaceWaterField| slump_moves(f, &b).iter().any(|m| m.0 == IVec2::new(2, 1));
+        assert!(sheds(&f));
+        f.hydraulics.barrier_crest_m[k] = 105.0;
+        assert!(!sheds(&f), "a dam holds");
+        f.hydraulics.barrier_crest_m[k] = 0.0;
+        f.obstacle_top_m[k] = 106.0;
+        assert!(!sheds(&f), "a building holds");
     }
 
     /// A deep cell's flux arriving in a thin front cell is not a 50 m/s current.

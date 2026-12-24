@@ -78,7 +78,7 @@ pub fn measure_water_view_system(
             let w = field.water[i];
             // Over the exact ground (the drawn surface is exact + depth; columns are terraced).
             let g = field.ground_exact.get(i).copied().unwrap_or(field.ground[i]);
-            let drawn = if w.is_finite() { ((w - g) / upm).max(0.0) } else { 0.0 };
+            let drawn = shown_depth_m(w, field.ground[i], g, sim, upm);
             if (sim - drawn).abs() > WATER_VIEW_TOLERANCE_M {
                 n += 1;
                 worst.push((IVec2::new(x, y), sim, drawn));
@@ -149,6 +149,22 @@ pub fn publish_pixel_world_measure_system(
     }
 }
 
+/// Depth (m) the sheet shows on a cell, for comparison with the simulated `sim_m`. Where the
+/// terraced column stands over the true ground the sheet rides a film on the column
+/// ([`super::field::drawn_water_surface`]); the terrace's rise is ground, not water. So a wet
+/// cell reads its sim depth plus how far `water` is from where that depth is drawn.
+fn shown_depth_m(water: f32, column: f32, exact: f32, sim_m: f32, upm: f32) -> f32 {
+    if !water.is_finite() {
+        return 0.0;
+    }
+    let shown = if sim_m >= crate::systems::water::WET_DEPTH_M {
+        sim_m + (water - super::field::drawn_water_surface(column, exact, sim_m, upm)) / upm
+    } else {
+        (water - column.max(exact)) / upm
+    };
+    shown.max(0.0)
+}
+
 /// GPU texel depth (sqrt-encoded R) vs the sim depth of the cell each texel samples.
 fn gpu_vs_sim(
     g: &crate::systems::water::SurfaceWaterGpuField,
@@ -202,5 +218,30 @@ mod ready_tests {
         assert!(!PixelWorldMeasure { tree_chunks_pending: None, ..built.clone() }.visible_world_built());
         assert!(!PixelWorldMeasure { tree_chunks_pending: Some(1), ..built.clone() }.visible_world_built());
         assert!(!PixelWorldMeasure { remesh_pending: 1, ..built }.visible_world_built());
+    }
+}
+
+#[cfg(test)]
+mod shown_depth_tests {
+    use super::shown_depth_m;
+    use crate::render::pixel_world::field::drawn_water_surface;
+
+    /// FA-5: shallow water on a column the terrace rounded 3.2 m up is not 3.5 m deep.
+    #[test]
+    fn a_film_over_a_raised_column_reads_the_sim_depth() {
+        let upm = 0.1;
+        let (exact, column) = (10.0, 10.0 + 3.2 * upm);
+        let w = drawn_water_surface(column, exact, 0.4, upm);
+        assert!((shown_depth_m(w, column, exact, 0.4, upm) - 0.4).abs() < 1e-3);
+    }
+
+    /// A sheet left at an old, deeper level still reads as a mismatch, wet or dry.
+    #[test]
+    fn a_stale_sheet_still_reads_deep() {
+        let upm = 0.1;
+        let (exact, column) = (10.0, 10.0 + 3.2 * upm);
+        let stale = drawn_water_surface(column, exact, 6.0, upm);
+        assert!(shown_depth_m(stale, column, exact, 0.4, upm) - 0.4 > 2.0);
+        assert!(shown_depth_m(stale, column, exact, 0.0, upm) > 2.0);
     }
 }
