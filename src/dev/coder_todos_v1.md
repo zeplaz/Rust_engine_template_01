@@ -3901,7 +3901,9 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Trade-off:** Agency: the player picks where the first yard goes. Room: nothing is levelled before that choice. Readability: a message says how many trucks wait and why.
 - **Acceptance & Verification Gate:** No truck exists before the yard. Trucks then appear in a bay, one after the other. Play check: start a game, lay a yard, watch the trucks come.
 - **Evidence 2026-12-24:** Tests pass. In the dam game no truck existed at tick 60; 5 at tick 90, 56 at tick 240. Fault: trucks first show at the depot point (280.5, 279.8), outside the yard, and drive in over grass. Left: that fault, and a play check of the player's own first yard.
-- **Open question:** Whether trucks come only while a bay is free.
+- **Decision (operator, 2026-12-24):** One truck per bay. The rest wait, with a message, until the yard is bigger or a truck is lost. Vehicles that are bought are not limited.
+- **Request (operator, 2026-12-24):** Extend a yard from its card. The card offers the free sides that add bays, with price and extra bays; pointing at one shows its ground on the map.
+- **Evidence 2026-12-24 (2):** 3,820 tests pass, 4 river tests of other open work fail. One dam picture shows trucks standing in marked bays, one road in and no brown strips round the yard. Left: play the yard limit and the Extend buttons by hand; the AI cannot enlarge its yard; trucks still cross grass between the northern pad and its road.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib fleet_arrival
