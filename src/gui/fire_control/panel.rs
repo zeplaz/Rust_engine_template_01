@@ -396,6 +396,7 @@ fn rebuild_fire_control_panel(
             p.assigned_assets.len().hash(&mut h);
             p.weather_hold.hash(&mut h);
             p.weather_override.hash(&mut h);
+            p.dry_wait.is_some().hash(&mut h);
             for t in &p.targets {
                 t.target_id.hash(&mut h);
                 t.target_instance.is_some().hash(&mut h);
@@ -1174,7 +1175,9 @@ fn build_editor(
     })
     .with_children(|ed| {
         // Operator cue strip — makes create → targeting → pin a single readable path.
-        let cue = if ui.targeting_mode {
+        let cue = if pkg.dry_wait.is_some() {
+            "Waiting for a dry firing position"
+        } else if ui.targeting_mode {
             if pkg.targets.is_empty() {
                 "● LIVE · click map to pin · Shift-drag for area"
             } else {

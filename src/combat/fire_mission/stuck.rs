@@ -1,5 +1,6 @@
 //! End what a strike can never do, with a notice saying why, and free the platforms it held.
 //! Waits that can still succeed (weather, pause, restock, a march) are left alone.
+//! A wait for dry firing ground is retried, and ends after `DRY_WAIT_LIMIT_US`.
 //! A row aimed at a building or unit also finishes once that thing is gone.
 
 use std::collections::BTreeSet;
@@ -10,9 +11,10 @@ use super::book::StrikePackageBook;
 use super::capable::{
     ActiveMissionTask, ArtilleryMagazine, DeployState, FireCapable, MissionTaskState,
 };
+use super::dispatcher::{can_stand, firing_goal};
 use super::types::{
-    AimedAt, DomainParams, FireDomain, PackageStatus, PlatformMobility, RowStatus, TargetEntry,
-    TargetMode,
+    AimedAt, DistributionMode, DomainParams, DryWait, FireDomain, PackageStatus, PlatformMobility,
+    RowStatus, StrikePackage, TargetEntry, TargetMode,
 };
 use crate::combat::capability_toe::{CapabilityToeRegistry, MissileClass};
 use crate::combat::formation::{Formation, FormationId, FormationLoadQueue};
@@ -21,7 +23,9 @@ use crate::sim::effects::{
     push_player_event_row, PlayerEventCategory, PlayerEventLog, PlayerEventRow, PlayerEventSeverity,
 };
 use crate::strategic::{ConstructionSite, SiteConstructionBook, SiteFootprint, SiteId};
-use crate::systems::sim_control::SimTick;
+use crate::systems::navigation::offroad_speed::OffroadSpeedField;
+use crate::systems::sim_control::{SimTick, SimTimeMicros};
+use crate::systems::water::WaterTileProbe;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 type Launcher<'a> = (
@@ -316,6 +320,112 @@ pub fn finish_destroyed_targets_system(
     }
 }
 
+/// How often a waiting strike looks for dry ground again (sim time).
+const DRY_RETRY_US: u64 = 5_000_000;
+/// How long it waits before giving up (sim time).
+const DRY_WAIT_LIMIT_US: u64 = 300_000_000;
+
+/// Rows the dispatcher is trying to serve, if none of them has a gun in range or a dry spot to
+/// drive to. `None` while the strike can still go on.
+fn dry_blocked_rows(
+    p: &StrikePackage,
+    platforms: &Query<(&FireCapable, &Transform)>,
+    standable: impl Fn(Vec2) -> bool,
+) -> Option<Vec<String>> {
+    if p.targets.iter().any(|t| matches!(t.row_status, RowStatus::Engaging)) {
+        return None;
+    }
+    // Focus and a strike not yet under way work on the first open row only.
+    let first_only = matches!(p.status, PackageStatus::Pending)
+        || p.distribution_mode == DistributionMode::Focus;
+    let rows: Vec<&TargetEntry> = p
+        .targets
+        .iter()
+        .filter(|t| matches!(t.row_status, RowStatus::Waiting | RowStatus::OutOfRange))
+        .take(if first_only { 1 } else { usize::MAX })
+        .collect();
+    let mut any_mobile = false;
+    for key in &p.assigned_assets {
+        let Some((fc, xf)) = Entity::try_from_bits(*key).and_then(|e| platforms.get(e).ok()) else {
+            continue;
+        };
+        // A gun on the move may still arrive.
+        if matches!(
+            fc.deploy_state,
+            DeployState::MovingToRange | DeployState::Packing | DeployState::Displacing
+        ) {
+            return None;
+        }
+        let origin = Vec2::new(xf.translation.x, xf.translation.z);
+        let mobile = !matches!(fc.mobility, PlatformMobility::Fixed);
+        any_mobile |= mobile;
+        let serves = |t: &&TargetEntry| {
+            let target = t.pos_vec2();
+            fc.in_range(origin, target)
+                || (mobile && firing_goal(fc, origin, target, &standable).is_some())
+        };
+        if rows.iter().any(serves) {
+            return None;
+        }
+    }
+    (any_mobile && !rows.is_empty()).then(|| rows.iter().map(|t| t.target_id.clone()).collect())
+}
+
+/// Say once that a strike waits for dry firing ground, retry, and give up after the limit.
+pub fn wait_for_dry_ground_system(
+    mut book: ResMut<StrikePackageBook>,
+    platforms: Query<(&FireCapable, &Transform)>,
+    offroad: Option<Res<OffroadSpeedField>>,
+    water: WaterTileProbe,
+    mut log: Option<ResMut<PlayerEventLog>>,
+    time: Option<Res<SimTimeMicros>>,
+    tick: Option<Res<SimTick>>,
+) {
+    let now = time.map_or(0, |t| t.0);
+    let tick = tick.map_or(0, |t| t.0);
+    let standable = |at: Vec2| can_stand(at, offroad.as_deref(), &water);
+    for i in 0..book.packages.len() {
+        let p = &book.packages[i];
+        let waiting = p.dry_wait;
+        let trying = matches!(
+            p.status,
+            PackageStatus::Active | PackageStatus::Pending | PackageStatus::Queued
+        ) && !(p.weather_hold && !p.weather_override);
+        if trying && waiting.is_some_and(|w| now < w.retry_at_us) {
+            continue;
+        }
+        let blocked = if trying { dry_blocked_rows(p, &platforms, standable) } else { None };
+        let Some(rows) = blocked else {
+            if waiting.is_some() {
+                book.packages[i].dry_wait = None;
+            }
+            continue;
+        };
+
+        let p = &mut book.packages[i];
+        let at = p.targets.iter().find(|t| rows.contains(&t.target_id)).map(TargetEntry::pos_vec2);
+        let since_us = waiting.map_or(now, |w| w.since_us);
+        if now.saturating_sub(since_us) < DRY_WAIT_LIMIT_US {
+            if waiting.is_none() {
+                let label = format!("Strike {} waits for a dry firing position", p.name);
+                notice(log.as_deref_mut(), tick, at, label);
+            }
+            p.dry_wait = Some(DryWait { since_us, retry_at_us: now + DRY_RETRY_US });
+            continue;
+        }
+        p.dry_wait = None;
+        p.targets.retain(|t| !rows.contains(&t.target_id));
+        let label = if p.targets.is_empty() {
+            p.abort();
+            format!("Strike {} ended: no dry firing position", p.name)
+        } else {
+            let ids = rows.join(", ");
+            format!("Strike {}: target {ids} dropped, no dry firing position", p.name)
+        };
+        notice(log.as_deref_mut(), tick, at, label);
+    }
+}
+
 /// A task whose strike or target is gone would hold its platform for ever.
 pub fn release_ended_fire_tasks_system(
     mut commands: Commands,
@@ -513,6 +623,53 @@ mod tests {
         assert!(app.world().get::<ActiveMissionTask>(gun).is_none());
         let fc = app.world().get::<FireCapable>(gun).expect("platform");
         assert_eq!(fc.deploy_state, DeployState::Deployed);
+    }
+
+    /// A self-propelled gun 80 km short of its target, on a map with no ground to stand on.
+    fn wet_war() -> App {
+        let mut app = App::new();
+        app.init_resource::<StrikePackageBook>()
+            .init_resource::<PlayerEventLog>()
+            .init_resource::<SimTimeMicros>()
+            .insert_resource(OffroadSpeedField { width: 4, height: 4, mul: vec![0.0; 16], ..default() })
+            .add_systems(Update, wait_for_dry_ground_system);
+        let gun = app
+            .world_mut()
+            .spawn((FireCapable::artillery_spg("SPG-1"), Transform::from_xyz(-72_000.0, 0.0, 0.0)))
+            .id();
+        order(&mut app, gun, FireDomain::Artillery);
+        app
+    }
+
+    #[test]
+    fn a_strike_with_no_dry_spot_says_so_once_and_then_ends() {
+        let mut app = wet_war();
+        for at in [0, 1, DRY_RETRY_US, 2 * DRY_RETRY_US] {
+            app.world_mut().resource_mut::<SimTimeMicros>().0 = at;
+            app.update();
+        }
+        assert_eq!(status(&app), PackageStatus::Active);
+        assert_eq!(app.world().resource::<PlayerEventLog>().rows.len(), 1);
+        assert!(said(&app, "waits for a dry firing position"));
+
+        app.world_mut().resource_mut::<SimTimeMicros>().0 = DRY_WAIT_LIMIT_US;
+        app.update();
+        assert_eq!(status(&app), PackageStatus::Aborted);
+        assert!(said(&app, "ended: no dry firing position"));
+    }
+
+    #[test]
+    fn a_dry_spot_that_opens_is_taken_up_at_the_next_retry() {
+        let mut app = wet_war();
+        app.update();
+        app.world_mut().remove_resource::<OffroadSpeedField>();
+        let waits = |app: &App| app.world().resource::<StrikePackageBook>().packages[0].dry_wait;
+        app.update();
+        assert!(waits(&app).is_some());
+        app.world_mut().resource_mut::<SimTimeMicros>().0 = DRY_RETRY_US;
+        app.update();
+        assert!(waits(&app).is_none());
+        assert_eq!(status(&app), PackageStatus::Active);
     }
 
     #[test]

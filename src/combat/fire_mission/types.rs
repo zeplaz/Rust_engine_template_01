@@ -258,6 +258,13 @@ impl TargetEntry {
     }
 }
 
+/// A strike waiting for dry firing ground, in sim microseconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DryWait {
+    pub since_us: u64,
+    pub retry_at_us: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StrikePackage {
     pub package_id: String,
@@ -279,6 +286,9 @@ pub struct StrikePackage {
     /// Last evaluated severity 0..1 (not sole truth; weather system writes).
     #[serde(default)]
     pub weather_severity: f32,
+    /// Set while no dry firing position is in reach; a load starts the wait again.
+    #[serde(skip)]
+    pub dry_wait: Option<DryWait>,
 }
 
 impl StrikePackage {
@@ -298,6 +308,7 @@ impl StrikePackage {
             weather_hold: false,
             weather_override: false,
             weather_severity: 0.0,
+            dry_wait: None,
         }
     }
 
@@ -311,6 +322,7 @@ impl StrikePackage {
         p.weather_hold = false;
         p.weather_override = false;
         p.weather_severity = 0.0;
+        p.dry_wait = None;
         for t in &mut p.targets {
             t.row_status = RowStatus::Waiting;
             t.salvos_fired = 0;

@@ -52,7 +52,8 @@ pub fn dispatch_strike_packages_system(
         if !matches!(
             pkg.status,
             PackageStatus::Active | PackageStatus::Pending | PackageStatus::Queued
-        ) {
+        ) || pkg.dry_wait.is_some()
+        {
             continue;
         }
 
@@ -223,7 +224,11 @@ pub fn dispatch_strike_packages_system(
 }
 
 /// Dry ground a platform can drive onto (the off-road field is zero on walls and off the map).
-fn can_stand(p: Vec2, offroad: Option<&OffroadSpeedField>, water: &WaterTileProbe) -> bool {
+pub(super) fn can_stand(
+    p: Vec2,
+    offroad: Option<&OffroadSpeedField>,
+    water: &WaterTileProbe,
+) -> bool {
     let tile = (p / TILE_METRES_GAMEPLAY).floor().as_ivec2();
     offroad.is_none_or(|f| f.mul_at(tile) > 0.0) && !water.is_water(tile.x, tile.y)
 }
@@ -234,7 +239,7 @@ const GOAL_BEARINGS_DEG: [f32; 12] =
 
 /// Where a mobile platform goes to reach a target: inside max range, and backed off a target
 /// that is closer than its minimum range. `None` when no spot at that distance can be stood on.
-fn firing_goal(
+pub(super) fn firing_goal(
     fc: &FireCapable,
     origin: Vec2,
     target: Vec2,
