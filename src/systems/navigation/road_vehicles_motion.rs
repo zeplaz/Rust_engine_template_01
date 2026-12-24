@@ -1204,24 +1204,59 @@ pub fn sync_truck_motion_waypoints_system(
     }
 }
 
-/// Metres either side of a truck over which its drawn heading turns through a bend.
-const BEND_EASE_M: f32 = 7.0;
+/// Metres either side of a truck over which its drawn path turns through a bend. Longer rounds the
+/// corner off too much; much shorter and a truck on the inside lane stands still while it turns.
+const BEND_EASE_M: f32 = 5.0;
 
-/// Heading along `points` (m) at `fraction`, eased through corners: a truck turns into a bend
-/// instead of snapping round at the vertex (its lane offset would jump sideways with it).
+/// Where a truck is drawn on `points` (m) at `fraction`, and its heading, eased through bends: the
+/// mean place of the route [`BEND_EASE_M`] either side and the line between that stretch's ends.
+/// The truck so moves the way it faces; its lane offset turns with it and never jumps. The window
+/// shrinks to nothing at the route's ends, so it starts and arrives on the exact points. Drawing
+/// only: progress along the route is not changed.
+#[must_use]
+pub fn eased_pose(points: &[Vec2], fraction: f32) -> Option<(Vec2, Vec2)> {
+    let plain = point_along_polyline(points, fraction)?;
+    let len = polyline_length(points);
+    let along = len * fraction.clamp(0.0, 1.0);
+    let ease = BEND_EASE_M.min(along).min(len - along);
+    if ease < 0.05 {
+        return Some(plain);
+    }
+    let (from, to) = (along - ease, along + ease);
+    // Summed as offsets from the plain place, which keeps centimetres on a long route.
+    let (mut sum, mut weight, mut start) = (Vec2::ZERO, 0.0, 0.0);
+    let mut ends: Option<(Vec2, Vec2)> = None;
+    for w in points.windows(2) {
+        let seg = w[0].distance(w[1]);
+        let (a, b) = (from.max(start), to.min(start + seg));
+        if b > a {
+            let at = |s: f32| w[0].lerp(w[1], (s - start) / seg) - plain.0;
+            let (pa, pb) = (at(a), at(b));
+            sum += (pa + pb) * 0.5 * (b - a);
+            weight += b - a;
+            ends = Some((ends.map_or(pa, |e| e.0), pb));
+        }
+        start += seg;
+        if start >= to {
+            break;
+        }
+    }
+    let Some((first, last)) = ends.filter(|_| weight > 0.0) else {
+        return Some(plain);
+    };
+    // A hairpin's two sides can cancel out: keep the plain heading there.
+    let chord = last - first;
+    let heading = if chord.length() > 0.01 { chord.normalize() } else { plain.1 };
+    Some((plain.0 + sum / weight, heading))
+}
+
+/// Heading of [`eased_pose`]; zero without a route.
 #[must_use]
 pub fn eased_heading(points: &[Vec2], fraction: f32) -> Vec2 {
-    let len = polyline_length(points);
-    if len < 1e-3 {
+    if polyline_length(points) < 1e-3 {
         return Vec2::ZERO;
     }
-    let at = |f: f32| point_along_polyline(points, f.clamp(0.0, 1.0));
-    let ease = BEND_EASE_M / len;
-    match (at(fraction - ease), at(fraction + ease), at(fraction)) {
-        // A hairpin's two ends can cancel out: keep the plain heading there.
-        (Some((_, a)), Some((_, b)), Some((_, plain))) => (a + b).try_normalize().unwrap_or(plain),
-        _ => Vec2::ZERO,
-    }
+    eased_pose(points, fraction).map_or(Vec2::ZERO, |(_, heading)| heading)
 }
 
 /// Move drawn trucks between order-sim ticks: managed trucks follow their confirmed position,

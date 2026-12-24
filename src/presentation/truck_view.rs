@@ -15,7 +15,7 @@ use crate::presentation::vehicle_atlas::{
 use crate::presentation::vehicle_grammar::VehicleGrammarRegistryRes;
 use crate::presentation::visual_asm::{VisualActionPhase, VisualActionState};
 use crate::systems::navigation::{
-    eased_heading, point_along_polyline, truck_leg_key, RoadVehicleKinematics, TruckMotionLeg,
+    eased_heading, eased_pose, point_along_polyline, truck_leg_key, RoadVehicleKinematics, TruckMotionLeg,
 };
 use crate::systems::sim_control::SimTimeMicros;
 
@@ -57,6 +57,7 @@ struct Placed {
 
 /// Point `along_m` metres along `route` (m); before the start it extends back along the first
 /// stretch, so a queue of trucks waiting to set off lines up behind the start instead of on it.
+/// Eased through bends like every truck drawn on a route.
 fn point_on_route(route: &[Vec2], along_m: f32) -> Option<(Vec2, Vec2)> {
     let total = crate::systems::navigation::polyline_length(route);
     if route.len() < 2 || total < 1e-3 {
@@ -66,7 +67,7 @@ fn point_on_route(route: &[Vec2], along_m: f32) -> Option<(Vec2, Vec2)> {
         let dir = route.iter().skip(1).map(|p| *p - route[0]).find(|d| d.length_squared() > 1e-6)?.normalize();
         return Some((route[0] + dir * along_m, dir));
     }
-    point_along_polyline(route, (along_m / total).clamp(0.0, 1.0))
+    eased_pose(route, (along_m / total).clamp(0.0, 1.0))
 }
 
 /// Spread trucks that would be drawn on top of each other (presentation only, sim untouched):
@@ -192,6 +193,11 @@ fn parked_xz(site_xz: Vec2, route_m: &[Vec2]) -> Vec2 {
 /// Right-hand side of a heading.
 fn right_of(dir: Vec2) -> Vec2 {
     Vec2::new(dir.y, -dir.x)
+}
+
+/// Place in the right-hand lane beside `at` on the route's centre line.
+fn in_lane(at: Vec2, heading: Vec2) -> Vec2 {
+    at + right_of(heading) * TRUCK_LANE_OFFSET_M
 }
 
 /// Where a standing truck is drawn and which way it faces: pulled over beside the road it drove in
@@ -374,7 +380,10 @@ pub fn sync_truck_presentation(
                             .then_some(if v.road_trip.is_some() { leg.shown_fraction } else { leg.draw_fraction })
                     })
                     .flatten();
-                let driven = on_leg.and_then(|f| point_along_polyline(&wp.points, f));
+                // A train's engine stays on the rails its wagons follow; trucks ease through bends.
+                let driven = on_leg.and_then(|f| {
+                    if is_rail { point_along_polyline(&wp.points, f) } else { eased_pose(&wp.points, f) }
+                });
                 // With the nav layer on, a truck without a planned route (not planned yet, or no
                 // way there) waits at its origin site: the site-to-site lerp drew it gliding in a
                 // straight line over rivers and hills. A truck standing at a site (loading,
@@ -500,12 +509,7 @@ pub fn sync_truck_presentation(
     space_out(&mut placed, &mut index.stand_slots);
     for p in placed {
         let Ok((_, mut tf, ..)) = q.get_mut(p.entity) else { continue };
-        let lane = if p.is_rail || (p.along.is_none() && !p.confirmed) {
-            Vec2::ZERO
-        } else {
-            right_of(p.heading) * TRUCK_LANE_OFFSET_M
-        };
-        let pos = p.at + lane;
+        let pos = if p.is_rail || (p.along.is_none() && !p.confirmed) { p.at } else { in_lane(p.at, p.heading) };
         tf.translation.x = pos.x;
         tf.translation.y = pos.y;
     }
@@ -519,6 +523,7 @@ pub struct ParkedHeading(pub Vec2);
 /// Depot yards and the truck lots that park for them (read only).
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct YardBays<'w, 's> {
+    sites: Query<'w, 's, &'static crate::economy::logistics::orders::LogisticsOrderSite>,
     yards: Query<
         'w,
         's,
@@ -538,9 +543,11 @@ pub struct YardBays<'w, 's> {
 #[derive(Component, Debug, Clone, Copy)]
 pub struct InDepotShed;
 
-/// Fastest a truck is drawn moving between a yard bay and the road (m per sim second): a little
-/// above any truck, so it catches up with one that has already left.
-const YARD_DRIVE_MPS: f32 = 24.0;
+/// Speed a truck is drawn pulling out of its yard bay (m per sim second): a little above any truck,
+/// so it catches up with one that has already left.
+const YARD_PULL_OUT_MPS: f32 = 16.0;
+/// Speed a truck is drawn driving to its bay (m per sim second): slower than on the road.
+const YARD_PARK_MPS: f32 = 8.0;
 /// Farther than any yard reaches (m): a move this long is a loaded save, not a drive.
 const YARD_DRIVE_MAX_M: f32 = 500.0;
 
@@ -558,11 +565,13 @@ pub struct YardDrive {
     stood: bool,
     /// Idle without a bay for this long (sim seconds).
     bayless_s: f32,
+    /// Has had a bay before.
+    parked_once: bool,
 }
 
 impl YardDrive {
     fn start(at: Vec2, bay: Option<Vec2>) -> Self {
-        Self { at, bay, driving: false, stood: false, bayless_s: 0.0 }
+        Self { at, bay, driving: false, stood: false, bayless_s: 0.0, parked_once: bay.is_some() }
     }
 
     /// Whether an idle truck is out of sight this frame. One already in the shed stays there; one
@@ -655,6 +664,11 @@ pub fn park_trucks_in_yard_bays(
         let lot = entity.and_then(|e| yards.yards.get(*e).ok()).map(|y| {
             crate::construction::site_staging::site_bays(y, yards.lots.iter())
         });
+        // A depot whose yard is not laid yet: nobody stands on its junction, busy or not.
+        let no_yard_yet = lot.is_none()
+            && entity
+                .and_then(|e| yards.sites.get(*e).ok())
+                .is_some_and(|s| s.role == crate::economy::logistics::orders::SiteRole::Depot);
         ids.sort_unstable_by_key(|v| v.0);
         for (id, bay) in assign_bays(&ids, lot.as_deref().unwrap_or_default(), &held) {
             match bay {
@@ -662,7 +676,7 @@ pub fn park_trucks_in_yard_bays(
                     bay_of.insert(id, Some(b));
                 }
                 // Only idle trucks wait out of sight; a working one stays on the road.
-                None if is_depot_idle(&sim, id) => {
+                None if no_yard_yet || is_depot_idle(&sim, id) => {
                     bay_of.insert(id, None);
                 }
                 None => {}
@@ -672,14 +686,21 @@ pub fn park_trucks_in_yard_bays(
     let now = time.map_or(0, |t| t.0);
     let sim_secs = now.saturating_sub(*last_micros) as f32 / 1e6;
     *last_micros = now;
-    let reach = sim_secs * registry.travel.seconds_per_tick * YARD_DRIVE_MPS;
+    let secs = sim_secs * registry.travel.seconds_per_tick;
     for (e, tp, mut tf, heading, in_shed, drive) in &mut trucks {
         let slot = bay_of.get(&tp.vehicle_id);
         // Where the truck belongs this frame: its bay, else where the road places it.
         let bay = slot.copied().flatten().map(|b| b * tm);
         let road = tf.translation.truncate();
         let idle_without_bay = matches!(slot, Some(None));
+        let reach = secs * if bay.is_some() { YARD_PARK_MPS } else { YARD_PULL_OUT_MPS };
         let (hide, (at, way)) = if let Some(mut drive) = drive {
+            if in_shed && bay.is_some() && !drive.parked_once {
+                // The yard has just been laid and nobody has seen this truck yet: it stands in its
+                // bay from the start.
+                *drive = YardDrive::start(bay.unwrap_or(road), bay);
+            }
+            drive.parked_once |= bay.is_some();
             let hide = drive.goes_in_shed(idle_without_bay, in_shed, sim_secs);
             let off_bay = if idle_without_bay && !hide { drive.lingers_at(road) } else { road };
             let place = drive.follow(bay.unwrap_or(off_bay), bay, reach);
@@ -862,6 +883,37 @@ mod spacing_tests {
             off_road: false,
             along: Some((7, along)),
             route: route.to_vec(),
+        }
+    }
+
+    /// Through bends a truck in its lane moves the way it faces: no sideways hop, no step back,
+    /// and it still starts and arrives exactly where the route does.
+    #[test]
+    fn a_truck_in_its_lane_does_not_hop_sideways_in_a_bend() {
+        const STEP_M: f32 = 0.8;
+        let corner = Vec2::new(40.3, 0.0);
+        let right = vec![Vec2::ZERO, corner, Vec2::new(40.3, -40.0)];
+        let left = vec![Vec2::ZERO, corner, Vec2::new(40.3, 40.0)];
+        let s_bend = vec![Vec2::ZERO, corner, Vec2::new(40.3, -8.0), Vec2::new(80.0, -8.0)];
+        let u_bend = vec![Vec2::ZERO, corner, Vec2::new(40.3, -8.0), Vec2::new(0.0, -8.0)];
+        for route in [right, left, s_bend, u_bend] {
+            let len = crate::systems::navigation::polyline_length(&route);
+            let pose = |along: f32| {
+                let (at, heading) = point_on_route(&route, along).expect("on the route");
+                (in_lane(at, heading), heading)
+            };
+            let (mut at, mut heading) = pose(0.0);
+            for i in 1..=(len / STEP_M) as usize {
+                let (next, turned) = pose(i as f32 * STEP_M);
+                let (step, facing) = (next - at, (heading + turned).normalize());
+                assert!(step.dot(right_of(facing)).abs() < 0.05, "hopped sideways at step {i} of {route:?}: {step}");
+                assert!(step.dot(facing) > 0.0, "went backwards at step {i} of {route:?}: {step}");
+                assert!(step.length() < 1.5 * STEP_M, "jumped at step {i} of {route:?}: {step}");
+                assert!(heading.angle_to(turned).abs() < 0.25, "snapped round at step {i} of {route:?}");
+                (at, heading) = (next, turned);
+            }
+            let ends = (point_on_route(&route, 0.0).unwrap().0, point_on_route(&route, len).unwrap().0);
+            assert!(ends.0.distance(route[0]) < 1e-3 && ends.1.distance(route[route.len() - 1]) < 1e-3);
         }
     }
 

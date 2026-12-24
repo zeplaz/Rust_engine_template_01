@@ -72,8 +72,53 @@ impl PixelWorldRoadSurface {
             }
             let t = (p - s.a).dot(d) / len2;
             let lateral = (p - (s.a + d * t.clamp(0.0, 1.0))).length();
-            ((0.0..=1.0).contains(&t) && lateral <= s.half_width + 0.1).then(|| prof.height(t))
+            // Pieces of one deck meet at a slight angle: no gap on the outer side of the joint.
+            let slack = 0.05 / len2.sqrt();
+            ((-slack..=1.0 + slack).contains(&t) && lateral <= s.half_width + 0.1).then(|| prof.height(t))
         })
+    }
+
+    /// Deck a vehicle driving along `along` stands on at `p`: top height and gradient (rise per
+    /// tile). Where roads cross, the deck of the road it drives on, never the one passing over it.
+    /// Without a direction any deck under `p` counts.
+    #[must_use]
+    fn deck_under_vehicle(&self, p: Vec2, along: Option<Vec2>) -> Option<(f32, Vec2)> {
+        /// A deck this far across the driving direction (cosine) belongs to another road.
+        const ACROSS: f32 = 0.35;
+        /// A road on the ground must follow the driving direction better by this much (cosine):
+        /// detail lines drawn along a bridge do not take the vehicle off its deck.
+        const CLEARLY_BETTER: f32 = 0.03;
+        /// Half a wheelbase (tiles): the body tilts over a slope break instead of snapping.
+        const HALF_BASE: f32 = 0.2;
+        let mut deck: Option<(f32, f32, f32, Vec2)> = None;
+        let mut ground_fit = f32::NEG_INFINITY;
+        for s in &self.0 {
+            let d = s.b - s.a;
+            let len = d.length();
+            if len < 1e-3 {
+                continue;
+            }
+            let t = ((p - s.a).dot(d) / (len * len)).clamp(0.0, 1.0);
+            // Measured to the stretch's end too, so the outer lane of a bend keeps its deck.
+            let dist = p.distance(s.a + d * t);
+            if dist > s.half_width + 0.1 {
+                continue;
+            }
+            let fit = along.map_or(1.0, |h| (h.dot(d) / len).abs());
+            let Some(prof) = s.deck else {
+                ground_fit = ground_fit.max(fit);
+                continue;
+            };
+            let score = dist + 4.0 * (1.0 - fit);
+            if fit < ACROSS || deck.is_some_and(|(best, ..)| best <= score) {
+                continue;
+            }
+            let step = HALF_BASE / len;
+            let rise = (prof.height(t + step) - prof.height(t - step)) / (2.0 * HALF_BASE);
+            deck = Some((score, fit, prof.height(t), d / len * rise));
+        }
+        deck.filter(|(_, fit, ..)| along.is_none() || ground_fit <= fit + CLEARLY_BETTER)
+            .map(|(_, _, height, gradient)| (height, gradient))
     }
 }
 
@@ -137,6 +182,9 @@ pub(crate) fn publish_pixel_world_road_surface(
 ) {
     let mut segs = Vec::new();
     if let (true, Some(req)) = (pixel_world_on(&mode, &cam, &field), requests) {
+        let mut heights = super::layers::RoadHeights::new(&field, false);
+        let pieces = super::layers::committed_pieces(&req);
+        let decks = super::layers::bridge_decks(&field, bridges.as_deref(), &pieces, &mut heights);
         for p in req.paths.iter().filter(|p| p.committed) {
             let a = crate::gui::tactical::map_camera::map_plane_horizontal_xy(p.start);
             let b = crate::gui::tactical::map_camera::map_plane_horizontal_xy(p.end);
@@ -151,19 +199,25 @@ pub(crate) fn publish_pixel_world_road_surface(
             let tier = p.look.road.map(|r| r.tier).unwrap_or(crate::infrastructure::RoadTier::Track);
             let tile_a = IVec2::new(a.x.floor() as i32, a.y.floor() as i32);
             let tile_b = IVec2::new(b.x.floor() as i32, b.y.floor() as i32);
-            // Same deck span the path layer draws (road either side of it); a failed bridge has
-            // no deck to stand on.
-            let fallen = bridges.as_deref().and_then(|bk| bk.on_stretch(a, b)).is_some_and(|r| r.fallen_sections() > 0);
-            match super::layers::committed_deck_span(&field, bridges.as_deref(), a, b) {
-                Some(span) => {
-                    for (s, e) in [(a, span.a), (span.b, b)] {
-                        if (e - s).length_squared() >= 1e-4 {
-                            segs.push(RoadSurfaceSeg { a: s, b: e, half_width, deck: None, lit, tier, tile_a, tile_b, fallen });
-                        }
-                    }
-                    segs.push(RoadSurfaceSeg { a: span.a, b: span.b, half_width, deck: (!fallen).then_some(span.profile), lit, tier, tile_a, tile_b, fallen });
+            // Same decks the path layer draws (road either side of them); a failed bridge has no
+            // deck to stand on.
+            let on = super::layers::committed_decks(&field, bridges.as_deref(), &decks, a, b);
+            let down = |i: Option<usize>| {
+                i.and_then(|i| bridges.as_deref()?.bridges.get(i)).is_some_and(|r| r.fallen_sections() > 0)
+            };
+            let any_down = on.iter().any(|d| down(d.bridge));
+            let seg = |a, b, deck, fallen| RoadSurfaceSeg { a, b, half_width, deck, lit, tier, tile_a, tile_b, fallen };
+            let mut from = a;
+            for d in &on {
+                if (d.span.a - from).length_squared() >= 1e-4 {
+                    segs.push(seg(from, d.span.a, None, any_down));
                 }
-                None => segs.push(RoadSurfaceSeg { a, b, half_width, deck: None, lit, tier, tile_a, tile_b, fallen }),
+                let fallen = down(d.bridge);
+                segs.push(seg(d.span.a, d.span.b, (!fallen).then_some(d.span.profile), fallen));
+                from = d.span.b;
+            }
+            if (b - from).length_squared() >= 1e-4 {
+                segs.push(seg(from, b, None, any_down));
             }
         }
     }
@@ -199,9 +253,90 @@ pub(crate) struct TruckLayerState {
     greybox_entity: Option<Entity>,
 }
 
-/// Heading for a voxel truck/train box: the route stretch the vehicle is on (follows bends);
-/// else kinematics (set once per leg); rail idle → north (DamFlood west-bank yard rail is N–S).
-/// Never use Transform.rotation — iso sprites force identity.
+/// Stretch of a driven route a vehicle is on.
+#[derive(Clone, Copy)]
+struct RouteStretch {
+    index: usize,
+    /// Tiles from the stretch's start.
+    along: f32,
+    /// Tiles from the route's centre line.
+    dist: f32,
+    dir: Vec2,
+}
+
+/// Nearest stretch of `route` to `pos` (the truck sits a lane offset beside it). `facing` settles
+/// which one where the route crosses itself or doubles back.
+fn route_stretch_at(route: &[Vec2], pos: Vec2, facing: Option<Vec2>) -> Option<RouteStretch> {
+    /// Tiles a stretch at right angles to `facing` counts as farther away: just over a lane offset.
+    const TURNED_AWAY: f32 = 0.2;
+    let mut best: Option<(f32, RouteStretch)> = None;
+    for (index, w) in route.windows(2).enumerate() {
+        let d = w[1] - w[0];
+        let len = d.length();
+        if len < 1e-3 {
+            continue;
+        }
+        let dir = d / len;
+        let along = (pos - w[0]).dot(dir).clamp(0.0, len);
+        let dist = (w[0] + dir * along).distance(pos);
+        let score = dist + facing.map_or(0.0, |f| TURNED_AWAY * (1.0 - f.dot(dir)));
+        if best.is_none_or(|(b, _)| score < b) {
+            best = Some((score, RouteStretch { index, along, dist, dir }));
+        }
+    }
+    best.map(|(_, s)| s)
+}
+
+/// Heading at `pos` turned smoothly through the bends of `route` next to stretch `on`: the mean
+/// direction of the road within [`BEND_REACH`], nearer parts counting more. Only road joined to
+/// `on` counts, not another part of the route crossing over or under it.
+fn heading_through_bend(route: &[Vec2], pos: Vec2, on: RouteStretch) -> Vec2 {
+    /// Tiles either side of the vehicle: one truck length.
+    const BEND_REACH: f32 = 0.5;
+    let reach2 = BEND_REACH * BEND_REACH;
+    // Stretch direction times the integral of `reach2 - distance squared` over its part in reach.
+    let pull = |i: usize| -> Vec2 {
+        let d = route[i + 1] - route[i];
+        let len = d.length();
+        if len < 1e-6 {
+            return Vec2::ZERO;
+        }
+        let dir = d / len;
+        let foot = (pos - route[i]).dot(dir);
+        let half2 = reach2 - (route[i] + dir * foot).distance_squared(pos);
+        if half2 <= 0.0 {
+            return Vec2::ZERO;
+        }
+        let half = half2.sqrt();
+        let (from, to) = ((-foot).max(-half), (len - foot).min(half));
+        if to <= from {
+            return Vec2::ZERO;
+        }
+        let sum = |u: f32| half2 * u - u * u * u / 3.0;
+        dir * (sum(to) - sum(from))
+    };
+    let near = |i: usize| route[i].distance_squared(pos) < reach2;
+    let mut total = pull(on.index);
+    let mut i = on.index;
+    while i > 0 && near(i) {
+        i -= 1;
+        total += pull(i);
+    }
+    let mut i = on.index + 1;
+    while i + 1 < route.len() && near(i) {
+        total += pull(i);
+        i += 1;
+    }
+    // Beside the road, or a hairpin whose two sides cancel out: the stretch itself.
+    if total.length() < 0.05 * reach2 * BEND_REACH {
+        return on.dir;
+    }
+    total.normalize()
+}
+
+/// Heading for a voxel truck/train box: along the route where the vehicle is, turning through
+/// bends; else kinematics (set once per leg); rail idle → north (DamFlood west-bank yard rail is
+/// N–S). Never use Transform.rotation — iso sprites force identity.
 #[must_use]
 pub(crate) fn vehicle_draw_heading(
     kin: Option<&RoadVehicleKinematics>,
@@ -209,24 +344,9 @@ pub(crate) fn vehicle_draw_heading(
     pos: Vec2,
     is_rail: bool,
 ) -> Vec2 {
-    // Nearest stretch of the driven route (the truck sits a lane offset beside it).
-    let mut best: Option<(f32, Vec2)> = None;
-    for w in route.windows(2) {
-        let d = w[1] - w[0];
-        let len2 = d.length_squared();
-        if len2 < 1e-6 {
-            continue;
-        }
-        let t = ((pos - w[0]).dot(d) / len2).clamp(0.0, 1.0);
-        let dist = (w[0] + d * t).distance(pos);
-        if best.is_none_or(|(bd, _)| dist < bd) {
-            best = Some((dist, d / len2.sqrt()));
-        }
-    }
-    if let Some((dist, h)) = best {
-        if dist < 2.0 {
-            return h;
-        }
+    let facing = kin.and_then(|k| k.heading.try_normalize());
+    if let Some(on) = route_stretch_at(route, pos, facing).filter(|on| on.dist < 2.0) {
+        return heading_through_bend(route, pos, on);
     }
     if let Some(k) = kin {
         if k.heading.length_squared() > 1e-4 {
@@ -255,23 +375,13 @@ pub fn trail_along(points: &[Vec2], pos: Vec2, dir: Vec2, back: &[f32]) -> Vec<(
     if points.len() < 2 {
         return straight();
     }
-    // Nearest stretch to the engine, and how far along it the engine is.
-    let mut best = (f32::INFINITY, 0usize, 0.0f32);
-    for (i, w) in points.windows(2).enumerate() {
-        let d = w[1] - w[0];
-        let len2 = d.length_squared().max(1e-6);
-        let t = ((pos - w[0]).dot(d) / len2).clamp(0.0, 1.0);
-        let dist = (w[0] + d * t).distance(pos);
-        if dist < best.0 {
-            best = (dist, i, t * len2.sqrt());
-        }
-    }
-    if best.0 > 2.0 {
+    // The stretch the engine is on, and how far along it the engine is.
+    let Some(on) = route_stretch_at(points, pos, Some(dir)).filter(|on| on.dist <= 2.0) else {
         return straight();
-    }
+    };
     back.iter()
         .map(|b| {
-            let (mut i, mut along, mut left) = (best.1, best.2, *b);
+            let (mut i, mut along, mut left) = (on.index, on.along, *b);
             loop {
                 let (a, c) = (points[i], points[i + 1]);
                 let seg = a.distance(c).max(1e-6);
@@ -328,6 +438,18 @@ fn stamp_vehicle_voxel(
     }
     buf.indices
         .extend(mesh.indices.iter().map(|i| base + *i));
+}
+
+/// Tilt the vertices stamped since `from` about `p` by `gradient` (rise per tile), so a vehicle on
+/// a bridge ramp keeps both ends on the deck.
+fn tilt_with_road(buf: &mut MeshBuf, from: usize, p: Vec2, gradient: Vec2) {
+    if gradient == Vec2::ZERO {
+        return;
+    }
+    for v in &mut buf.positions[from..] {
+        // World z is minus tile y.
+        v[1] += gradient.dot(Vec2::new(v[0], -v[2]) - p);
+    }
 }
 
 fn push_greybox_box(buf: &mut MeshBuf, p: Vec2, dir: Vec2, half_len: f32, base: f32, tall: f32, top: [f32; 4], side: [f32; 4]) {
@@ -499,6 +621,11 @@ pub(crate) fn sync_pixel_world_trucks(
             .unwrap_or_default();
         // Parked in a yard bay: nose along the bay, not along the last leg driven.
         let dir = parked.map_or_else(|| vehicle_draw_heading(kin, &route, pos, tp.wagons > 0), |h| h.0);
+        // Direction of the road under it, which tells its deck from one it passes under.
+        let facing = kin.and_then(|k| k.heading.try_normalize());
+        let on_road = route_stretch_at(&route, pos, facing)
+            .filter(|on| parked.is_none() && on.dist < 2.0)
+            .map(|on| on.dir);
         let family = voxel
             .map(|v| v.family_id.as_str())
             .unwrap_or("civ_truck_01");
@@ -506,31 +633,28 @@ pub(crate) fn sync_pixel_world_trucks(
 
         let damage = voxel.map(|v| v.damage).unwrap_or_default();
 
-        let mut place = |family: &str, state: VehicleMeshState, damage: DamageLook, p: Vec2, heading: Vec2, grey_idx: u8, half_len: f32, tall: f32| {
-            let base_h = ctx
+        let mut place = |family: &str, state: VehicleMeshState, damage: DamageLook, p: Vec2, heading: Vec2, along: Option<Vec2>, grey_idx: u8, half_len: f32, tall: f32| {
+            let (base_h, gradient) = ctx
                 .road
-                .deck_height_at(p)
-                .unwrap_or_else(|| road_height_at(&ctx.field, p));
+                .deck_under_vehicle(p, along)
+                .unwrap_or_else(|| (road_height_at(&ctx.field, p), Vec2::ZERO));
             if let Some(mesh) = ctx.catalog.get(family, state) {
                 let key: TruckLookKey = (family.to_string(), state, damage.mesh_key());
                 let mesh = if key.2.any() { damaged_mesh(damaged, mesh, &key) } else { mesh };
-                stamp_vehicle_voxel(
-                    buckets.entry(key).or_default(),
-                    mesh,
-                    p,
-                    heading,
-                    base_h,
-                    tm,
-                    upm,
-                );
+                let buf = buckets.entry(key).or_default();
+                let from = buf.positions.len();
+                stamp_vehicle_voxel(buf, mesh, p, heading, base_h, tm, upm);
+                tilt_with_road(buf, from, p, gradient);
             } else {
                 let (top, side) = colours[usize::from(grey_idx)];
+                let from = greybox.positions.len();
                 push_greybox_box(&mut greybox, p, heading, half_len, base_h, tall, top, side);
+                tilt_with_road(&mut greybox, from, p, gradient);
             }
         };
 
         if tp.wagons == 0 {
-            place(family, mesh_state, damage, pos, dir, 0, 0.42, 0.55);
+            place(family, mesh_state, damage, pos, dir, on_road, 0, 0.42, 0.55);
             continue;
         }
         let wagons = if route.len() >= 2 { tp.wagons } else { 0 };
@@ -540,6 +664,7 @@ pub(crate) fn sync_pixel_world_trucks(
             damage,
             pos,
             dir,
+            on_road,
             1,
             0.48,
             0.42,
@@ -548,7 +673,8 @@ pub(crate) fn sync_pixel_world_trucks(
             let backs: Vec<f32> = (1..=wagons).map(|k| CAR_GAP * f32::from(k)).collect();
             for (p, h) in trail_along(&route, pos, dir, &backs) {
                 // The damage is the engine's own; what it pulls is whole.
-                place("train_wagon_01", mesh_state, DamageLook::default(), p, h, 2, 0.42, 0.42);
+                let turned = route_stretch_at(&route, p, Some(h)).map_or(h, |on| heading_through_bend(&route, p, on));
+                place("train_wagon_01", mesh_state, DamageLook::default(), p, turned, Some(h), 2, 0.42, 0.42);
             }
         }
     }
@@ -655,6 +781,59 @@ mod tests {
         let route = [Vec2::ZERO, Vec2::new(5.0, 0.0), Vec2::new(5.0, 5.0)];
         let h = vehicle_draw_heading(Some(&kin), &route, Vec2::new(5.1, 3.0), false);
         assert!((h - Vec2::Y).length() < 1e-4, "{h:?}");
+    }
+
+    /// Driving a right-angle turn in its lane, a truck turns a little each step and ends up along
+    /// the new road.
+    #[test]
+    fn draw_heading_turns_through_a_right_angle_without_a_snap() {
+        let route = [Vec2::ZERO, Vec2::new(5.0, 0.0), Vec2::new(5.0, 5.0)];
+        for lane in [0.0, 0.1] {
+            // Inside lane of the left turn: the two lane lines meet at (5 - lane, lane).
+            let place = |s: f32| {
+                if s < 5.0 - lane { Vec2::new(s, lane) } else { Vec2::new(5.0 - lane, lane + s - (5.0 - lane)) }
+            };
+            let mut last = vehicle_draw_heading(None, &route, place(3.0), false);
+            assert!(last.distance(Vec2::X) < 1e-4);
+            for i in 1..=80 {
+                let h = vehicle_draw_heading(None, &route, place(3.0 + i as f32 * 0.05), false);
+                assert!((h.length() - 1.0).abs() < 1e-3);
+                assert!(last.angle_to(h).abs() < 0.2, "lane {lane}: snapped at step {i}: {last} to {h}");
+                last = h;
+            }
+            assert!(last.distance(Vec2::Y) < 1e-4);
+        }
+    }
+
+    /// One road passes over another: each truck keeps to its own, all the way across.
+    #[test]
+    fn a_truck_keeps_its_own_deck_height_at_a_stacked_crossing() {
+        let seg = |a, b, deck| RoadSurfaceSeg {
+            a,
+            b,
+            half_width: 0.4,
+            deck,
+            lit: false,
+            tier: crate::infrastructure::RoadTier::Gravel,
+            tile_a: IVec2::ZERO,
+            tile_b: IVec2::ZERO,
+            fallen: false,
+        };
+        let deck = super::super::layers::DeckProfile { ha: 1.0, top: 2.0, hb: 1.0, t0: 0.4, t1: 0.6, u0: 0.0, u1: 1.0 };
+        let over = seg(Vec2::new(0.0, 5.0), Vec2::new(10.0, 5.0), Some(deck));
+        let under = seg(Vec2::new(5.0, 0.0), Vec2::new(5.0, 10.0), None);
+        for road in [PixelWorldRoadSurface(vec![over, under]), PixelWorldRoadSurface(vec![under, over])] {
+            for i in 0..=20 {
+                let off = i as f32 * 0.1 - 1.0;
+                let below = road.deck_under_vehicle(Vec2::new(5.1, 5.0 + off), Some(Vec2::Y));
+                assert_eq!(below, None, "lifted onto the deck above at {off}");
+                let (h, _) = road.deck_under_vehicle(Vec2::new(5.0 + off, 4.9), Some(Vec2::X)).expect("on the deck");
+                assert!((h - 2.0).abs() < 1e-4, "fell off its deck at {off}: {h}");
+            }
+            // On the ramp the body follows the slope: one unit up over four tiles.
+            let (h, up) = road.deck_under_vehicle(Vec2::new(2.0, 5.0), Some(Vec2::X)).expect("on the ramp");
+            assert!((h - 1.5).abs() < 1e-4 && up.distance(Vec2::new(0.25, 0.0)) < 1e-4, "{h} {up}");
+        }
     }
 
     fn vehicle(seed: u64) -> VehicleVoxelMesh {

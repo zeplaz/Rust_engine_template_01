@@ -13,11 +13,14 @@ use super::layers::{drape, layer, mix64, pixel_world_on, road_height_at, LayerAs
 use super::road_mesh::FlatTris;
 use crate::construction::corridor_works::{CorridorWorksBook, CorridorWorksSite};
 use crate::construction::lots::LotPaintGhost;
-use crate::construction::site_staging::{DepotYard, LotPlan, SiteStagingArea, YARD_BAY_L, YARD_BAY_W};
+use crate::construction::site_staging::{DepotYard, LotPlan, SiteStagingArea, YardTier, YARD_BAY_L, YARD_BAY_W};
 use crate::strategic::SiteFootprint;
 use crate::gui::WorldPresentationMode;
 
-/// Lot surface, bay paint and kerb colours.
+/// Gravel lot: loose stone, bays marked in lime instead of paint.
+const GRAVEL_LOT_RGBA: [f32; 4] = [0.52, 0.49, 0.43, 1.0];
+const GRAVEL_MARK_RGBA: [f32; 4] = [0.72, 0.70, 0.63, 1.0];
+/// Paved lot surface, bay paint and kerb colours.
 const LOT_RGBA: [f32; 4] = [0.30, 0.31, 0.33, 1.0];
 const PAINT_RGBA: [f32; 4] = [0.92, 0.92, 0.86, 1.0];
 const KERB_RGBA: [f32; 4] = [0.55, 0.55, 0.52, 1.0];
@@ -57,13 +60,17 @@ fn quad(flat: &mut FlatTris, lo: Vec2, hi: Vec2, z: f32, col: [f32; 4]) {
     flat.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
 }
 
-/// Flat triangles for one yard: slab, storage strip, kerb round it (lit when `selected`), a line
+/// Flat triangles for one yard: slab in its surface, storage strip, kerb round it (lit when `selected`), a line
 /// either side of every bay.
-pub(crate) fn yard_tris(lot: &DepotYard, selected: bool, flat: &mut FlatTris) {
-    quad(flat, lot.lo, lot.hi, LOT_Z, LOT_RGBA);
+pub(crate) fn yard_tris(lot: &DepotYard, tier: YardTier, selected: bool, flat: &mut FlatTris) {
+    let (ground, paint) = match tier {
+        YardTier::Gravel => (GRAVEL_LOT_RGBA, GRAVEL_MARK_RGBA),
+        YardTier::Paved => (LOT_RGBA, PAINT_RGBA),
+    };
+    quad(flat, lot.lo, lot.hi, LOT_Z, ground);
     if lot.store_hi.y > lot.store_lo.y {
         quad(flat, lot.store_lo, lot.store_hi, PAINT_Z, STORE_RGBA);
-        quad(flat, lot.store_lo, Vec2::new(lot.store_hi.x, lot.store_lo.y + PAINT_W), PAINT_Z, PAINT_RGBA);
+        quad(flat, lot.store_lo, Vec2::new(lot.store_hi.x, lot.store_lo.y + PAINT_W), PAINT_Z, paint);
     }
     let (lo, hi) = (lot.lo, lot.hi);
     let kerb = if selected { KERB_SELECTED_RGBA } else { KERB_RGBA };
@@ -76,18 +83,18 @@ pub(crate) fn yard_tris(lot: &DepotYard, selected: bool, flat: &mut FlatTris) {
         let (y0, y1) = (b.y - YARD_BAY_L * 0.5, b.y + YARD_BAY_L * 0.5);
         for x in [b.x - YARD_BAY_W * 0.5, b.x + YARD_BAY_W * 0.5] {
             let x = x.clamp(lo.x + PAINT_W * 0.5, hi.x - PAINT_W * 0.5);
-            quad(flat, Vec2::new(x - PAINT_W * 0.5, y0), Vec2::new(x + PAINT_W * 0.5, y1), PAINT_Z, PAINT_RGBA);
+            quad(flat, Vec2::new(x - PAINT_W * 0.5, y0), Vec2::new(x + PAINT_W * 0.5, y1), PAINT_Z, paint);
         }
         // Stop line at the bay head (aisle side).
-        quad(flat, Vec2::new(b.x - YARD_BAY_W * 0.5, y1 - PAINT_W), Vec2::new(b.x + YARD_BAY_W * 0.5, y1), PAINT_Z, PAINT_RGBA);
+        quad(flat, Vec2::new(b.x - YARD_BAY_W * 0.5, y1 - PAINT_W), Vec2::new(b.x + YARD_BAY_W * 0.5, y1), PAINT_Z, paint);
     }
 }
 
 /// The lot tool's ghost: the lot it would lay (lit kerb, bays) when it fits, a red slab when not.
-pub(crate) fn ghost_tris(plan: &LotPlan, fits: bool, flat: &mut FlatTris) {
+pub(crate) fn ghost_tris(plan: &LotPlan, tier: YardTier, fits: bool, flat: &mut FlatTris) {
     let Some(lot) = DepotYard::over(&plan.tiles()) else { return };
     if fits {
-        yard_tris(&lot, true, flat);
+        yard_tris(&lot, tier, true, flat);
     } else {
         quad(flat, lot.lo, lot.hi, PAINT_Z, GHOST_BAD_RGBA);
     }
@@ -118,7 +125,7 @@ pub(crate) fn pad_tris(pad: &SiteStagingArea, flat: &mut FlatTris) {
 /// What the yard layer draws (truck-yard presentation reads only).
 #[derive(SystemParam)]
 pub(crate) struct YardLayerReads<'w, 's> {
-    yards: Query<'w, 's, (Entity, &'static DepotYard)>,
+    yards: Query<'w, 's, (Entity, &'static DepotYard, Option<&'static YardTier>)>,
     /// Works sites' laydown pads, drawn only while the site is still being built, and the drop-off
     /// yards of roads and railways under construction.
     pads: Query<
@@ -152,14 +159,16 @@ pub(crate) fn sync_pixel_world_yards(
     let q = |v: f32| (v * 64.0).round() as i64 as u64;
     let selected = focus.as_deref().and_then(|f| f.tracked_entity);
     let mut key = mix64(field.ground_revision);
-    let mut lots: Vec<(bool, &DepotYard)> = yards.iter().map(|(e, l)| (Some(e) == selected, l)).collect();
+    let mut lots: Vec<(bool, &DepotYard, YardTier)> =
+        yards.iter().map(|(e, l, tier)| (Some(e) == selected, l, tier.copied().unwrap_or_default())).collect();
     lots.sort_by(|a, b| a.1.lo.x.total_cmp(&b.1.lo.x).then(a.1.lo.y.total_cmp(&b.1.lo.y)));
-    for (sel, l) in &lots {
+    for (sel, l, tier) in &lots {
         key = mix64(key ^ q(l.lo.x) ^ q(l.lo.y) << 16 ^ q(l.hi.x) << 32 ^ q(l.hi.y) << 48 ^ u64::from(*sel) << 63);
+        key = mix64(key ^ *tier as u64);
     }
-    let ghost_now = ghost.as_deref().and_then(|g| g.plan.map(|p| (p, g.fits())));
-    if let Some((p, fits)) = ghost_now {
-        key = mix64(key ^ 0x6057 ^ (p.lo.x as u64) << 8 ^ (p.lo.y as u64) << 20 ^ (p.hi.x as u64) << 32 ^ (p.hi.y as u64) << 44 ^ u64::from(fits) << 60);
+    let ghost_now = ghost.as_deref().and_then(|g| g.plan.map(|p| (p, g.fits(), g.tier)));
+    if let Some((p, fits, tier)) = ghost_now {
+        key = mix64(key ^ 0x6057 ^ (p.lo.x as u64) << 8 ^ (p.lo.y as u64) << 20 ^ (p.hi.x as u64) << 32 ^ (p.hi.y as u64) << 44 ^ u64::from(fits) << 60 ^ (tier as u64) << 61);
     }
     // A finished building's pad is gone (built over / tidied); only works in progress show one.
     let pads: Vec<&SiteStagingArea> =
@@ -175,11 +184,11 @@ pub(crate) fn sync_pixel_world_yards(
     for pad in pads {
         pad_tris(pad, &mut flat);
     }
-    for (sel, l) in lots {
-        yard_tris(l, sel, &mut flat);
+    for (sel, l, tier) in lots {
+        yard_tris(l, tier, sel, &mut flat);
     }
-    if let Some((p, fits)) = ghost_now {
-        ghost_tris(&p, fits, &mut flat);
+    if let Some((p, fits, tier)) = ghost_now {
+        ghost_tris(&p, tier, fits, &mut flat);
     }
     let buf = drape(&flat.positions, &flat.colors, &flat.indices, |p| road_height_at(field.as_ref(), p));
     let material = state
@@ -470,7 +479,7 @@ mod tests {
         let tiles: Vec<IVec2> = (0..3).flat_map(|z| (0..3).map(move |x| IVec2::new(10 + x, 20 + z))).collect();
         let lot = DepotYard::over(&tiles).unwrap();
         let mut flat = FlatTris::default();
-        yard_tris(&lot, false, &mut flat);
+        yard_tris(&lot, YardTier::Gravel, false, &mut flat);
         let quads = flat.indices.len() / 6;
         assert_eq!(quads, 1 + 2 + 4 + lot.bays.len() * 3, "slab, storage strip + its line, kerb, bays");
         // Everything stays inside the yard box.
