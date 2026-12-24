@@ -17,6 +17,7 @@ mod fire_overlay;
 mod stand_overlay;
 mod atmosphere_clipmap_overlay;
 mod transport_overlay;
+mod corridor_network_overlay;
 mod voxel_occupation_overlay;
 mod utility_overlay;
 mod surface_water_overlay;
@@ -29,6 +30,7 @@ mod construction_sites_overlay;
 mod facility_buffers_overlay;
 mod destruction_overlay;
 mod street_lamps_overlay;
+mod truck_lots_overlay;
 mod sim_clock_overlay;
 
 pub use autosave::{tick_world_save_autosave, WorldSaveAutosaveSettings};
@@ -105,6 +107,11 @@ pub use transport_overlay::{
     write_transport_overlay_to_bundle, write_transport_snapshot_ron,
     TransportOverlayHydrateState, TRANSPORT_OVERLAY_NAME, TRANSPORT_OVERLAY_REL_PATH,
 };
+pub use corridor_network_overlay::{
+    build_corridor_network_overlay_refs, read_corridor_network_overlay,
+    write_corridor_network_overlay_on_save_flush, CorridorNetworkOverlaySnapshot,
+    CORRIDOR_NETWORK_OVERLAY_NAME, CORRIDOR_NETWORK_OVERLAY_REL_PATH,
+};
 pub use voxel_occupation_overlay::{
     capture_voxel_occupation_overlay, default_voxel_occupation_overlay_ref,
     try_hydrate_voxel_occupation_from_manifest, try_hydrate_voxel_occupation_on_bundle_dir,
@@ -178,6 +185,10 @@ pub use street_lamps_overlay::{
     try_hydrate_street_lamps_on_bundle_dir, write_street_lamps_overlay_on_save_flush,
     StreetLampsHydrateState, StreetLampsOverlaySnapshot, STREET_LAMPS_OVERLAY_NAME,
     STREET_LAMPS_OVERLAY_REL_PATH,
+};
+pub use truck_lots_overlay::{
+    build_truck_lots_overlay_refs, read_truck_lots_on_play_load, write_truck_lots_overlay_on_save_flush,
+    TruckLotsOverlaySnapshot, TRUCK_LOTS_OVERLAY_NAME, TRUCK_LOTS_OVERLAY_REL_PATH,
 };
 pub use sim_clock_overlay::{
     build_sim_clock_overlay_refs, restore_sim_clock_on_play_load,

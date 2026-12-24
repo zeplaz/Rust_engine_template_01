@@ -459,6 +459,17 @@ impl Plugin for LogisticsOrdersPlugin {
             )
             .add_systems(
                 Update,
+                (
+                    reset_demand_book_on_play_load::<super::construction_demand::ConstructionDemandBook>,
+                    reset_demand_book_on_play_load::<super::plant_demand::PlantDemandBook>,
+                    reset_demand_book_on_play_load::<super::plant_demand::DepotStockDemandBook>,
+                )
+                    .after(crate::io::save::drain_play_load_pending_system)
+                    .before(crate::io::save::apply_play_hydrate_reset_b_system)
+                    .before(try_hydrate_logistics_orders_overlay_on_bundle_dir),
+            )
+            .add_systems(
+                Update,
                 write_logistics_orders_overlay_on_save_flush
                     .after(LogisticsOrdersSet::Step)
                     .before(crate::io::save::flush_dirty_chunk_save_queue),
@@ -963,6 +974,17 @@ pub fn reset_logistics_orders_hydrate_on_play_load(
     }
 }
 
+/// A demand book remembers what the replaced world was asked for. Emptied by a play load, so each
+/// need of the loaded world is published again (publishing an existing demand only updates it).
+pub fn reset_demand_book_on_play_load<B: Resource<Mutability = bevy::ecs::component::Mutable> + Default>(
+    flag: Option<Res<crate::io::save::PlayHydrateResetRequested>>,
+    mut book: ResMut<B>,
+) {
+    if flag.is_some_and(|f| f.0) {
+        *book = B::default();
+    }
+}
+
 /// Hydrate order state once per bundle dir (and again after a play load) when the bundle carries the orders overlay.
 #[allow(clippy::too_many_arguments)]
 pub fn try_hydrate_logistics_orders_overlay_on_bundle_dir(
@@ -1084,6 +1106,159 @@ mod reload_tests {
             app.update();
             assert_eq!(held(&app), 9.0);
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod demand_reload_tests {
+    use super::super::construction_demand::{sync_construction_site_demands_system, ConstructionDemandBook};
+    use super::super::plant_demand::{
+        sync_depot_stock_demands_system, sync_plant_input_demands_system, DepotStockDemandBook, PlantDemandBook,
+    };
+    use super::*;
+    use crate::economy::resource_flow::ResourceRate;
+    use crate::io::save::{PlayHydrateResetRequested, WorldSaveBundleSettings};
+    use crate::strategic::{ConstructionSite, SiteArchetype, SiteConstructionPhase, SiteResourceManifest};
+    use bevy::ecs::message::MessageCursor;
+
+    /// A depot, a plant and a building site: three needs. Returns the building site.
+    fn world(dir: &std::path::Path) -> (App, Entity) {
+        let _ = std::fs::remove_dir_all(dir);
+        let mut app = App::new();
+        app.insert_resource(WorldSaveBundleSettings { bundle_dir: dir.to_path_buf() })
+            .init_resource::<PlayHydrateResetRequested>()
+            .init_resource::<LogisticsOrdersHydrateState>()
+            .init_resource::<LogisticsOrderSimRes>()
+            .init_resource::<LogisticsSiteRegistry>()
+            .init_resource::<LogisticsOrdersSnapshotRes>()
+            .init_resource::<PlantStockMirror>()
+            .init_resource::<DepotFleetSeed>()
+            .init_resource::<ConstructionDemandBook>()
+            .init_resource::<PlantDemandBook>()
+            .init_resource::<DepotStockDemandBook>()
+            .add_message::<LogisticsOrderRequest>()
+            .add_systems(
+                Update,
+                (
+                    reset_logistics_orders_hydrate_on_play_load,
+                    reset_demand_book_on_play_load::<ConstructionDemandBook>,
+                    reset_demand_book_on_play_load::<PlantDemandBook>,
+                    reset_demand_book_on_play_load::<DepotStockDemandBook>,
+                    try_hydrate_logistics_orders_overlay_on_bundle_dir,
+                    sync_logistics_order_sites_system,
+                    apply_logistics_order_requests_system,
+                    publish_logistics_orders_snapshot_system,
+                    sync_construction_site_demands_system,
+                    sync_plant_input_demands_system,
+                    sync_depot_stock_demands_system,
+                )
+                    .chain(),
+            );
+        let site = |name: &str, role, x| LogisticsOrderSite {
+            name: name.into(),
+            owner: OwnerId::PLAYER,
+            role,
+            position_m: Some([x, 0.0]),
+        };
+        let rate = |tag: &str| ResourceRate { tag: tag.into(), resource: None, rate_per_tick: 1.0 };
+        app.world_mut().spawn(site("depot", SiteRole::Depot, 0.0));
+        app.world_mut().spawn((
+            site("plant", SiteRole::Plant, 160.0),
+            ResourceFlowNode {
+                catalog_id: "plant".into(),
+                inventory: Default::default(),
+                buffer_by_tag: Default::default(),
+                throughput_limit: 1.0,
+                production: vec![rate("Aluminum")],
+                consumption: vec![rate("Water")],
+                output_buffer_cap: 100.0,
+            },
+        ));
+        let building = app
+            .world_mut()
+            .spawn((
+                site("building", SiteRole::Construction, 320.0),
+                ConstructionSite {
+                    site_id: 1,
+                    owner: Entity::PLACEHOLDER,
+                    archetype: SiteArchetype::Factory,
+                    phase: SiteConstructionPhase::UnderConstruction,
+                    operational_readiness: 0.0,
+                },
+                SiteResourceManifest { concrete_required: 40.0, ..Default::default() },
+            ))
+            .id();
+        (app, building)
+    }
+
+    fn save(app: &App, dir: &std::path::Path) {
+        let save = capture_logistics_orders_save(
+            app.world().resource::<LogisticsOrderSimRes>(),
+            app.world().resource::<LogisticsSiteRegistry>(),
+        );
+        write_logistics_orders_overlay(dir, &save).expect("write");
+    }
+
+    /// Load, run a few frames, and return every demand asked for meanwhile.
+    fn load(app: &mut App) -> Vec<(SiteId, CargoKind)> {
+        let mut cursor: MessageCursor<LogisticsOrderRequest> =
+            app.world().resource::<Messages<LogisticsOrderRequest>>().get_cursor_current();
+        let mut asked = Vec::new();
+        for frame in 0..3 {
+            app.world_mut().resource_mut::<PlayHydrateResetRequested>().0 = frame == 0;
+            app.update();
+            for LogisticsOrderRequest(cmd) in cursor.read(app.world().resource::<Messages<LogisticsOrderRequest>>()) {
+                if let LogisticsOrderCommand::PublishDemand { site, cargo, .. } = cmd {
+                    asked.push((*site, cargo.clone()));
+                }
+            }
+        }
+        asked
+    }
+
+    #[test]
+    fn after_a_load_each_need_is_asked_exactly_once() {
+        let dir = std::env::temp_dir().join(format!("demand_reload_{}", std::process::id()));
+        let (mut app, _) = world(&dir);
+        app.update();
+        // Saved before the order sim heard of any need.
+        save(&app, &dir);
+        app.update();
+        app.update();
+        let mut asked = load(&mut app);
+        assert_eq!(asked.len(), 3, "{asked:?}");
+        asked.sort();
+        asked.dedup();
+        assert_eq!(asked.len(), 3);
+        assert_eq!(app.world().resource::<LogisticsOrderSimRes>().sim.demands.len(), 3);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_load_does_not_remove_built_in_material_twice() {
+        let dir = std::env::temp_dir().join(format!("demand_consumed_{}", std::process::id()));
+        let (mut app, building) = world(&dir);
+        app.update();
+        app.update();
+        let id = app.world().get::<LogisticsOrderSiteId>(building).unwrap().0;
+        app.world_mut().resource_mut::<LogisticsOrderSimRes>().sim.apply(LogisticsOrderCommand::AddStock {
+            site: id,
+            cargo: CargoKind::new("Concrete"),
+            amount: 20,
+        });
+        app.world_mut().get_mut::<SiteResourceManifest>(building).unwrap().consumed_concrete = 5.0;
+        let on_hand = |app: &App| {
+            let snap = &app.world().resource::<LogisticsOrdersSnapshotRes>().0;
+            snap.site(id).unwrap().stock.iter().find(|r| r.cargo == "Concrete").unwrap().on_hand
+        };
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(on_hand(&app), 15);
+        save(&app, &dir);
+        load(&mut app);
+        assert_eq!(on_hand(&app), 15);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

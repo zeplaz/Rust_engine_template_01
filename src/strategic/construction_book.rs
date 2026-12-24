@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 
 use crate::systems::sim_control::SimControlState;
-use crate::systems::transport::TransportEdgeId;
+use crate::systems::transport::{CorridorClass, TransportEdgeId, TransportEdgeMeta};
 
 pub type CorridorEdgeId = TransportEdgeId;
 
@@ -132,6 +132,53 @@ impl CorridorConstructionBook {
     pub fn plan_edge(&mut self, eid: CorridorEdgeId) {
         self.rows.insert(eid, CorridorConstructionRow::planned(eid));
     }
+
+    /// Edge ids are places in the baked list, so they shift when a line goes or gains a node.
+    /// Moves each row to the id its section has in `after`. The parts of a section split by a new
+    /// junction keep the state of the whole; sections new to the network get no row here.
+    pub fn follow_sections(
+        &mut self,
+        before: &HashMap<CorridorEdgeId, TransportEdgeMeta>,
+        after: &HashMap<CorridorEdgeId, TransportEdgeMeta>,
+    ) {
+        let old: HashMap<_, _> = before.iter().map(|(id, m)| (section_key(m), *id)).collect();
+        let still: std::collections::HashSet<_> = after.values().map(section_key).collect();
+        let gone: Vec<_> = before.iter().filter(|(_, m)| !still.contains(&section_key(m))).collect();
+        let mut rows = HashMap::with_capacity(after.len());
+        for (id, meta) in after {
+            let from = old.get(&section_key(meta)).copied().or_else(|| {
+                gone.iter()
+                    .filter(|(_, whole)| is_part_of(meta, whole))
+                    .map(|(old_id, _)| **old_id)
+                    .min_by_key(|old_id| old_id.0)
+            });
+            if let Some(row) = from.and_then(|old_id| self.rows.get(&old_id)) {
+                rows.insert(*id, CorridorConstructionRow { edge_id: *id, ..*row });
+            }
+        }
+        self.rows = rows;
+    }
+}
+
+/// What a section is however it is numbered: its two ends in either direction, and its kind. Road
+/// tiers count as one kind (an upgrade keeps the section); a motorway and each rail profile do not.
+fn section_key(m: &TransportEdgeMeta) -> (&str, &str, &str) {
+    let motorway = crate::infrastructure::RoadTier::Motorway.profile_id();
+    let kind = if m.corridor_class == CorridorClass::Road && m.profile != motorway { "" } else { m.profile.as_str() };
+    let (a, b) = (m.head_key.as_str(), m.tail_key.as_str());
+    (kind, a.min(b), a.max(b))
+}
+
+/// `part` lies along `whole`, both ends on it.
+fn is_part_of(part: &TransportEdgeMeta, whole: &TransportEdgeMeta) -> bool {
+    use crate::construction::network_junction::{project, JOIN_SNAP_TILES};
+    let ends = |m: &TransportEdgeMeta| {
+        let at = |p: &[f32; 3]| Vec2::new(p[0], p[2]);
+        Some((at(m.control_points.first()?), at(m.control_points.last()?)))
+    };
+    let (Some((p, q)), Some((a, b))) = (ends(part), ends(whole)) else { return false };
+    section_key(part).0 == section_key(whole).0
+        && [p, q].into_iter().all(|end| project(end, a, b).1 <= JOIN_SNAP_TILES)
 }
 
 /// Advance one row by a single sim tick (deterministic; no wall-clock).

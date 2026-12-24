@@ -187,6 +187,7 @@ pub fn build_incremental_save_manifest(
             overlays.push(crate::io::save::default_voxel_occupation_overlay_ref());
             overlays.extend(crate::io::save::build_atmos_clipmap_overlay_refs());
             overlays.extend(crate::io::save::build_transport_overlay_refs());
+            overlays.extend(crate::io::save::build_corridor_network_overlay_refs());
             overlays.extend(crate::io::save::build_utility_overlay_refs());
             overlays.extend(crate::io::save::build_weather_overlay_refs());
             overlays.extend(crate::io::save::build_destruction_overlay_refs());
@@ -194,6 +195,7 @@ pub fn build_incremental_save_manifest(
             overlays.extend(crate::io::save::build_facility_buffers_overlay_refs());
             overlays.extend(crate::io::save::build_street_lamps_overlay_refs());
             overlays.extend(crate::io::save::build_sim_clock_overlay_refs());
+            overlays.extend(crate::io::save::build_truck_lots_overlay_refs());
             overlays
         },
 
@@ -503,12 +505,21 @@ impl Plugin for WorldSaveSpinePlugin {
             .init_resource::<crate::io::save::FacilityBuffersHydrateState>()
             .init_resource::<crate::io::save::DestructionOverlayHydrateState>()
             .init_resource::<crate::io::save::StreetLampsHydrateState>()
+            .init_resource::<crate::construction::site_staging::SavedYardQueue>()
             // Infrastructure overlays (roads/rails/power lines): write before the manifest flush,
             // hydrate once per bundle dir like the settlement books.
             .add_systems(
                 Update,
                 (
-                    crate::io::save::write_transport_overlay_on_save_flush,
+                    // Both before the road writer, so the graph and the network it is baked from match,
+                    // and before the hydrate, which on a changed folder would read that slot's old graph.
+                    (
+                        crate::io::save::write_transport_overlay_on_save_flush,
+                        crate::io::save::write_corridor_network_overlay_on_save_flush,
+                    )
+                        .after(crate::io::save::dirty_queue::arm_save_flush_from_requests)
+                        .after(crate::io::save::autosave::tick_world_save_autosave)
+                        .before(crate::io::save::try_hydrate_transport_overlay_on_bundle_dir),
                     crate::io::save::write_utility_overlay_on_save_flush,
                     crate::io::save::write_weather_overlay_on_save_flush,
                     crate::io::save::write_stand_overlay_on_save_flush,
@@ -521,13 +532,23 @@ impl Plugin for WorldSaveSpinePlugin {
                     crate::io::save::write_destruction_overlay_on_save_flush,
                     crate::io::save::write_street_lamps_overlay_on_save_flush,
                     crate::io::save::write_sim_clock_overlay_on_save_flush,
+                    crate::io::save::write_truck_lots_overlay_on_save_flush,
                 )
                     .before(flush_dirty_chunk_save_queue),
             )
             .add_systems(
                 Update,
                 (
-                    crate::io::save::try_hydrate_transport_overlay_on_bundle_dir,
+                    // A load swaps network and graph together before the road writer runs: it must
+                    // not bake the old world's roads over the loaded graph.
+                    (
+                        crate::construction::corridor_network::restore_corridor_network_on_play_load
+                            .after(crate::io::save::apply_play_hydrate_reset_a_system)
+                            .before(crate::io::save::apply_play_hydrate_reset_b_system),
+                        crate::io::save::try_hydrate_transport_overlay_on_bundle_dir,
+                    )
+                        .chain()
+                        .before(crate::construction::execute_construction_plans_system),
                     crate::io::save::try_hydrate_utility_overlay_on_bundle_dir,
                     crate::io::save::try_hydrate_weather_overlay_on_bundle_dir,
                     crate::io::save::try_hydrate_stand_overlay_on_bundle_dir,
@@ -566,6 +587,19 @@ impl Plugin for WorldSaveSpinePlugin {
                 crate::io::save::restore_sim_clock_on_play_load
                     .after(crate::io::save::drain_play_load_pending_system)
                     .before(crate::systems::sim_control::SimControlSystemSet::ApplyOperatorInput),
+            )
+            // Truck lots and depot yards: the load flag, not the bundle dir, so startup and save-as
+            // leave the live yards alone. Restored before a new depot would pick a yard itself.
+            .add_systems(
+                Update,
+                (
+                    crate::io::save::read_truck_lots_on_play_load
+                        .after(crate::io::save::drain_play_load_pending_system)
+                        .before(crate::io::save::apply_play_hydrate_reset_b_system),
+                    crate::construction::site_staging::restore_saved_yards_system
+                        .before(crate::construction::site_staging::attach_depot_yard_system),
+                )
+                    .chain(),
             )
             .add_message::<crate::io::save::dirty_queue::RequestWorldSaveFlush>()
 

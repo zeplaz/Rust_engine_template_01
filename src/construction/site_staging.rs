@@ -1227,7 +1227,7 @@ pub fn lot_plan_problem(plan: &LotPlan, blocked: impl Fn(IVec2) -> bool) -> Opti
 }
 
 /// Integer box of a yard (`[lo, hi)` tiles).
-fn yard_box(y: &DepotYard) -> (IVec2, IVec2) {
+pub(crate) fn yard_box(y: &DepotYard) -> (IVec2, IVec2) {
     (y.lo.floor().as_ivec2(), y.hi.ceil().as_ivec2())
 }
 
@@ -1328,6 +1328,100 @@ pub fn lay_lot_plans_system(
         built.extend(tiles);
         info!(target: "construction::lots", "truck lot laid {:?}..{:?}", plan.lo, plan.hi);
     }
+}
+
+/// A depot's yard as a save has it, matched to its depot by owner, name and tile (entities change
+/// between sessions). Yard tiles `[lo, hi)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DepotYardPlan {
+    pub owner_slot: u8,
+    pub depot: String,
+    pub depot_tile: IVec2,
+    pub lo: IVec2,
+    pub hi: IVec2,
+}
+
+impl DepotYardPlan {
+    /// The plan of a yard `depot` has now (`None` for a depot without an explicit position).
+    #[must_use]
+    pub fn of(depot: &crate::economy::logistics::orders::LogisticsOrderSite, yard: &DepotYard) -> Option<Self> {
+        let (lo, hi) = yard_box(yard);
+        Some(Self { owner_slot: depot.owner.0, depot: depot.name.clone(), depot_tile: site_tile(depot)?, lo, hi })
+    }
+
+    fn belongs_to(&self, depot: &crate::economy::logistics::orders::LogisticsOrderSite) -> bool {
+        depot.role == crate::economy::logistics::orders::SiteRole::Depot
+            && depot.owner.0 == self.owner_slot
+            && depot.name == self.depot
+            && site_tile(depot) == Some(self.depot_tile)
+    }
+}
+
+/// Tile an order site stands on.
+fn site_tile(site: &crate::economy::logistics::orders::LogisticsOrderSite) -> Option<IVec2> {
+    let at = Vec2::from(site.position_m?) / crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+    Some(at.floor().as_ivec2())
+}
+
+/// Lots and yards of a loaded save, waiting for [`restore_saved_yards_system`].
+#[derive(Resource, Debug, Default)]
+pub struct SavedYardQueue {
+    /// Every truck lot of the save; `None` when there is nothing to restore.
+    pub lots: Option<Vec<LotPlan>>,
+    /// Yards whose depot does not stand yet (bases are placed some frames after a load).
+    pub yards: Vec<DepotYardPlan>,
+}
+
+/// Put a loaded save's lots and yards back as they were, without the checks and costs of laying
+/// new ones. Lots the save does not have go. No driveway is asked for here: the saved road usually
+/// stands, and [`reask_missing_yard_driveways_system`] asks for any yard no road reaches.
+pub fn restore_saved_yards_system(
+    mut commands: Commands,
+    mut saved: ResMut<SavedYardQueue>,
+    plans: Option<ResMut<LotPlanQueue>>,
+    lots: Query<(Entity, &TruckLot, &DepotYard)>,
+    depots: Query<(Entity, &crate::economy::logistics::orders::LogisticsOrderSite, Option<&DepotYard>), Without<TruckLot>>,
+) {
+    if saved.lots.is_none() && saved.yards.is_empty() {
+        return;
+    }
+    let laid = |lo: IVec2, hi: IVec2| {
+        let tiles = LotPlan { lo, hi, owner_slot: 0 }.tiles();
+        let yard = DepotYard::over(&tiles)?;
+        Some((SiteStagingArea { tiles, centre: (lo.as_vec2() + hi.as_vec2()) * 0.5 }, yard))
+    };
+    if let Some(mut missing) = saved.lots.take() {
+        // Plans still waiting belong to the replaced world.
+        if let Some(mut plans) = plans {
+            plans.pending.clear();
+        }
+        for (e, lot, yard) in &lots {
+            let (lo, hi) = yard_box(yard);
+            // A lot the save also has stays: its driveway request is keyed by its entity.
+            match missing.iter().position(|p| *p == LotPlan { lo, hi, owner_slot: lot.owner_slot }) {
+                Some(i) => {
+                    missing.swap_remove(i);
+                }
+                None => commands.entity(e).despawn(),
+            }
+        }
+        for plan in missing {
+            if let Some((area, yard)) = laid(plan.lo, plan.hi) {
+                commands.spawn((TruckLot { owner_slot: plan.owner_slot }, area, yard));
+            }
+        }
+    }
+    saved.yards.retain(|plan| {
+        let Some((e, _, now)) = depots.iter().find(|(_, site, _)| plan.belongs_to(site)) else {
+            return true;
+        };
+        if now.is_none_or(|y| yard_box(y) != (plan.lo, plan.hi)) {
+            if let Some((area, yard)) = laid(plan.lo, plan.hi) {
+                commands.entity(e).try_insert((area, yard, SiteAccessTrack::default()));
+            }
+        }
+        false
+    });
 }
 
 /// The player's faction slot (the player paints their own lots).

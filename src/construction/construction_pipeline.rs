@@ -581,9 +581,11 @@ pub(crate) fn rebuild_corridor_transport(
     overlays: &mut Query<&mut NetworkDirtyMask, With<ChunkStrategicOverlay>>,
 ) -> bool {
     let snap = roads.bake_snapshot(0.5 * ROAD_MARKER_Y_SCALE + ROAD_MARKER_Y_BIAS);
+    let before = std::mem::take(&mut directory.by_edge);
     if hydrate_transport_from_snapshot(topology, fields, directory, &snap).is_err() {
         return false;
     }
+    corridor_book.follow_sections(&before, &directory.by_edge);
     align_corridor_book_with_transport_directory(directory, corridor_book);
     for mut mask in overlays.iter_mut() {
         mask.mask |= NETWORK_DIRTY_FLOW | NETWORK_DIRTY_CONNECTIVITY;
@@ -700,6 +702,55 @@ fn spawn_path_marker<M: Component + Copy>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::strategic::ConstructionPhase;
+    use bevy::ecs::system::RunSystemOnce;
+
+    fn rebuild(
+        roads: Res<CorridorNetwork>,
+        mut topology: ResMut<TransportTopology>,
+        mut fields: ResMut<TransportFieldStore>,
+        mut directory: ResMut<TransportEdgeDirectory>,
+        mut book: ResMut<CorridorConstructionBook>,
+        mut overlays: Query<&mut NetworkDirtyMask, With<ChunkStrategicOverlay>>,
+    ) {
+        assert!(rebuild_corridor_transport(&roads, &mut topology, &mut fields, &mut directory, &mut book, &mut overlays));
+    }
+
+    #[test]
+    fn roads_keep_their_construction_state_when_one_before_them_goes_or_a_side_road_joins() {
+        let t = |x, z| BuildSiteTile { x, z };
+        let gravel = || CorridorKind::Road { tier: RoadTier::Gravel, lanes: 2 };
+        let mut net = CorridorNetwork::default();
+        net.add_segment(gravel(), t(0, 0), t(8, 0));
+        let middle = net.add_segment(gravel(), t(0, 20), t(8, 20)).unwrap();
+        net.add_segment(gravel(), t(0, 40), t(8, 40));
+        net.add_segment(gravel(), t(0, 60), t(8, 60));
+        let mut world = World::new();
+        world.insert_resource(net);
+        world.init_resource::<TransportTopology>();
+        world.init_resource::<TransportFieldStore>();
+        world.init_resource::<TransportEdgeDirectory>();
+        world.init_resource::<CorridorConstructionBook>();
+        world.run_system_once(rebuild).unwrap();
+        let edge = |world: &World, a, b| {
+            find_edge_id_for_segment(world.resource::<TransportEdgeDirectory>(), a, b).expect("section has an edge")
+        };
+        let phase = |world: &World, a, b| world.resource::<CorridorConstructionBook>().rows[&edge(world, a, b)].phase;
+        let unfinished = edge(&world, t(0, 40), t(8, 40));
+        world.resource_mut::<CorridorConstructionBook>().plan_edge(unfinished);
+
+        world.resource_mut::<CorridorNetwork>().remove_segment(middle);
+        world.run_system_once(rebuild).unwrap();
+        assert_ne!(edge(&world, t(0, 40), t(8, 40)), unfinished, "the ids moved up");
+        assert_eq!(phase(&world, t(0, 40), t(8, 40)), ConstructionPhase::Planned);
+        assert_eq!(phase(&world, t(0, 60), t(8, 60)), ConstructionPhase::Completed);
+
+        world.resource_mut::<CorridorNetwork>().add_segment(gravel(), t(4, 40), t(4, 48));
+        world.run_system_once(rebuild).unwrap();
+        assert_eq!(phase(&world, t(0, 40), t(4, 40)), ConstructionPhase::Planned);
+        assert_eq!(phase(&world, t(4, 40), t(8, 40)), ConstructionPhase::Planned);
+        assert_eq!(phase(&world, t(0, 60), t(8, 60)), ConstructionPhase::Completed);
+    }
 
     #[test]
     fn road_segment_validation_rejects_identical_tiles() {

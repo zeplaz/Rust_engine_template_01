@@ -1,6 +1,7 @@
 //! Built corridor network (PLAN-ROADS-v1 RD-0/RD-1): every committed road or rail line is its own
 //! segment with nodes along it, never a flat tile list (a flat list paired road A's end with road
-//! B's start into a phantom segment). Sole writer: the construction execute funnel (and undo/redo).
+//! B's start into a phantom segment). Sole writer: the construction execute funnel (and undo/redo);
+//! a play load replaces the whole network ([`restore_corridor_network_on_play_load`]).
 //!
 //! - **Nodes along the way.** A segment carries a node at least every [`NODE_SPACING_TILES`] so a
 //!   truck can join or leave it anywhere, not only at the two ends.
@@ -15,11 +16,12 @@
 //!   span, profile = road tier or rail profile) whose successors are the edges meeting them at a
 //!   shared node.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use bevy::prelude::*;
 
 use crate::infrastructure::RoadTier;
+use crate::io::save::{read_corridor_network_overlay, PlayHydrateResetRequested, WorldSaveBundleSettings};
 use crate::strategic::BuildSiteTile;
 use crate::systems::transport::{
     TransportEdgeRecord, TransportNetworkSnapshot, TransportNodeRecord, TRANSPORT_NETWORK_SCHEMA_V1,
@@ -119,6 +121,33 @@ pub struct CorridorNetwork {
     graph_stale: bool,
 }
 
+/// A saved network, checked and ready to put back.
+#[derive(Clone, Debug, Default)]
+pub struct SavedCorridorNetwork {
+    /// Each with two nodes or more, and an id of its own.
+    pub segments: Vec<CorridorSegment>,
+    pub unfinished: HashSet<u32>,
+    pub next_id: u32,
+    pub marker_seq: u32,
+    pub graph_stale: bool,
+}
+
+/// Puts a loaded save's network back, once per successful play load. Without one the network is
+/// emptied: old roads must not be baked into the loaded transport graph.
+pub fn restore_corridor_network_on_play_load(
+    flag: Res<PlayHydrateResetRequested>,
+    settings: Res<WorldSaveBundleSettings>,
+    network: Option<ResMut<CorridorNetwork>>,
+) {
+    let Some(mut network) = network.filter(|_| flag.0) else {
+        return;
+    };
+    match read_corridor_network_overlay(&settings.bundle_dir) {
+        Some(saved) => network.restore(saved),
+        None => network.clear_for_load(),
+    }
+}
+
 use super::network_junction::tile_at;
 
 /// Straight line head → tail with a node at least every [`NODE_SPACING_TILES`].
@@ -172,6 +201,36 @@ fn insert_node(nodes: &mut Vec<BuildSiteTile>, span: usize, tile: BuildSiteTile)
 }
 
 impl CorridorNetwork {
+    /// Id the next line gets.
+    #[must_use]
+    pub fn next_id(&self) -> u32 {
+        self.next_id
+    }
+
+    /// Replaces the network by a saved one, ids and all. A finished line comes back uncharged: its
+    /// bill is paid, and the works book (not saved) would otherwise bill it again.
+    pub fn restore(&mut self, saved: SavedCorridorNetwork) {
+        self.segments = saved.segments;
+        self.unfinished = saved.unfinished;
+        for s in &mut self.segments {
+            s.charged &= self.unfinished.contains(&s.id);
+        }
+        let past_last = self.segments.iter().map(|s| s.id.saturating_add(1)).max().unwrap_or(0);
+        self.next_id = saved.next_id.max(past_last);
+        self.marker_seq = saved.marker_seq;
+        self.graph_stale = saved.graph_stale;
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Drops every line without asking for a new graph: the loaded transport graph stays as it is.
+    /// Ids go on from here, so nothing kept for an old line matches a new one.
+    fn clear_for_load(&mut self) {
+        self.segments.clear();
+        self.unfinished.clear();
+        self.graph_stale = false;
+        self.revision = self.revision.wrapping_add(1);
+    }
+
     /// Adds a straight line head → tail, joined via [`plan_joins`] (J-0 kernel). Returns the id.
     pub fn add_segment(&mut self, kind: CorridorKind, head: BuildSiteTile, tail: BuildSiteTile) -> Option<u32> {
         if head == tail {

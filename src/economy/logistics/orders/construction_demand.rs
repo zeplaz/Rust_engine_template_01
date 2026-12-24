@@ -225,7 +225,13 @@ pub fn sync_construction_site_demands_system(
         let targets = construction_demand_targets(&manifest);
         for &(tag, required) in &targets {
             // Delivered is cumulative: stock still on site plus what was built in already.
-            let applied = book.consumed_applied.get(&(id, tag)).copied().unwrap_or(0);
+            // An empty book (new site, or reset by a load) takes what the order sim has already
+            // removed, so built-in material never leaves the site's stock twice.
+            let applied = *book.consumed_applied.entry((id, tag)).or_insert_with(|| {
+                sim.as_ref()
+                    .and_then(|s| s.sim.demands.get(&(id, CargoKind::new(tag))))
+                    .map_or(0, |d| u32::try_from(d.consumed_total).unwrap_or(u32::MAX))
+            });
             let on_site = on_hand(snap, id, tag);
             let delivered = (on_site + applied).min(required) as f32;
             if (manifest_material(&manifest, tag).1 - delivered).abs() > f32::EPSILON {

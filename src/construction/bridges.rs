@@ -653,24 +653,31 @@ impl BridgeRepairQueue {
     }
 }
 
-/// When the corridor network revises (upgrade / rebuild), queue repair for closed water bridges.
+/// A line laid over a fallen water bridge rebuilds it (its own line, or an upgrade over it) once
+/// that line has its material. Other changes to the network leave the bridge as it is; one still
+/// under the flood is queued and waits in [`apply_bridge_repairs_system`].
 pub fn enqueue_bridge_repair_on_corridor_revision_system(
     network: Res<CorridorNetwork>,
     book: Res<BridgeBook>,
     mut queue: ResMut<BridgeRepairQueue>,
     mut last_rev: Local<u64>,
+    mut supplied: Local<HashSet<u32>>,
 ) {
     if network.revision == *last_rev {
         return;
     }
-    let prev = *last_rev;
+    let first = *last_rev == 0;
     *last_rev = network.revision;
-    if prev == 0 {
-        return; // skip first observe
+    let now: HashSet<u32> = network.segments.iter().map(|s| s.id).filter(|id| !network.awaits_works(*id)).collect();
+    let before = std::mem::replace(&mut *supplied, now);
+    if first {
+        return; // the lines found at the start are not newly laid
     }
-    for b in &book.bridges {
-        if !b.is_overpass && b.fallen_sections() > 0 && !b.overtopped {
-            queue.enqueue(b.segment_id);
+    for seg in network.segments.iter().filter(|s| supplied.contains(&s.id) && !before.contains(&s.id)) {
+        for b in book.bridges.iter().filter(|b| !b.is_overpass && b.rail == seg.kind.is_rail() && b.fallen_sections() > 0) {
+            if seg.spans().any(|(p, q)| b.carries(centre(p), centre(q))) {
+                queue.enqueue(b.segment_id);
+            }
         }
     }
 }
@@ -1480,6 +1487,46 @@ mod tests {
         assert_eq!(b.sections[0].integrity, 1.0);
         assert!(b.sections[0].dropped_by.is_none());
         assert!(!b.closed());
+    }
+
+    #[test]
+    fn only_a_line_laid_over_a_fallen_bridge_rebuilds_it() {
+        let paved = || CorridorKind::Road { tier: RoadTier::Paved, lanes: 2 };
+        let t = |x, z| crate::strategic::BuildSiteTile { x, z };
+        let mut net = CorridorNetwork::default();
+        let own = net.add_segment(paved(), t(5, 5), t(25, 5)).unwrap();
+        let mut fallen = bridge(BridgeType::Bailey, 10.0);
+        fallen.segment_id = own;
+        fallen.sections[0].fallen = true;
+        let mut app = App::new();
+        app.insert_resource(net)
+            .insert_resource(BridgeBook { bridges: vec![fallen], ..Default::default() })
+            .init_resource::<BridgeRepairQueue>()
+            .add_systems(Update, enqueue_bridge_repair_on_corridor_revision_system);
+        app.update();
+
+        let other = {
+            let mut net = app.world_mut().resource_mut::<CorridorNetwork>();
+            let id = net.add_segment(paved(), t(5, 40), t(25, 40)).unwrap();
+            net.mark_charged(id, 0);
+            id
+        };
+        app.update();
+        app.world_mut().resource_mut::<CorridorNetwork>().finish_works(other);
+        app.update();
+        assert!(app.world().resource::<BridgeRepairQueue>().segment_ids.is_empty(), "an unrelated road");
+
+        let again = {
+            let mut net = app.world_mut().resource_mut::<CorridorNetwork>();
+            let id = net.add_segment(paved(), t(5, 5), t(25, 5)).unwrap();
+            net.mark_charged(id, 0);
+            id
+        };
+        app.update();
+        assert!(app.world().resource::<BridgeRepairQueue>().segment_ids.is_empty(), "material not there yet");
+        app.world_mut().resource_mut::<CorridorNetwork>().finish_works(again);
+        app.update();
+        assert_eq!(app.world().resource::<BridgeRepairQueue>().segment_ids, vec![own]);
     }
 
     #[test]
