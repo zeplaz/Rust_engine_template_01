@@ -80,7 +80,8 @@ impl PixelWorldRoadSurface {
 
     /// Deck a vehicle driving along `along` stands on at `p`: top height and gradient (rise per
     /// tile). Where roads cross, the deck of the road it drives on, never the one passing over it.
-    /// Without a direction any deck under `p` counts.
+    /// Without a direction any deck under `p` counts. Past a deck's end the road on the ground
+    /// that carries on takes over.
     #[must_use]
     fn deck_under_vehicle(&self, p: Vec2, along: Option<Vec2>) -> Option<(f32, Vec2)> {
         /// A deck this far across the driving direction (cosine) belongs to another road.
@@ -90,15 +91,21 @@ impl PixelWorldRoadSurface {
         const CLEARLY_BETTER: f32 = 0.03;
         /// Half a wheelbase (tiles): the body tilts over a slope break instead of snapping.
         const HALF_BASE: f32 = 0.2;
-        let mut deck: Option<(f32, f32, f32, Vec2)> = None;
+        /// Tiles past a stretch's end that still count as on it (rounding).
+        const END_SLACK: f32 = 0.01;
+        let mut deck: Option<(f32, f32, bool, f32, Vec2)> = None;
         let mut ground_fit = f32::NEG_INFINITY;
+        // Best fit of a ground road with `p` between its ends, not just near one of them.
+        let mut abreast_fit = f32::NEG_INFINITY;
         for s in &self.0 {
             let d = s.b - s.a;
             let len = d.length();
             if len < 1e-3 {
                 continue;
             }
-            let t = ((p - s.a).dot(d) / (len * len)).clamp(0.0, 1.0);
+            let along_t = (p - s.a).dot(d) / (len * len);
+            let t = along_t.clamp(0.0, 1.0);
+            let past = (along_t - t).abs() * len > END_SLACK;
             // Measured to the stretch's end too, so the outer lane of a bend keeps its deck.
             let dist = p.distance(s.a + d * t);
             if dist > s.half_width + 0.1 {
@@ -107,6 +114,9 @@ impl PixelWorldRoadSurface {
             let fit = along.map_or(1.0, |h| (h.dot(d) / len).abs());
             let Some(prof) = s.deck else {
                 ground_fit = ground_fit.max(fit);
+                if !past {
+                    abreast_fit = abreast_fit.max(fit);
+                }
                 continue;
             };
             let score = dist + 4.0 * (1.0 - fit);
@@ -115,10 +125,11 @@ impl PixelWorldRoadSurface {
             }
             let step = HALF_BASE / len;
             let rise = (prof.height(t + step) - prof.height(t - step)) / (2.0 * HALF_BASE);
-            deck = Some((score, fit, prof.height(t), d / len * rise));
+            deck = Some((score, fit, past, prof.height(t), d / len * rise));
         }
         deck.filter(|(_, fit, ..)| along.is_none() || ground_fit <= fit + CLEARLY_BETTER)
-            .map(|(_, _, height, gradient)| (height, gradient))
+            .filter(|&(_, fit, past, ..)| !past || abreast_fit < fit - CLEARLY_BETTER)
+            .map(|(.., height, gradient)| (height, gradient))
     }
 }
 
@@ -834,6 +845,38 @@ mod tests {
             let (h, up) = road.deck_under_vehicle(Vec2::new(2.0, 5.0), Some(Vec2::X)).expect("on the ramp");
             assert!((h - 1.5).abs() < 1e-4 && up.distance(Vec2::new(0.25, 0.0)) < 1e-4, "{h} {up}");
         }
+    }
+
+    /// Off the foot of a ramp the truck stands on the ground road, not on the ramp's end height.
+    #[test]
+    fn a_truck_past_the_foot_of_a_ramp_leaves_the_deck() {
+        let seg = |a, b, deck| RoadSurfaceSeg {
+            a,
+            b,
+            half_width: 0.4,
+            deck,
+            lit: false,
+            tier: crate::infrastructure::RoadTier::Gravel,
+            tile_a: IVec2::ZERO,
+            tile_b: IVec2::ZERO,
+            fallen: false,
+        };
+        let prof = super::super::layers::DeckProfile { ha: 1.0, top: 2.0, hb: 1.0, t0: 0.25, t1: 0.75, u0: 0.0, u1: 1.0 };
+        let deck = seg(Vec2::new(4.0, 0.0), Vec2::new(8.0, 0.0), Some(prof));
+        let before = seg(Vec2::ZERO, Vec2::new(4.0, 0.0), None);
+        let after = seg(Vec2::new(8.0, 0.0), Vec2::new(12.0, 0.0), None);
+        let road = PixelWorldRoadSurface(vec![before, deck, after]);
+        for along in [Some(Vec2::X), Some(Vec2::NEG_X), None] {
+            for x in [3.7, 8.3] {
+                assert_eq!(road.deck_under_vehicle(Vec2::new(x, 0.1), along), None, "at {x}");
+            }
+            for x in [4.0, 4.2, 7.8, 8.0] {
+                assert!(road.deck_under_vehicle(Vec2::new(x, 0.1), along).is_some(), "at {x}");
+            }
+        }
+        // No road carrying on: the deck's end still holds the truck.
+        let alone = PixelWorldRoadSurface(vec![deck]);
+        assert!(alone.deck_under_vehicle(Vec2::new(8.3, 0.0), Some(Vec2::X)).is_some());
     }
 
     fn vehicle(seed: u64) -> VehicleVoxelMesh {

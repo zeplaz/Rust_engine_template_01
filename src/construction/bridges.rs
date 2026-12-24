@@ -500,7 +500,8 @@ impl BridgeBook {
     /// The bank a truck standing on a deck at `p` can still drive to ([`BridgeRecord::way_off`]).
     /// A bank that is `shut` or in deep water is no way off a standing deck: the truck takes the
     /// other one, or stays. Nor is the end where the next bridge cannot be driven. Where the deck is not built there is nothing to fall or flood: it
-    /// leaves by the nearer end, preferring one that is not itself in deep water.
+    /// leaves by the nearer end, preferring one that is not itself in deep water. A bank on a sound
+    /// standing deck is dry, whatever flows under it.
     #[must_use]
     pub fn way_off(&self, p: Vec2, shut: &dyn Fn(Vec2) -> bool) -> Option<Vec2> {
         let wet = |bank: Vec2| shut(bank) || self.deep.iter().any(|d| d.distance(bank) <= 0.5);
@@ -513,6 +514,10 @@ impl BridgeBook {
                 b.way_off(p, &|bank| wet(bank) || dead(bank))
             });
         }
+        let carried = |bank: Vec2| {
+            self.standing().any(|b| !b.is_overpass && !b.closed() && b.deck_share(bank).is_some())
+        };
+        let wet = |bank: Vec2| !carried(bank) && wet(bank);
         self.bridges
             .iter()
             .filter(|b| self.unbuilt.contains(&b.segment_id))
@@ -1404,6 +1409,23 @@ mod tests {
         book.update_standing(&|id| id == 1, &|t| if (12..22).contains(&t.x) { 2.0 } else { 0.0 });
         assert_eq!(book.way_off(at(18.0), &open), Some(at(9.0)), "the dry bank");
         assert_eq!(book.way_off(at(18.0), &|b| b.x < 10.0), None, "stays on the deck when both are under water");
+    }
+
+    #[test]
+    fn a_truck_under_an_unbuilt_deck_steps_back_onto_the_standing_one() {
+        let at = |x: f32| Vec2::new(x, 5.5);
+        let mut book = BridgeBook::default();
+        book.bridges.push(bridge(BridgeType::Bailey, 10.0));
+        let mut next = bridge(BridgeType::Bailey, 10.0);
+        (next.segment_id, next.a, next.b) = (1, at(20.0), at(30.0));
+        book.bridges.push(next);
+        book.update_standing(&|id| id == 1, &|t| if (12..30).contains(&t.x) { 2.0 } else { 0.0 });
+        let flooded = |p: Vec2| (12.0..30.0).contains(&p.x);
+        assert_eq!(book.way_off(at(22.0), &flooded), Some(at(19.0)), "not on through the deep water");
+        assert_eq!(book.way_off(at(19.0), &flooded), Some(at(9.0)), "then off by the dry bank");
+        assert_eq!(book.way_off(at(27.0), &flooded), Some(at(31.0)), "the far bank is dry and nearer");
+        book.bridges[0].overtopped = true;
+        assert_eq!(book.way_off(at(22.0), &flooded), Some(at(31.0)), "a flooded deck is no refuge");
     }
 
     /// Two lines, two bridges, one river: the long one stands and the short one after it does not.
