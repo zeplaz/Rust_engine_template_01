@@ -19,6 +19,8 @@ pub mod entity_exposure;
 mod fire_fuel;
 mod fire_light_emission;
 mod play_fire_visibility;
+#[cfg(test)]
+mod rain_on_map_tests;
 mod surface_water;
 pub mod types;
 

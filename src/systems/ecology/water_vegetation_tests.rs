@@ -49,7 +49,27 @@ fn generated_world_chunks() -> (WorldGenParams, Vec<(IVec2, ChunkCellMatrix)>) {
         region_index: vec![0; n],
     };
     cache.apply_water_grid(&params, &grid);
+    let chunks = chunks_of_generated_world(&params, cache);
 
+    let tag_reg = TagRegistry::load_from_path(
+        &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("assets/config/terrain/tag_registry.example.ron"),
+    )
+    .expect("tag registry");
+    let mut out = Vec::new();
+    for (coord, mut m) in chunks {
+        classify_cells(&mut m, &params.biome_tuning, &tag_reg, default_terrain_families());
+        apply_hydrology_chunk(&mut m, coord, &params.biome_tuning, &tag_reg, &TagSet::ALL, Some(&grid), true);
+        out.push((coord, m));
+    }
+    (params, out)
+}
+
+/// The generated ground cut into chunk matrices by the game's own hydration system.
+pub(crate) fn chunks_of_generated_world(
+    params: &WorldGenParams,
+    cache: WorldGenDenseTerrainCache,
+) -> Vec<(IVec2, ChunkCellMatrix)> {
     let (cx, cy) = (params.width / CHUNK, params.height / CHUNK);
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
@@ -66,29 +86,8 @@ fn generated_world_chunks() -> (WorldGenParams, Vec<(IVec2, ChunkCellMatrix)>) {
         }
     }
     app.update();
-
-    let tag_reg = TagRegistry::load_from_path(
-        &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("assets/config/terrain/tag_registry.example.ron"),
-    )
-    .expect("tag registry");
-    let mut out = Vec::new();
     let mut q = app.world_mut().query::<(&Chunk, &ChunkCellMatrix)>();
-    for (chunk, matrix) in q.iter(app.world()) {
-        let mut m = matrix.clone();
-        classify_cells(&mut m, &params.biome_tuning, &tag_reg, default_terrain_families());
-        apply_hydrology_chunk(
-            &mut m,
-            chunk.coord,
-            &params.biome_tuning,
-            &tag_reg,
-            &TagSet::ALL,
-            Some(&grid),
-            true,
-        );
-        out.push((chunk.coord, m));
-    }
-    (params, out)
+    q.iter(app.world()).map(|(chunk, matrix)| (chunk.coord, matrix.clone())).collect()
 }
 
 #[test]

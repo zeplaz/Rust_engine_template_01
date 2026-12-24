@@ -1023,4 +1023,91 @@ mod tests {
         assert_eq!(fire_strength_in_rain(RAIN_BLOCKS_SPREAD_MM_H), 0.0);
         assert_eq!(fire_strength_in_rain(40.0), 0.0);
     }
+
+    /// Burns one equal-density plot through the production overlay tick (1 s sim steps, still dry
+    /// weather, flat ground) from a lit 3x3 centre, and counts the other cells that ever caught.
+    fn cells_caught_in_plot(moisture: f32) -> usize {
+        use crate::systems::chunk_environment_persist::{
+            ChunkEnvironmentDirty, ChunkEnvironmentPersistHooks,
+        };
+        use crate::systems::fire::{
+            chunk_fire_overlay_tick, ChunkFireOverlay, ChunkSurfaceFire, FireEcologyStats,
+        };
+        use crate::systems::sim_control::SimStepClock;
+        use crate::systems::weather::ChunkWeather;
+        use crate::terrain::generation::{Chunk, ChunkCellMatrix};
+        use bevy::prelude::*;
+
+        const SIDE: usize = 17;
+        let mut matrix = ChunkCellMatrix::new(UVec2::splat(SIDE as u32));
+        matrix.elevation.fill(1.0);
+        matrix.moisture.fill(moisture);
+        let n = SIDE * SIDE;
+        let seeded: Vec<bool> = (0..n)
+            .map(|i| (i % SIDE).abs_diff(SIDE / 2) <= 1 && (i / SIDE).abs_diff(SIDE / 2) <= 1)
+            .collect();
+        let overlay = ChunkFireOverlay {
+            heat: seeded.iter().map(|&s| if s { 0.8 } else { 0.0 }).collect(),
+            fuel: vec![0.6; n],
+            smoke: vec![0.0; n],
+            toxic: vec![0.0; n],
+            burn_hold: vec![0; n],
+        };
+        let weather = ChunkWeather {
+            rain_intensity: 0.0,
+            rain_mm_h: 0.0,
+            fog_density: 0.0,
+            snow_depth: 0.0,
+            wind_speed: 0.0,
+            wind_mps: Vec2::ZERO,
+            gust_mps: 0.0,
+            lightning_risk: 0.0,
+            ..Default::default()
+        };
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(SimStepClock {
+                due: 1,
+                ..Default::default()
+            })
+            .init_resource::<ChunkEnvironmentPersistHooks>()
+            .init_resource::<FireEcologyStats>()
+            .add_systems(Update, chunk_fire_overlay_tick);
+        let plot = app
+            .world_mut()
+            .spawn((
+                Chunk::default(),
+                matrix,
+                weather,
+                overlay,
+                ChunkSurfaceFire::default(),
+                ChunkEnvironmentDirty::default(),
+            ))
+            .id();
+
+        let mut caught = vec![false; n];
+        for _ in 0..30 {
+            app.world_mut().resource_mut::<SimStepClock>().steps += 1;
+            app.update();
+            let heat = &app.world().get::<ChunkFireOverlay>(plot).expect("overlay").heat;
+            for (c, &h) in caught.iter_mut().zip(heat) {
+                *c |= h >= SPREAD_HEAT_MIN;
+            }
+        }
+        caught.iter().zip(&seeded).filter(|&(&c, &s)| c && !s).count()
+    }
+
+    #[test]
+    fn woodland_plots_spread_when_dry_crawl_when_moderate_and_die_when_moist() {
+        let dry = cells_caught_in_plot(0.14);
+        let moderate = cells_caught_in_plot(0.38);
+        let moist = cells_caught_in_plot(0.55);
+        assert!(dry > 200, "dry plot should run, caught {dry}");
+        assert!(
+            moderate > 0 && moderate < dry / 4,
+            "moderate plot should advance slowly, caught {moderate} (dry {dry})"
+        );
+        assert_eq!(moist, 0, "moist plot should not spread");
+    }
 }

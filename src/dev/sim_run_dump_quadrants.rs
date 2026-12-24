@@ -313,6 +313,20 @@ use crate::dev::sim_run_dump::{SimDumpArm, SimRunDump};
 use crate::engine::EngineLaunchArgs;
 use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
 
+/// Adds each quadrant's most cells alight at once over the run, as `veg_burning_cells_peak`. The other
+/// counts are the last frame's, when rain may already have put a fire out.
+fn keep_burning_peaks(block: &mut Value, peaks: &mut BTreeMap<&'static str, u64>) {
+    for q in PlayQuadrant::ALL.map(q_key) {
+        let Some(row) = block.get_mut(q).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        let now = row.get("veg_burning_cells").and_then(Value::as_u64).unwrap_or(0);
+        let peak = peaks.entry(q).or_default();
+        *peak = now.max(*peak);
+        row.insert("veg_burning_cells_peak".into(), json!(*peak));
+    }
+}
+
 /// CQ-68 PlayQuad reporter — no cross-domain SystemParam on the central flush.
 pub fn dump_quadrants_section(
     arm: Res<SimDumpArm>,
@@ -324,6 +338,7 @@ pub fn dump_quadrants_section(
     sites: Query<(&ConstructionSite, &SiteFootprint)>,
     weather_field: Option<Res<WeatherField>>,
     sim_time: Option<Res<SimTimeMicros>>,
+    mut burning_peaks: Local<BTreeMap<&'static str, u64>>,
     mut dump: ResMut<SimRunDump>,
 ) {
     if !arm.due {
@@ -335,7 +350,7 @@ pub fn dump_quadrants_section(
     let mpt = params
         .as_ref()
         .map_or(100.0, |p| p.map_scale.meters_per_tile);
-    if let Some(block) = quadrants_json(
+    if let Some(mut block) = quadrants_json(
         scene,
         world_w,
         world_h,
@@ -347,6 +362,25 @@ pub fn dump_quadrants_section(
         weather_field.as_deref(),
         sim_time.as_deref(),
     ) {
+        keep_burning_peaks(&mut block, &mut burning_peaks);
         dump.put_value("quadrants", block);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fire_that_went_out_keeps_its_peak_and_one_that_never_started_stays_at_zero() {
+        let mut peaks = BTreeMap::new();
+        let mut last = Value::Null;
+        for burning in [0, 54, 431, 0] {
+            last = json!({"nw": {"veg_burning_cells": burning}, "ne": {"veg_burning_cells": 0}});
+            keep_burning_peaks(&mut last, &mut peaks);
+        }
+        assert_eq!(last["nw"]["veg_burning_cells"], 0);
+        assert_eq!(last["nw"]["veg_burning_cells_peak"], 431);
+        assert_eq!(last["ne"]["veg_burning_cells_peak"], 0);
     }
 }

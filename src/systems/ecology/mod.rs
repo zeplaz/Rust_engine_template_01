@@ -19,7 +19,7 @@ mod vegetation_field;
 mod vegetation_suitability;
 mod vegetation_variant_catalog;
 #[cfg(test)]
-mod water_vegetation_tests;
+pub(crate) mod water_vegetation_tests;
 
 pub use cell_stand::{
     ChunkCellStand, StandBurnConfig, StandKind, StandPhase, CELL_BURN_HEAT, CELL_BURNING, CELL_BURNT,

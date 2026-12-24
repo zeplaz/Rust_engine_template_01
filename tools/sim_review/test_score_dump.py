@@ -83,6 +83,33 @@ class DashboardHtmlTests(unittest.TestCase):
         self.assertNotIn("0.0", hitch)
         self.assertIn("<td>unavailable</td>", hitch)
 
+    def test_older_window_snapshot_without_counters_still_renders(self):
+        frame = {"frame": 7, "wall_ms": 1200.0}
+        html = _perf_section({"samples": 5, "performance_windows": {
+            "windows": [{"first_frame": 1, "last_frame": 300}],
+            "worst_window": {"first_frame": 1, "last_frame": 300},
+            "worst_stall": {"preceding": [], "stall": frame},
+        }})
+        self.assertIn("Frames 1-300", html)
+        self.assertIn("Frame 7, simulation tick unavailable", html)
+        self.assertIn("1 retained completed windows; no partial window", html)
+        self.assertNotIn("accepted samples", html)
+        self.assertIn("Retained overlapping scopes", html)
+
+    def test_worst_stall_stages_show_unattributed_and_tolerate_old_dumps(self):
+        stall = {"stall": {"frame": 3, "wall_ms": 1500.0}, "preceding": []}
+        perf = {"samples": 5, "performance_windows": {"worst_stall": stall}}
+        self.assertIn("dump has no stage attribution", _perf_section(perf))
+        stall["attribution"] = {
+            "stall": {"frames": 1, "wall_ms": 1500.0, "stages": [{"label": "upd_b", "ms": 300.0}],
+                      "unattributed_ms": 1200.0, "gpu_gap_ms": None},
+            "preceding": {"frames": 0, "wall_ms": 0.0, "stages": [], "unattributed_ms": 0.0},
+        }
+        html = _perf_section(perf)
+        self.assertIn("<th scope='row'>upd_b</th><td>300.0</td><td>unavailable</td>", html)
+        self.assertIn("unattributed (at least)</th><td>1200.0</td>", html)
+        self.assertIn("GPU gap (not additive)</th><td>unavailable</td>", html)
+
     def test_three_performance_window_states_are_distinct(self):
         label = "<b>Window retention:</b> "
         states = {

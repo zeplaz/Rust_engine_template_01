@@ -326,6 +326,32 @@ def _frame_spark(avg: list, mx: list, threshold: float | None, w: int = 720, h: 
     )
 
 
+def _stall_stages(attribution: dict | None) -> str:
+    """Measured stage times of the worst stall; whatever no scope timed stays unattributed."""
+    if not attribution:
+        return "<p>Worst stall stages: unavailable (dump has no stage attribution)</p>"
+    cols = [attribution.get("stall") or {}, attribution.get("preceding") or {}]
+    by_label = [{s.get("label"): s.get("ms") for s in c.get("stages") or []} for c in cols]
+
+    def cell(value) -> str:
+        return "unavailable" if value is None else f"{value:.1f}"
+
+    def row(label: str, values) -> str:
+        return f"<tr><th scope='row'>{escape(label)}</th>" + "".join(f"<td>{cell(v)}</td>" for v in values) + "</tr>"
+
+    labels = dict.fromkeys(label for stages in by_label for label in stages)
+    rows = row("Wall time", (c.get("wall_ms") for c in cols))
+    # A scope absent from a frame was not recorded there, which is not a measured zero.
+    rows += "".join(row(str(label), (stages.get(label) for stages in by_label)) for label in labels)
+    rows += row("unattributed (at least)", (c.get("unattributed_ms") for c in cols))
+    rows += row("GPU gap (not additive)", (c.get("gpu_gap_ms") for c in cols))
+    head = _head("Stage", "Stall frame (ms)", f"{cols[1].get('frames', 0)} preceding frames, total (ms)")
+    return ("<details open><summary>Worst stall: stage attribution</summary>"
+            + _scroll("<table>" + head + rows + "</table>", "Worst stall stage attribution")
+            + "<p><small>Stages are measured upd_* scopes. The GPU gap is wall time minus the instrumented "
+              "render total: it includes display wait and can cover the same time as the stages.</small></p></details>")
+
+
 def _perf_section(perf: dict) -> str:
     if not perf:
         return "<h2 id='frame-time'>frame time</h2><p><em>unavailable: no perf section</em></p>"
@@ -418,6 +444,8 @@ def _perf_section(perf: dict) -> str:
                           "Overlapping scopes (ms)", "Scope labels")
         + history_rows + "</table>", "Worst stall history") + "</details>") if history_rows else ""
 
+    stage_table = _stall_stages(stall.get("attribution")) if stall_frame else ""
+
     def total(key: str) -> str:
         block = window.get(key) or {}
         return "unavailable" if block.get("samples") == 0 else shown(block.get("total_ms"), "ms")
@@ -437,7 +465,7 @@ def _perf_section(perf: dict) -> str:
         + _frame_spark(perf.get("series_avg_ms") or [], perf.get("series_max_ms") or [],
                        float(perf.get("hitch_threshold_ms") or 0) or None)
         + f"<p><b>Worst 300-frame window:</b> {sustained}<br><b>Worst stall history:</b> {history}<br>"
-        + f"<b>Window retention:</b> {coverage}</p>" + window_table + phase_table + history_table
+        + f"<b>Window retention:</b> {coverage}</p>" + window_table + phase_table + stage_table + history_table
         + "<h3>worst hitches</h3>" + _scroll(
             "<table>" + _head("frame", "sim tick", "frame time", "main", "outside main", "top PerfScopes")
             + hitch_rows + "</table>", "Worst hitches") +
@@ -481,7 +509,8 @@ def _quadrants_story(dump: dict | None) -> str:
         "<h2>PlayQuad quadrant story (PQ-R3 report)</h2>"
         "<p>Rain at quadrant centre vs NW fire — emergent interaction, not pass/fail.</p>"
         + _scroll("<table>" + headers + "".join(rows) + "</table>", "Quadrant counts") +
-        f"<p>NW fire heat: <b>{_shown(nw_fire, 'cells')}</b> · global wetland: "
+        f"<p>NW fire heat at the end: <b>{_shown(nw_fire, 'cells')}</b>, most burning at once: "
+        f"<b>{_shown((q.get('nw') or {}).get('veg_burning_cells_peak'), 'cells')}</b> · global wetland: "
         f"{_shown(q.get('global_wetland_cells'), 'cells')} · "
         f"SE wetland near water: {_shown(q.get('se_wetland_near_water'), 'cells')}</p>"
     )
