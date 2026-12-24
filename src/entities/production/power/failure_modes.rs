@@ -646,12 +646,17 @@ pub fn project_nuclear_scram_to_player_event_log(
     tick: Option<Res<crate::systems::sim_control::SimTick>>,
     log: Option<ResMut<crate::sim::effects::PlayerEventLog>>,
     sites: Query<&crate::strategic::SiteFootprint>,
+    runtimes: Query<&NuclearContainmentRuntime>,
+    mut islanded: Local<Vec<Entity>>,
 ) {
     let Some(mut log) = log else {
         return;
     };
     let tick = tick.map(|t| t.0).unwrap_or(0);
     for ev in reader.read() {
+        if ev.reason == NuclearScramReason::LossOfOffsitePower {
+            islanded.push(ev.entity);
+        }
         let label = match ev.reason {
             NuclearScramReason::LossOfOffsitePower => {
                 "Nuclear · offsite power lost — SCRAM initiated"
@@ -673,6 +678,18 @@ pub fn project_nuclear_scram_to_player_event_log(
             },
         );
     }
+    // Plants this writer reported as cut off: say once when their feed is back.
+    islanded.retain(|&plant| {
+        let Ok(runtime) = runtimes.get(plant) else {
+            return false;
+        };
+        if runtime.offsite_connected {
+            use crate::sim::effects::{push_recovery_row, PlayerEventCategory, OFFSITE_RESTORED_LABEL};
+            let at = plant_target_ref(&sites, plant);
+            push_recovery_row(&mut log, tick, PlayerEventCategory::Grid, at, OFFSITE_RESTORED_LABEL);
+        }
+        !runtime.offsite_connected
+    });
 }
 
 /// Project [`NuclearCoolingDegradedEvent`] — critical alert before meltdown (P2).
@@ -765,6 +782,30 @@ pub fn project_containment_breach_to_player_event_log(
 mod tests {
     use super::*;
     use crate::entities::production::power::capabilities::attach_power_plant_capabilities;
+
+    #[test]
+    fn restored_offsite_power_is_reported_once_as_a_recovery() {
+        let mut app = App::new();
+        app.add_message::<NuclearScramEvent>()
+            .init_resource::<crate::sim::effects::PlayerEventLog>()
+            .add_systems(Update, project_nuclear_scram_to_player_event_log);
+        let mut runtime = NuclearContainmentRuntime::from_profile(&test_profile());
+        runtime.offsite_connected = false;
+        let plant = app.world_mut().spawn(runtime).id();
+        app.world_mut().write_message(NuclearScramEvent {
+            entity: plant,
+            reason: NuclearScramReason::LossOfOffsitePower,
+        });
+        app.update();
+        app.world_mut().get_mut::<NuclearContainmentRuntime>(plant).unwrap().offsite_connected = true;
+        app.update();
+        app.update();
+        let log = app.world().resource::<crate::sim::effects::PlayerEventLog>();
+        let groups = crate::gui::hud::event_log_panel::group_player_event_notices(log);
+        assert_eq!(log.rows.len(), 2);
+        assert_eq!(groups.len(), 1);
+        assert!(groups[0].recovery_tick.is_some());
+    }
 
     #[test]
     fn wind_cubic_between_cut_in_and_rated() {

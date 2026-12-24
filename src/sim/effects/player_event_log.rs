@@ -44,6 +44,8 @@ pub struct PlayerEventLog {
     pub rows: VecDeque<PlayerEventRow>,
     pub unread_crit: u32,
     pub last_projected_effect_id: u64,
+    /// Rows pushed out by the cap, so readers can tell which rows are new.
+    pub dropped: u64,
     dedupe_last_tick: HashMap<(String, u8), u64>,
 }
 
@@ -246,13 +248,31 @@ pub fn format_ops_strip_alerts_line(n_missions: usize, log: &PlayerEventLog) -> 
 }
 
 /// The ops strip's alert line: the latest critical (else warning) alert's own words, or
-/// "No alerts". The count is the badge beside it, not repeated here.
+/// "No alerts". The count is the badge beside it, not repeated here. A longer notice shows its
+/// first sentence; [`ops_strip_alert_full_text`] is the hover text.
 #[must_use]
 pub fn format_ops_strip_alert_text(log: &PlayerEventLog) -> String {
+    let full = ops_strip_alert_full_text(log);
+    if full.chars().count() <= OPS_STRIP_ALERT_CHARS {
+        return full;
+    }
+    let first = full.split_inclusive(". ").next().unwrap_or(&full).trim_end();
+    if first.chars().count() <= OPS_STRIP_ALERT_CHARS {
+        return first.to_owned();
+    }
+    format!("{}…", short_label(first, OPS_STRIP_ALERT_CHARS - 1).trim_end())
+}
+
+/// Characters the alert zone holds at 1280 px, the narrowest supported window.
+const OPS_STRIP_ALERT_CHARS: usize = 56;
+
+/// Every word of the alert the strip shows.
+#[must_use]
+pub fn ops_strip_alert_full_text(log: &PlayerEventLog) -> String {
     let latest = |sev: PlayerEventSeverity| log.rows.iter().rev().find(|r| r.severity == sev && r.dispatch_ok);
     let (p0, _) = ops_strip_alert_tier_counts(log);
     let row = if p0 > 0 { latest(PlayerEventSeverity::Crit) } else { None }.or_else(|| latest(PlayerEventSeverity::Warn));
-    row.map_or_else(|| "No alerts".to_owned(), |r| short_label(&r.label, 40))
+    row.map_or_else(|| "No alerts".to_owned(), |r| r.label.clone())
 }
 
 pub fn clear_player_event_crit_unread(log: &mut PlayerEventLog) {
@@ -266,8 +286,40 @@ pub fn push_player_event_row(log: &mut PlayerEventLog, row: PlayerEventRow) {
     }
     log.rows.push_back(row);
     while log.rows.len() > PLAYER_EVENT_LOG_CAP {
-        log.rows.pop_front();
+        log.dropped += u64::from(log.rows.pop_front().is_some());
     }
+}
+
+pub const DAM_REPAIRED_LABEL: &str = "Dam repaired";
+pub const OFFSITE_RESTORED_LABEL: &str = "Nuclear · offsite power restored · plant still shut down";
+
+/// Whether a row says its subject recovered (the notice list shows when).
+#[must_use]
+pub fn is_recovery_label(label: &str) -> bool {
+    label.contains(" rallied · ") || label == DAM_REPAIRED_LABEL || label == OFFSITE_RESTORED_LABEL
+}
+
+/// Push the Info row for a recovery. `target_ref` must match the trouble's row so they group.
+pub fn push_recovery_row(
+    log: &mut PlayerEventLog,
+    tick: u64,
+    category: PlayerEventCategory,
+    target_ref: String,
+    label: &str,
+) {
+    push_player_event_row(
+        log,
+        PlayerEventRow {
+            tick,
+            category,
+            severity: PlayerEventSeverity::Info,
+            target_ref,
+            label: label.to_owned(),
+            effect_id: 0,
+            parent_id: None,
+            dispatch_ok: true,
+        },
+    );
 }
 
 pub fn project_player_event_log_from_drain(
@@ -306,20 +358,47 @@ pub fn project_player_event_log_from_drain(
             dispatch_ok: *ok,
         });
         while log.rows.len() > PLAYER_EVENT_LOG_CAP {
-            log.rows.pop_front();
+            log.dropped += u64::from(log.rows.pop_front().is_some());
         }
         log.last_projected_effect_id = log.last_projected_effect_id.max(*effect_id);
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::construction::{apply_site_repairs_system, DamBody, DestructibleDamageStage, SiteRepairQueue};
+    use crate::gui::hud::event_log_panel::group_player_event_notices;
 
-
-
-
-
-
-
-
-
-
-
+    #[test]
+    fn a_repaired_dam_records_recovery_on_its_own_notices() {
+        let mut app = App::new();
+        app.init_resource::<PlayerEventLog>()
+            .init_resource::<SiteRepairQueue>()
+            .add_systems(Update, apply_site_repairs_system);
+        let footprint = SiteFootprint {
+            tiles: vec![IVec2::new(8, 3), IVec2::new(10, 3)],
+            layer: crate::strategic::LayerType::Surface,
+        };
+        let at = player_event_site_ref("dam", Some(&footprint)).unwrap();
+        let body = DamBody {
+            integrity_01: 0.4,
+            damage_stage: DestructibleDamageStage::Compromised,
+            ..Default::default()
+        };
+        let dam = app.world_mut().spawn((body, footprint)).id();
+        push_recovery_row(
+            &mut app.world_mut().resource_mut::<PlayerEventLog>(),
+            1,
+            PlayerEventCategory::Build,
+            at,
+            "Breached — 40% integrity",
+        );
+        app.world_mut().resource_mut::<SiteRepairQueue>().enqueue(dam);
+        app.update();
+        let groups = group_player_event_notices(app.world().resource::<PlayerEventLog>());
+        assert_eq!(groups.len(), 1);
+        assert_eq!((groups[0].count, groups[0].recovery_tick), (2, Some(0)));
+        assert_eq!(groups[0].latest_label, DAM_REPAIRED_LABEL);
+    }
+}

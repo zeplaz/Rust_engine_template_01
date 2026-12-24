@@ -135,6 +135,8 @@ pub fn clear_rubble_grade_cells(
 pub fn apply_site_repairs_system(
     mut queue: ResMut<SiteRepairQueue>,
     mut mask: Option<ResMut<DestructionMaskBook>>,
+    mut log: Option<ResMut<crate::sim::effects::PlayerEventLog>>,
+    tick: Option<Res<crate::systems::sim_control::SimTick>>,
     mut sites: Query<(
         Entity,
         &SiteFootprint,
@@ -158,6 +160,11 @@ pub fn apply_site_repairs_system(
         }
         if let Some(mask) = mask.as_mut() {
             mask.clear_tiles(fp.tiles.iter().copied());
+        }
+        if let (Some(log), true) = (log.as_deref_mut(), dam.is_some()) {
+            use crate::sim::effects::{player_event_site_ref, push_recovery_row, PlayerEventCategory, DAM_REPAIRED_LABEL};
+            let at = player_event_site_ref("dam", Some(fp)).unwrap_or_else(|| format!("dam({e})"));
+            push_recovery_row(log, tick.as_ref().map_or(0, |t| t.0), PlayerEventCategory::Build, at, DAM_REPAIRED_LABEL);
         }
         bevy::log::info!(
             target: "construction::site_repair",

@@ -3,8 +3,9 @@
 //!
 //! A brief peak never prompts: the predicate must hold for [`BLOCKED_HOLD_S`] of sim time. The
 //! prompt clears only on confirmed recovery: the predicate stays false for [`BLOCKED_CLEAR_S`]
-//! *and* trucks have unloaded since the prompt began. A shutdown can empty a queue without
-//! restoring service, so easing congestion alone keeps the prompt as "eased, no deliveries yet".
+//! *and* trucks have unloaded since it went false. Loads delivered elsewhere while the block held
+//! do not count. A shutdown can empty a queue without restoring service, so easing congestion
+//! alone keeps the prompt as "eased, no deliveries yet".
 //!
 //! The predicate is fed per road, from the road that scores worst: congestion is its volume /
 //! capacity from [`RoadFlowBook`] scaled so [`VC_JAMMED`] reads 1.0, damage is its surface damage
@@ -79,6 +80,8 @@ pub struct BlockedHaulPrompt {
     pub spot: Option<BlockedSpot>,
     /// Units unloaded since the prompt first showed.
     pub delivered_since_prompt: u64,
+    /// Units unloaded since the predicate last went false; confirms recovery.
+    pub delivered_since_easing: u64,
     /// Times the prompt has appeared this run (watch read for the dump).
     pub prompts_shown: u32,
     last_delivered_total: Option<u64>,
@@ -90,9 +93,6 @@ impl BlockedHaulPrompt {
         self.available = s.available;
         self.congestion = s.congestion;
         self.edge_damage = s.edge_damage;
-        if s.spot.is_some() {
-            self.spot = s.spot.clone();
-        }
         // Count only increases: a shutdown that drops orders must not read as recovery.
         let gained = self
             .last_delivered_total
@@ -109,6 +109,15 @@ impl BlockedHaulPrompt {
             return;
         }
         let agrees = reroute_recommended(s.congestion, s.edge_damage);
+        let prompted = matches!(
+            self.phase,
+            BlockedHaulPhase::Prompt { .. } | BlockedHaulPhase::Recovering { .. }
+        );
+        let easing = matches!(self.phase, BlockedHaulPhase::Recovering { .. });
+        // Once prompted, keep naming the blocked road while it eases.
+        if s.spot.is_some() && (agrees || !prompted) {
+            self.spot = s.spot.clone();
+        }
         self.phase = match (&self.phase, agrees) {
             (BlockedHaulPhase::Clear, true) => BlockedHaulPhase::Watching { since_s: s.now_s },
             (BlockedHaulPhase::Clear, false) => BlockedHaulPhase::Clear,
@@ -129,7 +138,7 @@ impl BlockedHaulPrompt {
                 BlockedHaulPhase::Prompt { since_s: s.now_s }
             }
             (BlockedHaulPhase::Recovering { since_s }, false) => {
-                let resumed = self.delivered_since_prompt + gained > 0;
+                let resumed = self.delivered_since_easing + gained > 0;
                 if resumed && s.now_s - since_s >= BLOCKED_CLEAR_S {
                     BlockedHaulPhase::Clear
                 } else {
@@ -147,6 +156,10 @@ impl BlockedHaulPrompt {
             }
             BlockedHaulPhase::Watching { .. } => {}
         }
+        self.delivered_since_easing = match self.phase {
+            BlockedHaulPhase::Recovering { .. } if easing => self.delivered_since_easing + gained,
+            _ => 0,
+        };
     }
 }
 
@@ -174,27 +187,30 @@ pub fn format_blocked_haul_line(p: &BlockedHaulPrompt) -> Option<String> {
             "Hauls blocked · {} · reroute recommended",
             spot_label(p.spot.as_ref())
         )),
-        BlockedHaulPhase::Recovering { .. } if p.delivered_since_prompt == 0 => Some(format!(
+        BlockedHaulPhase::Recovering { .. } if p.delivered_since_easing == 0 => Some(format!(
             "hauls easing · {} · no deliveries yet",
             spot_label(p.spot.as_ref())
         )),
         BlockedHaulPhase::Recovering { .. } => Some(format!(
-            "hauls recovering · {} units delivered since the block",
-            p.delivered_since_prompt
+            "hauls recovering · {} units delivered since it eased",
+            p.delivered_since_easing
         )),
         BlockedHaulPhase::Clear | BlockedHaulPhase::Watching { .. } => None,
     }
 }
 
+/// Predicate inputs of one road: `(congestion 0..1, damage 0..1)`.
+fn road_inputs(flow: &RoadFlowBook, condition: Option<&RoadConditionBook>, id: u64) -> (f32, f32) {
+    let id = TransportEdgeId(id);
+    (
+        flow.by_edge.get(&id).map_or(0.0, |f| (f.vc() / VC_JAMMED).clamp(0.0, 1.0)),
+        condition.map_or(0.0, |c| c.damage(id).clamp(0.0, 1.0)),
+    )
+}
+
 /// The road that scores worst on the predicate inputs: `(edge, congestion 0..1, damage 0..1)`.
 #[must_use]
 pub fn worst_road(flow: &RoadFlowBook, condition: Option<&RoadConditionBook>) -> Option<(u64, f32, f32)> {
-    let damage = |id: u64| condition.map_or(0.0, |c| c.damage(TransportEdgeId(id)).clamp(0.0, 1.0));
-    let congestion = |id: u64| {
-        flow.by_edge
-            .get(&TransportEdgeId(id))
-            .map_or(0.0, |f| (f.vc() / VC_JAMMED).clamp(0.0, 1.0))
-    };
     let mut ids: Vec<u64> = flow.by_edge.keys().map(|e| e.0).collect();
     if let Some(c) = condition {
         ids.extend(c.by_edge.iter().filter(|(_, r)| r.damage > 0.0).map(|(id, _)| *id));
@@ -202,7 +218,10 @@ pub fn worst_road(flow: &RoadFlowBook, condition: Option<&RoadConditionBook>) ->
     ids.sort_unstable();
     ids.dedup();
     ids.into_iter()
-        .map(|id| (id, congestion(id), damage(id)))
+        .map(|id| {
+            let (c, d) = road_inputs(flow, condition, id);
+            (id, c, d)
+        })
         .filter(|(_, c, d)| c + d > 0.0)
         // Highest combined score; lowest edge id on ties so the pick is stable.
         .max_by(|a, b| (a.1 + a.2).total_cmp(&(b.1 + b.2)).then(b.0.cmp(&a.0)))
@@ -220,14 +239,19 @@ fn edge_midpoint_m(dir: &TransportEdgeDirectory, edge: u64) -> Option<(f32, f32)
     Some(((a.0 + b.0) * 0.5 * TILE_METRES_GAMEPLAY, (a.1 + b.1) * 0.5 * TILE_METRES_GAMEPLAY))
 }
 
-/// Blocking location: the newest route proof that stopped at an edge, else the worst road.
+/// Blocking location: the newest route proof stopped at an edge the predicate also agrees on,
+/// else the worst road. The prompt never advises a reroute around a road that does not qualify.
 fn blocked_spot(
     diag: Option<&LogisticsDiagnostics>,
+    qualifies: impl Fn(u64) -> bool,
     worst: Option<u64>,
     dir: Option<&TransportEdgeDirectory>,
 ) -> Option<BlockedSpot> {
     let (edge, proof) = diag
-        .and_then(|d| d.proofs.iter().rev().find_map(|p| p.blocked_at.map(|e| (e.0, true))))
+        .and_then(|d| {
+            let mut stopped = d.proofs.iter().rev().filter_map(|p| p.blocked_at);
+            stopped.find(|e| qualifies(e.0)).map(|e| (e.0, true))
+        })
         .or(worst.map(|e| (e, false)))?;
     Some(BlockedSpot { edge, at_m: dir.and_then(|d| edge_midpoint_m(d, edge)), proof })
 }
@@ -242,11 +266,17 @@ pub fn track_blocked_haul_system(
     mut prompt: ResMut<BlockedHaulPrompt>,
 ) {
     let worst = flow.as_deref().and_then(|f| worst_road(f, condition.as_deref()));
+    let qualifies = |id: u64| {
+        flow.as_deref().is_some_and(|f| {
+            let (c, d) = road_inputs(f, condition.as_deref(), id);
+            reroute_recommended(c, d)
+        })
+    };
     let sample = BlockedHaulSample {
         available: flow.is_some(),
         congestion: worst.map_or(0.0, |w| w.1),
         edge_damage: worst.map_or(0.0, |w| w.2),
-        spot: blocked_spot(diagnostics.as_deref(), worst.map(|w| w.0), directory.as_deref()),
+        spot: blocked_spot(diagnostics.as_deref(), qualifies, worst.map(|w| w.0), directory.as_deref()),
         delivered_total: orders
             .as_deref()
             .map_or(0, |o| o.0.orders.iter().map(|r| u64::from(r.delivered)).sum()),
@@ -338,6 +368,37 @@ mod tests {
     }
 
     #[test]
+    fn loads_delivered_during_the_block_do_not_confirm_recovery() {
+        let mut p = run(&[at(0.0, 0.7, 0.6, 0), at(31.0, 0.7, 0.6, 0), at(35.0, 0.7, 0.6, 30)]);
+        p.step(&at(40.0, 0.1, 0.1, 30));
+        p.step(&at(200.0, 0.1, 0.1, 30));
+        assert!(matches!(p.phase, BlockedHaulPhase::Recovering { .. }));
+        assert!(format_blocked_haul_line(&p).unwrap().contains("no deliveries yet"));
+    }
+
+    #[test]
+    fn easing_keeps_naming_the_blocked_road() {
+        let mut p = run(&[at(0.0, 0.7, 0.6, 0), at(31.0, 0.7, 0.6, 0)]);
+        let mut eased = at(40.0, 0.4, 0.0, 0);
+        eased.spot = Some(BlockedSpot { edge: 9, at_m: None, proof: false });
+        p.step(&eased);
+        assert_eq!(p.spot.as_ref().map(|s| s.edge), Some(7));
+    }
+
+    #[test]
+    fn a_stopped_route_names_the_road_only_when_the_predicate_agrees_there() {
+        let mut diag = LogisticsDiagnostics::default();
+        diag.proofs.push(crate::economy::logistics::types::RouteProof {
+            blocked_at: Some(TransportEdgeId(4)),
+            ..Default::default()
+        });
+        let other = blocked_spot(Some(&diag), |_| false, Some(8), None).unwrap();
+        assert_eq!((other.edge, other.proof), (8, false));
+        let same = blocked_spot(Some(&diag), |id| id == 4, Some(8), None).unwrap();
+        assert_eq!((same.edge, same.proof), (4, true));
+    }
+
+    #[test]
     fn relapse_during_recovery_prompts_again() {
         let p = run(&[
             at(0.0, 0.7, 0.6, 0),
@@ -402,7 +463,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let spot = blocked_spot(None, Some(8), Some(&dir)).unwrap();
+        let spot = blocked_spot(None, |_| false, Some(8), Some(&dir)).unwrap();
         let (x, z) = spot.at_m.unwrap();
         assert!((x - 12.0 * TILE_METRES_GAMEPLAY).abs() < 1e-3 && (z - 20.0 * TILE_METRES_GAMEPLAY).abs() < 1e-3);
         assert!(!spot.proof);

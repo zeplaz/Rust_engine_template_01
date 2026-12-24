@@ -17,7 +17,10 @@ use crate::gui::style::widgets::{
 use crate::gui::style::{CmdUiMonoFont, UiPalette};
 use crate::gui::ui_gates::in_simulation_or_editor;
 use crate::gui::MinimapShellState;
-use crate::sim::effects::{PlayerEventCategory, PlayerEventLog, PlayerEventRow, PlayerEventSeverity};
+use crate::sim::effects::{
+    is_recovery_label,
+    PlayerEventCategory, PlayerEventLog, PlayerEventRow, PlayerEventSeverity, PLAYER_EVENT_LOG_CAP,
+};
 use crate::terrain::generation::{chunk_cell_world_center, chunk_world_center};
 use crate::terrain::world_scale_contract::{CHUNK_TILES_SIM, TILE_METRES_GAMEPLAY};
 
@@ -52,7 +55,7 @@ pub struct PlayerEventNoticeGroup {
     pub latest_severity: PlayerEventSeverity,
     pub latest_applied: bool,
     pub target_ref: String,
-    /// Last recorded recovery. Only unit rallies record one.
+    /// Last recorded recovery ([`is_recovery_label`]).
     pub recovery_tick: Option<u64>,
 }
 
@@ -64,6 +67,10 @@ fn notice_key(row: &PlayerEventRow) -> String {
             return format!("{category}|morale|{kind}|{unit}");
         }
     }
+    // Offsite power lost and restored are one story for that plant.
+    if row.label.starts_with("Nuclear · offsite power ") {
+        return format!("{category}|offsite|{}", row.target_ref);
+    }
     // A dam's card line changes with its damage state; the dam is the subject.
     if row.target_ref.starts_with("dam(") {
         return format!("{category}|{}", row.target_ref);
@@ -73,28 +80,56 @@ fn notice_key(row: &PlayerEventRow) -> String {
         label.push_str(&row.label);
     } else {
         // "12 cells" and "7 cells" are the same notice.
-        for c in row.label.chars() {
-            if !c.is_ascii_digit() {
-                label.push(c);
-            } else if !label.ends_with('#') {
-                label.push('#');
-            }
-        }
+        push_without_counts(&mut label, &row.label);
     }
-    format!("{category}|{}|{label}", row.target_ref)
+    // A spreading fire names a new cell each time; its chunk is the subject. A ref that names no
+    // place ("flood_trucks_3") carries a running count.
+    let mut target = String::with_capacity(row.target_ref.len());
+    if let Some((chunk, _)) = row.target_ref.split_once(", #") {
+        target.push_str(chunk);
+    } else if row.target_ref.contains('(') {
+        target.push_str(&row.target_ref);
+    } else {
+        push_without_counts(&mut target, &row.target_ref);
+    }
+    format!("{category}|{target}|{label}")
 }
 
-/// Groups the log by subject, most recently updated first. "First" means the oldest row still held.
-#[must_use]
-pub fn group_player_event_notices(log: &PlayerEventLog) -> Vec<PlayerEventNoticeGroup> {
-    let mut slots: HashMap<String, usize> = HashMap::new();
-    let mut groups: Vec<(usize, PlayerEventNoticeGroup)> = Vec::new();
-    for (order, row) in log.rows.iter().enumerate() {
-        let key = notice_key(row);
-        let index = *slots.entry(key.clone()).or_insert_with(|| {
-            groups.push((
-                order,
-                PlayerEventNoticeGroup {
+/// Appends `text` with every run of digits folded to one `#`.
+fn push_without_counts(out: &mut String, text: &str) {
+    for c in text.chars() {
+        if !c.is_ascii_digit() {
+            out.push(c);
+        } else if !out.ends_with('#') {
+            out.push('#');
+        }
+    }
+}
+
+/// Most groups remembered; the least recently updated are forgotten first.
+const MAX_GROUPS: usize = PLAYER_EVENT_LOG_CAP;
+
+/// Groups built up as rows arrive, so the first cause and count outlast the log's row cap.
+#[derive(Resource, Default)]
+struct EventNoticeLedger {
+    /// Rows taken from the log so far, counting those it has since dropped.
+    seen: u64,
+    /// By key, with the position of the newest row in each group.
+    groups: HashMap<String, (u64, PlayerEventNoticeGroup)>,
+}
+
+impl EventNoticeLedger {
+    fn ingest(&mut self, log: &PlayerEventLog) {
+        let total = log.dropped + log.rows.len() as u64;
+        if total < self.seen {
+            // The log was replaced.
+            *self = Self::default();
+        }
+        let start = self.seen.saturating_sub(log.dropped) as usize;
+        for (index, row) in log.rows.iter().enumerate().skip(start) {
+            let key = notice_key(row);
+            let (last, group) = self.groups.entry(key.clone()).or_insert_with(|| {
+                let group = PlayerEventNoticeGroup {
                     key,
                     category: row.category,
                     count: 0,
@@ -107,24 +142,54 @@ pub fn group_player_event_notices(log: &PlayerEventLog) -> Vec<PlayerEventNotice
                     latest_applied: row.dispatch_ok,
                     target_ref: String::new(),
                     recovery_tick: None,
-                },
-            ));
-            groups.len() - 1
-        });
-        let (last, group) = &mut groups[index];
-        *last = order;
-        group.count += 1;
-        group.latest_tick = row.tick;
-        group.latest_label.clone_from(&row.label);
-        group.latest_severity = row.severity;
-        group.latest_applied = row.dispatch_ok;
-        group.target_ref.clone_from(&row.target_ref);
-        if row.label.contains(" rallied · ") {
-            group.recovery_tick = Some(row.tick);
+                };
+                (0, group)
+            });
+            *last = log.dropped + index as u64;
+            group.count += 1;
+            group.latest_tick = row.tick;
+            group.latest_label.clone_from(&row.label);
+            group.latest_severity = row.severity;
+            group.latest_applied = row.dispatch_ok;
+            group.target_ref.clone_from(&row.target_ref);
+            if is_recovery_label(&row.label) {
+                group.recovery_tick = Some(row.tick);
+            }
+        }
+        self.seen = total;
+        if self.groups.len() > MAX_GROUPS {
+            let mut ages: Vec<u64> = self.groups.values().map(|(last, _)| *last).collect();
+            ages.sort_unstable();
+            let oldest_kept = ages[ages.len() - MAX_GROUPS];
+            self.groups.retain(|_, (last, _)| *last >= oldest_kept);
         }
     }
-    groups.sort_by(|a, b| b.0.cmp(&a.0));
-    groups.into_iter().map(|(_, group)| group).collect()
+
+    /// Most recently updated first.
+    fn newest_first(&self) -> Vec<&PlayerEventNoticeGroup> {
+        let mut groups: Vec<_> = self.groups.values().collect();
+        groups.sort_by(|a, b| b.0.cmp(&a.0));
+        groups.into_iter().map(|(_, group)| group).collect()
+    }
+}
+
+/// Groups the rows now in the log by subject, most recently updated first.
+#[must_use]
+pub fn group_player_event_notices(log: &PlayerEventLog) -> Vec<PlayerEventNoticeGroup> {
+    let mut ledger = EventNoticeLedger::default();
+    ledger.ingest(log);
+    let groups = ledger.newest_first().into_iter().cloned().collect();
+    groups
+}
+
+fn fold_event_notices(log: Option<Res<PlayerEventLog>>, mut ledger: ResMut<EventNoticeLedger>) {
+    let Some(log) = log else {
+        return;
+    };
+    // Only touch the ledger when rows arrived, so its change flag means new notices.
+    if log.dropped + log.rows.len() as u64 != ledger.seen {
+        ledger.ingest(&log);
+    }
 }
 
 /// Map position (tiles) named by a log row's `target_ref`; `None` when the writer recorded none.
@@ -217,11 +282,17 @@ pub(super) struct EventLogPanelPlugin;
 impl Plugin for EventLogPanelPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<EventLogFilter>()
+            .init_resource::<EventNoticeLedger>()
             .add_observer(activate_event_filter)
             .add_observer(activate_event_row)
             .add_systems(
                 Update,
-                (spawn_event_log_panel, sync_event_log_visibility, sync_event_log_rows)
+                (
+                    fold_event_notices,
+                    spawn_event_log_panel,
+                    sync_event_log_visibility,
+                    sync_event_log_rows,
+                )
                     .chain()
                     .run_if(in_simulation_or_editor),
             );
@@ -335,7 +406,7 @@ fn sync_event_log_visibility(
 
 fn sync_event_log_rows(
     tray: Res<ContextTrayState>,
-    log: Option<Res<PlayerEventLog>>,
+    ledger: Res<EventNoticeLedger>,
     filter: Res<EventLogFilter>,
     mut rows: Query<(Entity, &mut EventLogRow, &mut UiButton, &mut Node, &Children), Without<EventFilterChip>>,
     mut chips: Query<(&EventFilterChip, &mut UiButton), Without<EventLogRow>>,
@@ -346,11 +417,10 @@ fn sync_event_log_rows(
         return;
     }
     let spawned = rows.iter_mut().any(|(_, row, ..)| row.is_added());
-    let log_changed = log.as_ref().is_some_and(|log| log.is_changed());
-    if !(spawned || log_changed || tray.is_changed() || filter.is_changed()) {
+    if !(spawned || ledger.is_changed() || tray.is_changed() || filter.is_changed()) {
         return;
     }
-    let groups = log.as_deref().map(group_player_event_notices).unwrap_or_default();
+    let groups = ledger.newest_first();
     for (chip, mut button) in &mut chips {
         let empty = chip.0.is_some() && !groups.iter().any(|g| Some(g.category) == chip.0);
         let selected = chip.0 == filter.0;
@@ -361,6 +431,7 @@ fn sync_event_log_rows(
     }
     let shown: Vec<_> = groups
         .iter()
+        .copied()
         .filter(|g| filter.0.is_none_or(|category| g.category == category))
         .collect();
     let focused = focus.as_deref().and_then(InputFocus::get);
@@ -501,6 +572,36 @@ mod tests {
         assert_eq!(g.latest_severity, PlayerEventSeverity::Crit);
         assert_eq!(g.recovery_tick, None);
         assert!(notice_text(g).contains("recovery not recorded"));
+    }
+
+    #[test]
+    fn first_cause_and_count_outlast_the_log_cap() {
+        let flood = |tick: u64| {
+            row(tick, PlayerEventCategory::Weather, &format!("flood_trucks_{tick}"), "Flood took 1 truck")
+        };
+        let mut log = PlayerEventLog::default();
+        let mut ledger = EventNoticeLedger::default();
+        let total = PLAYER_EVENT_LOG_CAP as u64 + 40;
+        for tick in 1..=total {
+            crate::sim::effects::push_player_event_row(&mut log, flood(tick));
+            ledger.ingest(&log);
+        }
+        let groups = ledger.newest_first();
+        assert_eq!(groups.len(), 1);
+        let g = groups[0];
+        assert_eq!((g.count as u64, g.first_tick, g.latest_tick), (total, 1, total));
+    }
+
+    #[test]
+    fn a_spreading_fire_is_one_notice_per_chunk() {
+        let fire = |tick, target| row(tick, PlayerEventCategory::Fire, target, "Fire ignition · 2 cells");
+        let groups = group_player_event_notices(&log_of([
+            fire(1, "cell(1, 0, #33)"),
+            fire(2, "cell(1, 0, #34)"),
+            fire(3, "cell(2, 0, #1)"),
+        ]));
+        assert_eq!(groups.len(), 2);
+        assert_eq!((groups[1].count, groups[1].target_ref.as_str()), (2, "cell(1, 0, #34)"));
     }
 
     #[test]
