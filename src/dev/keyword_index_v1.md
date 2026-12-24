@@ -10,6 +10,7 @@ Status words: **Shipped** · **In code** (waits for a play check) · **Proposed*
 
 | Keyword | Status | Read this | Code owner | Tickets |
 |:---|:---|:---|:---|:---|
+| Fuzzing, duplication, clone detection, mutation testing | In code | [Production rounds](../../tools/quality/README.md) | tools/quality, tools/sim_review/playcheck.py | Test tooling |
 | Instant pickup, Road Lab charts and HTML review | Verification pending | [Five priorities and report checks](handoff/instant_next_v1.md) | tools/sim_review/road_lab_scale.mjs | PG-20-EVIDENCE, ROADLAB-ACTIVE-ROUTE, PERF-WINDOWS, STU-SLOT-PY, ROADLAB-ORDER-SCALE |
 | Bridges look janky, cannot be crossed, bridge rework, deck, approach, abutment | Planning | [Board ticket](coder_todos_v1.md#wave-57) | `src/construction/bridges.rs` | BRIDGE-REWORK |
 | Clear area, cut down trees, felling, logging, timber, wood collection, land clearing | Works in a scripted game run; mouse drag and card not checked | [board CLEAR-AREA](coder_todos_v1.md#clear-area-mark-an-area-and-have-it-cleared-with-the-wood-brought-in) | `construction/land_clearing.rs`, `gui/hud/ruin_card.rs` | CLEAR-AREA |
@@ -124,6 +125,16 @@ Status words: **Shipped** · **In code** (waits for a play check) · **Proposed*
 | Refinery outage study on the Studio plot, studio facade fit, open yard edge | Verified 2026-12-18 | [test round](handoff/test_round_2026-12-18.md#results-2026-12-18) | `tools/sim_review/refinery_outage_plot.py`, `render/pixel_world/studio_facade.rs` | PK-7 |
 | Delivery priority, site priority 1–15, truck share | In code | [board LOG-PRIO](coder_todos_v1.md#log-prio-player-delivery-priority-115-per-site-trucks-shared-on-a-curve) | `economy/logistics/orders/sim.rs` | LOG-PRIO |
 
+## Terrain and water generation
+
+| Keyword | Status | Read this | Code owner | Tickets |
+|:---|:---|:---|:---|:---|
+| Rivers joining, loose ends, river links, springs, branches, headwaters, river mouths, river size and width, narrows, dam sites, river beds, valleys, lake shores, lake outlets | Shipped | [rivers](plan_glacial_hydrology_v1.md#rivers-in-every-generated-world) | `src/terrain/generation/river_channels.rs`, `src/terrain/generation/river_network.rs`, `src/terrain/generation/river_links.rs` | — |
+| Sea share of a map, too much water, beach width | In code | [sea and beaches](plan_glacial_hydrology_v1.md#sea-and-beaches) | `src/terrain/generation/coast.rs` | — |
+| Play an edited map, map editor water | In code | [editor maps](plan_glacial_hydrology_v1.md#maps-from-the-editor) | `src/terrain/generation/edited_ground.rs`, `src/gui/editor/map_editor/play.rs` | — |
+| Straight shorelines, noise warp, towns on dry ground | In code | [shores and towns](plan_glacial_hydrology_v1.md#shorelines-and-towns) | `src/terrain/generation/terrain_noise.rs`, `src/strategic/settlement/town.rs` | WG-1, WG-2 |
+| Glacial history, ice age, overdeepening | In code | [plan](plan_glacial_hydrology_v1.md) | `src/terrain/generation/glacial.rs` | — |
+
 ## Process and rules (pointers only)
 
 | Keyword | Read this |
@@ -135,3 +146,10 @@ Status words: **Shipped** · **In code** (waits for a play check) · **Proposed*
 | Book lookups | [`ref_books_index/systems.md`](ref_books_index/systems.md) |
 | Voxel environment test isolation, parallel from_env failure | Test follow-up (done) | [Board](../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md) | strategic/site/voxel_occupation.rs | TEST-VOXEL-ENV |
 | Truck route re-planning, rubble or flood on a route, cut-off truck searches the map | Route planning cost (wave 42) | [Board](coder_todos_v1.md#roadlab-route-perf-profile-the-route-search-scaling-slope-against-live-route-requests) | economy/logistics/types.rs (BlockFlipLog), orders/suffix.rs (NoWay), systems/navigation/road_vehicles_motion.rs | ROADLAB-ROUTE-PERF |
+| Clouds, cloud shadow, soft shade, sun through cloud, cloud kinds, cloud drift | In code; play check open | [Board](coder_todos_v1.md#wave-75) | `src/render/weather_vfx/cloud_field.rs`, `cloud_shade.rs`, `src/render/pixel_world/clouds.rs` | CLOUD-1 |
+| Missing dump values, evidence fields, water at walls, trucks on the road over time | Open | [Board](coder_todos_v1.md#wave-75) | `src/dev/sim_run_dump_reporters.rs` | EVIDENCE-DUMP |
+| Load the same save twice, orders missing after load, strike packages after load | Done | [Done log](../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md) | `src/economy/logistics/orders/plugin.rs`, `src/combat/fire_mission/persistence.rs` | SAVE-RELOAD |
+| Trucks on an unfinished bridge, shut in at a river crossing | Open | [Board](coder_todos_v1.md#wave-75) | `src/construction/bridges.rs` | RIVER-CROSS |
+| Truck leaves the road at the yard, slides across a corner, trip start, unload tile | In code; play check open | [Board](coder_todos_v1.md#wave-68) | `src/systems/navigation/road_vehicles_motion.rs` | TRUCK-START |
+| Messy base, ledge at a yard, loose road stub, half-built link, old driveway left behind, blinking truck, trees popping in at start | In code; game check open | [Board](coder_todos_v1.md#wave-75) | `src/construction/site_staging.rs`, `src/construction/corridor_link.rs`, `src/systems/ecology/vegetation_field.rs` | BASE-TIDY |
+| Doubled roads, merge road sections, leftover junction, road upgrade keeps old road open | In code; play check open | [Board](coder_todos_v1.md#wave-68) | `src/construction/corridor_network.rs` | ROAD-MERGE |

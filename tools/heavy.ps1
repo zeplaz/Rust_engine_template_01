@@ -20,13 +20,21 @@ $MinFreeGb = if ($env:HEAVY_MIN_FREE_GB) { [double]$env:HEAVY_MIN_FREE_GB } else
 $Log = Join-Path $PSScriptRoot '..\debug_runs\heavy_jobs.log'
 function Write-HeavyLog([string]$what) {
     try {
-        $free = [math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB, 1)
+        $free = [math]::Round((Get-FreeGb), 1)
         $line = '{0:yyyy-MM-dd HH:mm:ss} pid={1} free={2}GB {3}' -f (Get-Date), $PID, $free, $what
         New-Item -ItemType Directory -Force (Split-Path $Log) | Out-Null
         Add-Content -Path $Log -Value $line -Encoding utf8
     } catch {}
 }
-function Get-FreeGb { (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB }
+function Get-FreeGb {
+    try {
+        return (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).FreePhysicalMemory / 1MB
+    } catch {
+        # Restricted runners may read available memory but lack WMI access.
+        Add-Type -AssemblyName Microsoft.VisualBasic -ErrorAction Stop
+        return (New-Object Microsoft.VisualBasic.Devices.ComputerInfo -ErrorAction Stop).AvailablePhysicalMemory / 1GB
+    }
+}
 $m = New-Object System.Threading.Mutex($false, 'Global\RustEngineTemplate01_Heavy')
 $got = $false
 $code = 1

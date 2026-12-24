@@ -33,6 +33,8 @@ Record the trade-off and one observable play check in the ticket. See [design re
 
 ## Review path (how to check a run)
 
+Before writing Rust, run `node tools/quality/clones.mjs find "related_name|concept"` and inspect reuse candidates. For each production batch run [quality checks](tools/quality/README.md) before capture. Playcheck runs them automatically once per invocation. For code-only batches use the standalone commands. Review missing target coverage, add domain-specific cases, and reproduce survivors or failures before changing production logic.
+
 **Full command catalog:** [`docs/TESTING.md`](docs/TESTING.md) (DamFlood, PlayQuad, unit tests, env vars).
 
 There are no witness gates, live-proof JSONs, readiness profiles, queues or `cargo orchestrate`.

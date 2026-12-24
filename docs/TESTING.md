@@ -360,3 +360,13 @@ Also: [`tools/validators/README.md`](../tools/validators/README.md) (`sole_write
 | [`src/dev/playtest_dam_flood_notes_v1.md`](../src/dev/playtest_dam_flood_notes_v1.md) | Operator eye notes |
 | [`debug_runs/README.md`](../debug_runs/README.md) | What lives under `debug_runs/` |
 | [`src/dev/coder_todos_v1.md`](../src/dev/coder_todos_v1.md) | Open board (incl. DF-10) |
+
+See [production quality rounds and repository sweeps](../tools/quality/README.md) for Rust fuzzing, clone checks and mutation scores.
+
+## Generated rivers
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib river_channels
+```
+
+Follows every river tile downhill and runs generated worlds in the water solver for 30 simulated minutes. Also finds the places where the default 12 x 2 dam fits, builds one, fills it and runs its turbines. In a game run, read `water_rivers` in the dump. `WORLD_GEN_TENSORS=1` writes the rasters of a generated world. `WORLD_GEN_GLACIAL=1` turns on the optional ice age.
