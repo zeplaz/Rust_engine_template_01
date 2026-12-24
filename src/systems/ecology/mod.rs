@@ -25,7 +25,7 @@ pub use cell_stand::{
     ChunkCellStand, StandBurnConfig, StandKind, StandPhase, CELL_BURN_HEAT, CELL_BURNING, CELL_BURNT,
     CELL_DEAD, GAME_DAY_SECS, STAND_BURN_RON, ecosystem_logistic_step, load_stand_burn_config,
     parse_stand_burn_ron, CELL_GRASS, CELL_NONE, CELL_OLD, CELL_REGROWTH, CELL_SHRUB, CELL_WATER,
-    CELL_YOUNG, SCAR_FRACTION,
+    CELL_YOUNG, SCAR_FRACTION, NEVER_BURNT,
 };
 pub use stand_census::{publish_stand_census_system, StandCensus};
 pub use stand_flood::stand_flood_from_water_system;

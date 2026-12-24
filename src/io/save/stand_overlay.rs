@@ -7,13 +7,14 @@ use std::path::Path;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::systems::ecology::{ChunkCellStand, StandKind};
+use crate::systems::ecology::{ChunkCellStand, StandKind, SuccessionState, NEVER_BURNT};
 use crate::systems::fire::ChunkFireOverlay;
+use crate::systems::sim_control::SimTimeMicros;
 use crate::terrain::generation::Chunk;
 
 pub const STAND_OVERLAY_NAME: &str = "chunk_cell_stand";
 pub const STAND_STATE_REL_PATH: &str = "overlays/chunk_cell_stand.ron";
-pub const STAND_STATE_SCHEMA_VERSION: u32 = 1;
+pub const STAND_STATE_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct SavedCellStandRow {
@@ -21,6 +22,8 @@ pub struct SavedCellStandRow {
     pub kind: Vec<u8>,
     pub full_cap: Vec<f32>,
     pub fuel_cap: Vec<f32>,
+    /// Schema 2: seconds since each cell burnt out, -1 if it never did (sim time restarts at zero).
+    /// Schema 1: absolute sim seconds, negative if never.
     pub burnt_at: Vec<f32>,
     #[serde(default, skip_serializing)]
     pub burnt_count: u32,
@@ -42,6 +45,9 @@ pub struct SavedCellStandRow {
 pub struct ChunkCellStandSnapshot {
     pub schema_version: u32,
     pub rows: Vec<SavedCellStandRow>,
+    /// Stand age in game days per chunk. Empty in saves from before it was kept.
+    #[serde(default)]
+    pub age_days: Vec<([i32; 2], u32)>,
 }
 
 #[must_use]
@@ -65,7 +71,11 @@ fn kind_from_u8(v: u8) -> StandKind {
     }
 }
 
-fn collect_stand_rows<'a, I>(iter: I) -> Vec<SavedCellStandRow>
+fn sim_seconds(time: Option<&SimTimeMicros>) -> f32 {
+    time.map_or(0.0, |t| (t.0 as f64 / 1_000_000.0) as f32)
+}
+
+fn collect_stand_rows<'a, I>(iter: I, now: f32) -> Vec<SavedCellStandRow>
 where
     I: Iterator<Item = (&'a Chunk, &'a ChunkCellStand, Option<&'a ChunkFireOverlay>)>,
 {
@@ -76,7 +86,12 @@ where
                 kind: stand.kind.iter().copied().map(kind_to_u8).collect(),
                 full_cap: stand.full_cap.clone(),
                 fuel_cap: stand.fuel_cap.clone(),
-                burnt_at: stand.burnt_at.clone(),
+                burnt_at: stand
+                    .burnt_at
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &at)| if stand.is_burnt(i) { (now - at).max(0.0) } else { -1.0 })
+                    .collect(),
                 burnt_count: 0,
                 seeded: stand.seeded,
                 cleared: Some((0..stand.kind.len()).filter(|&i| stand.is_cleared(i)).map(|i| i as u32).collect()),
@@ -95,15 +110,19 @@ where
 #[must_use]
 pub fn capture_chunk_cell_stand(
     query: &Query<(&Chunk, &ChunkCellStand, Option<&ChunkFireOverlay>)>,
+    now: f32,
 ) -> ChunkCellStandSnapshot {
     ChunkCellStandSnapshot {
         schema_version: STAND_STATE_SCHEMA_VERSION,
-        rows: collect_stand_rows(query.iter()),
+        rows: collect_stand_rows(query.iter(), now),
+        age_days: Vec::new(),
     }
 }
 
 fn apply_stand_row_to_components(
     row: &SavedCellStandRow,
+    schema_version: u32,
+    now: f32,
     stand: &mut ChunkCellStand,
     ovl: Option<&mut ChunkFireOverlay>,
 ) {
@@ -117,7 +136,15 @@ fn apply_stand_row_to_components(
     stand.kind = row.kind.iter().copied().map(kind_from_u8).collect();
     stand.full_cap = row.full_cap.clone();
     stand.fuel_cap = row.fuel_cap.clone();
-    stand.burnt_at = row.burnt_at.clone();
+    stand.burnt_at = row
+        .burnt_at
+        .iter()
+        .map(|&saved| match saved {
+            s if s.is_nan() || s < 0.0 => NEVER_BURNT,
+            age if schema_version >= 2 => now - age,
+            at => at,
+        })
+        .collect();
     stand.burnt_count = crate::io::save::burnt_count_from_burnt_at(&row.burnt_at);
     stand.seeded = row.seeded;
     if let Some(cleared) = &row.cleared {
@@ -140,6 +167,13 @@ fn apply_stand_row_to_components(
 }
 
 pub fn apply_chunk_cell_stand(snapshot: &ChunkCellStandSnapshot, world: &mut World) {
+    let now = sim_seconds(world.get_resource::<SimTimeMicros>());
+    {
+        let mut q = world.query::<(&Chunk, &mut SuccessionState)>();
+        for (chunk, mut succession) in q.iter_mut(world) {
+            apply_age_days(snapshot, chunk.coord, &mut succession);
+        }
+    }
     let mut rows: Vec<SavedCellStandRow> = snapshot.rows.clone();
     for row in &mut rows {
         crate::io::save::rebuild_saved_cell_stand_row_derived(row);
@@ -156,7 +190,7 @@ pub fn apply_chunk_cell_stand(snapshot: &ChunkCellStandSnapshot, world: &mut Wor
                 continue;
             };
             seen.insert(chunk.coord);
-            apply_stand_row_to_components(row, &mut stand, ovl.as_deref_mut());
+            apply_stand_row_to_components(row, snapshot.schema_version, now, &mut stand, ovl.as_deref_mut());
         }
     }
     for (coord, row) in wanted {
@@ -172,8 +206,14 @@ pub fn apply_chunk_cell_stand(snapshot: &ChunkCellStandSnapshot, world: &mut Wor
             toxic: vec![0.0; n],
             burn_hold: vec![0; n],
         };
-        apply_stand_row_to_components(row, &mut stand, Some(&mut ovl));
+        apply_stand_row_to_components(row, snapshot.schema_version, now, &mut stand, Some(&mut ovl));
         world.spawn((Chunk { coord }, stand, ovl));
+    }
+}
+
+fn apply_age_days(snapshot: &ChunkCellStandSnapshot, coord: IVec2, succession: &mut SuccessionState) {
+    if let Some((_, days)) = snapshot.age_days.iter().find(|(c, _)| *c == [coord.x, coord.y]) {
+        succession.age_days = *days;
     }
 }
 
@@ -190,11 +230,15 @@ pub fn write_stand_overlay_on_save_flush(
     flush: Res<crate::io::save::SaveFlushRequested>,
     settings: Res<crate::io::save::WorldSaveBundleSettings>,
     q: Query<(&Chunk, &ChunkCellStand, Option<&ChunkFireOverlay>)>,
+    ages: Query<(&Chunk, &SuccessionState)>,
+    sim_time: Option<Res<SimTimeMicros>>,
 ) {
     if !flush.0 {
         return;
     }
-    let snap = capture_chunk_cell_stand(&q);
+    let mut snap = capture_chunk_cell_stand(&q, sim_seconds(sim_time.as_deref()));
+    snap.age_days = ages.iter().map(|(c, s)| ([c.coord.x, c.coord.y], s.age_days)).collect();
+    snap.age_days.sort_unstable();
     if snap.rows.is_empty() {
         return;
     }
@@ -222,6 +266,8 @@ pub fn try_hydrate_stand_overlay_on_bundle_dir(
         &mut ChunkCellStand,
         Option<&mut ChunkFireOverlay>,
     )>,
+    mut ages: Query<(&Chunk, &mut SuccessionState)>,
+    sim_time: Option<Res<SimTimeMicros>>,
 ) {
     let Some(settings) = settings else {
         return;
@@ -239,6 +285,10 @@ pub fn try_hydrate_stand_overlay_on_bundle_dir(
     for row in &mut snap.rows {
         crate::io::save::rebuild_saved_cell_stand_row_derived(row);
     }
+    let now = sim_seconds(sim_time.as_deref());
+    for (chunk, mut succession) in &mut ages {
+        apply_age_days(&snap, chunk.coord, &mut succession);
+    }
     let mut seen = HashSet::new();
     let wanted: HashMap<IVec2, &SavedCellStandRow> = snap
         .rows
@@ -250,7 +300,7 @@ pub fn try_hydrate_stand_overlay_on_bundle_dir(
             continue;
         };
         seen.insert(chunk.coord);
-        apply_stand_row_to_components(row, &mut stand, ovl.as_deref_mut());
+        apply_stand_row_to_components(row, snap.schema_version, now, &mut stand, ovl.as_deref_mut());
     }
     for (coord, row) in wanted {
         if seen.contains(&coord) || row.kind.is_empty() {
@@ -265,7 +315,7 @@ pub fn try_hydrate_stand_overlay_on_bundle_dir(
             toxic: vec![0.0; n],
             burn_hold: vec![0; n],
         };
-        apply_stand_row_to_components(row, &mut stand, Some(&mut ovl));
+        apply_stand_row_to_components(row, snap.schema_version, now, &mut stand, Some(&mut ovl));
         commands.spawn((Chunk { coord }, stand, ovl));
     }
     state.hydrated_from_manifest = true;
@@ -279,7 +329,7 @@ mod tests {
     #[test]
     fn capture_omits_derived_fire_and_burnt_count_on_wire() {
         let mut stand = ChunkCellStand::new(2);
-        stand.burnt_at = vec![1.0, -1.0];
+        stand.burnt_at = vec![1.0, NEVER_BURNT];
         stand.burnt_count = 1;
         let mut world = World::new();
         world.spawn((
@@ -298,7 +348,8 @@ mod tests {
         let mut q = world.query::<(&Chunk, &ChunkCellStand, Option<&ChunkFireOverlay>)>();
         let snap = ChunkCellStandSnapshot {
             schema_version: STAND_STATE_SCHEMA_VERSION,
-            rows: collect_stand_rows(q.iter(&world)),
+            rows: collect_stand_rows(q.iter(&world), 2.0),
+            age_days: Vec::new(),
         };
         let row = &snap.rows[0];
         assert!(row.heat.is_empty());
@@ -338,7 +389,8 @@ mod tests {
             let ovl = world.get::<ChunkFireOverlay>(e).unwrap();
             let chunk = world.get::<Chunk>(e).unwrap();
             ChunkCellStandSnapshot {
-                schema_version: STAND_STATE_SCHEMA_VERSION,
+                schema_version: 1,
+                age_days: Vec::new(),
                 rows: vec![SavedCellStandRow {
                     chunk: [chunk.coord.x, chunk.coord.y],
                     kind: stand.kind.iter().copied().map(|k| k as u8).collect(),
@@ -366,21 +418,58 @@ mod tests {
     }
 
     #[test]
+    fn a_burn_keeps_its_age_across_a_restart_and_an_earlier_load() {
+        let mut stand = ChunkCellStand::new(2);
+        stand.kind = vec![StandKind::Timber; 2];
+        stand.burnt_at = vec![6_400.0, NEVER_BURNT];
+        let chunk = Chunk { coord: IVec2::ZERO };
+        let snap = ChunkCellStandSnapshot {
+            schema_version: STAND_STATE_SCHEMA_VERSION,
+            rows: collect_stand_rows([(&chunk, &stand, None)].into_iter(), 10_000.0),
+            age_days: vec![([0, 0], 200)],
+        };
+        let back: ChunkCellStandSnapshot = ron::from_str(&ron::to_string(&snap).unwrap()).unwrap();
+        // A fresh app at time zero, then a session that has run past the save.
+        for now_s in [0u64, 50_000] {
+            let mut world = World::new();
+            world.insert_resource(SimTimeMicros(now_s * 1_000_000));
+            let e = world.spawn((chunk, ChunkCellStand::new(2), SuccessionState::default())).id();
+            apply_chunk_cell_stand(&back, &mut world);
+            let loaded = world.get::<ChunkCellStand>(e).unwrap();
+            assert_eq!(loaded.burnt_at[0], now_s as f32 - 3_600.0);
+            assert!(loaded.is_burnt(0) && !loaded.is_burnt(1));
+            assert_eq!(loaded.burnt_count, 1);
+            assert_eq!(world.get::<SuccessionState>(e).unwrap().age_days, 200);
+        }
+    }
+
+    #[test]
+    fn a_first_schema_save_loads_its_absolute_burn_times() {
+        let text = "(schema_version:1,rows:[(chunk:(0,0),kind:[3,3],full_cap:[0.5,0.5],\
+                    fuel_cap:[0.0,0.5],burnt_at:[12.0,-1.0],seeded:true)])";
+        let snap: ChunkCellStandSnapshot = ron::from_str(text).unwrap();
+        let mut stand = ChunkCellStand::new(2);
+        apply_stand_row_to_components(&snap.rows[0], snap.schema_version, 500.0, &mut stand, None);
+        assert_eq!(stand.burnt_at, vec![12.0, NEVER_BURNT]);
+        assert!(snap.age_days.is_empty());
+    }
+
+    #[test]
     fn felled_ground_stays_felled_after_a_load() {
         let mut stand = ChunkCellStand::new(4);
         stand.kind = vec![StandKind::Timber; 4];
         stand.clear_cell(2);
         let chunk = Chunk { coord: IVec2::ZERO };
-        let rows = collect_stand_rows([(&chunk, &stand, None)].into_iter());
+        let rows = collect_stand_rows([(&chunk, &stand, None)].into_iter(), 0.0);
         let text = ron::to_string(&rows[0]).unwrap();
         let back: SavedCellStandRow = ron::from_str(&text).unwrap();
         // The world loaded into had another cell cleared since the save.
         let mut now = ChunkCellStand::new(4);
         now.clear_cell(0);
-        apply_stand_row_to_components(&back, &mut now, None);
+        apply_stand_row_to_components(&back, 2, 0.0, &mut now, None);
         assert!(now.is_cleared(2) && !now.is_cleared(0));
         // A save from before clearings were kept leaves the ground as it finds it.
-        apply_stand_row_to_components(&SavedCellStandRow { cleared: None, ..back }, &mut now, None);
+        apply_stand_row_to_components(&SavedCellStandRow { cleared: None, ..back }, 2, 0.0, &mut now, None);
         assert!(now.is_cleared(2));
     }
 }

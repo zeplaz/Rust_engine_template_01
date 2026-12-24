@@ -292,7 +292,6 @@ pub fn regrowth_noise_scales(
     chunk_bits: u64,
     grid_w: u32,
     cell: usize,
-    burnt_at: f32,
     moisture: f32,
     cfg: &StandBurnConfig,
     kind: StandKind,
@@ -300,9 +299,7 @@ pub fn regrowth_noise_scales(
     let w = grid_w.max(1);
     let cx = (cell as u32 % w) as f32;
     let cy = (cell as u32 / w) as f32;
-    let salt = (chunk_bits as u32)
-        .wrapping_mul(0xA24B_AED5)
-        .wrapping_add(burnt_at.to_bits().wrapping_mul(0x9E37_79B9));
+    let salt = (chunk_bits as u32).wrapping_mul(0xA24B_AED5);
     // Coarse patches (~6–8 cells) + finer breakup so islands appear inside scars.
     let patch = value_noise01(cx * 0.16 + 0.37, cy * 0.16 + 0.11, salt);
     let fine = value_noise01(cx * 0.55 + 1.7, cy * 0.55 + 2.3, salt ^ 0x51DE_ADE1);
@@ -321,6 +318,17 @@ pub fn regrowth_noise_scales(
     (snag.max(0.05), regrow, progress_pow)
 }
 
+/// `burnt_at` of a stand that has not burnt. A burn before sim time zero (loaded from a save) is negative.
+pub const NEVER_BURNT: f32 = f32::NEG_INFINITY;
+
+/// Noise seed of one chunk's regrowth: the same after a restart, unlike entity bits or burn times.
+fn regrowth_seed(world_seed: u64, coord: IVec2) -> u64 {
+    let at = (u64::from(coord.x as u32) << 32) | u64::from(coord.y as u32);
+    let mut x = world_seed ^ at.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x ^ (x >> 31)
+}
+
 /// Per-cell standing vegetation state for one chunk, aligned with [`ChunkCellMatrix`].
 ///
 /// Written only by [`cell_stand_tick`]. The fire overlay tick reads `fuel_cap` / `kind`; the tactical tree
@@ -332,7 +340,7 @@ pub struct ChunkCellStand {
     pub full_cap: Vec<f32>,
     /// Fuel the stand carries now: `full_cap` while live, zero while snags stand, ramping back in regrowth.
     pub fuel_cap: Vec<f32>,
-    /// Sim seconds at which the stand burnt out; negative while it has not.
+    /// Sim seconds at which the stand burnt out; [`NEVER_BURNT`] while it has not.
     pub burnt_at: Vec<f32>,
     pub burnt_count: u32,
     /// Share of land fuel that is Burnt or regrowing (drives the chunk scar decision).
@@ -366,7 +374,7 @@ impl ChunkCellStand {
             kind: vec![StandKind::Bare; n],
             full_cap: vec![0.0; n],
             fuel_cap: vec![0.0; n],
-            burnt_at: vec![-1.0; n],
+            burnt_at: vec![NEVER_BURNT; n],
             burnt_count: 0,
             burnt_fraction: 0.0,
             render: vec![CELL_NONE; n].into(),
@@ -403,13 +411,13 @@ impl ChunkCellStand {
             return;
         }
         self.cleared[i] = true;
-        if self.burnt_at[i] >= 0.0 {
+        if self.is_burnt(i) {
             self.burnt_count = self.burnt_count.saturating_sub(1);
         }
         self.kind[i] = StandKind::Bare;
         self.full_cap[i] = 0.0;
         self.fuel_cap[i] = 0.0;
-        self.burnt_at[i] = -1.0;
+        self.burnt_at[i] = NEVER_BURNT;
         self.submerged_since[i] = -1.0;
         self.flood_dead[i] = false;
         // Force the next snapshot so the drawn stand disappears promptly.
@@ -540,14 +548,14 @@ impl ChunkCellStand {
                 StandPhase::Dead
             };
         }
-        let t = self.burnt_at.get(i).copied().unwrap_or(-1.0);
-        if t < 0.0 {
+        if !self.is_burnt(i) {
             return StandPhase::Live;
         }
+        let t = self.burnt_at[i];
         let k = self.kind[i];
         let age = now - t;
         let (snag, regrow, progress_warp) =
-            regrowth_noise_scales(chunk_bits, grid_w, i, t, moisture, cfg, k);
+            regrowth_noise_scales(chunk_bits, grid_w, i, moisture, cfg, k);
         if age < snag {
             StandPhase::Burnt
         } else if age < snag + regrow {
@@ -569,7 +577,7 @@ impl ChunkCellStand {
     /// The stand at cell `i` burnt out and has not grown back.
     #[must_use]
     pub fn is_burnt(&self, i: usize) -> bool {
-        self.burnt_at.get(i).is_some_and(|t| *t >= 0.0)
+        self.burnt_at.get(i).is_some_and(|t| t.is_finite())
     }
 }
 
@@ -609,6 +617,7 @@ pub(crate) fn cell_stand_tick(
     tick: Res<SimTick>,
     sim_time: Res<SimTimeMicros>,
     cfg: Option<Res<StandBurnConfig>>,
+    world_seed: Option<Res<crate::io::save::WorldSaveSeed>>,
     mut q: Query<(
         Entity,
         Ref<ChunkCellMatrix>,
@@ -699,15 +708,16 @@ pub(crate) fn cell_stand_tick(
         let mut surface_w = 0.0f32;
         let mut scar_cells = 0u32;
         let mut land_cells = 0u32;
-        let chunk_bits = entity.to_bits();
+        let coord = chunk.map_or(IVec2::ZERO, |c| c.coord);
+        let chunk_bits = regrowth_seed(world_seed.as_ref().map_or(0, |s| s.0), coord);
         let grid_w = matrix.size.x;
         for i in 0..n {
             let full = stand.full_cap[i];
             let m = matrix.moisture.get(i).copied().unwrap_or(0.4);
             let (level, lost) = match stand.phase(i, now, cfg, chunk_bits, grid_w, m) {
                 StandPhase::Live => {
-                    if stand.burnt_at[i] >= 0.0 {
-                        stand.burnt_at[i] = -1.0;
+                    if stand.is_burnt(i) {
+                        stand.burnt_at[i] = NEVER_BURNT;
                         stand.burnt_count = stand.burnt_count.saturating_sub(1);
                     }
                     (1.0, 0.0)
@@ -800,7 +810,7 @@ pub(crate) fn cell_stand_tick(
         let period = if hot { (cfg.snapshot_period_ticks / 4).max(3) } else { cfg.snapshot_period_ticks };
         if reseed || tick.0.wrapping_sub(stand.last_snapshot) >= period {
             stand.last_snapshot = tick.0;
-            let origin = chunk.map_or(IVec2::ZERO, |c| c.coord) * matrix.size.as_ivec2();
+            let origin = coord * matrix.size.as_ivec2();
             snapshot(&mut stand, &matrix, veg, suit, &ovl, now, cfg, chunk_bits, origin);
         }
     }
@@ -1029,6 +1039,17 @@ mod tests {
             cycle / GAME_DAY_SECS
         );
         assert!(cfg.snag_secs[0] + cfg.regrow_secs[0] < cfg.snag_secs[timber]);
+    }
+
+    #[test]
+    fn a_burn_before_time_zero_is_still_a_burn() {
+        let cfg = test_cfg();
+        let mut stand = ChunkCellStand::new(2);
+        stand.kind = vec![StandKind::Grass; 2];
+        stand.burnt_at[0] = -0.01;
+        assert!(stand.is_burnt(0) && !stand.is_burnt(1));
+        assert_eq!(stand.phase(0, 0.0, &cfg, 0, 1, 0.4), StandPhase::Burnt);
+        assert_eq!(stand.phase(1, 0.0, &cfg, 0, 1, 0.4), StandPhase::Live);
     }
 
     #[test]
