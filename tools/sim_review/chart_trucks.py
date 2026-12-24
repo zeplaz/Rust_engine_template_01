@@ -32,6 +32,9 @@ def seg_dist(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return np.linalg.norm(p - (a + t[:, None] * ab), axis=1)
 
 
+LEGEND_IN = 0.7  # inches kept for the legend rows
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dump", type=Path, default=_REPO / "debug_runs/sim_run_dump.json")
@@ -93,7 +96,8 @@ def main() -> None:
     extra += [Patch(color=c, label=f"watchdog {r}") for r, c in rung_color.items()]
     fig.legend(h1 + h2 + extra, l1 + l2 + [e.get_label() for e in extra], loc="upper center", ncol=7, fontsize=8)
     axes[-1, 0].set_xlabel("sim tick (1 tick = 1 sim s)")
-    fig.tight_layout(rect=(0, 0, 1, .93))
+    # Room for the legend is a fixed height, not a share of a page that grows with every truck.
+    fig.tight_layout(rect=(0, 0, 1, 1 - LEGEND_IN / fig.get_figheight()))
     a.out.mkdir(parents=True, exist_ok=True)
     p = a.out / f"{a.tag}_trucks.png"
     savefig(fig, p, close=False, dpi=100)

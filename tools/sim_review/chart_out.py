@@ -284,6 +284,40 @@ def layout_issues(fig, tight: bool = False) -> list[str]:
     return list(dict.fromkeys(issues))
 
 
+def spread_texts(fig, texts, fixed=(), pad_px: float = 2.0, max_steps: int = 80) -> None:
+    """Move texts apart: each one that covers an earlier one steps down or up (nearest free place).
+
+    Call last, once limits and layout are final. Order matters: the first text keeps its place, and
+    `fixed` texts never move.
+    """
+    from matplotlib.transforms import ScaledTranslation
+
+    fig.canvas.draw()
+    r = fig.canvas.get_renderer()
+    placed: list = [bb for t in fixed if (bb := _text_box(t, r)) is not None]
+    for t in texts:
+        bb = _text_box(t, r)
+        if bb is None:
+            continue
+        step = bb.height / 4 + 1
+        frame = t.axes.get_window_extent(r) if t.axes is not None else fig.bbox
+
+        def free(dy: float) -> bool:
+            b = bb.translated(0, dy)
+            if dy and not (frame.y0 <= b.y0 and b.y1 <= frame.y1):
+                return False
+            return all(_shared(b.padded(pad_px), p) == 0 for p in placed)
+
+        dy = next((s * k * step for k in range(max_steps) for s in (-1, 1) if free(s * k * step)), 0.0)
+        if dy and hasattr(t, "xyann"):  # an annotation places itself from its offset, not its transform
+            points = t.xyann if t.anncoords == "offset points" else (0.0, 0.0)
+            t.xyann = (points[0], points[1] + dy * 72 / fig.dpi)
+            t.anncoords = "offset points"
+        elif dy:
+            t.set_transform(t.get_transform() + ScaledTranslation(0, dy / fig.dpi, fig.dpi_scale_trans))
+        placed.append(bb.translated(0, dy))
+
+
 def describe(fig) -> list[dict]:
     """What a reader of the PNG sees, as data: one entry per axes."""
     out = []

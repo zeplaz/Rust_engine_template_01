@@ -105,6 +105,41 @@ def test_install_pins_accepted_sheets_and_refuses_stale_or_edited_ones(tmp_path,
         vs.install("mbt_01", tmp_path)
 
 
+def test_install_keeps_a_loaded_sheet_apart_from_the_empty_one(tmp_path, monkeypatch):
+    import hashlib
+    import json
+    import shutil
+    from rust_engine_mcp.paths import repo_root
+    staged = tmp_path / "staged"
+    monkeypatch.setattr(vs, "staging", lambda: staged)
+    meta = vs.bake("mbt_01")
+    for row in list(meta["sheets"]):
+        light = row["lighting"]
+        name = f"tile_map_mbt_01_full_{light}.png"
+        content = f"loaded {light}".encode()
+        (staged / "mbt_01" / name).write_bytes(content)
+        meta["sheets"].append(dict(variant=f"full_{light}", load="full", lighting=light, file=name,
+                                   sha256=hashlib.sha256(content).hexdigest()))
+    (staged / "mbt_01" / "atlas_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    grammar = tmp_path / "assets/configs/vehicles/grammar/mbt_01.ron"
+    grammar.parent.mkdir(parents=True)
+    shutil.copyfile(repo_root() / "assets/configs/vehicles/grammar/mbt_01.ron", grammar)
+    (tmp_path / vs.SPEC).write_text(json.dumps({"families": []}), encoding="utf-8")
+    shutil.copyfile(repo_root() / vs.CATALOG, tmp_path / vs.CATALOG)
+
+    entry = vs.install("mbt_01", tmp_path)
+
+    assert entry["engine_reuse"] == []
+    catalog = (tmp_path / vs.CATALOG).read_text(encoding="utf-8")
+    block = re.search(r'id: "mbt_01".*?turret:', catalog, re.S)[0]
+    served = {(load, light): path for load, light, path in
+              re.findall(r'load: "(\w+)", lighting: "(\w+)", path: "([^"]+)"', block)}
+    assert served == {(row["load"], row["lighting"]): row["path"].removeprefix("assets/") for row in entry["sheets"]}
+    assert len(set(served.values())) == 4
+    for row in entry["sheets"]:
+        assert hashlib.sha256((tmp_path / row["path"]).read_bytes()).hexdigest() == row["sha256"]
+
+
 def test_shipped_military_sheets_match_todays_vehicle_files():
     """Fails when a vehicle's shape changes and its 2D sheet was not baked again."""
     import hashlib

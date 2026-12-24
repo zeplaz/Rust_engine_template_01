@@ -171,7 +171,15 @@ def layers_chart(tick: int, d: dict, label: str | None) -> dict:
         wall = d["sim_barrier_crest_m"] - d["sim_bed_m"]
         facts["sim_wall_cells"] = int((d["sim_barrier_crest_m"] > 0).sum())
         facts["sim_wall_max_over_bed_m"] = float(np.where(d["sim_barrier_crest_m"] > 0, wall, 0).max())
-    fig.suptitle(f"water layers per tile, tick {tick} (red squares = dam footprint)")
+    # A long thin river strip at true scale is a sliver with its colour bar in the next panel.
+    stretched = (ry.stop - ry.start) > 2 * (rx.stop - rx.start)
+    if stretched:
+        for ax in axs.flat:
+            ax.set_aspect("auto")
+    for ax in axs.flat:
+        ax.title.set_fontsize(10)
+    fig.suptitle(f"water layers per tile, tick {tick} (red squares = dam footprint)"
+                 + (", east-west stretched" if stretched else ""))
     save(fig, "water_layers", f"layers_t{tick:07d}.png", label=label, facts=facts)
     plt.close(fig)
     return facts

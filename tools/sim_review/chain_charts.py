@@ -32,7 +32,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.patches import Patch  # noqa: E402
 
-from chart_out import charts_dir, save, savefig  # noqa: E402
+from chart_out import charts_dir, save, savefig, spread_texts  # noqa: E402
 
 TILE_M = 16.0
 SIM_S_PER_TICK = 1.0
@@ -439,7 +439,7 @@ def chart_supply(path: Path, label: str, out: Path | None) -> Path:
     tick = d.get("tick", legs.get("tick", 0))
 
     fig = plt.figure(figsize=(18, 10.5))
-    gs = fig.add_gridspec(3, 2, width_ratios=[2.6, 1], hspace=0.45, wspace=0.12)
+    gs = fig.add_gridspec(3, 2, width_ratios=[2.6, 1], hspace=0.45, wspace=0.34)
     ax = fig.add_subplot(gs[:, 0])
     ax_cover = fig.add_subplot(gs[0, 1])
     ax_front = fig.add_subplot(gs[1, 1])
@@ -609,6 +609,9 @@ def chart_supply(path: Path, label: str, out: Path | None) -> Path:
 
     fig.suptitle(f"supply chain map — {(d.get('launch') or {}).get('test_scene', path.stem)} seed {d.get('seed', '?')} ({label})",
                  fontsize=11)
+    # The one-letter cargo tags belong under their bars; everything else makes room.
+    tags = [t for t in ax.texts if len(t.get_text()) == 1]
+    spread_texts(fig, [t for t in ax.texts if len(t.get_text()) > 1], fixed=tags)
     if out:
         out.parent.mkdir(parents=True, exist_ok=True)
         savefig(fig, out, close=False, dpi=110, bbox_inches="tight")

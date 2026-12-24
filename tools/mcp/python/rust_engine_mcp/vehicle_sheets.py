@@ -123,8 +123,9 @@ def _name_in_catalog(path: Path, entry: dict) -> None:
     found = re.search(rf'(\(\n\s+id: "{entry["family_id"]}",.*?sheets: )\[.*?\n    \),', text, re.S)
     if found is None:
         raise ValueError(f"{entry['family_id']} is missing from {path.name}.")
-    served = {s["lighting"]: s["path"].removeprefix("assets/") for s in entry["sheets"]}
-    lines = [f'        (load: "{load}", lighting: "{light}", path: "{served[light]}"),'
+    served = {(s["load"], s["lighting"]): s["path"].removeprefix("assets/") for s in entry["sheets"]}
+    # A load state with no sheet of its own shows the empty one.
+    lines = [f'        (load: "{load}", lighting: "{light}", path: "{served.get((load, light)) or served["empty", light]}"),'
              for load in ("empty", "full") for light in ("midday", "night")]
     block = found[1] + "[\n" + "\n".join(lines) + "\n      ],\n"
     turret = entry.get("turret")
@@ -160,7 +161,8 @@ def install(family: str, root: Path | None = None) -> dict:
                  bake=dict(source=meta["bake_source"], grammar=grammar, grammar_sha256=meta["grammar_sha256"],
                            seed=meta["seed"], size_vs_grammar=meta["size_vs_grammar"]),
                  sheets=sheets,
-                 engine_reuse=[dict(load="full", lighting=v, reuses_variant=f"empty_{v}") for v in ("midday", "night")])
+                 engine_reuse=[dict(load="full", lighting=v, reuses_variant=f"empty_{v}") for v in ("midday", "night")
+                               if not any(row["load"] == "full" and row["lighting"] == v for row in sheets)])
     if turret:
         entry["turret"] = dict(grid=turret["grid"], forward=turret["forward"],
                                sheets=[dict(lighting=row["lighting"], path=f"{folder}/{row['file']}", sha256=row["sha256"])

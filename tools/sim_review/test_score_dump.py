@@ -1,5 +1,10 @@
 import json
+import os
+import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 from score_dump import _DEFAULT_MATRIX, _html, _perf_section, inventory_diff, score, score_multi
 
@@ -145,3 +150,25 @@ class DashboardHtmlTests(unittest.TestCase):
         self.assertIn("legacy dump", texts["legacy"])
         self.assertIn("no window snapshot yet", texts["no snapshot"])
         self.assertEqual(len(set(texts.values())), 3)
+
+
+class Cp1252ConsoleTests(unittest.TestCase):
+    """A Windows console cannot encode every character the script prints."""
+
+    def run_script(self, *args):
+        script = Path(__file__).with_name("score_dump.py")
+        return subprocess.run([sys.executable, str(script), *args], capture_output=True,
+                              env={**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"})
+
+    def test_help_prints_on_a_cp1252_console(self):
+        done = self.run_script("--help")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(b"matrix_multi.json", done.stdout)
+
+    def test_multi_prints_on_a_cp1252_console(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dump = {"proof_grade": "sim_dump", "open_water": 3}
+            (Path(tmp) / "dump_1.json").write_text(json.dumps(dump), encoding="utf-8")
+            done = self.run_script("--multi", tmp, "--out", str(Path(tmp) / "out"))
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn(b"matrix_multi.json", done.stdout)
