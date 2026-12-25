@@ -228,6 +228,7 @@ mod tests {
             site: None,
             name: "Repair works 1".into(),
             owner,
+            land: None,
             reason: "crater".into(),
             way: vec![[1, 0]],
             stand: [0, 0],

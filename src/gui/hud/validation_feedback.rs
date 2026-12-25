@@ -63,6 +63,13 @@ pub fn primary_validation_message(v: &SitePlacementValidation) -> Option<String>
         })
 }
 
+/// What the player reads while placing: what stops it, then the two most important notes.
+#[must_use]
+pub fn placement_lines(v: &SitePlacementValidation) -> Vec<String> {
+    let errors = v.errors.iter().take(1).map(|e| map_error_token(e));
+    errors.chain(v.warnings.iter().take(2).map(|w| map_warning_token(w))).collect()
+}
+
 #[inline]
 pub fn site_archetype_operational_name(a: SiteArchetype) -> &'static str {
     match a {
@@ -95,7 +102,10 @@ fn map_error_token(raw: &str) -> String {
     match raw {
         "terrain" => "Terrain not viable — check slope, water, or geology for this structure.".into(),
         "network_access" => {
-            "No logistics access from this tile — extend corridors or pick a better-connected site.".into()
+            format!(
+                "Needs a road: none within {} tiles. Lay one to this spot with Roads, then place this.",
+                crate::strategic::ROAD_ACCESS_TILES
+            )
         }
         "insufficient_concrete" => {
             crate::gui::hud::sim_hud_copy::REASON_INSUFFICIENT_CONCRETE.to_string()
@@ -157,6 +167,18 @@ mod tests {
             d.iter().any(|x| x.message.contains("Logistics reach")),
             "{d:?}"
         );
+    }
+
+    #[test]
+    fn the_player_reads_what_stops_a_building_before_its_notes() {
+        let v = SitePlacementValidation {
+            errors: vec!["network_access".into(), "terrain".into()],
+            warnings: vec!["floods 4 ha".into(), "sparse_logistics_reach".into(), "third".into()],
+            ..Default::default()
+        };
+        let lines = placement_lines(&v);
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines[0].contains("Needs a road") && lines[1].contains("floods 4 ha"), "{lines:?}");
     }
 
     #[test]

@@ -6,6 +6,7 @@ use bevy::prelude::*;
 
 use crate::construction::building_definitions::BuildingDefinitionRegistry;
 use crate::construction::corridor_works::WorksMaterial;
+use crate::construction::dam_works::DamWorks;
 use crate::construction::site_repair::{RepairRate, SiteRepair};
 use crate::construction::site_staging::bill_text;
 use crate::construction::{lost_tiles, repair_rate, DamBody, SiteColumnIntegrity, SiteRepairBook, SiteRepairQueue};
@@ -22,7 +23,15 @@ use crate::strategic::{ConstructionSite, SiteFootprint};
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub struct RepairCardSection {
     site: Entity,
-    under_way: bool,
+    kind: SectionKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SectionKind {
+    /// The banks of a new dam are still being raised: nothing to repair yet, so no button.
+    Earthworks,
+    Offer,
+    UnderWay,
 }
 
 #[derive(Component)]
@@ -53,6 +62,15 @@ fn offer_lines(lost: f32, tiles: usize, rate: &RepairRate) -> String {
         (lost / whole.max(1.0) * 100.0).max(1.0),
         price(&rate.bill(lost)),
         minutes(lost * rate.secs_per_tile),
+    )
+}
+
+/// How far the earthworks of a new dam are.
+fn earthworks_lines(works: &DamWorks) -> String {
+    format!(
+        "{:.0}% of {:.0} m3 of earth moved\nThe dam holds water, and can be repaired, once this is done",
+        (works.progress_01() * 100.0).floor(),
+        works.total_m3,
     )
 }
 
@@ -89,6 +107,7 @@ pub struct RepairFocus<'w, 's> {
             Option<&'static BuildingDefinitionRef>,
             Option<&'static SiteColumnIntegrity>,
             Option<&'static DamBody>,
+            Option<&'static DamWorks>,
         ),
     >,
     slots: Query<'w, 's, &'static FactionSlot>,
@@ -98,20 +117,23 @@ impl RepairFocus<'_, '_> {
     /// The section's key and text; `None` for a whole building or another side's.
     fn section(&self, stock: Option<&LogisticsOrdersSnapshotRes>) -> Option<(RepairCardSection, String)> {
         let e = self.focus.tracked_entity?;
-        let (site, fp, def, cols, dam) = self.sites.get(e).ok()?;
+        let (site, fp, def, cols, dam, works) = self.sites.get(e).ok()?;
         let owner = self.slots.get(site.owner).map_or(OwnerId::PLAYER, |s| OwnerId(s.0));
         if owner != OwnerId::PLAYER || !site.phase.is_built() {
             return None;
         }
+        if let Some(works) = works.filter(|w| !w.done()) {
+            return Some((RepairCardSection { site: e, kind: SectionKind::Earthworks }, earthworks_lines(works)));
+        }
         if let Some(job) = self.book.for_site(e) {
             let missing: Vec<(String, f32)> = job.bill.iter().map(|m| (m.cargo.clone(), m.needed - m.delivered)).collect();
             let none_left = stock.map(|s| shortage_lines(&s.0, self.registry.as_deref(), owner, &missing)).unwrap_or_default();
-            return Some((RepairCardSection { site: e, under_way: true }, progress_lines(job, &none_left)));
+            return Some((RepairCardSection { site: e, kind: SectionKind::UnderWay }, progress_lines(job, &none_left)));
         }
         let rate = repair_rate(def.map(|d| d.catalog_id.as_str()), fp.tiles.len(), self.registry.as_deref());
         let lost = lost_tiles(cols, dam, &rate);
         (lost > WORTH_SHOWING_TILES)
-            .then(|| (RepairCardSection { site: e, under_way: false }, offer_lines(lost, fp.tiles.len(), &rate)))
+            .then(|| (RepairCardSection { site: e, kind: SectionKind::Offer }, offer_lines(lost, fp.tiles.len(), &rate)))
     }
 }
 
@@ -158,10 +180,15 @@ pub fn sync_repair_card_section_system(
             },
         ))
         .with_children(|sec| {
-            spawn_section_header(sec, &kit, "REPAIR");
+            let title = if section.kind == SectionKind::Earthworks { "EARTHWORKS" } else { "REPAIR" };
+            spawn_section_header(sec, &kit, title);
             sec.spawn((RepairCardText, Text::new(body), kit.text_font(FONT_SMALL), TextColor(palette.bevy_primary_text())));
-            let label = if section.under_way { "Stop repair" } else { "Repair" };
-            let button = RepairCardButton { site: section.site, cancel: section.under_way };
+            let (label, cancel) = match section.kind {
+                SectionKind::Earthworks => return,
+                SectionKind::Offer => ("Repair", false),
+                SectionKind::UnderWay => ("Stop repair", true),
+            };
+            let button = RepairCardButton { site: section.site, cancel };
             spawn_button(sec, &kit, label, UiButton::new(UiButtonVariant::Normal), button);
         });
     });

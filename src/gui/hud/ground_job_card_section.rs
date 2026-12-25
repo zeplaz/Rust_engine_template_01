@@ -171,6 +171,7 @@ mod tests {
             site: Some(SiteId(9)),
             name: "Repair works 1".into(),
             owner: OwnerId::PLAYER,
+            land: None,
             reason: "No way in: rubble at 12, 10 · 2 tiles to grade".into(),
             way: vec![[12, 10]],
             stand: [11, 10],

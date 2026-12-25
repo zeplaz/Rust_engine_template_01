@@ -863,15 +863,19 @@ pub fn dam_spans_banks(
 /// field covers the whole map, so a dam anywhere gets its barrier.
 /// Re-checks every frame until installed so a late field seed still attaches the barrier.
 pub fn install_barrier_from_operational_dam_system(
-    mut q: Query<(Entity, &ConstructionSite, &SiteFootprint, &mut DamBody)>,
+    mut q: Query<(Entity, &ConstructionSite, &SiteFootprint, &mut DamBody, Option<&super::dam_works::DamWorks>)>,
     mut request: ResMut<BarrierInstallRequest>,
     field: Option<Res<SurfaceWaterField>>,
 ) {
     if request.pending.is_some() {
         return;
     }
-    for (dam, site, footprint, mut body) in &mut q {
+    for (dam, site, footprint, mut body, works) in &mut q {
         if site.archetype != SiteArchetype::Dam {
+            continue;
+        }
+        // Its reservoir would run off over banks that are not raised yet.
+        if works.is_some_and(|w| !w.done()) {
             continue;
         }
         if site.phase != SiteConstructionPhase::Operational {

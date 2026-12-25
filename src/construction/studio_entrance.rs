@@ -1686,15 +1686,15 @@ pub fn package_equipment_problems(
 pub struct StudioEquipmentVerdicts(pub HashMap<String, String>);
 
 impl StudioEquipmentVerdicts {
-    /// Check `assets/buildings/studio/<id>/building_bays.json` for each Studio variant against
-    /// its registry mask.
+    /// Check the live floor plan of each Studio variant against its registry mask.
     pub fn load(registry: &super::BuildingDefinitionRegistry, specs: &EquipmentSpecBook) -> Self {
         let mut out = HashMap::new();
         for (id, def) in &registry.by_id {
             if super::building_definitions::studio_variant_base_id(id).is_none() {
                 continue;
             }
-            let path = std::path::Path::new("assets/buildings/studio").join(id).join("building_bays.json");
+            let package = std::path::Path::new("assets/buildings/studio").join(id);
+            let path = super::building_definitions::live_layout_path(registry, &package, id);
             let Some(bays) = std::fs::read(&path)
                 .ok()
                 .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())

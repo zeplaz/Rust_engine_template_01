@@ -119,6 +119,8 @@ pub use preview_commit_guard::{
     land_building_blocked_on_water, DAM_BANKS_ERROR, DAM_KIND_SITE_ERROR, WATER_FOOTPRINT_ERROR,
 };
 mod dam_barrier;
+pub mod dam_site_plan;
+pub mod dam_works;
 pub mod checked_site_commit;
 pub use checked_site_commit::{
     commit_placement_checked_sites_system, PlacementCheckedCommitBook,
@@ -427,6 +429,7 @@ impl Plugin for BuildPlanningPlugin {
         app.insert_resource(BuildCommandActor(owner))
             .add_plugins(SiteStageTickPlugin)
             .add_plugins(ConstructionBlastPlugin)
+            .add_plugins(dam_works::DamWorksPlugin)
             .init_resource::<BuildStripState>()
             .init_resource::<ActiveBuildTool>()
             .init_resource::<site_staging::LotPlanQueue>()

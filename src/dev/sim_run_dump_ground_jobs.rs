@@ -151,6 +151,7 @@ mod tests {
                 site: None,
                 name: "Repair works 1".into(),
                 owner: OwnerId::PLAYER,
+                land: None,
                 reason: "rubble".into(),
                 way: vec![[1, 1]],
                 stand: [0, 1],

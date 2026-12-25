@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use bevy::prelude::*;
 
 use super::FactionAiController;
+use crate::construction::dam_works::DamWorks;
 use crate::construction::building_definitions::BuildingDefinitionRegistry;
 use crate::construction::{lost_tiles, repair_rate, DamBody, SiteColumnIntegrity, SiteRepairBook, SiteRepairQueue};
 use crate::economy::activation::BuildingDefinitionRef;
@@ -34,6 +35,7 @@ pub fn ai_order_site_repairs_system(
         Option<&BuildingDefinitionRef>,
         Option<&SiteColumnIntegrity>,
         Option<&DamBody>,
+        Option<&DamWorks>,
     )>,
     mut last: Local<BTreeMap<u8, u64>>,
 ) {
@@ -51,7 +53,8 @@ pub fn ai_order_site_repairs_system(
         let worst = sites
             .iter()
             .filter(|(e, site, ..)| site.owner == owner && site.phase.is_built() && book.for_site(*e).is_none())
-            .map(|(e, _, fp, def, cols, dam)| {
+            .filter(|(.., works)| works.is_none_or(|w| w.done()))
+            .map(|(e, _, fp, def, cols, dam, _)| {
                 let rate = repair_rate(def.map(|d| d.catalog_id.as_str()), fp.tiles.len(), registry.as_deref());
                 (e, lost_tiles(cols, dam, &rate) / (fp.tiles.len().max(1) as f32 + rate.powerhouse_tiles))
             })

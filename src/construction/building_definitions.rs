@@ -1065,9 +1065,11 @@ fn read_studio_variant(
         Err(reason) => {
             let mut rows = load_revision_rows(package);
             rows.sort_unstable_by_key(|(row, _)| std::cmp::Reverse(row.revision));
-            rows.iter().filter(|(row, _)| row.status == "published")
+            let layouts: Vec<_> = rows.iter().filter(|(row, _)| row.status == "published")
                 .filter_map(|(row, _)| revision_layout(package, row.revision))
-                .find(has_connector_pins).ok_or(reason)?
+                .collect();
+            // A design without connectors has no pins; its newest revision still counts.
+            layouts.iter().find(|layout| has_connector_pins(layout)).or(layouts.first()).cloned().ok_or(reason)?
         }
     };
     let bays: StudioVariantBayDimensions =
@@ -1255,6 +1257,16 @@ fn load_sim_profile(package: &Path, revision: u32, expect_hash: Option<&str>) ->
 fn revision_layout(package: &Path, revision: u32) -> Option<serde_json::Value> {
     let path = package.join(format!("rev_{revision}")).join("building_bays.json");
     serde_json::from_slice(&fs::read(path).ok()?).ok()
+}
+
+/// The floor plan new placements of a Studio variant use: the live revision's, else the one at the package root.
+pub(super) fn live_layout_path(registry: &BuildingDefinitionRegistry, package: &Path, id: &str) -> PathBuf {
+    registry
+        .variant_pins
+        .get(id)
+        .map(|pin| package.join(format!("rev_{}/building_bays.json", pin.live_revision)))
+        .filter(|path| path.is_file())
+        .unwrap_or_else(|| package.join("building_bays.json"))
 }
 
 fn has_connector_pins(layout: &serde_json::Value) -> bool {
@@ -2236,6 +2248,34 @@ mod tests {
         assert_eq!(derived[0], &profile_id(id, 1));
         // A new placement resolves the bare id to the newest published revision's profile.
         assert_eq!(registry.resolve_placement(id, 0), (profile_id(id, 1), 2));
+    }
+
+    #[test]
+    fn a_design_with_only_revision_plans_and_no_pins_is_placeable() {
+        let base_dir = temp_studio_root("no-pins");
+        fs::create_dir_all(&base_dir).unwrap();
+        write_role_row(&base_dir, "csp_rev_role", 40.0);
+        let studio_dir = base_dir.join("studio");
+        let id = "csp_rev_role.plain";
+        let package = write_variant_package(&studio_dir, id, "csp_rev_role");
+        for revision in [1, 2] {
+            write_sim_profile(&package, revision, serde_json::json!({ "schema": "sim_profile_v1", "utility": 0.5 }));
+            fs::copy(package.join("building_bays.json"), package.join(format!("rev_{revision}/building_bays.json"))).unwrap();
+        }
+        write_revision_rows(&package, &[1, 2].map(|revision| {
+            serde_json::json!({ "revision": revision, "profile": "p1", "status": "published" })
+        }));
+        let live = |registry: &BuildingDefinitionRegistry| live_layout_path(registry, &package, id);
+
+        let with_root = load_building_definitions(&base_dir, &studio_dir);
+        assert_eq!(live(&with_root), package.join("rev_2/building_bays.json"), "the live revision, not the root plan");
+        fs::remove_file(package.join("building_bays.json")).unwrap();
+        let registry = load_building_definitions(&base_dir, &studio_dir);
+        let newest = live(&registry);
+        fs::remove_dir_all(&base_dir).unwrap();
+
+        assert!(registry.by_id.contains_key(id), "the design is in the catalog");
+        assert_eq!(newest, package.join("rev_2/building_bays.json"));
     }
 
     #[test]

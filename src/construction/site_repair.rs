@@ -398,6 +398,7 @@ pub fn order_site_repairs_system(
         Option<&BuildingDefinitionRef>,
         Option<&SiteColumnIntegrity>,
         Option<&DamBody>,
+        Option<&super::dam_works::DamWorks>,
         Option<&SiteStagingArea>,
     )>,
     slots: Query<&FactionSlot>,
@@ -416,10 +417,11 @@ pub fn order_site_repairs_system(
     }
     let asked = entities.into_iter().map(|e| (e, None)).chain(restore.into_iter().map(|(e, s)| (e, Some(s))));
     for (e, saved) in asked {
-        let Ok((site, fp, def, cols, dam, yard)) = sites.get(e) else {
+        let Ok((site, fp, def, cols, dam, works, yard)) = sites.get(e) else {
             continue;
         };
-        if !site.phase.is_built() || fp.tiles.is_empty() {
+        // A dam whose earthworks are open is not finished yet.
+        if !site.phase.is_built() || fp.tiles.is_empty() || works.is_some_and(|w| !w.done()) {
             continue;
         }
         let rate = repair_rate(def.map(|d| d.catalog_id.as_str()), fp.tiles.len(), registry.as_deref());

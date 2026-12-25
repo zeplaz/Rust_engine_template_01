@@ -30,6 +30,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::construction::rubble::DamColumnsRestored;
+use crate::construction::dam_works::DamWorks;
 use crate::construction::land_clearing::LandClearing;
 use crate::construction::ruin::{
     archetype_from_save_key, archetype_save_key, spawn_ruin, Ruin, RuinClearing,
@@ -135,6 +136,9 @@ pub struct SavedSiteDestruction {
     /// Repair under way; its material is in the saved order book.
     #[serde(default)]
     pub repair: Option<crate::construction::SavedSiteRepair>,
+    /// Earthworks and planned height of a dam the player placed.
+    #[serde(default)]
+    pub dam_works: Option<DamWorks>,
 }
 
 /// One ruin (RUIN-1): footprint, what it was, rubble left, and who was clearing it.
@@ -322,11 +326,12 @@ pub fn capture_site_destruction(
         Option<&DestructibleDamage>,
         Option<&SiteColumnIntegrity>,
         Option<&DamBody>,
+        Option<&DamWorks>,
     )>,
     repairs: Option<&crate::construction::SiteRepairBook>,
 ) -> Vec<SavedSiteDestruction> {
     let mut rows: Vec<SavedSiteDestruction> = Vec::new();
-    for (site, damage, columns, dam) in sites.iter() {
+    for (site, damage, columns, dam, works) in sites.iter() {
         let causes = damage.map(|d| d.causes).unwrap_or_default();
         let damage = damage
             .filter(|d| d.stage != DestructibleDamageStage::Intact)
@@ -354,7 +359,7 @@ pub fn capture_site_destruction(
                 powerhouse_integrity_01: b.powerhouse_integrity_01,
                 powerhouse_causes: b.powerhouse_causes,
             });
-        if damage.is_none() && columns.is_none() && dam.is_none() {
+        if damage.is_none() && columns.is_none() && dam.is_none() && works.is_none() {
             continue;
         }
         rows.push(SavedSiteDestruction {
@@ -364,6 +369,7 @@ pub fn capture_site_destruction(
             dam,
             causes,
             repair: repairs.and_then(|b| b.to_save(site.site_id)),
+            dam_works: works.cloned(),
         });
     }
     rows.sort_by_key(|r| r.site_id);
@@ -444,6 +450,7 @@ pub fn write_destruction_overlay_on_save_flush(
         Option<&DestructibleDamage>,
         Option<&SiteColumnIntegrity>,
         Option<&DamBody>,
+        Option<&DamWorks>,
     )>,
     ruins: Query<(&Ruin, Option<&RuinClearing>)>,
     clearings: Query<&LandClearing>,
@@ -710,6 +717,9 @@ pub fn hydrate_site_destruction_from_destruction_overlay(
             restored.causes = row.causes;
             commands.entity(entity).try_insert(restored);
         }
+        if let Some(works) = &row.dam_works {
+            commands.entity(entity).try_insert(works.clone());
+        }
         if let (Some(repairs), Some(saved)) = (repairs.as_deref_mut(), row.repair) {
             repairs.restore.push((entity, saved));
         }
@@ -961,6 +971,7 @@ mod tests {
                 dam: None,
                 causes: DamageRecord::default(),
                 repair: Some(crate::construction::SavedSiteRepair { owner_slot: 0, planned: 3.0, restored: 1.5, closing: false, at: None }),
+                dam_works: Some(DamWorks { crest_m: 12.5, left: vec![(IVec2::new(4, 5), 2.5)], total_m3: 900.0, moved_m3: 7.0 }),
             }],
             ruins: Vec::new(),
             clearings: Vec::new(),
@@ -1173,7 +1184,9 @@ mod tests {
         let mut a = App::new();
         a.insert_resource(crate::io::save::WorldSaveBundleSettings { bundle_dir: dir.clone() });
         a.insert_resource(crate::io::save::SaveFlushRequested(true));
-        a.world_mut().spawn((site(1), footprint(3), hurt.clone()));
+        // Its earth banks are half raised, too.
+        let works = DamWorks { crest_m: 12.5, left: vec![(IVec2::new(4, 5), 2.5)], total_m3: 1280.0, moved_m3: 7.0 };
+        a.world_mut().spawn((site(1), footprint(3), hurt.clone(), works.clone()));
         a.add_systems(Update, write_destruction_overlay_on_save_flush);
         a.update();
 
@@ -1199,6 +1212,7 @@ mod tests {
         let body = b.world().get::<DamBody>(dam).expect("dam body");
         assert!((body.powerhouse_integrity_01 - 0.3).abs() < 1e-6);
         assert_eq!(body.powerhouse_causes, hurt.powerhouse_causes);
+        assert_eq!(b.world().get::<DamWorks>(dam), Some(&works));
     }
 
     #[test]

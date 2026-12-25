@@ -383,6 +383,10 @@ pub fn update_front_map_cursor_system(
         if let (Ok(w), Some(desired), Some(map_vp), Some(params)) = (window.single(), desired, map_vp, params) {
             next.xy = cursor_world_on_map(w, gate.as_deref(), authority.as_deref(), desired.as_ref(), map_vp.as_ref(), params.as_ref())
                 .map(|v| Vec2::new(v.x, v.z));
+            // Off by default (`RUST_LOG=map_cursor=debug`): pointer against tile, for offset reports.
+            if next != *cursor {
+                debug!(target: "map_cursor", "pointer {:?} window {}x{} tile {:?}", w.cursor_position(), w.width(), w.height(), next.xy);
+            }
         }
     }
     cursor.set_if_neq(next);

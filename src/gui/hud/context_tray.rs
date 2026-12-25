@@ -23,7 +23,7 @@ impl Plugin for ContextTrayPlugin {
                 objectives_tray_button_click_system,
                 sync_obj_jewel_lit,
                 context_tray_tab_click_system,
-                sync_context_tray_visibility_system,
+                sync_context_tray_visibility_system.after(crate::construction::dam_works::DamPlanSet),
                 sync_engineering_tray_overview_system,
                 sync_context_tray_tab_chrome_system,
                 sync_logistics_tab_label_system,
@@ -357,11 +357,18 @@ fn sync_context_tray_visibility_system(
                     locked,
                     snap,
                 );
+                let placing = ghost.as_deref().is_some_and(|g| g.origin.is_some()) && subject.is_some();
+                if let Some(p) = preview.as_deref().filter(|_| placing) {
+                    for line in super::validation_feedback::placement_lines(&p.report) {
+                        body.push('\n');
+                        body.push_str(&line);
+                    }
+                }
                 let growth_waiting = growth_queue
                     .as_deref()
                     .map(|q| q.proposals.len())
                     .unwrap_or(0);
-                if growth_waiting > 0 {
+                if growth_waiting > 0 && !placing {
                     body.push('\n');
                     body.push_str(&format!(
                         "growth waiting {growth_waiting} · Approve / Reject / Policy panel"
