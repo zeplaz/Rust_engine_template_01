@@ -682,6 +682,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/construction/corridor_grading.rs`, `src/economy/logistics/road_flow.rs`, `src/dev/sim_run_dump_roads.rs` → `fn grading_volume_m3(cells: &[GradedCell]) -> (f32, f32)`
 - **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** Record road_flow.peak_vc from src/economy/logistics/road_flow.rs and corridor.grading cut_m3, fill_m3, formation_tiles, slope_tiles via src/dev/sim_run_dump_roads.rs. Save a full-width still in charts/roads_look/. Explain zero values.
+- **Bundle 2026-12-25:** Verified traffic and grading field ownership in sim_run_dump_traffic.rs and sim_run_dump_roads.rs. Still need a full-width roads_look capture.
 - **Evidence 2026-12-23:** CHART GAP. Seed 77: peak volume over capacity 6.846, 7.093 and 6.715; cut 37 274.9 m³, fill 38 435.7 m³, 192 formation and 43 slope tiles.
 
 ```powershell
@@ -750,6 +751,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/economy/supply_chain.rs`, `assets/configs/industrial_supply_chains.json` → `pub fn insert_supply_chain_runtime(commands: &mut Commands, entity: Entity, def: &BuildingDefinition)`
 - **Hard Constraints (Bevy 0.20):** Design gate. The economy owner decides inputs and outputs. No scenario-specific fixes. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** Decide the chemical plant's place in a chain (inputs, products, power) and its kit recipe: reactor, column, storage and pipe rack required. Footprint comes from library variants. Trade-off and play check per the [design review](plan_studio_process_kits_v1.md#design-review).
+- **Bundle 2026-12-25:** Read-only review found consumers but no Chemicals producer. IndustrialSupplyChainRole and insert_supply_chain_runtime own activation. Feedstock, water, labour and grid demand need economy review before implementation.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib economy::
@@ -791,6 +793,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/render/pixel_world/measure.rs`, `assets/shaders/water/water_field_3d.wesl` → `fn publish_pixel_world_measure_system(mode: Option<Res<WorldPresentationMode>>, ground: Query<(), With<PixelWorldTerrainChunk>>, trees: Query<(), With<PixelWorldTreeChunk>>, sites: Query<(), With<PixelWorldSiteLayer>>, mut book: ResMut<PixelWorldMeasure>)`
 - **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** After FA-5 compare wet neighbours in assets/shaders/water/water_field_3d.wesl with a fresh still. Two-texel sampling halved the offline step 0.32 → 0.16 at tick 16808. Inspect flow_ripple if visible.
+- **Bundle 2026-12-25:** Two-texel filtering remains. The existing batch_1224s still shows the intact crossing. Need a timed post-breach still.
 - **Evidence 2026-12-23:** Left: a still after the breach, once FA-5 closes.
 
 ```powershell
@@ -1976,6 +1979,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/construction/procedural/assembly_snapshot.rs` → `pub fn grammar_rule_chain_snapshot(result: &GrammarGenerateResult) -> AssemblyGrammarRuleChain`
 - **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** The grammar set reports tier G4. Capture two districts and count the distinct rule chains, then note which differences a player can see at play zoom. Each visible difference stays. Each invisible one is a candidate for a stronger silhouette, roof or entrance cue. Record one promote or keep decision per rule in Studio review §7. 2026-12-16: `python -m rust_engine_mcp.cli grammar-variety` sweeps every archetype and district over 24 seeds. It reads the grid unit, floor height and footprint shapes from engine source. It finds 41 distinct rule chains over 120 buildings, and 23 of 24 massing pairs differ in footprint, size or height. Play extraction takes only the footprint from the grammar and resolves the roof from the style pack's base slot, so grammar roofs do not reach play. Only IndustrialWarehouse has catalog buildings. CivicBlock roof slots `roof_flat_parapet` and `roof_terrace` are not slots in `style_colonial` or `style_victorian`. CivicBlock `stepped_block` and `row_infill` match in metres and are a candidate in §7. District, facade, detail and age change only tags, weathering or materials. `test_grammar_variety.py` passes. Open: the two-district capture at play zoom.
+- **Bundle 2026-12-25:** G4 lists four archetypes and five districts. The snapshot retains only the first rule per layer. Two-district play-zoom comparison and per-rule decisions remain open.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib construction::procedural::assembly_snapshot::
@@ -2140,6 +2144,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/engine/engine_with_worldgen.rs`, `src/dev/plan_crate_split_v1.md` → `fn build(&self, app: &mut App)`
 - **Hard Constraints (Bevy 0.20):** Astra owns the contract. Identify one writer and readers before editing. No worker implementation. Wait for the stated gate. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** Specify dependency-free types and the public re-export boundary. Planning only under `src/dev/plan_crate_split_v1.md`. Leave `Cargo.toml` untouched until adoption.
+- **Bundle 2026-12-25:** Keep environment checks, JSON mirror and map serialization in engine. Pure scale math is a candidate for re-export. Verify import identity for ember physics and map scale readers before moving it.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib cli_playquad_maps_quadrant_world
@@ -2726,10 +2731,11 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/economy/logistics/orders/sim.rs`, `src/economy/logistics/orders/stuck_watchdog.rs` → `fn advance_vehicles(&mut self, travel: &dyn TravelModel)` · `fn finish_leg(&mut self, vid: VehicleId, travel: &dyn TravelModel)` · `pub fn trip_position_m(`
 - **Hard Constraints (Bevy 0.20):** No new cross-domain writer without adopted contract. No route-closure special case in presentation or scenario; no duplicate stock claims. Existing closure and off-road alternatives must remain legal where supported.
 - **Acceptance & Verification Gate:** At tick 54 vehicle 1 in hauling jumped 248.889 m from (320.889,200) to (72,200) when route revision 2 invalidated. Reproduce then eliminate with the ignored test; verify reachable bypass, cut, already-on-edge handling, recovery with stock and reservation conservation. Capture live DamFlood when OPS-WATCH allows. Show route change and waiting reason to player; preserve yard frontage and choice of bypass without committing automatically.
+- **Bundle 2026-12-25:** The closure motion case passed in the shared round as a normal test. Removed the stale ignored-only filter that excluded it.
 - **Review:** `debug_runs/sim_review/road_lab_scale/closure77/road_lab_scale.json`, Cargo exit 101. Projection discontinuity observed; impossible delivery was not observed before the first failure.
 
 ```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab_scale_active_closure_motion -- --ignored --nocapture
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab_scale_active_closure_motion -- --nocapture
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
 ```
 
@@ -3388,6 +3394,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/dev/sim_run_dump_reporters.rs` → `pub fn dump_`
 - **Hard Constraints (Bevy 0.20):** Dump only, one system per domain, counts and no verdicts. Bounded history. Never changes the simulation.
 - **Acceptance & Verification Gate:** The dump holds water at building walls (FA-2), time and bill of each AI road action (RD-8), trucks parked and hidden per yard and the AI side request (TY-4), trucks on the road over time (DF-LONG), units delivered in total including finished orders (CHAIN). Tests cover each section.
+- **Bundle 2026-12-25:** The history regression passed. DumpChanges retains 64 observed changes per reporter. Fleet samples include up to 32 water-wait IDs and cumulative losses. Repair samples retain progress and bills. Exact loss events, reasons for water waits, material consumption, collapsed-gap flow and RD-8 live bills remain unverified.
 - **Done before 2026-12-23:** Damage and time multiplier per road section (FA-1, RD-10) and cells cut over 4 m (FA-4).
 - **Evidence 2026-12-23:** Recorded and seen filled in round `20261223_193800`: wall water, yard occupancy, trucks over time, units delivered in total. Open: `ai_road_actions` recorded no requests although AI links exist, so they do not come through `CorridorLinkRequest` (RD-8 stays unproven); a damaged but standing site has no recorded cause.
 - **Evidence 2026-12-23 (batch):** In code: the dump has AI road action links, the fire stage of a site and AI plant spots. Left: no owner publishes the cause of standing damage.
@@ -3612,6 +3619,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/construction/site_repair.rs` → `pub fn advance_site_repairs_system(`
 - **Hard Constraints (Bevy 0.20):** Same material and delivery path as other building work. The card only sends requests.
 - **Acceptance & Verification Gate:** Repair of a dam or any other building costs material by the share that is lost, trucks bring it, and tiles come back one after another. The card shows the bill before the player agrees. Play check: repair a broken dam and watch the gap close.
+- **Bundle 2026-12-25:** The shared Rust round passed 79 tests including 12 site_repair cases and a factory regression for 25% loss, preview without ordering, the button request and the matching repair bill. Live dam repair, non-dam completion and card inspection remain open.
 - **Decision 2026-12-24 (operator):** Dams and all other buildings.
 - **Evidence 2026-12-24:** In code, not built yet. The bill is the building's own construction bill times the loss. The crew waits for material, fire and flood; a new hit makes the bill larger; stopping sends the unused material back; a save keeps the repair. AI sides order the same way, two at a time. The dam game orders the repair of its dam after the flood. Left: tests, the dam game, a look at the card.
 - **Evidence 2026-12-24 (repair batch):** A review by reading found six faults, all fixed in code with tests, not yet run: a hair of new damage could stall a repair for good; turbines stayed off after a dam repair; stopping without a depot blocked a new order; a save during the return of material lost it; a nearly lost building could "collapse" from its first new tile; the powerhouse was rebuilt while water would wreck it again.
@@ -3949,6 +3957,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/presentation/vehicle_grammar/validate.rs` → `pub fn validate_vehicle_grammar(`
 - **Hard Constraints (Bevy 0.20):** Every edit can be undone. Keyboard reach and readable contrast in both themes. The Studio writes no simulation numbers.
 - **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), Roles. The panel lists fitting roles, who holds each now, both outlines at one scale and a size warning against a parking bay. It saves with undo.
+- **Bundle 2026-12-25:** All 51 role, editor and grammar tests passed with Tk enabled. Added themed controls and a keyboard-accessible sprite-scale comparison. Physical bay warnings stay in metres. Check both scales on the page after STU-VEH-PARTS integration.
 - **Progress (2026-12-24):** Written and reviewed on copies; 15 tests pass. Not merged or placed on the page. Missing: outlines at game size, light theme.
 - **Progress (2026-12-25):** Merged as a panel; it joins the page with STU-VEH-PARTS.
 

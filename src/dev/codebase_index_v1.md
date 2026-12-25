@@ -210,6 +210,7 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 | Dam construction sections | src/render/pixel_world/layers.rs | DamWorks shares bed-relative section heights between build_site and publish_pixel_world_site_pick_boxes. SiteStageProgress supplies progress. DamBody retains hydraulic authority. |
 | Ground footprint and inclusive edge tests | src/render/pixel_world/instance_cull.rs | GroundCullRect (from_camera_relief covers hills and valleys) |
 | GPU compact and finalize dispatch | src/render/pipelines/gpu_frustum_cull.rs | encode_instance_cull, fire_frustum_cull_pass |
+| Fleet and repair observation history | src/dev/sim_run_dump_reporters.rs, src/dev/sim_run_dump_construction.rs | DumpChanges is local to each dump system. Retains 64 changed samples at dump cadence and clears on tick rewind. |
 | Per-frame terrain and tree costs | src/render/pixel_world/measure.rs | PixelWorldMeasure, reported by dump_pixel_world_measure_section in src/dev/sim_run_dump_reporters.rs |
 | Preview assembly | src/preview/job.rs | PreviewAssemblyJob |
 | Truck presentation | src/presentation/truck_view.rs | TruckPresentationIndex |
