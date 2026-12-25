@@ -2321,3 +2321,39 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib sediment::
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --seed 77 --frame 12500 --ticks 30000 --secs 1800 --min-secs 60 --charts dam_flood,water_layers
 ```
+
+### [DAM-ENDS] Decide how far a break eats into the dam
+- **Track:** B | **Wave:** 80 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/construction/dam_barrier.rs` | **Edit Scope:** `src/construction/dam_barrier.rs`, `src/construction/rubble.rs`
+- **Contract / Entry Points:** `src/construction/dam_barrier.rs` → `pub fn widen_breach_notch_along_span(`
+- **Hard Constraints (Bevy 0.20):** One rule per dam kind, for every dam. No rule for one map.
+- **Acceptance & Verification Gate:** How much of a dam goes depends on its damage: cracked columns crumble beside a gap, sound ends stand. A concrete gap does not grow into sound blocks; an earth gap grows to about four dam heights. Play check: after a break the ends that were not hit still stand.
+- **Found 2026-12-24 (`batch_1224o`, dam seed 77):** At tick 22,218 up to 6 columns stand at each end; at 22,518 none is left. An open gap also wears the columns beside it, with no limit, for concrete as for earth.
+- **Decision 2026-12-24 (operator):** It should depend on damage.
+- **Evidence 2026-12-24:** In code (`dam_barrier.rs`, test `a_gap_takes_cracked_columns_and_leaves_sound_ends`). The dam of the dam map is an earth dam. Concrete dams now drop concrete rubble (`rubble.rs`). Left: a dam run past the breach.
+- **Evidence 2026-12-24 (full dam run):** `batch_1224q`, dam seed 77, end tick 38,118: the gap is the 10 middle columns; the 14 columns beside it stand at crest, worn to 0.67 at worst, long after the breach. Proven for an earth dam.
+- **Done 2026-12-24:** Second full dam run (`batch_1224r`, seed 77): the gap is 11 of 24 columns, both ends stand, worn to 0.74 at worst. The test covers concrete (only cracked blocks go) and earth (about four dam heights). Seen in play for an earth dam only.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib dam_barrier
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --seed 77 --ticks 27500 --charts dam_flood,water_layers
+```
+
+### [START-HITCH] Find the two long frames at the start
+- **Track:** B | **Wave:** 79 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/render/probes/frame_hitch.rs` | **Edit Scope:** `src/render/probes`
+- **Contract / Entry Points:** `src/render/probes/frame_hitch.rs` → `pub fn detect_frame_hitches(`
+- **Hard Constraints (Bevy 0.20):** Measure first. No change to what is generated.
+- **Acceptance & Verification Gate:** Both frames are named by system, and the avoidable part is gone or explained.
+- **Found 2026-12-24:** A dam start has one frame of 630 ms and one of 1.5 s.
+- **Evidence 2026-12-24 (batch):** Named: 550 ms is hydrology of a random map that the dam replaces (`world_gen_pipeline_tick`); 1.5 s is 400 chunks built twice. In code: chunks are built once and in parallel. Left: the timing, and the random map.
+- **Run 2026-12-24 (`batch_1224g`, dam seed 77):** The 1.5 s frame is gone (chunk builds 1097 ms to 83 ms). One long frame is left, 637 ms: hydrology of the random map.
+- **Evidence 2026-12-24 (evening batch):** Plan for the random map: set `river_count` and `lake_count` to 0 in the dam block of `src/engine/test_harness.rs`, and before `author_dam_flood_valley_system` insert an all-dry `WorldWaterGrid` of map size when none exists. Both together, or the valley is never made.
+- **Evidence 2026-12-24 (late batch):** In code: the dam map asks for no rivers or lakes, and a dry water grid is laid before the valley. `auto_symbolic_land_features` had to go off too, or the counts come back. Left: the start time measured in a run.
+- **Evidence 2026-12-24 (full dam run):** `batch_1224q`: no frame over 500 ms in 37,998 frames (longest 488 ms).
+- **Done 2026-12-24:** Second full dam run (`batch_1224r`): no frame over 500 ms in 37,518 frames, longest 319 ms. Both long frames were named (hydrology of a random map, chunks built twice) and are gone.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib frame_hitch
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
