@@ -72,6 +72,10 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 |---|---|---|
 | Transport topology | src/infrastructure/transport/graph.rs | TransportGraph resource |
 | Road widths and cross-section bands | src/construction/road_look.rs | RoadBand, RoadBandKind, tier_width, road_cross_section |
+| Drawn road closed by debris (same rule as the routes) | src/construction/road_look.rs | `debris_closes_road`, `RoadLookReads::state` (road drawing, street lamps, road card) |
+| Dry start of the premade dam map | src/scenario/dam_flood/author_valley.rs | `dry_dam_water_grid_system` |
+| Dam gate and turbine settings in a save | src/io/save/construction_sites_overlay.rs | `SavedDamControl`, `SavedConstructionSite::dam_control` |
+| Settled chunks of territory control | src/combat/relax.rs | `PresenceCache` (system `Local`), `ControlRelaxation` |
 | Grid node health and knockout preview | src/construction/power_lines/node_damage.rs | PowerNodeDamageBook, PowerNodeHealth, PowerNodeKind, preview_island_offline_from_node_knockout |
 | What damaged a grid node | src/construction/power_lines/node_damage.rs | `PowerNodeHealth::causes`, `damage_node_by`, `damage_cause_line` |
 | Edge construction state | src/strategic/construction_book.rs | CorridorConstructionBook resource |
@@ -82,7 +86,8 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Road span condition | src/economy/logistics/routes.rs | RoadSpanState (`TruckRoadNetwork::edge_span_state`): Open speed, Blocked, or Gone |
 | Off-road reluctance | src/economy/logistics/routes.rs | OFFROAD_RELUCTANCE weighs off-road effort against road effort in `truck_road_route` (user decision: take the road even at 10x the length) |
 | Off-road runs and mud track | src/economy/logistics/track_wear.rs | OffroadRun, `offroad_runs`, TrackWearBook. A run between two roads (`gap`) wears into a track |
-| Flood and fallen-bridge damage to trucks | src/economy/logistics/orders/vehicle_flood.rs | FloodEffect, `flood_effect`, `apply_order_sim_vehicle_flood_system` (inside LogisticsOrdersPlugin), `report_vehicle_flood_losses_system`. Wear and losses are written only through `LogisticsOrderSim::apply_vehicle_flood` |
+| Flood and fallen-bridge damage to trucks | src/economy/logistics/orders/vehicle_flood.rs | `LogisticsOrderSim::vehicle_water_wait` (trucks waiting short of water), FloodEffect, `flood_effect`, `apply_order_sim_vehicle_flood_system` (inside LogisticsOrdersPlugin), `report_vehicle_flood_losses_system`. Wear and losses are written only through `LogisticsOrderSim::apply_vehicle_flood` |
+| Replacing a truck that is cut off from its loads | src/economy/logistics/orders/fleet_growth.rs | `CUT_OFF_TICKS`, `LogisticsOrderSim::pickup_cut`, `LogisticsOrdersSnapshot::pickup_cut` |
 | Clear an area, felled timber | src/construction/land_clearing.rs | `LandClearingRequest` starts or stops a `LandClearing` job (sole writer); it lists felled tiles in `StandClearArea` for ecology (`stand_works::standing_cell` rates the wood) and hauls `Timber` through ordinary orders. Tool preview `ClearAreaGhost`; card in gui/hud/ruin_card.rs; saved in the destruction overlay |
 | Rain on fire | src/systems/fire/cell_spread.rs | `fire_strength_in_rain` weakens every fire evenly up to `RAIN_BLOCKS_SPREAD_MM_H` (5 mm/h), which puts it out; read by the cell, chunk, ember, site and bridge fires. Rain levels: assets/configs/weather/weather_v1.ron `low_humidity_load` |
 | Road works drop-off yard | src/construction/corridor_works.rs | `drop_off_yard` lays a SiteStagingArea beside the road for each CorridorWorksSite; lines of one owner within `SHARED_YARD_TILES` share one yard and one merged bill (`CorridorWorksBook::open_at`); drawn by src/render/pixel_world/yards.rs; gone with the works |
@@ -104,6 +109,7 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Strikes waiting for dry firing ground | src/combat/fire_mission/stuck.rs | `wait_for_dry_ground_system` is the sole writer of `StrikePackage::dry_wait` (`DryWait`): retry every 5 s, give up after 300 s of sim time |
 | What a strike was aimed at | src/combat/fire_mission/types.rs | `AimedAt` on `TargetEntry`; `remember_strike_aim_system`, `finish_destroyed_targets_system` (stuck.rs) |
 | Stored ground of ready-made maps | src/terrain/generation/stored_ground.rs | `OpenPremadeMap` opens one in a single pass |
+| Building and dam repairs: orders, bill, crew (sole writer of the book) | src/construction/site_repair.rs | SiteRepairQueue, SiteRepairBook, SiteRepair, RepairRate, SavedSiteRepair, DamGapHeld, SiteRepairWorksSite. Card: src/gui/hud/repair_card_section.rs. AI: src/ai/faction/site_repair.rs. Scenario step: src/scenario/repair_site.rs |
 | Road repair orders (sole writer of the queue) | src/construction/corridor_works/road_repair.rs | RoadRepairQueue, RoadRepairRequest, RoadRepairCancel, RoadRepairJob |
 | Road damage; drains finished repairs | src/economy/logistics/road_condition.rs | RoadConditionBook, RoadMendQueue |
 | Saved bridges, links, road damage and formations | src/io/save/corridor_books_overlay.rs, road_repairs_overlay.rs, formations_overlay.rs | CorridorBooksOverlaySnapshot, FormationsOverlaySnapshot, SavedVehicleDamage, SavedDroneMissions |
@@ -218,7 +224,7 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 ## Review and tools
 
 - Use `node tools/validators/ticket_board.mjs --next` for a shortlist, `<ID> --brief` for one card, `--queue` for all waves and holds, `--astra` for ready decisions or `--audit-a` for every A card and its review status. Omit arguments to validate the [board](coder_todos_v1.md).
-- src/dev/sim_run_dump_power.rs owns PowerStageSnapBook, power_flow_value and read-only PowerProtectionReads. It publishes island dispatch and non-source eligible-load totals (including no-island demand) from PowerFlowBook; pending/intentional idle unavailable unless published. tools/sim_review/power_town_table.py scores the stages. src/dev/sim_run_dump_rail.rs owns RailTrackSeries.
+- src/dev/sim_run_dump_power.rs owns PowerStageSnapBook, power_flow_value and read-only PowerGridRecordReads. It publishes island dispatch and non-source eligible-load totals (including no-island demand) from PowerFlowBook; pending/intentional idle unavailable unless published. tools/sim_review/power_town_table.py scores the stages. src/dev/sim_run_dump_rail.rs owns RailTrackSeries.
 
 - src/dev/sim_run_dump.rs defines SimRunDumpPlugin, SimDumpSet and SimRunDump. Domain systems publish their sections. The debug writer emits `sim_run_dump.json`.
 - src/render/probes/frame_hitch.rs owns FrameHitchLog and the process-local `RUST_ENGINE_PERF_WINDOWS` switch; frame_performance.rs owns optional FramePerformanceSnapshot, bounded 300-frame windows and StallHistory. SimRunDump publishes perf.performance_windows and perf.performance_windows_enabled; scorer reads them. Turning windows off leaves baseline hitch/frame collection active. Wall intervals and overlapping scope spans are not interchangeable.

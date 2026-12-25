@@ -2284,3 +2284,40 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib rubble_first_then
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --charts dam_flood,logistics
 ```
+
+### [FA-7] Clock and fill
+- **Track:** C | **Wave:** 5 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/systems/water/solver_tick.rs` | **Edit Scope:** `Read only`
+- **Contract / Entry Points:** `src/systems/water/solver_tick.rs`, `assets/scenarios/tests/dam_flood_df1.scenario.ron` → `fn next_water_cost(prev: f32, ms: f32, stepped_s: f32) -> f32`
+- **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** 12-12 run showed stable ~58 s eco_s minus water_s after prior 19% pace. In assets/scenarios/tests/dam_flood_df1.scenario.ron check 60 s × 2400 fill and 300-tick watch. Reconcile ticks 12308–12458 (~500 vs 1092 m³/s) against outlet_flow_m3s, spillway_flow_m3s and pool budget.
+- **Evidence 2026-12-23:** Seen: the ecology clock leads the water clock by a steady 54 to 63 s. Left: outlet and spillway flow over time are not in the dump.
+- **Run 2026-12-24 (`batch_1224h`, dam seed 77):** The run stops at tick 6618, before the breach. Needs a run past tick 12500.
+- **Evidence 2026-12-24 (breach run):** `batch_1224l`, dam seed 77, breach at tick 17,298: steady river outflow 1,092 m3/s equals the inflow, and the full pool spills 1,092. Two faults to explain: the ecology clock leads the water clock by 1 to 2 s until the fast fill, then by about 190,000 s for good; and the spillway reads 7,835 m3/s in the last sample before the breach.
+- **Evidence 2026-12-24 (evening batch):** The clock gap is the time skip of the test scenario (it ages the plants, not the flood); no fault. The spillway surge was real: one damaged column lowered the sill of the whole dam. Changed in `dam_faces.rs`. Left: the running dam round.
+- **Evidence 2026-12-24 (night round):** Tests pass. `batch_1224n`, dam seed 77: the dump ends before the breach. Left: spillway flow through a breach.
+- **Done 2026-12-24:** `batch_1224o`, dam seed 77: spillway flow stays between about 1,036 and 1,088 m3/s up to the breach; the surge of 7,835 m3/s in `batch_1224l` is gone (`dam_faces.rs`, test `a_damaged_column_does_not_lower_the_spillway`). The clock gap is the time skip of the scenario.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib small_water_steps_do_not_lock_the_throttle
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --seed 77 --frame 12500 --ticks 30000 --secs 1800 --min-secs 60 --charts dam_flood,water_layers
+```
+
+### [FA-4] Scour and banks
+- **Track:** C | **Wave:** 5 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/systems/water/sediment.rs` | **Edit Scope:** `Read only`
+- **Contract / Entry Points:** `src/systems/water/sediment.rs` → `fn bank_moves(field: &SurfaceWaterField, delta: &GroundDeltaBook, dt_s: f32) -> Vec<(IVec2, IVec2, f32)>`
+- **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Verify capped scour, slump and downstream material movement through terrain only. Compare slot walls with prior 6.4 → 13.9 m maximum cut and 224 cells over 4 m. Check barrier exclusions before tuning.
+- **Evidence 2026-12-23:** Seen in `20261223_005820`: deepest cut 13.77 m, 4383 tiles lowered. Left: the count of cells cut over 4 m and the barrier check are not in the dump.
+- **Evidence 2026-12-23 (later):** `20261223_193800` (seed 77, past the breach): deepest cut 16.84 m, 290 tiles cut over 4 m, 4452 lowered; the next run gave 18.88 m, 293 and 4425. That is above the prior 13.9 m and 224 cells. Left: the barrier exclusion check, before any tuning.
+- **Evidence 2026-12-24 (second batch):** In code: standing dams and buildings no longer wash or slump; a breached dam cell still does. Bridges are not in the water field, so their ground is not protected. Left: a run past the breach, before any tuning.
+- **Evidence 2026-12-24 (breach run):** `batch_1224l`, dam seed 77, breach at tick 17,298: deepest cut 21.29 m at (308,334); 126 tiles cut over 4 m against 290 before, 4,124 lowered. New fault: the end columns of the broken dam keep integrity 1.0, yet the breach clears the barrier crest of the whole dam. Those ends no longer hold water, their ground loses its protection, and (308,318) sank 9.14 m under a standing column.
+- **Evidence 2026-12-24 (evening batch):** In code: a breach opens only the failed columns; standing ends keep holding water and protect their ground, and the flood can still wear them. Left: the running dam round.
+- **Evidence 2026-12-24 (night round):** `batch_1224n`, dam seed 77: the picture run breaks the dam, floods the valley and drains it. The run with the dump ended before the breach, because the dam is built later now. Left: a dump past the breach that shows the standing ends.
+- **Done 2026-12-24:** `batch_1224o`, dam seed 77, past the breach: deepest cut 13.17 m, 85 tiles cut over 4 m, 4,046 lowered; prior limits 13.9 m and 224. Standing columns keep their crest (tests in `dam_barrier.rs`). How long the ends stand is DAM-ENDS.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib sediment::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --seed 77 --frame 12500 --ticks 30000 --secs 1800 --min-secs 60 --charts dam_flood,water_layers
+```
