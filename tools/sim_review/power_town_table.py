@@ -33,6 +33,17 @@ def value(v: object) -> str:
     return f"{v:g}" if isinstance(v, float) else str(v)
 
 
+def pending_text(rows: list | None) -> str:
+    """Open line works from the dump. Empty means none open, not that nothing else is waiting."""
+    if rows is None:
+        return "unknown"
+    if not rows:
+        return "no_open_line_works"
+    return ",".join(f"link:{value(w.get('link_id'))}(owner_slot:{value(w.get('owner_slot'))} "
+                    f"{value(w.get('voltage'))} {value(w.get('stage'))} "
+                    f"delivered:{value(w.get('delivered_ratio'))})" for w in rows)
+
+
 def site_cause(r: dict) -> str:
     """served / tripped / switch_open / intentionally_idle / disconnected / shed / unknown, from recorded evidence only."""
     demand, served = r.get("demand_mw"), r.get("served_mw")
@@ -49,9 +60,11 @@ def site_cause(r: dict) -> str:
 
 def site_text(r: dict) -> str:
     island = "none" if "island" in r and r["island"] is None else value(r.get("island"))
+    links = r.get("pending")
+    pending = "unknown" if links is None else ",".join(f"link:{i}" for i in links)
     return (f"site:{value(r.get('site_id'))} owner_entity:{value(r.get('owner_entity'))} "
             f"status:{value(r.get('service_status'))} nodes:{value(r.get('attach_node_ids'))} "
-            f"island:{island} pending:{value(r.get('pending'))} "
+            f"island:{island} pending:{pending} "
             f"demand:{value(r.get('demand_mw'))}MW served:{value(r.get('served_mw'))}MW "
             f"owner_slot:{value(r.get('owner_slot'))} catalog:{value(r.get('catalog'))} cause:{site_cause(r)}")
 
@@ -94,7 +107,7 @@ def service_evidence(s: dict) -> str:
     return (f"{dispatch} eligible={served:g}/{demand:g}MW "
             f"disconnected={value(s.get('disconnected_demand_mw'))}MW {detail} "
             f"intentional_idle={value(s.get('intentional_idle_load_count'))} "
-            f"pending_service={value(s.get('pending_service'))}" + protection)
+            f"pending_service={pending_text(s.get('pending_service'))}" + protection)
 
 
 def share(s: dict | None) -> float | None:

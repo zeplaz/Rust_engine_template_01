@@ -17,6 +17,17 @@ class PowerEvidenceTests(unittest.TestCase):
         self.assertIn("site:5 owner_entity:42 status:disconnected nodes:[]", text)
         self.assertIn("pending:unknown", text)
 
+    def test_open_line_works_show_as_pending_service(self):
+        snap = dict(eligible_demand_mw=2, eligible_served_mw=0, load_rows_complete=True,
+                    pending_service=[dict(link_id=3, owner_slot=1, voltage="Low",
+                                          stage="Cable", delivered_ratio=0.25)],
+                    loads=[dict(eligible=True, site_id=5, demand_mw=2, served_mw=0, pending=[3])])
+        text = service_evidence(snap)
+        self.assertIn("pending_service=link:3(owner_slot:1 Low Cable delivered:0.25)", text)
+        self.assertIn("pending:link:3 ", text)
+        self.assertIn("pending_service=no_open_line_works",
+                      service_evidence(dict(snap, pending_service=[])))
+
     def test_legacy_dump_does_not_claim_complete_service(self):
         self.assertIn("eligible=unavailable", service_evidence(dict(served_mw=9, demand_mw=9)))
         self.assertTrue(rows({}))

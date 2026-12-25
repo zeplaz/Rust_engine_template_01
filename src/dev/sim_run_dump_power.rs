@@ -8,7 +8,7 @@ use bevy::ecs::system::SystemParam;
 use serde_json::{json, Value};
 
 use crate::ai::faction::power::{PowerSource, SourceChoice};
-use crate::construction::{SUBSTATION_CATALOG, TRANSFORMER_CATALOG};
+use crate::construction::{PowerLineWorksBook, SUBSTATION_CATALOG, TRANSFORMER_CATALOG};
 use crate::dev::sim_run_dump::{SimDumpArm, SimRunDump};
 use crate::economy::activation::BuildingDefinitionRef;
 use crate::economy::logistics::orders::FactionSlot;
@@ -19,18 +19,20 @@ use crate::infrastructure::{
 };
 use crate::scenario::ScenarioStageMarked;
 use crate::strategic::{ConstructionSite, SiteFootprint};
+use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 pub type PowerDumpPlace = (
     Entity, &'static Transform, Option<&'static PowerPlant>,
     Option<&'static BuildingDefinitionRef>, Option<&'static ConstructionSite>,
 );
 
-/// Read-only protection-domain records shared by the two grid reporters.
+/// Read-only power-grid records (protection and line works) shared by the two grid reporters.
 #[derive(SystemParam)]
-pub struct PowerProtectionReads<'w> {
+pub struct PowerGridRecordReads<'w> {
     switches: Option<Res<'w, crate::entities::production::power::PowerSwitchBook>>,
     events: Option<Res<'w, crate::entities::production::power::PowerEventBook>>,
     trips: Option<Res<'w, crate::entities::production::power::PowerTripBook>>,
+    works: Option<Res<'w, PowerLineWorksBook>>,
 }
 
 /// Zero demand alone cannot establish an operator's intent. Likewise an attached,
@@ -242,6 +244,7 @@ pub fn power_flow_value(
     switches: Option<&crate::entities::production::power::PowerSwitchBook>,
     power_events: Option<&crate::entities::production::power::PowerEventBook>,
     trips: Option<&crate::entities::production::power::PowerTripBook>,
+    works: Option<&PowerLineWorksBook>,
     places: &Query<PowerDumpPlace>,
     factions: &Query<&FactionSlot>,
 ) -> Value {
@@ -325,6 +328,28 @@ pub fn power_flow_value(
         })
         .collect();
     let isolation = island_isolation(utility, flow, attach, switches, trips);
+    // Committed links still waiting for material: the service the works book says is on its way.
+    let open_works = works.map(|book| book.works.values().filter(|w| !w.closed && !w.supplied()));
+    let open_ids: std::collections::HashSet<u64> =
+        open_works.clone().into_iter().flatten().map(|w| w.link_id).collect();
+    let open_ends: Vec<(u64, u64, u64)> = utility
+        .power_edges
+        .iter()
+        .filter(|e| open_ids.contains(&e.link_id))
+        .map(|e| (e.link_id, e.from, e.to))
+        .collect();
+    let pending_service = open_works.map(|open| {
+        open.take(POWER_DUMP_CAP)
+            .map(|w| {
+                let mid = w.mid * TILE_METRES_GAMEPLAY;
+                json!({
+                    "link_id": w.link_id, "owner_slot": w.owner.0, "x": mid.x, "z": mid.y,
+                    "length_m": w.length_m, "voltage": format!("{:?}", w.voltage),
+                    "stage": format!("{:?}", w.stage()), "delivered_ratio": w.delivered_ratio(),
+                })
+            })
+            .collect::<Vec<_>>()
+    });
     let mut plants = Vec::new();
     let mut loads = Vec::new();
     let mut entities: Vec<_> = flow.buildings.iter().collect();
@@ -342,23 +367,32 @@ pub fn power_flow_value(
                 "island": state.island,
             })),
             (true, None) => continue,
-            (false, _) => loads.push(json!({
-                "entity": entity.to_bits(),
-                "site_id": site.map(|s| s.site_id),
-                "owner_entity": site.map(|s| s.owner.to_bits()),
-                "owner_slot": site.and_then(|s| factions.get(s.owner).ok()).map(|f| f.0),
-                "phase": site.map(|s| format!("{:?}", s.phase)),
-                "catalog": def.map(|d| d.catalog_id.as_str()),
-                "eligible": true,
-                "attach_node_ids": attach.attach.get(entity).cloned().unwrap_or_default(),
-                "energized": attach.attach.get(entity).is_some_and(|ns| ns.iter().any(|n| attach.powered.contains(n))),
-                "service_status": load_service_status(state.demand_mw, state.served_mw, state.shed, state.island),
-                "isolated_by": state.island.and_then(|i| isolation.get(&i).copied()),
-                "intentional_idle": Value::Null,
-                "pending": Value::Null,
-                "x": x, "z": z, "demand_mw": state.demand_mw, "served_mw": state.served_mw,
-                "shed": state.shed, "island": state.island,
-            })),
+            (false, _) => {
+                let node_ids = attach.attach.get(entity).cloned().unwrap_or_default();
+                // Only works ending at the load's own nodes; anything else stays unknown.
+                let pending: Vec<u64> = open_ends
+                    .iter()
+                    .filter(|(_, a, b)| node_ids.contains(a) || node_ids.contains(b))
+                    .map(|(link, ..)| *link)
+                    .collect();
+                loads.push(json!({
+                    "entity": entity.to_bits(),
+                    "site_id": site.map(|s| s.site_id),
+                    "owner_entity": site.map(|s| s.owner.to_bits()),
+                    "owner_slot": site.and_then(|s| factions.get(s.owner).ok()).map(|f| f.0),
+                    "phase": site.map(|s| format!("{:?}", s.phase)),
+                    "catalog": def.map(|d| d.catalog_id.as_str()),
+                    "eligible": true,
+                    "attach_node_ids": node_ids,
+                    "energized": attach.attach.get(entity).is_some_and(|ns| ns.iter().any(|n| attach.powered.contains(n))),
+                    "service_status": load_service_status(state.demand_mw, state.served_mw, state.shed, state.island),
+                    "isolated_by": state.island.and_then(|i| isolation.get(&i).copied()),
+                    "intentional_idle": Value::Null,
+                    "pending": (!pending.is_empty()).then_some(pending),
+                    "x": x, "z": z, "demand_mw": state.demand_mw, "served_mw": state.served_mw,
+                    "shed": state.shed, "island": state.island,
+                }));
+            }
         }
     }
     let mut yards = Vec::new();
@@ -475,10 +509,10 @@ pub fn power_flow_value(
         "unserved_load_count": flow.buildings.values().filter(|s| !s.source && s.served_mw + f32::EPSILON < s.demand_mw).count(),
         "no_demand_load_count": flow.buildings.values().filter(|s| !s.source && s.demand_mw <= f32::EPSILON).count(),
         "intentional_idle_load_count": Value::Null,
-        "pending_service": Value::Null,
+        "pending_service": pending_service,
         "eligible_demand_mw": flow.buildings.values().filter(|s| !s.source).map(|s| s.demand_mw).sum::<f32>(),
         "eligible_served_mw": flow.buildings.values().filter(|s| !s.source).map(|s| s.served_mw).sum::<f32>(),
-        "disconnected_demand_mw": flow.buildings.values().filter(|s| !s.source && s.island.is_none()).map(|s| s.demand_mw).sum::<f32>(),
+        "disconnected_demand_mw": flow.buildings.values().filter(|s| !s.source && s.island.is_none()).map(|s| s.demand_mw).sum::<f32>() + 0.0,
         "load_rows_complete": flow.buildings.values().filter(|s| !s.source).count() == loads.len(),
         "island_count": flow.islands.len(),
         // Serving islands (loads or served MW). Plant-only orphans inflate a separate counter.
@@ -521,7 +555,7 @@ pub fn dump_power_flow_section(
     utility: Option<Res<UtilityGraph>>,
     flow: Option<Res<PowerFlowBook>>,
     attach: Option<Res<PowerAttachBook>>,
-    protection: PowerProtectionReads,
+    records: PowerGridRecordReads,
     places: Query<PowerDumpPlace>,
     factions: Query<&FactionSlot>,
     mut dump: ResMut<SimRunDump>,
@@ -539,9 +573,10 @@ pub fn dump_power_flow_section(
             &utility,
             &flow,
             &attach,
-            protection.switches.as_deref(),
-            protection.events.as_deref(),
-            protection.trips.as_deref(),
+            records.switches.as_deref(),
+            records.events.as_deref(),
+            records.trips.as_deref(),
+            records.works.as_deref(),
             &places,
             &factions,
         ),
@@ -554,7 +589,7 @@ pub fn snap_power_stages_on_mark_system(
     utility: Option<Res<UtilityGraph>>,
     flow: Option<Res<PowerFlowBook>>,
     attach: Option<Res<PowerAttachBook>>,
-    protection: PowerProtectionReads,
+    records: PowerGridRecordReads,
     places: Query<PowerDumpPlace>,
     factions: Query<&FactionSlot>,
     mut book: ResMut<PowerStageSnapBook>,
@@ -567,9 +602,10 @@ pub fn snap_power_stages_on_mark_system(
             &utility,
             &flow,
             &attach,
-            protection.switches.as_deref(),
-            protection.events.as_deref(),
-            protection.trips.as_deref(),
+            records.switches.as_deref(),
+            records.events.as_deref(),
+            records.trips.as_deref(),
+            records.works.as_deref(),
             &places,
             &factions,
         );
@@ -752,6 +788,43 @@ mod tests {
         assert_eq!(row["owner_slot"], json!(1));
         assert_eq!(row["service_status"], json!("disconnected"));
         assert!(row["pending"].is_null());
+    }
+    #[test]
+    fn flow_dump_reports_open_line_works_as_pending_service() {
+        use crate::entities::production::power::flow::BuildingPowerState;
+
+        let graph = hydrate_utility_graph_from_snapshot(&line_snapshot());
+        let end = graph.power_edges.iter().find(|e| e.link_id == 3).expect("drop link").to;
+        // Link 3 waits for cable; link 2 is fully supplied and must not be listed.
+        let works: PowerLineWorksBook = serde_json::from_str(
+            r#"{"works":{
+                "2":{"link_id":2,"owner":1,"mid":[1.0,2.0],"length_m":64.0,"voltage":"Low",
+                     "bill":[{"cargo":"Metal","needed":4.0,"delivered":4.0}]},
+                "3":{"link_id":3,"owner":1,"mid":[1.0,2.0],"length_m":47.0,"voltage":"Low",
+                     "bill":[{"cargo":"Metal","needed":4.0,"delivered":1.0}]}}}"#,
+        )
+        .expect("works book");
+        let mut app = App::new();
+        let load = app.world_mut().spawn(Transform::default()).id();
+        let mut flow = PowerFlowBook::default();
+        flow.buildings.insert(load, BuildingPowerState { demand_mw: 2.0, ..Default::default() });
+        let mut attach = PowerAttachBook::default();
+        attach.attach.insert(load, vec![end]);
+        app.insert_resource(flow)
+            .insert_resource(attach)
+            .insert_resource(graph)
+            .insert_resource(works)
+            .insert_resource(SimDumpArm { due: true, exiting: false, tick: 1 })
+            .init_resource::<SimRunDump>()
+            .add_systems(Update, dump_power_flow_section);
+        app.update();
+        let dump = &app.world().resource::<SimRunDump>().sections["power_flow"];
+        let pending = dump["pending_service"].as_array().expect("works book present");
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0]["link_id"], json!(3));
+        assert_eq!(pending[0]["owner_slot"], json!(1));
+        assert_eq!(pending[0]["delivered_ratio"], json!(0.25));
+        assert_eq!(dump["loads"][0]["pending"], json!([3]));
     }
     use crate::construction::{default_buildings_dir, load_building_definitions_from_dir};
     use crate::economy::activation::IndustrialFacilityActivated;
