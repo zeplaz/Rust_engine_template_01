@@ -15,6 +15,7 @@ from rust_engine_mcp.paths import repo_root
 from rust_engine_mcp.validators.assembly_production import validate_assembly_snapshot_path
 from rust_engine_mcp.validators.assembly_grammar_verify import validate_assembly_p0_gate
 
+from .aps_history import undoable
 from .aps_collapsible import CollapsibleSection
 from .aps_inline_feedback import set_inline_status
 from .aps_tooltips import bind_aps_tooltip
@@ -72,6 +73,7 @@ class AssemblyValidationSectionMixin:
             f"{hints}\n\nProceed anyway? (Not recommended before you ship.)",
         )
 
+    @undoable
     def on_generate(self) -> None:
         seed = int(self.seed_var.get())
         tier = self.tier_var.get().strip() or "lod0"
@@ -126,6 +128,7 @@ class AssemblyValidationSectionMixin:
             self._set_validation_result(f"Ship check failed: {hints[:200]}", ok=False)
             self._on_log(f"generate ship check failed: {hints[:400]}")
 
+    @undoable
     def on_load(self) -> None:
         initial = repo_root() / "assets" / "staging" / "assemblies"
         path = filedialog.askopenfilename(
@@ -184,7 +187,7 @@ class AssemblyValidationSectionMixin:
             tmp = Path(tempfile.gettempdir()) / "_aps_assembly_validate.json"
             tmp.write_text(json.dumps(self._snapshot, indent=2), encoding="utf-8")
             rep = validate_assembly_snapshot_path(tmp, ship=True)
-        self._show_validation_report(rep, title="Check schema")
+        self._show_validation_report(rep, title="Check file")
 
     def on_validate_p0(self) -> None:
         if not self._snapshot:

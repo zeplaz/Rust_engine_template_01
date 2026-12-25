@@ -7,7 +7,7 @@ from tkinter import ttk
 
 from .aps_tooltips import bind_aps_tooltip
 from .aps_theme import COLOR_MUTED, FONT_SMALL
-from .aps_workflow_layout import workflow_intro, workflow_lane_banner, workflow_primary_row
+from .aps_workflow_layout import workflow_lane_banner, workflow_primary_row
 from .effect_browser import mount_effect_library
 from .state import ArtDomain, SuiteState
 
@@ -26,11 +26,6 @@ class EffectsPanel(ttk.Frame):
         self.state = state
         self._on_log = on_log
 
-        workflow_intro(
-            self,
-            "Browse registry effects, check preview honesty, then assign to a scenario marker — "
-            "this panel does not draw particles in the game.",
-        )
         self._lane_banner = workflow_lane_banner(self)
 
         primary = workflow_primary_row(self)
@@ -41,7 +36,7 @@ class EffectsPanel(ttk.Frame):
         ).pack(side=tk.LEFT)
         ttk.Label(
             primary,
-            text="  ·  honest_gate gates Assign — thumbs/captures only, no live fire_vfx preview",
+            text="  ·  Assign needs a checked preview · still pictures only, not the live effect",
             foreground=COLOR_MUTED,
             font=FONT_SMALL,
         ).pack(side=tk.LEFT)
@@ -59,11 +54,11 @@ class EffectsPanel(ttk.Frame):
     def set_domain(self, lane: str) -> None:
         if lane == ArtDomain.LANDSCAPE.value:
             self._lane_banner.configure(
-                text="Landscape lane — Effects remain buildings-notebook (scenario markers shared)."
+                text="Landscape page — effects and scenario markers are shared with buildings."
             )
         else:
             self._lane_banner.configure(
-                text="Buildings lane — assign EffectSpecs to scenario trigger markers when honest."
+                text="Buildings page — assign an effect to a scenario marker once its preview is checked."
             )
 
     # -- Studio landing: keep the selected surface and channel; Apply returns an effect reference

@@ -271,3 +271,20 @@ def test_leaving_catalogue_admin_asks_before_it_drops_edits(lab, monkeypatch):
     answer[0] = True
     assert lab.shell.go_back()
     assert lab.section == "Materials"
+
+
+def test_unsaved_role_drafts_are_named_and_asked_about_once(lab, monkeypatch):
+    from tkinter import messagebox
+
+    from art_pipeline_suite.studio_shell import unsaved_work
+
+    asked = []
+    monkeypatch.setattr(messagebox, "askyesnocancel", lambda _t, text, **_k: asked.append(text) or False)
+    lab.role_doc = SimpleNamespace(dirty=True)
+    assert unsaved_work(lab) == {"Vehicles": ["vehicle roles"]}
+    lab.shell.refresh_marks(force=True)
+    assert lab.navigation["Vehicles"].cget("text").startswith("● ")
+    assert "vehicle roles" in lab.shell.tip("Vehicles")
+    assert lab.can_close()
+    assert asked == ["Keep drafts of vehicle roles?"]
+    lab.role_doc = None

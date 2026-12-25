@@ -6,15 +6,16 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Any, Callable
 
+from . import aps_theme
 from .aps_collapsible import CollapsibleSection
 from .aps_theme import COLOR_EXPLAINER_BG, COLOR_OUTLINE, COLOR_TEXT_HINT, COLOR_TEXT_SUBTLE, FONT_SMALL
 
 TOKEN_COLORS = {
-    "W": "#4a90d9",
-    "D": "#6bbf59",
-    "C": "#e6b422",
-    "R": "#c45c5c",
-    "Y": "#9a9a9a",
+    "W": aps_theme.COLOR_CELL_WALL,
+    "D": aps_theme.COLOR_CELL_DOOR,
+    "C": aps_theme.COLOR_CELL_CORNER,
+    "R": aps_theme.COLOR_CELL_ROOF,
+    "Y": aps_theme.COLOR_CELL_YARD,
 }
 
 TOKEN_LABELS = {
@@ -27,9 +28,9 @@ TOKEN_LABELS = {
 
 # GRAMMAR-ITER-001 footprint diff legend (designer wireframe)
 DIFF_COLORS = {
-    "added": "#6bbf59",
-    "removed": "#c45c5c",
-    "changed": "#e6b422",
+    "added": aps_theme.COLOR_CELL_DOOR,
+    "removed": aps_theme.COLOR_CELL_ROOF,
+    "changed": aps_theme.COLOR_CELL_CORNER,
 }
 
 DIFF_LABELS = {
@@ -79,11 +80,16 @@ class FootprintCanvas(ttk.Frame):
             canvas_wrap,
             height=160,
             bg=COLOR_EXPLAINER_BG,
-            highlightthickness=1,
+            highlightthickness=2,
             highlightbackground=COLOR_OUTLINE,
+            highlightcolor=aps_theme.COLOR_ACCENT,
+            takefocus=1,
         )
         self.canvas.pack(fill=tk.BOTH, expand=True)
         self.canvas.bind("<Button-1>", self._on_click)
+        for key, move in (("<Left>", (-1, 0)), ("<Right>", (1, 0)), ("<Up>", (0, -1)), ("<Down>", (0, 1))):
+            self.canvas.bind(key, lambda _e, m=move: self._move_selection(*m))
+        self._px = cell_px
         self.canvas.bind("<Configure>", self.redraw)
 
         legend = ttk.LabelFrame(self, text="Cell tokens", padding=6)
@@ -124,7 +130,7 @@ class FootprintCanvas(ttk.Frame):
 
         ttk.Label(
             self,
-            text="Letter + color show each cell's role (W/D/C/R/Y). Selected cell has a thick black outline.",
+            text="Letter + color show each cell's role (W/D/C/R/Y). Selected cell has a thick outline; arrow keys move it.",
             foreground=COLOR_TEXT_HINT,
             font=FONT_SMALL,
             wraplength=420,
@@ -226,7 +232,7 @@ class FootprintCanvas(ttk.Frame):
         avail_h = max(self.canvas.winfo_height(), 80)
         max_px_w = max(12, (avail_w - 12) // max(width, 1) - 2)
         max_px_h = max(12, (avail_h - 12) // max(depth, 1) - 2)
-        px = min(px, max_px_w, max_px_h)
+        px = self._px = min(px, max_px_w, max_px_h)
         heat: dict[tuple[int, int], str] = {}
         for p in self._placements:
             if int(p.get("floor") or 0) != self._floor:
@@ -238,7 +244,7 @@ class FootprintCanvas(ttk.Frame):
                 continue
             x, y = int(cell["x"]), int(cell["y"])
             token = str(cell.get("token") or "W")
-            color = TOKEN_COLORS.get(token, "#cccccc")
+            color = TOKEN_COLORS.get(token, aps_theme.COLOR_CELL_YARD)
             if (x, y) in heat:
                 color = TOKEN_COLORS.get(heat[(x, y)], color)
             key = (self._floor, x, y)
@@ -250,13 +256,13 @@ class FootprintCanvas(ttk.Frame):
             selected = self._selected == (x, y, self._floor)
             rule_hit = (x, y, self._floor) in self._rule_highlight_cells
             if selected:
-                outline = "#1a1a1a"
+                outline = aps_theme.COLOR_TEXT_BODY
                 width_line = 3
             elif rule_hit:
-                outline = "#c9a227"
+                outline = aps_theme.COLOR_WARN
                 width_line = 3
             else:
-                outline = "#555555"
+                outline = aps_theme.COLOR_OUTLINE
                 width_line = 1
             self.canvas.create_rectangle(x0, y0, x1, y1, fill=color, outline=outline, width=width_line)
             # APS-UX-NONCOLOR — always draw the role glyph (W/D/C/R/Y) so cell role
@@ -266,7 +272,7 @@ class FootprintCanvas(ttk.Frame):
                 (x0 + x1) // 2,
                 (y0 + y1) // 2,
                 text=token,
-                fill="white" if token != "Y" else "#222222",
+                fill=aps_theme.COLOR_CELL_INK,
                 font=("Consolas", glyph_size, "bold"),
             )
         for key in self._removed_ghosts:
@@ -296,8 +302,21 @@ class FootprintCanvas(ttk.Frame):
     def _on_click(self, event: tk.Event) -> None:
         if not self._cells or not self._on_cell_select:
             return
-        px = self._cell_px
-        gx = max(0, (event.x - 6) // px)
-        gy = max(0, (event.y - 6) // px)
+        self.canvas.focus_set()
+        gx = max(0, (event.x - 6) // self._px)
+        gy = max(0, (event.y - 6) // self._px)
         self.set_selection(gx, gy, self._floor)
         self._on_cell_select(gx, gy, self._floor)
+
+    def _move_selection(self, dx: int, dy: int) -> str:
+        width, depth = self._footprint_dims()
+        if width and depth:
+            if self._selected and self._selected[2] == self._floor:
+                gx = min(width - 1, max(0, self._selected[0] + dx))
+                gy = min(depth - 1, max(0, self._selected[1] + dy))
+            else:
+                gx = gy = 0
+            self.set_selection(gx, gy, self._floor)
+            if self._on_cell_select:
+                self._on_cell_select(gx, gy, self._floor)
+        return "break"

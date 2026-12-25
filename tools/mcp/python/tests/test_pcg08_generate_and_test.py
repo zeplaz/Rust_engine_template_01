@@ -40,5 +40,5 @@ def test_pcg08_cli_subprocess_matches_format_twice() -> None:
 def test_pcg08_strip_suffix_after_witness_refresh() -> None:
     building_quality_qc.refresh_pcg08_golden_report(top_k=3, write_witness=True, repo=repo_root())
     suffix = building_quality_qc.format_pcg08_histogram_strip_suffix(repo=repo_root())
-    assert "PCG-08" in suffix
+    assert "repeat builds" in suffix
     assert "reject" in suffix

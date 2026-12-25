@@ -16,7 +16,7 @@ class CatalogKitCoverageStrip(ttk.LabelFrame):
     """Per-pack slot completeness from style-pack RON vs promoted GLB index."""
 
     def __init__(self, master: tk.Misc) -> None:
-        super().__init__(master, text="Kit coverage (BQ-K2)", padding=6)
+        super().__init__(master, text="Kit coverage", padding=6)
         self._var = tk.StringVar(value="Kit coverage: refresh to scan style packs.")
         holder = ttk.Frame(self, height=VALIDATION_BANNER_MIN_PX)
         holder.pack(fill=tk.X)

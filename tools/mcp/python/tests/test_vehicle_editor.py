@@ -517,3 +517,55 @@ def test_the_picture_is_drawn_once_on_opening_and_quickly(lab, garage, roles, mo
     page.update_idletasks()
     print(f"edit shown {time.perf_counter() - start:.3f} s")
     assert took < 1.0
+
+
+def test_a_cut_off_part_name_is_readable_in_a_tooltip_and_below_the_list(shown):
+    from art_pipeline_suite.aps_tooltips import _Tooltip
+
+    parts = shown.parts.list
+    key = next(k for k, row in parts.rows.items() if k.startswith("part:"))
+    parts.tree.column("#0", width=30, minwidth=10, stretch=False)
+    shown.update()
+    x, y, _w, h = parts.tree.bbox(key, "#0")
+    parts._hover(SimpleNamespace(x=x + 4, y=y + h // 2))
+    said = [w.cget("text") for w in _Tooltip._current._top.winfo_children()]
+    assert said == [parts.rows[key].label.strip()]
+    parts._hover(SimpleNamespace(x=parts.tree.winfo_width() - 5, y=y + h // 2))
+    assert parts._tipped == parts.tip  # off the name: the key help again
+    parts._show_tip(None)
+    group = next(k for k, row in parts.rows.items() if not row.toggles)
+    parts.select(group)
+    assert parts.status.cget("text") == parts.rows[group].label.strip()
+
+
+def test_at_150_percent_text_nothing_is_cut_off(lab, garage, roles):  # noqa: F811
+    top = lab.winfo_toplevel()
+    before = top.tk.call("tk", "scaling")
+    top.tk.call("tk", "scaling", before * 1.5)
+    try:
+        show(lab, 1280, 800)
+        page = ve.open_vehicles(lab, "ifv_01")
+        for _ in range(4):
+            page.update()
+        page.relayout()
+        page.update()
+        cut = [str(w.cget("text")) for w in page.parts.buttons.values() if w.winfo_width() < w.winfo_reqwidth()]
+        assert cut == []
+
+        def walk(widget):
+            yield widget
+            for child in widget.winfo_children():
+                yield from walk(child)
+
+        entries = [w for w in walk(page.fields) if w.winfo_class() == "TEntry" and w.winfo_ismapped()]
+        assert entries and all(w.winfo_width() >= w.winfo_reqwidth() for w in entries)
+        tree = page.parts.list.tree
+        assert int(tree.column("#0", "width")) >= 110
+        card = page.canvas.find_withtag("handle:card")
+        if card:
+            box = page.canvas.bbox(card[0])
+            words = [page.canvas.bbox(i) for i in page.canvas.find_withtag("handle")
+                     if page.canvas.type(i) == "text" and page.canvas.coords(i)[0] == 16]
+            assert words and all(w[2] <= box[2] and w[3] <= box[3] for w in words)
+    finally:
+        top.tk.call("tk", "scaling", before)

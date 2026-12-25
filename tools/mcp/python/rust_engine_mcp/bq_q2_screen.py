@@ -402,13 +402,13 @@ def format_q2_strip_text(
     path = root / WITNESS_REL
     if not path.is_file():
         return (
-            "Q2 screen: no witness — run `bq-q2-screen` (coder-mcp).",
+            "Screenshot check: no results yet.",
             None,
         )
     try:
         body = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return ("Q2 screen: witness unreadable.", False)
+        return ("Screenshot check: the results cannot be read.", False)
     screens = body.get("screens") or []
     if assembly_id:
         for s in screens:
@@ -420,7 +420,7 @@ def format_q2_strip_text(
                     f"Q2 {assembly_id}: {png} · {RUBRIC_CRITERION}: pending_operator",
                     True,
                 )
-        return (f"Q2 {assembly_id}: not in screen witness.", None)
+        return (f"Q2 {assembly_id}: not in the screenshot check.", None)
     n = int(body.get("screens_with_png") or 0)
     total = int(body.get("screen_count") or 0)
     ok = bool(body.get("green"))

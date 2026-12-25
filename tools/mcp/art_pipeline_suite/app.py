@@ -190,7 +190,7 @@ class ArtPipelineSuiteApp(tk.Tk):
         wrap.pack(fill=tk.X)
         bar = ttk.Frame(wrap)
         bar.pack(fill=tk.X)
-        ttk.Label(bar, text="Lane:", font=FONT_UI_BOLD).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Label(bar, text="Work on:", font=FONT_UI_BOLD).pack(side=tk.LEFT, padx=(0, 6))
         self._lane_buildings_btn = ttk.Radiobutton(
             bar,
             text="Buildings",
@@ -457,7 +457,7 @@ class ArtPipelineSuiteApp(tk.Tk):
         self.event_bus.publish("LaneChanged", {"lane": lane, "previous": previous_lane}, sync=True)
         self.after_idle(lambda lane=lane: save_active_lane(lane))
         if log:
-            self._log(f"lane → {lane} · tab set swapped")
+            self._log(f"Switched to {lane} pages")
     def _add_scrollable_tab(self, notebook: ttk.Notebook, panel_cls, page: str, **panel_kw):
         tab_root = ttk.Frame(notebook)
         scroll = ScrollableFrame(tab_root, enable_horizontal=False)

@@ -74,7 +74,7 @@ class GenerationTraceStrip(ttk.LabelFrame):
             )
             if not allowed:
                 self._approved_var.set(False)
-                messagebox.showwarning("Approve blocked (QC)", reason)
+                messagebox.showwarning("Approve blocked (checks)", reason)
                 return
         self.state.assembly_generation_approved = bool(self._approved_var.get())
 
@@ -117,11 +117,11 @@ class GenerationTraceStrip(ttk.LabelFrame):
             f"{'✓' if chain_hits else '○'} Rule chain ({chain_hits} chain tags)"
         )
         if p0 is True:
-            self._step_vars[3].set("✓ P0 ship check passed")
+            self._step_vars[3].set("✓ Ship check passed")
         elif p0 is False:
-            self._step_vars[3].set("✗ P0 ship check failed — fix on Assembly")
+            self._step_vars[3].set("✗ Ship check failed — fix on Assembly")
         else:
-            self._step_vars[3].set("○ P0 ship check not run")
+            self._step_vars[3].set("○ Ship check not run")
 
         approved = bool(getattr(self.state, "assembly_generation_approved", False))
         self._approved_var.set(approved)

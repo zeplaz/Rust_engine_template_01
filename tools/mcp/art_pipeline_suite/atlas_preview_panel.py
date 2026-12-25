@@ -13,7 +13,9 @@ from PIL import Image, ImageDraw, ImageTk
 from module_viewer.pipeline_runner import find_latest_atlas_in
 from rust_engine_mcp.paths import repo_root
 
+from . import aps_theme
 from .aps_paned import add_pane, horizontal_paned
+from .aps_tk import focus_item
 from .preview_state_display import (
     apply_preview_photo,
     configure_preview_label,
@@ -82,16 +84,16 @@ def _draw_uv_grid(
     cw, rh = w / columns, h / rows
     for c in range(columns + 1):
         x = int(c * cw)
-        draw.line([(x, 0), (x, h)], fill="#888888", width=1)
+        draw.line([(x, 0), (x, h)], fill=aps_theme.COLOR_GRID_MUTED, width=1)
     for r in range(rows + 1):
         y = int(r * rh)
-        draw.line([(0, y), (w, y)], fill="#888888", width=1)
+        draw.line([(0, y), (w, y)], fill=aps_theme.COLOR_GRID_MUTED, width=1)
     if highlight is not None:
         col, row = highlight
         if 0 <= col < columns and 0 <= row < rows:
             x0, y0 = int(col * cw), int(row * rh)
             x1, y1 = int((col + 1) * cw), int((row + 1) * rh)
-            draw.rectangle((x0, y0, x1 - 1, y1 - 1), outline="#0066cc", width=2)
+            draw.rectangle((x0, y0, x1 - 1, y1 - 1), outline=aps_theme.COLOR_ACCENT, width=2)
     return out
 
 
@@ -303,10 +305,7 @@ class AtlasPreviewPanel(ttk.LabelFrame):
             row = tiles_by_png.get(png.name) or {}
             grid = row.get("grid")
             hint = f"grid {grid}" if grid else "no meta row"
-            lbl.bind(
-                "<Button-1>",
-                lambda _e, p=png, h=hint, r=row: self._on_cell_click(p, h, r),
-            )
+            focus_item(lbl, lambda p=png, h=hint, r=row: self._on_cell_click(p, h, r))
 
         if pngs:
             self._on_cell_click(pngs[0], pngs[0].stem, tiles_by_png.get(pngs[0].name) or {})

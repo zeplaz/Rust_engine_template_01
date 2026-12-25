@@ -98,7 +98,7 @@ class MetadataFlowPanel(ttk.LabelFrame):
             "materials": """Material library on disk.
 Pick a material id and assign it on the Assembly step.
 Materials you set here do not ship until saved on the Assembly.""",
-            "catalog": """Module kit index and editable sidecar.
+            "catalog": """Module kit list and editable part details.
 Tags here are hints only. The tags and materials you set in the Assembly are what actually ship.""",
             "atlas": """Packed tile sheet and atlas metadata.
 Registers tile lookup for the map after you pass ship checks.""",

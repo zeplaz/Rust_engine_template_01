@@ -42,7 +42,7 @@ def test_honesty_badge_reads_honest_after_capture() -> None:
     for eid in REFERENCE_IDS:
         assert eid in entries
         assert entries[eid].honest_gate == "honest"
-        assert honesty_label(entries[eid].honest_gate) == "✓ honest"
+        assert honesty_label(entries[eid].honest_gate) == "✓ preview checked"
         assert entries[eid].frames_captured >= 1
         assert can_assign(entries[eid]) is True
 

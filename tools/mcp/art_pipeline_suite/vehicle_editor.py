@@ -140,6 +140,7 @@ class VehiclePage(Picture, Inspector, Publishing, FieldPage):
         self.failed, self.open_error, self.role_error, self.kept, self.broken = "", "", "", set(), set()
         self.poser = self.role_panel = self.checks = self.popup = self.primary = self.role_scroll = None
         self.size_class, self.short, self.field_wrap, self._check_job = "mid", False, 280, None
+        self.unit = 1.0  # text size against 100 percent
         self.state = tk.StringVar(self, "Empty")
         self.view = tk.StringVar(self, "3D shape")
         self.sheet = tk.StringVar(self)
@@ -292,6 +293,7 @@ class VehiclePage(Picture, Inspector, Publishing, FieldPage):
                                on_cancel=self.drag_cancel, on_click=self.click_at)
         self.note = ui.label(center, "", color=ui.MUTED, size=9, justify="left", wraplength=620)
         self.note.pack(side="bottom", fill="x", pady=(4, 0))
+        center.bind("<Configure>", lambda e: self.note.configure(wraplength=max(200, e.width - 8)), add="+")
         self.angles_row = tk.Frame(center, bg=ui.BG)
         self.angles = tk.Canvas(center, bg=ui.CARD, width=200, height=66, highlightthickness=1, takefocus=1,
                                 highlightbackground=ui.CARD, highlightcolor=ui.ACCENT)
@@ -342,7 +344,7 @@ class VehiclePage(Picture, Inspector, Publishing, FieldPage):
         width, height = top.winfo_width(), top.winfo_height()
         if width <= 1:
             return
-        unit = max(1.0, self.winfo_fpixels("1i") / 96)
+        unit = self.unit = max(1.0, self.winfo_fpixels("1i") / 96)
         size = "wide" if width / unit >= WIDE_PX else "narrow" if width / unit < NARROW_PX else "mid"
         short = height / unit < SHORT_PX
         if (size, short) == (self.size_class, self.short) and self.copy_button.winfo_manager():
@@ -358,7 +360,11 @@ class VehiclePage(Picture, Inspector, Publishing, FieldPage):
     def _place_columns(self):
         size = self.size_class
         left, right = COLUMNS[size]
-        self.field_wrap = right - 40
+        # The side columns grow with the text, but leave the picture two fifths of the window.
+        grow = max(1.0, min(self.unit, 0.6 * self.winfo_toplevel().winfo_width() / (left + right)))
+        left, right = round(left * grow), round(right * grow)
+        self.field_wrap = right - round(40 * grow)
+        self.parts.fit(left, self.unit)
         self.left.configure(width=left)
         self.right.configure(width=right)
         for widget in (self.listing, self.picker, self.copy_button):

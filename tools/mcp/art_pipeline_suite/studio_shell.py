@@ -440,6 +440,9 @@ def unsaved_work(lab):
         from .vehicle_editor import names
 
         out["Vehicles"] = [names(family) for family in vehicles]
+    roles = getattr(lab, "role_doc", None)
+    if roles is not None and roles.dirty:  # the same words as the question asked on closing
+        out.setdefault("Vehicles", []).append("vehicle roles")
     game = getattr(lab, "game_page", None)
     if lab.section == "Game buildings" and game is not None and game.dirty():
         out["Game buildings"] = [game.rid]

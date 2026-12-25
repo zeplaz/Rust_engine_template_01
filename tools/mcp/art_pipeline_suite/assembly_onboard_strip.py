@@ -22,7 +22,7 @@ class AssemblyOnboardStrip(ttk.LabelFrame):
         head.pack(fill=tk.X)
         chk = ttk.Checkbutton(
             head,
-            text="Show the five-step pipeline",
+            text="Show the six steps",
             variable=self._expanded,
             command=self._toggle,
         )

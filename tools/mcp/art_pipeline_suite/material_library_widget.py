@@ -104,7 +104,7 @@ class MaterialLibraryWidget(ttk.Frame):
         self._gen_all_btn.pack(side=tk.LEFT, padx=2)
         self._open_folder_btn = ttk.Button(left_tools, text="Open texture folder", command=self._open_folder)
         self._open_folder_btn.pack(side=tk.LEFT, padx=2)
-        self._open_registry_btn = ttk.Button(left_tools, text="Open registry JSON", command=self._open_registry)
+        self._open_registry_btn = ttk.Button(left_tools, text="Open material list file", command=self._open_registry)
         self._open_registry_btn.pack(side=tk.LEFT, padx=2)
         self._use_asm_btn = None
         if self._on_open_in_assembly:

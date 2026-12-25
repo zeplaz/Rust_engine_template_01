@@ -18,7 +18,7 @@ from .aps_inline_feedback import set_inline_status
 from .aps_scroll import attach_wheel_area, bind_debounced_scrollregion, canvas_yscroll
 from .aps_theme import FONT_HINT, FONT_SMALL
 from .aps_tooltips import bind_aps_tooltip
-from .aps_workflow_layout import workflow_intro, workflow_primary_row
+from .aps_workflow_layout import workflow_primary_row
 from .state import SuiteState
 
 _DISPLAY_STRINGS_REL = "assets/configs/landscape/presets/_display_strings_v1.json"
@@ -88,10 +88,6 @@ class LandscapePresetsPanel(ttk.Frame):
         self.refresh_list()
 
     def _build(self) -> None:
-        workflow_intro(
-            self,
-            "Pick a landscape preset, validate it, then use Grammar and States tabs to author the ship path.",
-        )
         bar = workflow_primary_row(self)
         ttk.Label(bar, text="Presets", font=("Segoe UI", 9, "bold")).pack(side=tk.LEFT)
         refresh_btn = ttk.Button(bar, text="Refresh", command=self.refresh_list)
@@ -178,7 +174,7 @@ class LandscapePresetsPanel(ttk.Frame):
         badge = _ship_badge(preset_id, None)
         self._q5.set(f"Ship status: {badge}")
         self._validate_var.set(
-            f"Validator: schema {summary.get('validate_status', '—')} — run Validate preset"
+            f"Check: file format {summary.get('validate_status', '—')} — run Validate preset"
         )
         self._on_select(preset_id)
 

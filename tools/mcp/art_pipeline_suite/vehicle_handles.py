@@ -527,7 +527,7 @@ class Handles:
         cx, cy = points["pivot"]
 
         def mark(maker, *coords, name="", **kw):
-            maker(*coords, tags=("handle", f"handle:{name}") if name else ("handle",), **kw)
+            return maker(*coords, tags=("handle", f"handle:{name}") if name else ("handle",), **kw)
 
         def words(x, y, text, **kw):
             item = canvas.create_text(x, y, text=text, fill=ui.INK, font=("Segoe UI", 9), tags="handle", **kw)
@@ -563,7 +563,11 @@ class Handles:
             words(tip[0], tip[1], name)
         if shown.ring:
             mark(canvas.create_oval, cx - 7, cy - 7, cx + 7, cy + 7, outline=ui.INK, width=2, name="pivot")
-        mark(canvas.create_rectangle, 8, 8, 8 + CARD_PX[0], 8 + CARD_PX[1], fill=ui.BG, outline=ui.MUTED,
-             name="card")
-        for i, line in enumerate(self.card()):
-            mark(canvas.create_text, 16, 12 + i * 18, text=line, anchor="nw", fill=ui.INK, font=("Segoe UI", 9))
+        card = mark(canvas.create_rectangle, 8, 8, 8 + CARD_PX[0], 8 + CARD_PX[1], fill=ui.BG, outline=ui.MUTED,
+                    name="card")
+        right, below = 8 + CARD_PX[0], 12
+        for line in self.card():  # Larger text grows the card; it never spills out of it.
+            item = mark(canvas.create_text, 16, below, text=line, anchor="nw", fill=ui.INK, font=("Segoe UI", 9))
+            _, _, x1, y1 = canvas.bbox(item)
+            right, below = max(right, x1 + 8), max(below + 18, y1)
+        canvas.coords(card, 8, 8, right, max(8 + CARD_PX[1], below + 2))

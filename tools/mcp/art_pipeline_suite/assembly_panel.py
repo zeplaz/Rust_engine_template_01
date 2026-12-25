@@ -5,6 +5,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
+from .aps_history import History
 from .assembly_footprint_section import AssemblyFootprintSectionMixin
 from .assembly_grammar_section import AssemblyGrammarSectionMixin
 from .assembly_metadata_section import AssemblyMetadataSectionMixin
@@ -47,6 +48,7 @@ class AssemblyPanel(
         self._tag_category_frames: dict[str, ttk.LabelFrame] = {}
         self._material_profiles: list[str] = []
         self._grammar_set_tier = "G0"
+        self.history = History(lambda: self._snapshot, self._restore_snapshot)
         self._build()
 
     @property
@@ -56,6 +58,10 @@ class AssemblyPanel(
     def _commit_snapshot(self, snap: dict) -> None:
         self._assembly.set_snapshot_data(snap)
 
+    def _restore_snapshot(self, snap: dict) -> None:
+        self._load_snapshot_into_ui(snap, path_hint=str(snap.get("written_path") or ""))
+        self._set_validation_result("Assembly restored · press Save to keep it", ok=None)
+
     def set_domain(self, lane: str) -> None:
         if not hasattr(self, "_lane_banner"):
             from .aps_theme import COLOR_MUTED, FONT_UI
@@ -63,9 +69,9 @@ class AssemblyPanel(
             self._lane_banner = ttk.Label(self, text="", font=FONT_UI, foreground=COLOR_MUTED)
             self._lane_banner.pack(anchor=tk.W, before=self.metadata_flow, pady=(0, 4))
         if lane == ArtDomain.LANDSCAPE.value:
-            self._lane_banner.configure(text="Landscape lane — grammar preset authority.")
+            self._lane_banner.configure(text="Landscape page — the landscape preset decides what ships.")
         else:
-            self._lane_banner.configure(text="Buildings lane — Assembly authority.")
+            self._lane_banner.configure(text="What you save here is what ships.")
 
     # -- Studio landing: assembly tree for the draft's asset; Apply returns a copy + change list
     def land(self, ctx):

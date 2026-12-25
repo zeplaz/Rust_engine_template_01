@@ -233,7 +233,7 @@ def grammar_set_brief(*, set_id: str | None = None) -> dict[str, Any]:
 
     lines = [
         f"grammar pilots: {len(grammar_pilots)} · shape QA: {len(shape_pilots)} · presets: {len(presets)}",
-        f"F-axis covered: {', '.join(f_axis) or '(none)'}",
+        f"Covered: {', '.join(f_axis) or '(none)'}",
     ]
     if gaps:
         lines.append("gaps: " + "; ".join(gaps))

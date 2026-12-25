@@ -188,3 +188,195 @@ def test_no_use_button_where_nothing_comes_back(studio):
     _panel, bar, _landing = open_route(app, lab, "Browse material profiles")
     assert bar.apply.winfo_manager() and bar.apply.cget("text") == "Use material"
     app._return_to_draft("back")
+
+
+# ------------------------------------------------------------------ C4
+
+def test_old_page_drawings_use_tokens_and_grid_cells_stay_readable():
+    import re
+    from pathlib import Path
+
+    from art_pipeline_suite import footprint_canvas
+
+    folder = Path(footprint_canvas.__file__).parent
+    for name in ("footprint_canvas", "atlas_preview_panel", "landscape_grammar_panel", "catalog"):
+        assert not re.findall(r"""["']#[0-9a-fA-F]{3,6}["']""", (folder / f"{name}.py").read_text(encoding="utf-8")), name
+    for tokens in (aps_theme._DARK_TOKENS, aps_theme._LIGHT_TOKENS):
+        pairs = [("COLOR_CELL_INK", f"COLOR_CELL_{n}") for n in ("WALL", "DOOR", "CORNER", "ROOF", "YARD")]
+        assert contrast_audit(tokens, text_pairs=pairs, boundary_pairs=[]) == []
+
+
+def key(widget, sequence):
+    widget.focus_force()
+    widget.update()
+    widget.event_generate(sequence, when="now")
+    widget.update()
+
+
+def test_footprint_and_part_list_work_from_the_keyboard(shown):
+    from types import SimpleNamespace
+
+    app, lab = shown
+    lab.open_production_tool("Edit an assembly")
+    app.update()
+    grid, picked = app.assembly.footprint_canvas, []
+    grid._on_cell_select, before = (lambda *cell: picked.append(cell)), grid._on_cell_select
+    grid.set_cells([{"x": x, "y": 0, "floor": 0, "token": "W"} for x in range(3)])
+    assert str(grid.canvas.cget("takefocus")) == "1" and int(grid.canvas.cget("highlightthickness")) >= 2
+    key(grid.canvas, "<Right>")
+    key(grid.canvas, "<Right>")
+    assert picked[-1] == (1, 0, 0)
+    grid._on_cell_select = before
+    app._return_to_draft("back")
+
+    lab.open_production_tool("Browse building kits")
+    app.update()
+    chosen, select = [], app.catalog._select_record
+    app.catalog._select_record = lambda rec: chosen.append(rec.module_id)
+    try:
+        for name in ("wall_a", "wall_b"):
+            app.catalog._add_list_row(SimpleNamespace(module_id=name, glb_path=__import__("pathlib").Path("none.glb"),
+                                                      index_row={"category": "wall"}))
+        app.update()
+        first, second = app.catalog._list_inner.winfo_children()[-2:]
+        assert int(first.cget("highlightthickness")) == 2
+        key(first, "<Return>")
+        key(first, "<Down>")
+        assert app.focus_get() is second
+        key(second, "<space>")
+        assert chosen == ["wall_a", "wall_b"]
+    finally:
+        app.catalog._select_record = select
+        app.catalog.refresh_list()
+    app._return_to_draft("back")
+
+
+# ------------------------------------------------------------------ C5
+
+def button_of(panel, text):
+    return next(w for w in walk(panel) if w.winfo_class() == "TButton" and str(w.cget("text")) == text)
+
+
+def test_layout_hints_undo_and_redo(shown):
+    app, lab = shown
+    lab.open_production_tool("Edit parameter frames")
+    app.update()
+    panel = app.param_frame
+    panel.history.reset()
+    undo, redo = button_of(panel, "Undo"), button_of(panel, "Redo")
+    assert undo.instate(["disabled"])
+    start = panel.get_frame()
+    panel._connection_tree.selection_set(panel._connection_tree.get_children()[0])
+    panel._on_toggle_connection()
+    edited = panel.get_frame()
+    assert edited != start
+    undo.invoke()
+    assert panel.get_frame() == start and redo.instate(["!disabled"])
+    redo.invoke()
+    assert panel.get_frame() == edited
+    key(panel._grammar_tree, "<Control-z>")
+    assert panel.get_frame() == start
+    app._return_to_draft("back")
+
+
+def test_variant_layers_undo(studio):
+    import copy
+
+    app, lab = studio
+    lab.open_production_tool("Edit variants")
+    panel = app.variants
+    panel.on_load_example()
+    start = copy.deepcopy(panel._data)
+    panel.lighting_var.set("night_on" if panel.lighting_var.get() != "night_on" else "day")
+    panel.on_apply_layers()
+    assert panel._data != start
+    button_of(panel, "Undo").invoke()
+    assert panel._data == start and app.state.variant_set_data is panel._data
+    button_of(panel, "Redo").invoke()
+    assert panel._data != start
+    panel.on_load_example()  # another document: nothing to go back to
+    assert button_of(panel, "Undo").instate(["disabled"])
+    app._return_to_draft("back")
+
+
+def test_assembly_material_undo(studio):
+    import copy
+
+    app, lab = studio
+    lab.open_production_tool("Edit an assembly")
+    panel = app.assembly
+    from rust_engine_mcp import assembly
+    from rust_engine_mcp.paths import repo_root
+
+    example = repo_root() / "tools/mcp/schemas/examples/assembly_snapshot_rowhouse_victorian_v1.json"
+    panel._load_snapshot_into_ui(assembly.load_assembly_snapshot(example))
+    panel.history.reset()
+    start = copy.deepcopy(panel._snapshot)
+    assert start, panel.validation_var.get()
+    node = start["module_placements"][0]
+    panel._refresh_placement_list()
+    panel._selected_node_id = node["node_id"]
+    other = next(p for p in ("steel_panel_01", "brick_red_01") if p != node.get("material_profile"))
+    panel._apply_material_profile(other)
+    assert panel._snapshot != start
+    button_of(panel, "Undo").invoke()
+    assert panel._snapshot == start
+    app._return_to_draft("back")
+
+
+def test_module_details_undo_stops_at_the_loaded_record(studio):
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    app, _lab = studio
+    panel = app.catalog
+    record = SimpleNamespace(module_id="wall_a", job_id="j", glb_path=Path("none.glb"), index_row={},
+                             sidecar={"schema_version": 1, "note": "as saved"})
+    panel._select_record(record)
+    loaded = panel.meta_text.get("1.0", "end")
+    button_of(panel, "Undo").invoke()
+    assert panel.meta_text.get("1.0", "end") == loaded  # never back to an empty box
+    panel.meta_text.insert("1.0", "x")
+    button_of(panel, "Undo").invoke()
+    assert panel.meta_text.get("1.0", "end") == loaded
+
+
+# ------------------------------------------------------------------ words
+
+def test_old_pages_show_plain_words_once(aps_app):
+    import re
+
+    bad = re.compile(r"\bschemas?\b|witness|honest|\blane\b|enqueue|BQ-|\bDR-|PCG-|coder-mcp|cargo test|bpy", re.I)
+    for attr in PAGE_ATTRS:
+        root = getattr(aps_app, attr)._aps_tab_root
+        said = texts(root)
+        for item in walk(root):
+            try:
+                said.append(str(aps_app.getvar(str(item.cget("textvariable")))))
+            except tk.TclError:
+                pass
+        assert not [t for t in said if bad.search(t) and "\\" not in t and "/" not in t], attr  # paths aside
+        header = header_of(aps_app, attr)
+        assert said.count(header.title.cget("text")) == 1, attr
+    for gone in ("Browse modules,", "Pick type and district,", "Pick a material, preview", "Define visual states"):
+        assert not [t for a in PAGE_ATTRS for t in texts(getattr(aps_app, a)) if t.startswith(gone)], gone
+
+
+def test_pipeline_hint_is_whole_at_1280(shown):
+    app, lab = shown
+    lab.open_production_tool("Edit an assembly")
+    app.geometry("1280x800+0+0")
+    for _ in range(3):
+        app.update()
+    hint = app.pipeline_status._hint
+    assert hint.winfo_width() >= hint.winfo_reqwidth()
+    assert hint.winfo_rootx() + hint.winfo_reqwidth() <= app.winfo_rootx() + app.winfo_width()
+    app._return_to_draft("back")
+
+
+def test_the_retired_tile_tooltip_is_gone():
+    from pathlib import Path
+
+    from art_pipeline_suite import aps_tooltips
+
+    assert "atl_lod0" not in Path(aps_tooltips.__file__).read_text(encoding="utf-8")

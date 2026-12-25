@@ -24,12 +24,13 @@ from rust_engine_mcp.variants_sessions import (
     refresh_variants_sessions_witness,
 )
 
+from .aps_history import History, undoable
 from . import aps_theme
 from .aps_inline_feedback import set_inline_status
 from .aps_onboarding_panel import empty_state_label
 from .aps_collapsible import CollapsibleSection
 from .aps_tk import themed_listbox, themed_text
-from .aps_workflow_layout import workflow_file_row, workflow_intro, workflow_lane_banner, workflow_status_label
+from .aps_workflow_layout import workflow_file_row, workflow_lane_banner, workflow_status_label
 from .aps_theme import FONT_SMALL, FONT_UI
 from .aps_tooltips import bind_aps_tooltip
 from .generation_trace_strip import GenerationTraceStrip
@@ -71,9 +72,9 @@ class VariantsPanel(ttk.Frame):
 
     def set_domain(self, lane: str) -> None:
         if lane == ArtDomain.LANDSCAPE.value:
-            self._lane_banner.configure(text="Landscape lane — state axis scaffold (E3); building axes remain default.")
+            self._lane_banner.configure(text="Landscape page — the choices below are still the building ones.")
         else:
-            self._lane_banner.configure(text="Buildings lane — damage / power / fill / lighting axes.")
+            self._lane_banner.configure(text="Damage, power, fill and lighting.")
 
     def _load_reaction_event_labels(self) -> dict[str, str]:
         try:
@@ -108,10 +109,6 @@ class VariantsPanel(ttk.Frame):
         return None
 
     def _build(self) -> None:
-        workflow_intro(
-            self,
-            "Define visual states (lighting, damage, fill) for the same building — bake tiles from Atlas.",
-        )
         self._lane_banner = workflow_lane_banner(self)
 
         primary = ttk.Frame(self)
@@ -282,11 +279,13 @@ class VariantsPanel(ttk.Frame):
 
         file_row = workflow_file_row(self)
         ttk.Button(file_row, text="Load…", command=self.on_load).pack(side=tk.LEFT, padx=2)
-        ttk.Button(file_row, text="Save (JSON)", command=lambda: self.on_save(ext=".json")).pack(side=tk.LEFT, padx=2)
+        ttk.Button(file_row, text="Save (text file)", command=lambda: self.on_save(ext=".json")).pack(side=tk.LEFT, padx=2)
         ttk.Button(file_row, text="Save (engine format)", command=lambda: self.on_save(ext=".ron")).pack(
             side=tk.LEFT, padx=2
         )
-        ttk.Button(file_row, text="Check schema", command=self.on_validate).pack(side=tk.LEFT, padx=2)
+        ttk.Button(file_row, text="Check file", command=self.on_validate).pack(side=tk.LEFT, padx=2)
+        self.history = History(lambda: self._data, self._restore_data)
+        self.history.bar(file_row, self).pack(side=tk.LEFT, padx=(6, 2))
         self.path_var = tk.StringVar(value="(none)")
         ttk.Label(file_row, textvariable=self.path_var, foreground=aps_theme.COLOR_TEXT_SUBTLE).pack(
             side=tk.LEFT, padx=8
@@ -576,8 +575,19 @@ class VariantsPanel(ttk.Frame):
         self._refresh_tag_context()
         self._on_log(f"tag preset {row.get('preset_name')} applied (draft) — Apply layers to save")
 
+    def _restore_data(self, data: dict) -> None:
+        index = self._selected_index()
+        self._data = data
+        self.state.variant_set_data = data
+        self._refresh_list()
+        if index in self._display_indices:
+            self.variant_list.selection_set(self._display_indices.index(index))
+            self.on_variant_select()
+        self._set_status("Variants restored · press Save to keep them", ok=None)
+
     def _load_data(self, data: dict, path: str | None) -> None:
         validate_variant_set(data)
+        self.history.reset()
         self._data = data
         self.state.variant_set_data = data
         self.state.variant_set_path = path
@@ -611,7 +621,7 @@ class VariantsPanel(ttk.Frame):
             return
         data = variant_set.load_variant_set(path)
         self._load_data(data, str(path))
-        self._set_status(f"Loaded example {path}", ok=True)
+        self._set_status(f"Loaded example {path.name}", ok=True)
 
     def on_new_from_assembly(self) -> None:
         aid = self.state.assembly_id
@@ -640,6 +650,7 @@ class VariantsPanel(ttk.Frame):
         )
         self.preview_selected_variant(force=True)
 
+    @undoable
     def on_expand_sessions(self) -> None:
         if not self._data:
             self._set_status("Create or load a variant set first.", ok=None)
@@ -698,9 +709,9 @@ class VariantsPanel(ttk.Frame):
         try:
             validate_variant_set(self._data)
         except Exception as exc:  # noqa: BLE001
-            self._set_status(f"Schema check failed — {exc}", ok=False)
+            self._set_status(f"File check failed — {exc}", ok=False)
             return
-        self._set_status("Schema check passed — variant set is valid.", ok=True)
+        self._set_status("File check passed — the variant set is complete.", ok=True)
 
     def on_variant_select(self, _event=None) -> None:
         idx = self._selected_index()
@@ -740,6 +751,7 @@ class VariantsPanel(ttk.Frame):
             self._preview.sync_visual_state_from_entry(entry)
             self._preview.queue_preview()
 
+    @undoable
     def on_apply_layers(self) -> None:
         idx = self._selected_index()
         if idx is None or not self._data:
@@ -784,6 +796,7 @@ class VariantsPanel(ttk.Frame):
             ok=True,
         )
 
+    @undoable
     def on_apply_patch(self) -> None:
         if not self.state.variant_set_path:
             self._set_status("Save variant set to disk first.", ok=None)
@@ -796,7 +809,7 @@ class VariantsPanel(ttk.Frame):
             return
         patch = payload.get("patch") if isinstance(payload, dict) else payload
         if not isinstance(patch, list):
-            self._set_status("Patch JSON must be a list or {patch:[...]}", ok=False)
+            self._set_status("The patch must be a list of changes", ok=False)
             return
         try:
             result = variant_set.variant_set_patch(self.state.variant_set_path, patch)
@@ -872,6 +885,7 @@ class VariantsPanel(ttk.Frame):
 
     def _finish_bake(self, result: dict) -> None:
         self._data = variant_set.load_variant_set(self.state.variant_set_path)
+        self.history.reset()
         self.state.variant_set_data = self._data
         self._refresh_list()
         self.on_variant_select()

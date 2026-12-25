@@ -58,23 +58,21 @@ class LandscapeExtractParityPanel(ttk.LabelFrame):
         self._last = body
         green = bool(body.get("parity_green"))
         if green:
-            detail = f"{body.get('authored_count')} authored veg keys resolve"
+            detail = f"the game reads all {body.get('authored_count')} states"
             apply_status_atom(self._status_lbl, self._summary_var, "pass", word="valid", detail=detail)
         else:
             missing = body.get("missing_from_resolver") or []
-            detail = "authored keys not consumable by engine resolver"
+            detail = "the game cannot read some states"
             if missing:
                 detail += f" ({', '.join(missing[:3])}{'…' if len(missing) > 3 else ''})"
             apply_status_atom(self._status_lbl, self._summary_var, "fail", word="blocked", detail=detail)
         self._detail_var.set(
-            f"Resolver keys: {body.get('resolver_count')} · "
-            f"Extract sample keys: {len(body.get('extract_sample_keys') or [])} · "
-            f"Authority: {body.get('engine_authority')}"
+            f"States the game knows: {body.get('resolver_count')}"
         )
         set_inline_status(
             self._validator_lbl,
             self._validation,
-            "Parity green — burn tiles will resolve in game extract path"
+            "The game will find every burn picture"
             if green
             else "Some states won't load in-game yet — flag this to engineering before publishing.",
             ok=green,

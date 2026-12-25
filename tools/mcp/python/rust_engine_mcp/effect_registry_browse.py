@@ -21,10 +21,10 @@ LANE_CAPTION: dict[str, str] = {
 }
 
 HONESTY_GLYPH: dict[str, str] = {
-    "honest": "✓ honest",
-    "pending": "◐ pending — no frames",
-    "dishonest_gate": "⊘ dishonest — do not assign",
-    "missing": "○ no preview witness",
+    "honest": "✓ preview checked",
+    "pending": "◐ waiting — no pictures",
+    "dishonest_gate": "⊘ preview failed — do not assign",
+    "missing": "○ no preview yet",
 }
 
 

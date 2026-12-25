@@ -222,7 +222,7 @@ CHECK_ORDER = (
 CHECK_LABELS = {
     "in_spec": "Family has a spec entry",
     "sheets_pinned": "Sheets on disk match pinned sha256",
-    "massing_qc": "Massing QC (grid, facings, silhouette)",
+    "massing_qc": "3D grid check (grid, facings, silhouette)",
     "atlas_meta": "atlas_meta validates",
     "engine_bound": "Engine catalog binds all four states",
     "catalog_matches_spec": "Engine catalog matches the spec",
@@ -408,7 +408,6 @@ class VehicleWorkspacePanel(ttk.Frame):
 
         head = ttk.Frame(self)
         head.pack(fill=tk.X, padx=GAP_MD, pady=(GAP_MD, 4))
-        ttk.Label(head, text="Vehicle workspace", font=FONT_UI_BOLD).pack(side=tk.LEFT)
         ttk.Button(head, text="Reload selection", command=self.refresh).pack(side=tk.RIGHT)
 
         self._title = tk.StringVar(value="No family selected — pick one in Families.")
@@ -443,8 +442,7 @@ class VehicleWorkspacePanel(ttk.Frame):
         ttk.Label(self, textvariable=self._notes, font=FONT_HINT, wraplength=560).pack(anchor=tk.W, padx=GAP_MD)
         ttk.Label(
             self,
-            text="Ship path: spec → atlas_meta → vehicle_atlas_catalog.ron → truck_view bind. "
-            "The engine loads only catalog sheets; Blocked families stay out.",
+            text="The game loads only sheets listed in the vehicle catalogue; blocked families stay out.",
             font=FONT_HINT,
             foreground=COLOR_MUTED,
             wraplength=560,

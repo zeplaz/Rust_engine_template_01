@@ -8,7 +8,7 @@ from tkinter import ttk
 from .aps_paned import add_pane, horizontal_paned
 from .aps_tooltips import bind_aps_tooltip
 from .aps_theme import COLOR_MUTED, FONT_SMALL
-from .aps_workflow_layout import workflow_intro, workflow_lane_banner, workflow_primary_row
+from .aps_workflow_layout import workflow_lane_banner, workflow_primary_row
 from .material_browser import mount_material_library
 from .material_preview_modes import MaterialPreviewModesPanel
 from .state import ArtDomain, SuiteState
@@ -28,10 +28,6 @@ class MaterialsPanel(ttk.Frame):
         self.state = state
         self._on_log = on_log
 
-        workflow_intro(
-            self,
-            "Pick a material, preview it on the right, then assign on Assembly — that assignment is what ships.",
-        )
         self._lane_banner = workflow_lane_banner(self)
 
         primary = workflow_primary_row(self)
@@ -71,10 +67,10 @@ class MaterialsPanel(ttk.Frame):
     def set_domain(self, lane: str) -> None:
         if lane == ArtDomain.LANDSCAPE.value:
             self._lane_banner.configure(
-                text="Landscape lane — material profiles remain buildings-only until E3 cross-lane profiles."
+                text="Landscape page — material profiles are for buildings only so far."
             )
         else:
-            self._lane_banner.configure(text="Buildings lane — materials you assign on Assembly are what ships.")
+            self._lane_banner.configure(text="The materials you assign in Building assembly are what ships.")
 
     def _on_profile_selected(self, profile_id: str) -> None:
         self.preview_modes.set_profile(profile_id)

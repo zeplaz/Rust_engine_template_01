@@ -150,7 +150,7 @@ def test_massing_qc_fails_on_missing_sheet():
     fam["sheets"] = [{**fam["sheets"][0], "path": "assets/textures/vehicles/ural_01/does_not_exist.png"}]
     qc = vehicle_massing_qc(fam)
     assert qc["status"] == "fail"
-    assert massing_qc_line(qc).startswith("Massing QC failed")
+    assert massing_qc_line(qc).startswith("3D grid check failed")
 
 
 # ---------------------------------------------------------------- S2 · tags, history, promotion gate

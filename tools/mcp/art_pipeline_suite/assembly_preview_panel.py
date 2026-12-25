@@ -202,7 +202,7 @@ class AssemblyPreviewPanel(ttk.LabelFrame):
         url = self._url_var.get().strip()
         if not url.startswith("http"):
             self._set_status(
-                "Run Preview assembly first — needs a loaded snapshot with resolved GLB paths.",
+                "Run Preview assembly first — needs a loaded assembly whose model files are found.",
                 ok=None,
             )
             self._on_log("open url skipped — no preview_url")

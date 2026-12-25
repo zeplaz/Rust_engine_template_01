@@ -7,7 +7,7 @@ from tkinter import ttk
 
 from typing import Callable
 
-from .aps_theme import COLOR_ACCENT, COLOR_FAIL, COLOR_MUTED, FONT_HINT, FONT_UI, FONT_UI_BOLD
+from .aps_theme import COLOR_ACCENT, COLOR_FAIL, COLOR_MUTED, FONT_HINT, FONT_UI, FONT_UI_BOLD, track_wraplength
 from .aps_tooltips import bind_aps_tooltip
 from .domain_router import flow_verb_label, next_action_for, pipeline_steps_for
 from .pipeline_pills import apply_pill
@@ -43,8 +43,6 @@ class PipelineStatusBar(ttk.Frame):
         ttk.Label(steps_row, text="Pipeline:", font=FONT_UI_BOLD).pack(side=tk.LEFT, padx=(0, 6))
         self._step_frame = ttk.Frame(steps_row)
         self._step_frame.pack(side=tk.LEFT)
-        self._hint = ttk.Label(steps_row, text="", font=FONT_HINT, foreground=COLOR_MUTED)
-        self._hint.pack(side=tk.LEFT, padx=(12, 0))
 
         # P7 Slice B — the single "Next step:" line + advance button (the spine is
         # the one teacher). Replaces the always-on lane flow-verb row.
@@ -73,21 +71,26 @@ class PipelineStatusBar(ttk.Frame):
         self._advance_state: str | None = None
         self._advance_blocked_text: str | None = None
 
+        # Its own row, wrapped to the window: beside the steps it was cut off at 1280 wide.
+        self._hint = ttk.Label(self, text="", font=FONT_HINT, foreground=COLOR_MUTED, justify=tk.LEFT)
+        self._hint.pack(side=tk.TOP, anchor=tk.W, fill=tk.X, pady=(2, 0))
+        track_wraplength(self, self._hint, fraction=0.98)
+
         self._rebuild_step_widgets()
         self._set_lane_hint()
 
     def _set_lane_hint(self) -> None:
         if self.state.art_domain == ArtDomain.LANDSCAPE.value:
             self._hint.configure(
-                text="Final landscape tile art is signed off separately from passing the schema and bake checks."
+                text="Final landscape tile art is signed off separately from passing the file and bake checks."
             )
         elif self.state.art_domain == ArtDomain.VEHICLES.value:
             self._hint.configure(
-                text="Reuse on-disk vehicle atlases first. Workspace shows atlas_meta + sheet preview; promote binds truck_view later."
+                text="Reuse vehicle sheets you already have first. Vehicle sheets shows each one's details and pictures."
             )
         else:
             self._hint.configure(
-                text="You can build, assign materials, and preview without baking tiles. Tile bake happens on the Atlas step."
+                text="You can build, assign materials, and preview without baking tiles. Tiles are baked in Building tiles."
             )
 
     def _rebuild_step_widgets(self) -> None:

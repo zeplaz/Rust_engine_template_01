@@ -48,3 +48,33 @@ def themed_label(master: tk.Misc, **kwargs: Any) -> tk.Label:
         defaults["fg"] = kwargs.pop("foreground")
     defaults.update(kwargs)
     return tk.Label(master, **defaults)
+
+
+def focus_item(widget: tk.Widget, activate) -> None:
+    """Make a clickable classic widget a keyboard item: ring, Enter/Space, arrows to its neighbours."""
+    widget.configure(takefocus=1, highlightthickness=2, highlightcolor=aps_theme.COLOR_ACCENT,
+                     highlightbackground=aps_theme.COLOR_PANEL_BG)
+    for key in ("<Return>", "<space>"):
+        widget.bind(key, lambda _e: (activate(), "break")[1])
+    widget.bind("<Button-1>", lambda _e: (widget.focus_set(), activate()), add="+")
+    for key, step in (("<Up>", -1), ("<Left>", -1), ("<Down>", 1), ("<Right>", 1)):
+        widget.bind(key, lambda _e, s=step: (_focus_sibling(widget, s), "break")[1])
+
+
+def _focus_sibling(widget: tk.Widget, step: int) -> None:
+    """Focus the item ``step`` rows away: the same kind of item in the neighbouring row or cell."""
+    holder = widget.master
+    items = [w for w in holder.winfo_children() if _takes_focus(w)]
+    if len(items) < 2:  # one item per cell: walk the cells instead
+        cells = holder.master.winfo_children()
+        items = [w for cell in cells for w in cell.winfo_children() if _takes_focus(w)]
+    index = items.index(widget) + step
+    if 0 <= index < len(items):
+        items[index].focus_set()
+
+
+def _takes_focus(widget: tk.Misc) -> bool:
+    try:
+        return str(widget.cget("takefocus")) == "1"
+    except tk.TclError:
+        return False

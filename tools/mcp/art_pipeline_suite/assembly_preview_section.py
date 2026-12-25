@@ -15,6 +15,7 @@ from rust_engine_mcp.paths import repo_root
 from rust_engine_mcp.validators.assembly_production import validate_assembly_snapshot_path
 from rust_engine_mcp.validators.assembly_grammar_verify import validate_assembly_p0_gate
 
+from .aps_history import undoable
 from .aps_collapsible import CollapsibleSection
 from .aps_inline_feedback import set_inline_status
 from .aps_tooltips import bind_aps_tooltip
@@ -95,6 +96,7 @@ class AssemblyPreviewSectionMixin:
         fg = "#ffffff" if is_dark_color(color) else "#111111"
         self._material_swatch.configure(bg=color, text=swatch_text, fg=fg)
 
+    @undoable
     def _apply_material_profile(self, profile_id: str) -> None:
         if not self._snapshot or not self._selected_node_id:
             self._set_validation_result("Select a placement row or grid cell first.", ok=False)

@@ -48,16 +48,6 @@ from .slot_preview_panel import SlotPreviewPanel
 
 class AssemblyPanelLayoutMixin:
     def _build(self) -> None:
-        intro = ttk.Label(
-            self,
-            text="Pick type and district, generate, assign materials, then ship check.",
-            wraplength=900,
-            justify=tk.LEFT,
-            foreground=COLOR_TEXT_SUBTLE,
-            font=FONT_SMALL,
-        )
-        intro.pack(anchor=tk.W, pady=(0, 4))
-        track_wraplength(self, intro, minimum=480)
         self.metadata_flow = AssemblyOnboardStrip(self)
         self.metadata_flow.pack(fill=tk.X, pady=(0, 6))
 
@@ -398,9 +388,10 @@ class AssemblyPanelLayoutMixin:
         save_btn = ttk.Button(file_row, text="Save", command=self.on_save)
         save_btn.pack(side=tk.LEFT, padx=2)
         bind_aps_tooltip(save_btn, "asm_save")
-        val_btn = ttk.Button(file_row, text="Check schema", command=self.on_validate)
+        val_btn = ttk.Button(file_row, text="Check file", command=self.on_validate)
         val_btn.pack(side=tk.LEFT, padx=2)
         bind_aps_tooltip(val_btn, "asm_validate")
+        self.history.bar(file_row, self).pack(side=tk.LEFT, padx=(6, 2))
         p0_btn = ttk.Button(file_row, text="Run ship check", command=self.on_validate_p0)
         p0_btn.pack(side=tk.LEFT, padx=2)
         bind_aps_tooltip(p0_btn, "asm_p0")

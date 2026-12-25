@@ -181,7 +181,7 @@ def format_qc_strip_text(
     tier_suffix = (" · " + " · ".join(tier["labels"])) if tier["labels"] else ""
 
     if not witness:
-        base = "Building QC: no witness — run cargo test building_quality or refresh BQ-A2."
+        base = "Building QC: no results yet."
         if tier_suffix:
             # Smoke still fails the strip even without a BQ witness.
             return base + tier_suffix, False if tier["smoke_hit"] else None
@@ -204,7 +204,7 @@ def format_qc_strip_text(
     green = bool(witness.get("green"))
     n = len(witness.get("assemblies") or [])
     text = (
-        f"Building QC witness: {'pass' if green else 'fail'} · {n} assembly row(s) · "
+        f"Building QC: {'pass' if green else 'fail'} · {n} assembly row(s) · "
         f"threshold {PASS_THRESHOLD:.0f}{tier_suffix}"
     )
     ok: bool | None = green if n else None
@@ -245,7 +245,7 @@ def format_pcg08_histogram_strip_suffix(*, repo: Path | None = None) -> str:
         rate_f = float(rate) if rate is not None else None
     except (TypeError, ValueError):
         rate_f = None
-    head = f"PCG-08 pass {rate_f:.0%}" if rate_f is not None else "PCG-08"
+    head = f"repeat builds pass {rate_f:.0%}" if rate_f is not None else "repeat builds"
     return f" · {head} · reject " + " · ".join(parts)
 
 

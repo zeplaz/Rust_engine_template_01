@@ -11,6 +11,7 @@ from typing import Any, Callable
 from rust_engine_mcp import param_frame_studio
 from rust_engine_mcp.paths import jobs_root, repo_root
 
+from .aps_history import History, undoable
 from .aps_inline_feedback import set_inline_status
 from .aps_theme import FONT_SMALL, FONT_UI_BOLD, GAP_MD
 
@@ -38,13 +39,9 @@ class ParamFramePanel(ttk.Frame):
         self._modifier_rows: list[dict[str, Any]] = []
         self._connection_rows: list[dict[str, Any]] = []
 
-        ttk.Label(self, text="Parametric frame (DCC)", font=FONT_UI_BOLD).pack(
-            anchor="w", padx=GAP_MD, pady=(GAP_MD, 2)
-        )
         ttk.Label(
             self,
-            text="Browse grammars, modifiers, and connection graphs without bpy. "
-            "PCG-08 generate-and-test still gates enqueue/escalate.",
+            text="Pick steps, modifiers and connections. Sending a job needs the repeat-build check to pass.",
             wraplength=720,
             font=FONT_SMALL,
         ).pack(anchor="w", padx=GAP_MD)
@@ -56,7 +53,7 @@ class ParamFramePanel(ttk.Frame):
         cols = ttk.Frame(self, padding=GAP_MD)
         cols.pack(fill=tk.BOTH, expand=True)
 
-        self._grammar_tree = self._make_tree(cols, "Grammars (PCG-06)", ("label", "step", "grammar_id"), width=220)
+        self._grammar_tree = self._make_tree(cols, "Rule steps", ("label", "step", "grammar_id"), width=220)
         self._modifier_tree = self._make_tree(cols, "Modifiers", ("label", "modifier_id"), width=180)
         self._connection_tree = self._make_tree(
             cols, "Connection graphs", ("connection_graph_id", "source"), width=200
@@ -67,10 +64,17 @@ class ParamFramePanel(ttk.Frame):
         ttk.Button(btns, text="Add grammar step", command=self._on_add_grammar).pack(side=tk.LEFT, padx=2)
         ttk.Button(btns, text="Add modifier", command=self._on_add_modifier).pack(side=tk.LEFT, padx=2)
         ttk.Button(btns, text="Toggle connection", command=self._on_toggle_connection).pack(side=tk.LEFT, padx=2)
-        ttk.Button(btns, text="Save frame JSON", command=self._on_save).pack(side=tk.LEFT, padx=8)
-        ttk.Button(btns, text="Enqueue StudioTask", command=self._on_enqueue).pack(side=tk.LEFT, padx=2)
+        ttk.Button(btns, text="Save hints file", command=self._on_save).pack(side=tk.LEFT, padx=8)
+        ttk.Button(btns, text="Send to job list", command=self._on_enqueue).pack(side=tk.LEFT, padx=2)
+
+        self.history = History(lambda: self._frame, self._restore_frame)
+        self.history.bar(btns, self).pack(side=tk.LEFT, padx=(8, 2))
 
         self._refresh_catalogs()
+        self._refresh_frame_preview()
+
+    def _restore_frame(self, frame: dict[str, Any]) -> None:
+        self._frame = frame
         self._refresh_frame_preview()
 
     def _make_tree(self, parent: ttk.Frame, title: str, columns: tuple[str, ...], *, width: int) -> ttk.Treeview:
@@ -121,13 +125,14 @@ class ParamFramePanel(ttk.Frame):
         mods = len(self._frame.get("modifiers") or [])
         graphs = len(self._frame.get("connection_graph_ids") or [])
         gate = param_frame_studio.pcg08_promote_gate_snapshot()
-        gate_txt = "PCG-08 green" if gate.get("ok") else str(gate.get("blocked_by"))
+        gate_txt = "repeat-build check passed" if gate.get("ok") else "repeat-build check not passed"
         text = (
-            f"frame_id={self._frame.get('frame_id')} · chain={chain} · modifiers={mods} · "
-            f"graphs={graphs} · {gate_txt}"
+            f"{self._frame.get('frame_id')} · steps {chain} · modifiers {mods} · "
+            f"connections {graphs} · {gate_txt}"
         )
         set_inline_status(self._status_lbl, self._status_var, text, ok=gate.get("ok"))
 
+    @undoable
     def _on_add_grammar(self) -> None:
         idx = self._selected_index(self._grammar_tree)
         if idx is None or idx >= len(self._grammar_rows):
@@ -138,6 +143,7 @@ class ParamFramePanel(ttk.Frame):
         self._log(f"param-frame grammar step {entry.get('step')} ← {entry.get('grammar_id')}")
         self._refresh_frame_preview()
 
+    @undoable
     def _on_add_modifier(self) -> None:
         idx = self._selected_index(self._modifier_tree)
         if idx is None or idx >= len(self._modifier_rows):
@@ -148,6 +154,7 @@ class ParamFramePanel(ttk.Frame):
         self._log(f"param-frame modifier ← {mid}")
         self._refresh_frame_preview()
 
+    @undoable
     def _on_toggle_connection(self) -> None:
         idx = self._selected_index(self._connection_tree)
         if idx is None or idx >= len(self._connection_rows):
@@ -175,10 +182,10 @@ class ParamFramePanel(ttk.Frame):
         try:
             task = param_frame_studio.enqueue_param_frame_task(path)
         except ValueError as exc:
-            self._log(f"param-frame enqueue blocked: {exc}")
+            self._log(f"Layout hints not sent: {exc}")
             self._refresh_frame_preview()
             return
-        self._log(f"param-frame StudioTask queued {task.get('task_id')}")
+        self._log(f"Layout hints sent to the job list: {task.get('task_id')}")
         self._refresh_frame_preview()
     # -- Studio landing: scope and units labelled; the authored plan is never replaced
     def land(self, ctx):
@@ -193,7 +200,7 @@ class ParamFramePanel(ttk.Frame):
             facts=[f"Units: grammar steps are ordinal (no lengths) · {plan_scope(ctx)}",
                    "Conversion losses if a frame stood in for the plan: " + (", ".join(lost) if lost else "none")],
             apply_label="Apply")
-        landing.unavailable.append("A frame does not replace the authored plan; Save frame JSON keeps it beside the draft")
+        landing.unavailable.append("Layout hints do not replace your plan; Save hints file keeps them beside the draft")
         landing.apply_reason = "Nothing from a frame is written to the plan"
         return landing
 

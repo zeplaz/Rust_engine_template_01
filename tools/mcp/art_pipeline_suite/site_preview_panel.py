@@ -98,7 +98,7 @@ class SiteZonePreviewCanvas(ttk.Frame):
                 8,
                 8,
                 anchor=tk.NW,
-                text="◐ Site JSON invalid — run validate-report site_zone_grid",
+                text="◐ The site layout file cannot be read",
                 fill=COLOR_WARN,
                 font=FONT_SMALL,
             )
@@ -197,7 +197,7 @@ class SiteLayoutPreviewSection(CollapsibleSection):
         try:
             site = load_site_zone_data(path)
         except (OSError, json.JSONDecodeError) as exc:
-            set_inline_status(self._status, self._status_var, f"Site JSON invalid — {exc}", ok=None)
+            set_inline_status(self._status, self._status_var, f"Site layout file cannot be read — {exc}", ok=None)
             self._status.pack(anchor=tk.W)
             return
         report = validate_site_zone_grid_path(path)

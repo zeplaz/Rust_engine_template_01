@@ -15,7 +15,7 @@ class AssemblyQcStrip(ttk.LabelFrame):
     """Read-only QC summary from `building_quality_live` + Q2 screenshot lane."""
 
     def __init__(self, master: tk.Misc) -> None:
-        super().__init__(master, text="Assembly QC (BQ-A2 / Q2)", padding=6)
+        super().__init__(master, text="Quality checks", padding=6)
         self._var = tk.StringVar(value="Building QC: load or generate an assembly to refresh.")
         self._lbl = ttk.Label(
             self,
@@ -25,7 +25,7 @@ class AssemblyQcStrip(ttk.LabelFrame):
             font=FONT_SMALL,
         )
         self._lbl.pack(anchor=tk.W, fill=tk.X)
-        self._q2_var = tk.StringVar(value="Q2 screen: run bq-q2-screen for preview paths.")
+        self._q2_var = tk.StringVar(value="Screenshot check: not run yet.")
         self._q2_lbl = ttk.Label(
             self,
             textvariable=self._q2_var,
@@ -34,7 +34,7 @@ class AssemblyQcStrip(ttk.LabelFrame):
             font=FONT_SMALL,
         )
         self._q2_lbl.pack(anchor=tk.W, fill=tk.X, pady=(4, 0))
-        self._pcg08_var = tk.StringVar(value="PCG-08: run generate-and-test-report on golden seeds.")
+        self._pcg08_var = tk.StringVar(value="Repeat-build check: not run yet.")
         self._pcg08_lbl = ttk.Label(
             self,
             textvariable=self._pcg08_var,
@@ -63,7 +63,7 @@ class AssemblyQcStrip(ttk.LabelFrame):
             hist = (report or {}).get("rejection_histogram") or {}
             n_hist = len(hist) if isinstance(hist, dict) else 0
             pcg_text = (
-                f"PCG-08 histogram{n_hist and f' ({n_hist} reason types)' or ''}"
+                f"Repeat-build check{n_hist and f' ({n_hist} reason types)' or ''}"
                 f"{pcg_suffix or ''}"
             )
             pass_rate = (report or {}).get("pass_rate")
@@ -78,6 +78,6 @@ class AssemblyQcStrip(ttk.LabelFrame):
             set_inline_status(
                 self._pcg08_lbl,
                 self._pcg08_var,
-                "PCG-08: run `python -m rust_engine_mcp.cli generate-and-test-report`.",
+                "Repeat-build check: not run yet.",
                 ok=None,
             )

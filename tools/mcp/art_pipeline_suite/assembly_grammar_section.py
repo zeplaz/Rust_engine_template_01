@@ -15,6 +15,7 @@ from rust_engine_mcp.paths import repo_root
 from rust_engine_mcp.validators.assembly_production import validate_assembly_snapshot_path
 from rust_engine_mcp.validators.assembly_grammar_verify import validate_assembly_p0_gate
 
+from .aps_history import undoable
 from .aps_collapsible import CollapsibleSection
 from .aps_inline_feedback import set_inline_status
 from .aps_tooltips import bind_aps_tooltip
@@ -242,6 +243,7 @@ class AssemblyGrammarSectionMixin:
         count = self.footprint_canvas.highlight_for_rule(rule_id)
         self._on_log(f"grammar-inspector {layer}/{rule_id} → {count} cells highlighted")
 
+    @undoable
     def _on_iterate_applied(
         self,
         before: dict[str, Any],
@@ -261,6 +263,7 @@ class AssemblyGrammarSectionMixin:
             f"iterate ok mode={result.get('mode')} child={result.get('lineage', {}).get('child_id')}"
         )
 
+    @undoable
     def _on_grammar_dna_change(self) -> None:
         if not self._snapshot:
             return

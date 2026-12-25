@@ -36,21 +36,18 @@ class DashboardPanel(ttk.Frame):
     ) -> None:
         super().__init__(master)
         self._log = on_log or (lambda _m: None)
-        ttk.Label(self, text="Studio dashboards", font=FONT_UI_BOLD).pack(
-            anchor="w", padx=GAP_MD, pady=(GAP_MD, 4)
-        )
         ttk.Label(
             self,
-            text="Static HTML from JSON (not Grafana). Kit coverage, grammar QC, golden seed, jobs, sim review.",
+            text="Kit coverage, quality checks, reference buildings, jobs and game reviews.",
             wraplength=520,
         ).pack(anchor="w", padx=GAP_MD)
         btns = ttk.Frame(self, padding=GAP_MD)
         btns.pack(fill="x")
         ttk.Button(btns, text="Refresh report list", command=self._refresh).pack(side="left", padx=4)
-        ttk.Button(btns, text="Render StudioTasks HTML", command=self._render_tasks).pack(
+        ttk.Button(btns, text="Make job report", command=self._render_tasks).pack(
             side="left", padx=4
         )
-        ttk.Button(btns, text="Open massing QC", command=self._open_massing_qc).pack(
+        ttk.Button(btns, text="Open 3D grid check", command=self._open_massing_qc).pack(
             side="left", padx=4
         )
         ttk.Button(btns, text="Open selected", command=self._open_selected).pack(side="left", padx=4)
@@ -60,7 +57,7 @@ class DashboardPanel(ttk.Frame):
         self._list = ttk.Treeview(
             self, columns=("path",), show="headings", height=14, selectmode="browse"
         )
-        self._list.heading("path", text="Report / JSON")
+        self._list.heading("path", text="Report")
         self._list.column("path", width=640)
         self._list.pack(fill="both", expand=True, padx=GAP_MD, pady=GAP_MD)
         self._refresh()
@@ -124,7 +121,7 @@ class DashboardPanel(ttk.Frame):
                                    staging=f"Blender handoffs write under {STAGING}; reports are not game assets")
         landing.facts.insert(1, f"{reports} reports listed · Blender handoffs are queued, never promoted from here")
         if not reports:
-            landing.unavailable.append("No reports yet · run a bake or Render StudioTasks HTML")
+            landing.unavailable.append("No reports yet · run a bake or Make job report")
         landing.apply_reason = "Reviewing jobs returns nothing to the draft; use Back"
         return landing
 
@@ -174,12 +171,12 @@ class DashboardPanel(ttk.Frame):
         raw = json.loads(path.read_text(encoding="utf-8"))
         data = massing_qc_view(raw)
         out = _repo_root() / "debug_runs" / "studio_dash" / "massing_preview.html"
-        write_report(data, out, title="massing_preview QC")
+        write_report(data, out, title="3D grid check")
         webbrowser.open(out.resolve().as_uri())
         self._refresh()
         hist = data.get("floors_histogram") or {}
         self._log(
-            f"Dashboard: massing QC → {out} "
+            f"Reports: 3D grid check → {out} "
             f"(columns={data.get('column_count')} seed={data.get('seed')} floors={hist})"
         )
 
@@ -217,11 +214,11 @@ class DashboardPanel(ttk.Frame):
                     tid = path.stem
         if not tid:
             self._log(
-                "Dashboard: select a StudioTask JSON in the list, then Blender handoff"
+                "Reports: select a job in the list, then Blender handoff"
             )
             return
         if studio_task.read_task(tid) is None:
-            self._log(f"Dashboard: no StudioTask for selection {tid!r}")
+            self._log(f"Reports: no job for this selection {tid!r}")
             return
         marker = studio_task.blender_handoff_marker(tid)
         self._log(f"Dashboard: Blender handoff → {marker}")

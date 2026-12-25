@@ -374,7 +374,7 @@ def vehicle_massing_qc(
 
 
 def massing_qc_line(qc: dict[str, Any]) -> str:
-    word = {"pass": "Massing QC passed", "warn": "Massing QC — review", "fail": "Massing QC failed"}[qc["status"]]
+    word = {"pass": "3D grid check passed", "warn": "3D grid check — review", "fail": "3D grid check failed"}[qc["status"]]
     n = len(qc.get("sheets", []))
     if not qc.get("issues"):
         ratio = f", proportions match grammar ×{qc['expected_spread']}" if qc.get("expected_spread") else ""
@@ -442,7 +442,6 @@ class VehicleFamiliesPanel(ttk.Frame):
 
         head = ttk.Frame(self)
         head.pack(fill=tk.X, padx=GAP_MD, pady=(GAP_MD, 4))
-        ttk.Label(head, text="Vehicle families", font=FONT_UI_BOLD).pack(side=tk.LEFT)
         ttk.Button(head, text="Refresh", command=self.refresh).pack(side=tk.RIGHT)
 
         ttk.Label(

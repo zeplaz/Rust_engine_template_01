@@ -307,7 +307,7 @@ class VariantsPreviewPanel(ttk.LabelFrame):
         self._load_thumbnail(str(result.get("png") or ""))
         if missing:
             self._set_status(
-                f"{variant_key} · {mode} · {loaded} modules · {len(missing)} missing GLB",
+                f"{variant_key} · {mode} · {loaded} modules · {len(missing)} missing model file",
                 ok=None,
             )
         else:
@@ -326,6 +326,6 @@ class VariantsPreviewPanel(ttk.LabelFrame):
             empty_detail="No thumbnail",
             error_detail="Thumbnail missing",
             near_black_detail="Preview blank",
-            near_black_hint="check GLB paths",
+            near_black_hint="check the model files",
         )
         self._thumb_photo = photo

@@ -60,7 +60,7 @@ AUTHORITY_BY_LANE: dict[str, str] = {
     ),
     ArtDomain.VEHICLES.value: (
         "What ships: the vehicle atlas folder you promote (facing × load × lighting). "
-        "Reuse on-disk sheets first; engine truck_view binds the registry."
+        "Reuse sheets you already have first."
     ),
 }
 

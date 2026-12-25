@@ -105,7 +105,9 @@ class LayerList(tk.Frame):
         self._shown: dict[str, tuple] = {}
         self._swatches: dict[str, tk.PhotoImage] = {}
 
-        line = tkfont.Font(self, family="Segoe UI", size=10).metrics("linespace")
+        self._font = tkfont.Font(self, family="Segoe UI", size=10)
+        self._tipped: str | None = None
+        line = self._font.metrics("linespace")
         style = ttk.Style(self)
         # The system themes keep a white field and heading; clam's elements take our colours.
         if "Layers.field" not in style.element_names():
@@ -146,9 +148,10 @@ class LayerList(tk.Frame):
         if on_reorder:
             self.tip += "\nAlt+Up and Alt+Down move the row."
         bind = self.tree.bind
-        bind("<Enter>", lambda _e: _Tooltip.show_for(self.tree, self.tip))
+        bind("<Enter>", lambda _e: self._show_tip(self.tip))
+        bind("<Motion>", self._hover, add="+")
         for event in ("<Leave>", "<ButtonPress>", "<Destroy>"):
-            bind(event, lambda _e: _Tooltip.hide(), add="+")
+            bind(event, lambda _e: self._show_tip(None), add="+")
         bind("<FocusIn>", self._focus_in)
         bind("<FocusOut>", lambda _e: self.box.configure(highlightbackground=ui.BG))
         bind("<<TreeviewSelect>>", self._picked)
@@ -167,6 +170,31 @@ class LayerList(tk.Frame):
         if on_reorder:
             bind("<Alt-Up>", lambda _e: self._reorder(-1))
             bind("<Alt-Down>", lambda _e: self._reorder(1))
+
+    # ---- names that do not fit -------------------------------------------------------------
+
+    def cut_off(self, key: str) -> bool:
+        """Whether the row's name is wider than the name column can show."""
+        row = self.rows[key]
+        indent = int(ttk.Style(self).lookup(str(self.tree.cget("style")), "indent") or 20)
+        used = indent * len(self._chain(key)) + (14 if row.colour else 0)
+        text = f"{row.mark} {row.label}" if row.mark else row.label
+        return used + self._font.measure(text) + 4 > int(self.tree.column("#0", "width"))
+
+    def _show_tip(self, text: str | None) -> None:
+        self._tipped = text
+        if text is None:
+            _Tooltip.hide()
+        else:
+            _Tooltip.show_for(self.tree, text)
+
+    def _hover(self, event) -> None:
+        """Over a cut-off name the tooltip is the whole name; anywhere else it is the key help."""
+        key = self.tree.identify_row(event.y)
+        over = key in self.rows and self.tree.identify_column(event.x) == "#0" and self.cut_off(key)
+        text = self.rows[key].label.strip() if over else self.tip
+        if text != self._tipped:
+            self._show_tip(text)
 
     # ---- rows ----------------------------------------------------------------------------
 
@@ -283,7 +311,10 @@ class LayerList(tk.Frame):
             if self._shown.get(key) != (cells, tags):
                 self.tree.item(key, values=cells, tags=tags)
                 self._shown[key] = (cells, tags)
-        self.status.configure(text=self.state_text(self.selected) if self.selected else "")
+        said = self.state_text(self.selected) if self.selected else ""
+        if not said and self.selected in self.rows and self.cut_off(self.selected):
+            said = self.rows[self.selected].label.strip()  # the keyboard's way to the whole name
+        self.status.configure(text=said)
 
     def _offered(self, key, column):
         key = self.selected if key is None else key

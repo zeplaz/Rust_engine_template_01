@@ -16,7 +16,7 @@ from .aps_collapsible import CollapsibleSection
 from .aps_inline_feedback import set_inline_status
 from .aps_theme import COLOR_MUTED, FONT_HINT, FONT_SMALL, FONT_UI
 from .aps_tooltips import bind_aps_tooltip
-from .aps_workflow_layout import workflow_intro, workflow_primary_row
+from .aps_workflow_layout import workflow_primary_row
 from .landscape_extract_parity_panel import LandscapeExtractParityPanel
 from .landscape_state_labels import (
     REGROWTH_MACRO_ROWS,
@@ -84,10 +84,6 @@ class LandscapeStatesPanel(ttk.Frame):
         self.refresh_from_catalog()
 
     def _build(self) -> None:
-        workflow_intro(
-            self,
-            "Browse state rows from the vegetation catalog — validate, then bake atlas slots on the Atlas tab.",
-        )
         head = workflow_primary_row(self)
         ttk.Label(head, text="State matrix", font=("Segoe UI", 9, "bold")).pack(side=tk.LEFT)
         ttk.Button(head, text="Validate catalog", command=self._validate_catalog).pack(side=tk.RIGHT, padx=4)

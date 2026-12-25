@@ -34,7 +34,7 @@ ACTIONS = ("apply", "cancel", "back")
 # Destinations that hand nothing back to the design: no Apply button, and where the result goes instead.
 NOTHING_BACK = {
     "Edit effects": "The effect stays with the scenario marker you assign it to",
-    "Edit parameter frames": "Save frame JSON keeps the hints in their own file",
+    "Edit parameter frames": "Save hints file keeps the hints in their own file",
     "Edit massing": "Export writes the grid to its own file",
     "Build landscapes": "The chosen preset is used by the landscape rules, states and tiles pages",
     "Landscape rules": "Rules are only checked here; change them in the preset file",
@@ -227,7 +227,7 @@ def landscape_landing(ctx, state, what, *, output=None, comparison=None):
         f" · states catalog {word[getattr(state, 'landscape_catalog_validate_ok', None)]}",
         f"State comparison: {comparison or 'open Landscape states to compare intact and burnt rows'}",
         f"Output: {output or state.atlas_folder or 'not set'} · {staging_note(output or state.atlas_folder)}",
-        f"{ctx.asset} stays unchanged; this work stays in the Landscape lane",
+        f"{ctx.asset} stays unchanged; this work stays on the Landscape pages",
     ]
     return Landing(scope=f"Landscape · {what}", facts=facts)
 

@@ -14,7 +14,7 @@ from .aps_paned import add_pane, horizontal_paned
 from .aps_theme import FONT_HINT, FONT_SMALL
 from .aps_tooltips import bind_aps_tooltip
 from .aps_tk import themed_text
-from .aps_workflow_layout import workflow_intro, workflow_primary_row
+from .aps_workflow_layout import workflow_primary_row
 from .state import SuiteState
 
 _NODE_KIND_LABELS = {
@@ -39,14 +39,10 @@ class LandscapeGrammarPanel(ttk.Frame):
         self.refresh_from_state()
 
     def _build(self) -> None:
-        workflow_intro(
-            self,
-            "Inspect the topology graph for the selected preset — validate before States and Atlas.",
-        )
 
         actions = workflow_primary_row(self)
         ttk.Label(actions, text="Grammar graph", font=("Segoe UI", 9, "bold")).pack(side=tk.LEFT, padx=(0, 8))
-        validate_btn = ttk.Button(actions, text="Validate schema", command=self.validate_schema)
+        validate_btn = ttk.Button(actions, text="Check rules", command=self.validate_schema)
         validate_btn.pack(side=tk.LEFT, padx=(0, 6))
         bind_aps_tooltip(validate_btn, "landscape_validate_schema")
         self._validate_var = tk.StringVar(value="")
@@ -71,9 +67,14 @@ class LandscapeGrammarPanel(ttk.Frame):
         mid = ttk.Frame(paned, padding=4)
         add_pane(paned, mid, weight=2, minsize=240)
         ttk.Label(mid, text="Graph preview (schematic)", font=FONT_SMALL).pack(anchor=tk.W)
-        self._canvas = tk.Canvas(mid, height=180, background=aps_theme.COLOR_CARD_BG, highlightthickness=1)
+        self._canvas = tk.Canvas(mid, height=180, background=aps_theme.COLOR_CARD_BG, highlightthickness=2,
+                                 highlightbackground=aps_theme.COLOR_OUTLINE,
+                                 highlightcolor=aps_theme.COLOR_ACCENT, takefocus=1)
         self._canvas.pack(fill=tk.BOTH, expand=True, pady=4)
         self._canvas.bind("<Button-1>", self._on_canvas_click)
+        for key, step in (("<Left>", -1), ("<Up>", -1), ("<Right>", 1), ("<Down>", 1), ("<Return>", 0)):
+            self._canvas.bind(key, lambda _e, s=step: self._step_node(s))
+        self._picked: int | None = None
 
         right = ttk.Frame(paned, padding=4)
         add_pane(paned, right, weight=1, minsize=220)
@@ -97,7 +98,23 @@ class LandscapeGrammarPanel(ttk.Frame):
             idx = int(iid.split(":")[1])
             self._show_node(self._node_rows[idx])
 
+    def _step_node(self, step: int) -> str:
+        count = min(6, len(getattr(self, "_node_rows", [])))
+        if count:
+            self._pick_node(0 if self._picked is None else (self._picked + step) % count)
+        return "break"
+
+    def _pick_node(self, index: int) -> None:
+        self._picked = index
+        for i in range(6):
+            chosen = i == index
+            for item in self._canvas.find_withtag(f"box:{i}"):
+                self._canvas.itemconfigure(item, width=3 if chosen else 1,
+                                           outline=aps_theme.COLOR_ACCENT if chosen else aps_theme.COLOR_OUTLINE)
+        self._show_node(self._node_rows[index])
+
     def _on_canvas_click(self, event) -> None:
+        self._canvas.focus_set()
         items = self._canvas.find_closest(event.x, event.y)
         if not items:
             return
@@ -105,7 +122,7 @@ class LandscapeGrammarPanel(ttk.Frame):
         for tag in tags:
             if tag.startswith("node:"):
                 idx = int(tag.split(":")[1])
-                self._show_node(self._node_rows[idx])
+                self._pick_node(idx)
                 return
 
     def _show_node(self, node: dict) -> None:
@@ -132,9 +149,10 @@ class LandscapeGrammarPanel(ttk.Frame):
 
     def _draw_graph(self, nodes: list[dict]) -> None:
         self._canvas.delete("all")
+        self._picked = None
         self._node_rows = [n for n in nodes if isinstance(n, dict)]
         if not self._node_rows:
-            self._canvas.create_text(120, 60, text="(no topology nodes)", fill="#666")
+            self._canvas.create_text(120, 60, text="(no parts in this layout)", fill=aps_theme.COLOR_MUTED)
             return
         x0, y0 = 24, 40
         dx = 90
@@ -144,8 +162,9 @@ class LandscapeGrammarPanel(ttk.Frame):
             kind = str(node.get("kind") or "node")[:8]
             nid = str(node.get("id") or idx)[:12]
             tag = f"node:{idx}"
-            self._canvas.create_rectangle(x, y, x + 72, y + 28, fill="#e8eef5", outline="#4a5568", tags=(tag,))
-            self._canvas.create_text(x + 36, y + 14, text=f"{kind}", tags=(tag,))
+            self._canvas.create_rectangle(x, y, x + 72, y + 28, fill=aps_theme.COLOR_SELECT_BG,
+                                          outline=aps_theme.COLOR_OUTLINE, tags=(tag, f"box:{idx}"))
+            self._canvas.create_text(x + 36, y + 14, text=f"{kind}", fill=aps_theme.COLOR_TEXT_BODY, tags=(tag,))
 
     def refresh_from_state(self) -> None:
         pid = self.state.selected_landscape_preset_id
@@ -178,7 +197,7 @@ class LandscapeGrammarPanel(ttk.Frame):
         self._draw_graph(nodes)
         land_dna = doc.get("land_dna") if isinstance(doc.get("land_dna"), dict) else {}
         if self.state.landscape_grammar_saved:
-            self._status_var.set(f"◐ Grammar saved (QC not run) · {len(nodes)} nodes")
+            self._status_var.set(f"◐ Rules saved, not checked · {len(nodes)} nodes")
         elif self.state.landscape_preset_validate_ok is True:
             self._status_var.set(f"◐ Grammar loaded · {len(nodes)} topology nodes")
         else:

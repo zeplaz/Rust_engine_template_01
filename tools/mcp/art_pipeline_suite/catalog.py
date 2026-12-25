@@ -37,8 +37,8 @@ from .aps_theme import (
     VALIDATION_BANNER_MIN_PX,
     track_wraplength,
 )
-from .aps_tk import themed_text
-from .aps_workflow_layout import workflow_intro, workflow_primary_row
+from .aps_tk import focus_item, themed_text
+from .aps_workflow_layout import workflow_primary_row
 from .catalog_kit_coverage_strip import CatalogKitCoverageStrip
 from .domain_router import catalog_source_for
 from .state import ArtDomain, SuiteState
@@ -72,10 +72,6 @@ class CatalogPanel(ttk.Frame):
         self.refresh_list()
 
     def _build(self) -> None:
-        workflow_intro(
-            self,
-            "Browse modules, validate GLB, edit sidecar metadata — Assembly tags and materials are what ship.",
-        )
         self._kit_coverage = CatalogKitCoverageStrip(self)
         self._kit_coverage.pack(fill=tk.X, pady=(0, 6))
         self._kit_coverage.refresh()
@@ -194,7 +190,10 @@ class CatalogPanel(ttk.Frame):
 
         actions = ttk.Frame(right)
         actions.pack(fill=tk.X, pady=4)
-        val_btn = ttk.Button(actions, text="Validate GLB", command=self.on_validate)
+        for text, move in (("Undo", "<<Undo>>"), ("Redo", "<<Redo>>")):
+            ttk.Button(actions, text=text, command=lambda m=move: self.meta_text.event_generate(m)).pack(
+                side=tk.LEFT, padx=2)
+        val_btn = ttk.Button(actions, text="Check model file", command=self.on_validate)
         val_btn.pack(side=tk.LEFT, padx=2)
         bind_aps_tooltip(val_btn, "cat_validate")
         bind_aps_tooltip(notebook, "cat_metadata")
@@ -300,7 +299,7 @@ class CatalogPanel(ttk.Frame):
             w.destroy()
         self._row_photos.clear()
         for preset_id in self._landscape_preset_ids:
-            row = ttk.Frame(self._list_inner, padding=2)
+            row = tk.Frame(self._list_inner, padx=2, pady=2)
             row.pack(fill=tk.X, anchor=tk.W)
             text = ttk.Label(
                 row,
@@ -310,6 +309,7 @@ class CatalogPanel(ttk.Frame):
             )
             text.pack(side=tk.LEFT, fill=tk.X, expand=True)
             text.bind("<Button-1>", lambda _e, pid=preset_id: self._select_landscape_preset(pid))
+            self._key_row(row, lambda pid=preset_id: self._select_landscape_preset(pid))
         if self._landscape_preset_ids:
             self._select_landscape_preset(self._landscape_preset_ids[0])
         self.batch_combo["values"] = ["(all)"]
@@ -330,11 +330,12 @@ class CatalogPanel(ttk.Frame):
         self.meta_text.configure(state=tk.NORMAL)
         self.meta_text.delete("1.0", tk.END)
         self.meta_text.insert("1.0", json.dumps(summary, indent=2))
+        self.meta_text.edit_reset()
         self._set_readonly(self.index_text, json.dumps({"catalog_source": catalog_source_for(self.state.art_domain)}, indent=2))
         self._on_select(None)
 
     def _add_list_row(self, rec: ModuleRecord) -> None:
-        row = ttk.Frame(self._list_inner, padding=2)
+        row = tk.Frame(self._list_inner, padx=2, pady=2)
         row.pack(fill=tk.X, anchor=tk.W)
         glb = rec.glb_path
         if not glb.is_absolute():
@@ -371,6 +372,20 @@ class CatalogPanel(ttk.Frame):
         text.pack(side=tk.LEFT, fill=tk.X, expand=True)
         text.bind("<Button-1>", lambda _e, r=rec: self._select_record(r))
         bind_aps_tooltip(text, "cat_list_thumb")
+        self._key_row(row, lambda r=rec: self._select_record(r))
+
+    def _key_row(self, row: tk.Frame, select) -> None:
+        """A list row is a keyboard item; taking the focus scrolls it into view."""
+        focus_item(row, select)
+        row.bind("<FocusIn>", lambda _e: self._reveal(row))
+
+    def _reveal(self, row: tk.Misc) -> None:
+        canvas, total = self._list_canvas, max(1, self._list_inner.winfo_height())
+        top, bottom = canvas.canvasy(0), canvas.canvasy(canvas.winfo_height())
+        if row.winfo_y() < top:
+            canvas.yview_moveto(row.winfo_y() / total)
+        elif row.winfo_y() + row.winfo_height() > bottom:
+            canvas.yview_moveto((row.winfo_y() + row.winfo_height() - canvas.winfo_height()) / total)
 
     def _set_validation_result(self, text: str, *, ok: bool | None = None) -> None:
         set_inline_status(self._validation_lbl, self.validation, text, ok=ok)
@@ -390,7 +405,7 @@ class CatalogPanel(ttk.Frame):
         grid = rec.index_row.get("grid_units") or ["?", "?"]
         self.summary.set(
             f"{rec.module_id} · job {rec.job_id} · {rec.index_row.get('archetype', '')}\n"
-            f"GLB: {rec.glb_path}\n"
+            f"Model file: {rec.glb_path}\n"
             f"Grid {grid} · dims {dim_txt} · batch {rec.index_row.get('batch_id', '—')}"
         )
         set_inline_status(self._validation_lbl, self.validation, "", ok=None)
@@ -398,6 +413,7 @@ class CatalogPanel(ttk.Frame):
         self.meta_text.configure(state=tk.NORMAL)
         self.meta_text.delete("1.0", tk.END)
         self.meta_text.insert("1.0", sidecar_json if rec.sidecar else '{\n  "schema_version": 1\n}')
+        self.meta_text.edit_reset()  # undo stops at the record as loaded
         self._set_readonly(self.index_text, json.dumps(rec.index_row, indent=2))
         style = rec.index_row.get("style_pack") or rec.index_row.get("stylepack")
         if style:
@@ -433,7 +449,7 @@ class CatalogPanel(ttk.Frame):
         try:
             data = json.loads(self.meta_text.get("1.0", tk.END))
         except json.JSONDecodeError as exc:
-            self._set_validation_result(f"Invalid JSON: {exc}", ok=False)
+            self._set_validation_result(f"The details could not be read: {exc}", ok=False)
             return
         path = save_sidecar(rec, data)
         self._set_validation_result(f"Saved metadata — {path.name}", ok=True)

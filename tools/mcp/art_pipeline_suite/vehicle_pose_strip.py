@@ -122,7 +122,9 @@ class PoseStrip(tk.Frame):
                                   ("sweep", "▶ Sweep", self._sweep_button)):
             self.buttons[key] = ui.button(head, name, action, pady=2)
             self.buttons[key].pack(side="left", padx=(0, 6))
-        ui.label(head, "Looking only. Never saved.", color=ui.MUTED, size=9).pack(side="left", padx=(4, 0))
+        said = ui.label(head, "Looking only. Never saved.", color=ui.MUTED, size=9, justify="left")
+        said.pack(side="left", fill="x", expand=True, padx=(4, 0))
+        said.bind("<Configure>", lambda e: said.configure(wraplength=max(90, e.width - 6)))
         self.ground = ui.label(self, "", color=ui.WARN, size=9)
         self.ground.pack(side="bottom", fill="x")
         self.scroll = ScrollableFrame(self)

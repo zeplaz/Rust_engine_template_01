@@ -149,12 +149,9 @@ class VoxelMassingPanel(ttk.Frame):
         except Exception:
             self._pilot_ids = ["shape_l_3x2", "logistics_rail_warehouse_v0"]
 
-        ttk.Label(self, text="Voxel / Massing (presentation)", font=FONT_UI_BOLD).pack(
-            anchor="w", padx=GAP_MD, pady=(GAP_MD, 4)
-        )
         ttk.Label(
             self,
-            text="Preview ≠ gameplay. Columns are disposable. Sim occupation is DR-VOXEL-OCCUPATION.",
+            text="A rough preview only. It does not change what the game treats as built.",
             wraplength=520,
         ).pack(anchor="w", padx=GAP_MD)
 
@@ -198,11 +195,11 @@ class VoxelMassingPanel(ttk.Frame):
             btns, text="Export from ParamFrame", command=self._export_param_frame
         ).pack(side="left", padx=4)
         ttk.Button(btns, text="Export 3×3 grid", command=self._export).pack(side="left", padx=4)
-        ttk.Button(btns, text="Load massing JSON", command=self._load).pack(side="left", padx=4)
-        ttk.Button(btns, text="Enqueue massing_export task", command=self._enqueue).pack(
+        ttk.Button(btns, text="Load 3D grid file", command=self._load).pack(side="left", padx=4)
+        ttk.Button(btns, text="Send grid to job list", command=self._enqueue).pack(
             side="left", padx=4
         )
-        ttk.Button(btns, text="Enqueue param_frame task", command=self._enqueue_param_frame).pack(
+        ttk.Button(btns, text="Send hints to job list", command=self._enqueue_param_frame).pack(
             side="left", padx=4
         )
 
@@ -340,7 +337,7 @@ class VoxelMassingPanel(ttk.Frame):
             if path.is_relative_to(_repo_root())
             else str(path),
         )
-        self._log(f"Massing: StudioTask {task['task_id']} queued")
+        self._log(f"3D grid: job {task['task_id']} queued")
 
     def _enqueue_param_frame(self) -> None:
         from rust_engine_mcp import studio_task
@@ -362,7 +359,7 @@ class VoxelMassingPanel(ttk.Frame):
             seed=int(self._seed.get() or 0),
             payload_path=rel,
         )
-        self._log(f"Massing: StudioTask param_frame {task['task_id']} queued")
+        self._log(f"3D grid: hints job {task['task_id']} queued")
 
     # -- Studio landing: presentation scope, tile units and conversion losses; never stands in for the plan
     def land(self, ctx):
@@ -379,7 +376,7 @@ class VoxelMassingPanel(ttk.Frame):
             landing.facts.append(f"Conversion losses into the 3 × 3 debug grid: {dropped} of {w*d} bays{clamp}; "
                                  "not carried: " + (", ".join(plan_losses(ctx, kept=("bay heights",))) or "nothing else"))
         landing.unavailable.append("The 3 × 3 debug grid never loads from or replaces the authored plan")
-        landing.apply_reason = "Massing is exported to its own JSON; nothing returns to the plan"
+        landing.apply_reason = "The 3D grid is saved to its own file; nothing returns to the plan"
         return landing
 
     def end_landing(self, action):

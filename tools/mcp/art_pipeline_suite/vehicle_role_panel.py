@@ -173,7 +173,12 @@ class RolePanel(tk.Frame):
         across = max(BAY_WIDTH_M, *(s[1] for s in sizes))
         tall = max(s[2] for s in sizes)
         scale = min((column - 24) / long, 150 / (tall + across))
-        floor = 40 + tall * scale
+        probe = canvas.create_text(0, 0, anchor="nw", text="Ag", font=("Segoe UI", 9))
+        _, top, _, bottom = canvas.bbox(probe)
+        canvas.delete(probe)
+        extra = max(0, 2 * (bottom - top) - 34)  # two caption lines of larger text push the drawing down
+        canvas.configure(height=230 + extra)
+        floor = 40 + extra + tall * scale
         middle = floor + 8 + across * scale / 2
         for i, ((title, faces, tag), (length, width, height)) in enumerate(zip(shapes, sizes)):
             centre = column * (i + .5)
@@ -181,8 +186,8 @@ class RolePanel(tk.Frame):
             x0 = float(points[:, 0].max() + points[:, 0].min()) / 2
             y0 = float(points[:, 1].min())
             z0 = float(points[:, 2].max() + points[:, 2].min()) / 2
-            canvas.create_text(centre, 4, anchor="n", text=title, fill=ui.INK, font=("Segoe UI", 9, "bold"))
-            canvas.create_text(centre, 20, anchor="n", fill=ui.MUTED, font=("Segoe UI", 9),
+            head = canvas.create_text(centre, 4, anchor="n", text=title, fill=ui.INK, font=("Segoe UI", 9, "bold"))
+            canvas.create_text(centre, max(20, canvas.bbox(head)[3]), anchor="n", fill=ui.MUTED, font=("Segoe UI", 9),
                                text=f"{length:.1f} long · {width:.1f} wide · {height:.1f} m high")
             ink = ui.ACCENT if tag == "mine" else ui.INK
             for face in faces:
@@ -193,8 +198,8 @@ class RolePanel(tk.Frame):
             canvas.create_rectangle(centre - BAY_LENGTH_M * scale / 2, middle - BAY_WIDTH_M * scale / 2,
                                     centre + BAY_LENGTH_M * scale / 2, middle + BAY_WIDTH_M * scale / 2,
                                     outline=ui.WARN, dash=(4, 3), tags="bay")
-        canvas.create_line(12, 222, 12 + 5 * scale, 222, fill=ui.INK, width=2)
-        canvas.create_text(18 + 5 * scale, 222, anchor="w", fill=ui.MUTED, font=("Segoe UI", 9),
+        canvas.create_line(12, 222 + extra, 12 + 5 * scale, 222 + extra, fill=ui.INK, width=2)
+        canvas.create_text(18 + 5 * scale, 222 + extra, anchor="w", fill=ui.MUTED, font=("Segoe UI", 9),
                            text="5 m · dashed: parking bay")
 
     # ---- actions -------------------------------------------------------------------------

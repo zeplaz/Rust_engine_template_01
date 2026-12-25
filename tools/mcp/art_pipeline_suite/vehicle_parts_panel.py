@@ -51,6 +51,14 @@ class PartsPanel(tk.Frame):
                                  ("<Alt-Left>", lambda: self.nest(-1)), ("<Alt-Right>", lambda: self.nest(1))):
             self.list.tree.bind(sequence, lambda _e, run=action: (run(), "break")[1])
 
+    def fit(self, width: int, unit: float) -> None:
+        """Column widths and wrapping for a column ``width`` pixels wide at ``unit`` times text size."""
+        for name in ("show", "lock", "only"):
+            # 38 px at 100 percent; the glyph and word need less than the full text growth.
+            self.list.tree.column(name, width=round(38 + 26 * (unit - 1)), minwidth=round(36 + 26 * (unit - 1)))
+        for label in (self.reason, self.list.status):
+            label.configure(wraplength=width - 8)
+
     # ---- rows ----------------------------------------------------------------------------
 
     def use(self, view) -> None:

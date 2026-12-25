@@ -55,6 +55,12 @@ COLOR_PANE_BG = "#eceff3"
 COLOR_SASH = "#6b8299"
 COLOR_SASH_LIGHT = "#94a3b4"
 COLOR_SASH_DARK = "#4a5568"
+COLOR_CELL_WALL = "#5b9be0"
+COLOR_CELL_DOOR = "#6bbf59"
+COLOR_CELL_CORNER = "#e6b422"
+COLOR_CELL_ROOF = "#dd7a7a"
+COLOR_CELL_YARD = "#a8a8a8"
+COLOR_CELL_INK = "#111722"
 
 # --- §3.3 Spacing scale (4px grid) ---
 GAP_XS = 2
@@ -124,6 +130,13 @@ _LIGHT_TOKENS: dict[str, str] = {
     "COLOR_SASH_LIGHT": "#94a3b4",
     "COLOR_SASH_DARK": "#4a5568",
     "COLOR_TREE_SELECT_FG": "#000000",
+    # Grid cells are data colours: the same in both themes, each readable under COLOR_CELL_INK.
+    "COLOR_CELL_WALL": "#5b9be0",
+    "COLOR_CELL_DOOR": "#6bbf59",
+    "COLOR_CELL_CORNER": "#e6b422",
+    "COLOR_CELL_ROOF": "#dd7a7a",
+    "COLOR_CELL_YARD": "#a8a8a8",
+    "COLOR_CELL_INK": "#111722",
 }
 
 # Dark is the Studio's own look. The values are design_lab's (INK, MUTED, BG, CARD, ACTIVE, ACCENT,
@@ -157,6 +170,13 @@ _DARK_TOKENS: dict[str, str] = {
     "COLOR_SASH_LIGHT": "#aab9cc",
     "COLOR_SASH_DARK": "#32485f",
     "COLOR_TREE_SELECT_FG": "#edf3fc",
+    # Grid cells are data colours: the same in both themes, each readable under COLOR_CELL_INK.
+    "COLOR_CELL_WALL": "#5b9be0",
+    "COLOR_CELL_DOOR": "#6bbf59",
+    "COLOR_CELL_CORNER": "#e6b422",
+    "COLOR_CELL_ROOF": "#dd7a7a",
+    "COLOR_CELL_YARD": "#a8a8a8",
+    "COLOR_CELL_INK": "#111722",
 }
 
 def load_theme_mode() -> ThemeMode:

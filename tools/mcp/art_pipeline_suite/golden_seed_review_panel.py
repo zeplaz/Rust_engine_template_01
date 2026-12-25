@@ -24,7 +24,7 @@ class GoldenSeedReviewPanel(ttk.LabelFrame):
         on_load_snapshot: Callable[[dict[str, Any]], None],
         on_log: Callable[[str], None] | None = None,
     ) -> None:
-        super().__init__(master, text="Golden seed review (BQ-Q3)", padding=6)
+        super().__init__(master, text="Reference building review", padding=6)
         self._on_load_snapshot = on_load_snapshot
         self._on_log = on_log or (lambda _m: None)
         self._seeds: list[dict[str, Any]] = golden_seed_review.load_golden_seeds()

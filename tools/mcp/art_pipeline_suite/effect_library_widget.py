@@ -91,8 +91,8 @@ class EffectLibraryWidget(ttk.Frame):
         cols = ("name", "lane", "honesty")
         self._tree = ttk.Treeview(list_wrap, columns=cols, show="headings", height=14, selectmode="browse")
         self._tree.heading("name", text="Effect")
-        self._tree.heading("lane", text="Lane")
-        self._tree.heading("honesty", text="Honesty")
+        self._tree.heading("lane", text="Kind")
+        self._tree.heading("honesty", text="Preview check")
         self._tree.column("name", width=200, stretch=True)
         self._tree.column("lane", width=90, stretch=False)
         self._tree.column("honesty", width=180, stretch=True)
@@ -121,23 +121,23 @@ class EffectLibraryWidget(ttk.Frame):
         frame.pack(fill=tk.BOTH, expand=True, pady=(0, 6))
         bind_aps_tooltip(frame, "eff_preview_ladder")
 
-        self._honesty_var = tk.StringVar(value="○ no preview witness")
+        self._honesty_var = tk.StringVar(value="○ no preview yet")
         self._honesty_lbl = ttk.Label(frame, textvariable=self._honesty_var, font=FONT_UI_BOLD)
         self._honesty_lbl.pack(anchor=tk.W)
         bind_aps_tooltip(self._honesty_lbl, "eff_honesty_pending")
 
-        self._p0_var = tk.StringVar(value="P0 — select an effect")
-        self._p1_var = tk.StringVar(value="P1 —")
-        self._p2_var = tk.StringVar(value="P2 —")
-        self._p3_var = tk.StringVar(value="P3 —")
-        self._p4_var = tk.StringVar(value="P4 —")
+        self._p0_var = tk.StringVar(value="Step 1 — select an effect")
+        self._p1_var = tk.StringVar(value="Step 2 —")
+        self._p2_var = tk.StringVar(value="Step 3 —")
+        self._p3_var = tk.StringVar(value="Step 4 —")
+        self._p4_var = tk.StringVar(value="Step 5 —")
         for var in (self._p0_var, self._p1_var, self._p2_var, self._p3_var, self._p4_var):
             ttk.Label(frame, textvariable=var, wraplength=280, justify=tk.LEFT, font=FONT_SMALL).pack(
                 anchor=tk.W, pady=1
             )
 
         self._ladder_hint = tk.StringVar(
-            value="Preview unlocks when honest_gate is honest — run effect preview / promote capture."
+            value="The preview opens once captured pictures have passed the check."
         )
         ttk.Label(
             frame,
@@ -271,7 +271,7 @@ class EffectLibraryWidget(ttk.Frame):
         entry = self._selected_entry()
         if not entry:
             self._honesty_var.set(honesty_label(None))
-            self._p0_var.set("P0 — select an effect")
+            self._p0_var.set("Step 1 — select an effect")
             self._assign_btn.state(["disabled"])
             self._assign_hint.set("")
             return
@@ -286,42 +286,42 @@ class EffectLibraryWidget(ttk.Frame):
         bind_aps_tooltip(self._honesty_lbl, tip_key)
 
         # P0 — spawn hook + tile token
-        self._p0_var.set(f"P0 — spawn_hook={entry.spawn_hook or '—'} · tile token")
+        self._p0_var.set(f"Step 1 — spawn_hook={entry.spawn_hook or '—'} · tile token")
 
         # P1 — thumb or lane placeholder
         if entry.staging_thumb:
-            self._p1_var.set(f"P1 — thumb {entry.staging_thumb}")
+            self._p1_var.set(f"Step 2 — thumb {entry.staging_thumb}")
         else:
-            self._p1_var.set(f"P1 — placeholder ({entry.lane_caption} · seed from spec)")
+            self._p1_var.set(f"Step 2 — placeholder ({entry.lane_caption} · seed from spec)")
 
         # P2 — emit / lod strip
         emit = entry.emit
         dur = emit.get("duration_secs", "—")
         rate = emit.get("rate", "—")
         lod_keys = ", ".join(k for k, v in entry.lod_tiers.items() if isinstance(v, dict) and v.get("enabled"))
-        self._p2_var.set(f"P2 — duration={dur}s · rate={rate} · lod[{lod_keys or '—'}]")
+        self._p2_var.set(f"Step 3 — duration={dur}s · rate={rate} · lod[{lod_keys or '—'}]")
 
         # P3 — capture frames
         if gate == "dishonest_gate":
-            self._p3_var.set("P3 — ⊘ dishonest — frames locked")
+            self._p3_var.set("Step 4 — ⊘ failed the check — pictures locked")
         elif entry.frames_captured >= 1:
-            self._p3_var.set(f"P3 — {entry.frames_captured} capture frame(s)")
+            self._p3_var.set(f"Step 4 — {entry.frames_captured} capture frame(s)")
         else:
-            self._p3_var.set("P3 — no frames captured yet")
+            self._p3_var.set("Step 4 — no frames captured yet")
 
         # P4 — ship chip
         if gate == "honest" and entry.development_tier == "production":
-            self._p4_var.set("P4 — ✓ production ship chip")
+            self._p4_var.set("Step 5 — ✓ ready to ship")
         elif gate == "honest":
-            self._p4_var.set(f"P4 — honest but tier={entry.development_tier} (ship chip locked)")
+            self._p4_var.set(f"Step 5 — checked, but still a {entry.development_tier} effect")
         else:
-            self._p4_var.set("P4 — locked until honest_gate=honest + production tier")
+            self._p4_var.set("Step 5 — locked until the check passes on a production effect")
 
         if gate == "honest":
-            self._ladder_hint.set("Preview honesty passed — thumbs/captures only (not live particles).")
+            self._ladder_hint.set("Preview check passed — still pictures only, not the live effect.")
         else:
             self._ladder_hint.set(
-                "Preview unlocks when honest_gate is honest — run effect preview / promote capture."
+                "The preview opens once captured pictures have passed the check."
             )
 
         if can_assign(entry):
@@ -330,7 +330,7 @@ class EffectLibraryWidget(ttk.Frame):
         else:
             self._assign_btn.state(["disabled"])
             self._assign_hint.set(
-                f"⊘ Assign blocked — preview honesty is {gate}. Capture frames before binding to a scenario."
+                f"⊘ Assign blocked — the preview check has not passed. Capture pictures first."
             )
 
     def _assign_selected(self) -> None:

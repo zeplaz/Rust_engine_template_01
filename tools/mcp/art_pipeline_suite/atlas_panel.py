@@ -299,7 +299,7 @@ class AtlasPanel(ttk.Frame):
     def on_run_batch(self) -> None:
         path = self.batch_json_var.get().strip()
         if not path:
-            self._inline_hint("Choose a tile job JSON file.")
+            self._inline_hint("Choose a tile job file.")
             return
         if not self._start_job:
             self._run_batch_sync(path)

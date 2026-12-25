@@ -212,7 +212,7 @@ def flow_prerequisite_message(action: str, state) -> str | None:
 
     if action_key == "generate_grammar":
         if domain != ArtDomain.LANDSCAPE.value:
-            return "Switch to Landscape lane before Generate grammar."
+            return "Open a landscape page before Generate grammar."
         if not getattr(state, "selected_landscape_preset_id", None):
             return "Select a landscape preset on Presets before Generate grammar."
         if getattr(state, "landscape_preset_validate_ok", None) is False:
@@ -221,7 +221,7 @@ def flow_prerequisite_message(action: str, state) -> str | None:
 
     if action_key == "bake_states":
         if domain != ArtDomain.LANDSCAPE.value:
-            return "Switch to Landscape lane before Bake states."
+            return "Open a landscape page before Bake states."
         if not getattr(state, "landscape_grammar_saved", False) and not getattr(
             state, "landscape_preset_validate_ok", None
         ):
@@ -230,21 +230,21 @@ def flow_prerequisite_message(action: str, state) -> str | None:
 
     if action_key == "pack_lg5_atlas":
         if domain != ArtDomain.LANDSCAPE.value:
-            return "Switch to Landscape lane before Pack landscape atlas."
+            return "Open a landscape page before Pack landscape atlas."
         if not getattr(state, "atlas_folder", None) and not getattr(state, "tile_batch_path", None):
             return "Bake states or set atlas folder on Landscape Atlas before Pack landscape atlas."
         return None
 
     if action_key in ("send_to_assembly",):
         if domain != ArtDomain.BUILDINGS.value:
-            return "Send to Assembly is a Buildings-lane verb — switch lane first."
+            return "Send to Assembly is for buildings — open a building page first."
         if not (getattr(state, "selected_module_id", None) or getattr(state, "selected_module_ids", None)):
-            return "Select a module in Catalog before Send to Assembly."
+            return "Select a part in Building parts before Send to Assembly."
         return None
 
     if action_key == "bake_variants":
         if domain != ArtDomain.BUILDINGS.value:
-            return "Bake variants is a Buildings-lane verb — switch lane first."
+            return "Bake variants is for buildings — open a building page first."
         if not getattr(state, "assembly_snapshot_data", None) and not getattr(state, "assembly_snapshot_path", None):
             return "Generate or load an Assembly snapshot before Bake variants."
         if not getattr(state, "variant_set_data", None) and not getattr(state, "variant_set_path", None):
@@ -253,19 +253,19 @@ def flow_prerequisite_message(action: str, state) -> str | None:
 
     if action_key == "pack_atlas":
         if domain != ArtDomain.BUILDINGS.value:
-            return "Pack atlas is a Buildings-lane verb — switch lane first."
+            return "Pack atlas is for buildings — open a building page first."
         if not getattr(state, "atlas_folder", None) and not getattr(state, "tile_batch_path", None):
             return "Prepare a tile batch or set an atlas PNG folder on Atlas before Pack atlas."
         return None
 
     if action_key == "refresh_families":
         if domain != ArtDomain.VEHICLES.value:
-            return "Switch to Vehicles lane before Refresh families."
+            return "Open a vehicle page before Refresh families."
         return None
 
     if action_key == "open_workspace":
         if domain != ArtDomain.VEHICLES.value:
-            return "Switch to Vehicles lane before Open workspace."
+            return "Open a vehicle page before Open workspace."
         if not getattr(state, "selected_vehicle_family_id", None):
             return "Select a vehicle family on Families before Open workspace."
         return None
