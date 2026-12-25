@@ -132,9 +132,21 @@ class PoseStrip(tk.Frame):
         self.grid_frame.pack(fill="x")
         for column in (0, 1):
             self.grid_frame.columnconfigure(column, weight=1, uniform="joint")
+        self._watch_window()
+
+    def _watch_window(self):
+        """One set of bindings per window, for whichever strip is newest: pages are rebuilt often."""
         top = self.winfo_toplevel()
-        top.bind("<Button>", self._interrupt, add="+")
-        top.bind("<Escape>", self._interrupt, add="+")
+        watched = getattr(top, "_pose_strip", None)
+        top._pose_strip = self
+        if watched is not None:
+            return
+
+        def interrupt(event):
+            top._pose_strip._interrupt(event)
+
+        top.bind("<Button>", interrupt, add="+")
+        top.bind("<Escape>", interrupt, add="+")
 
     # ---- pose ------------------------------------------------------------------------------
 

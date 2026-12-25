@@ -1,40 +1,35 @@
-"""Studio page for the game's vehicles: shape, colours, attach points and sprite sheets.
+"""Studio page for the game's vehicles: one page with Shape, Role, Check and Sheets views.
 
 View layer over ``vehicle_document.VehicleDocument``. Open documents live on the lab, so unsaved edits and
-undo survive a visit to another page. Only ``publish`` writes the file the game loads.
+undo survive a visit to another page. Only ``publish`` writes the files the game loads.
+The parts tree, inspector, picture and publishing live in their own ``vehicle_*`` modules.
 """
 from __future__ import annotations
 
-import math
 import re
 import tkinter as tk
-from tkinter import colorchooser, messagebox, ttk
-
-import numpy as np
-from PIL import Image, ImageTk
+from copy import deepcopy
+from tkinter import messagebox, ttk
+from types import SimpleNamespace
 
 from rust_engine_mcp import vehicle_document as vd
-from rust_engine_mcp.paths import repo_root
+from rust_engine_mcp import vehicle_tree as vt
 
+from .layer_list import LayerView
 from .scrollable import ScrollableFrame
 from .studio_fields import FieldPage
+from .vehicle_handles import Handles
+from .vehicle_inspector import Inspector
+from .vehicle_parts_panel import PartsPanel
+from .vehicle_picture import FACINGS, SIDE, STATES, Picture
+from .vehicle_publish import Publishing
 
 SECTION = "Vehicles"
-STATES = {"Empty": "empty", "Loaded": "full", "Night": "night", "Night, loaded": "night_full",
-          "Damaged": "damaged", "Burning": "burning", "Wreck": "wreck"}
-SIZES = (("length_m", "Length (m)"), ("width_m", "Width (m)"), ("height_m", "Height (m)"))
-AXES = ("Forward (m)", "Up (m)", "Right (m)")
-BOX_SIZE = ("Length (m)", "Height (m)", "Width (m)")
-PIVOTS = {"turret": "pivot_m", "barrel": "elevation_pivot_m"}
-# Preview only: part, label, lowest and highest degrees.
-POSES = (("turret", "Turret, + left (°)", -180, 180), ("barrel", "Gun raise (°)", -10, 45))
-GEAR = {"wheels": (("count", "Wheels", int), ("diameter_m", "Diameter (m)", float),
-                   ("axle_spacing_m", "Axle spacing (m)", float), ("track_width_m", "From middle (m)", float)),
-        "tracks": (("run_length_m", "Length (m)", float), ("height_m", "Height (m)", float),
-                   ("road_wheels", "Wheels per side", int), ("track_width_m", "From middle (m)", float))}
-# vehicle_voxel_mesher.rs reads these always, and the lamp points a state lights. Fire and smoke wait for U-4.
-LIVE_POINTS = {"cargo_bed", "wreck_pivot"}
-FACINGS = ("Away", "Away, right", "Right", "Toward, right", "Toward", "Toward, left", "Left", "Away, left")
+VIEWS = (("3D shape", "1 Shape"), ("Role", "2 Role"), ("Check", "3 Check"), ("Sprite sheets", "Sheets"))
+# Window width from which the list shows and every section is open, and below which buttons fold.
+WIDE_PX, NARROW_PX, SHORT_PX = 1500, 1100, 700
+COLUMNS = {"wide": (300, 380), "mid": (240, 320), "narrow": (200, 280)}
+LOAD_ERRORS = (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError)
 
 
 def names(family: str) -> str:
@@ -81,16 +76,20 @@ def sheets(family: str) -> list[dict]:
 
 
 def confirm_leave(lab) -> bool:
-    """Offer to keep edited vehicles as drafts. True when it is safe to close."""
+    """Offer to keep edited vehicles and roles as drafts. True when it is safe to close."""
     page, docs = getattr(lab, "vehicle_page", None), getattr(lab, "vehicle_docs", {})
     if page is not None and page.winfo_exists() and not page.flush():
         return messagebox.askyesno("Unfinished value", "A field holds a value that cannot be used. Leave without it?",
                                    parent=lab)
     edited = [doc for doc in docs.values() if doc.dirty]
+    roles = getattr(lab, "role_doc", None)
+    what = [names(d.family) for d in edited]
+    if roles is not None and roles.dirty:
+        edited.append(roles)
+        what.append("vehicle roles")
     if not edited:
         return True
-    choice = messagebox.askyesnocancel(
-        "Unsaved vehicles", f"Keep drafts of {', '.join(names(d.family) for d in edited)}?", parent=lab)
+    choice = messagebox.askyesnocancel("Unsaved vehicles", f"Keep drafts of {', '.join(what)}?", parent=lab)
     if not choice:
         return choice is False
     try:
@@ -103,16 +102,32 @@ def confirm_leave(lab) -> bool:
 
 
 def open_vehicles(lab, family=None):
-    if not hasattr(lab, "vehicle_docs"):
-        lab.vehicle_docs = {}
+    for name in ("vehicle_docs", "vehicle_views", "vehicle_folds"):
+        if not hasattr(lab, name):
+            setattr(lab, name, {})
+    lab.vehicle_previous = getattr(lab, "vehicle_previous", None)
     lab.show_section(SECTION)
     lab.vehicle_page = VehiclePage(lab.page, lab, family)
     lab.vehicle_page.pack(fill="both", expand=True)
     return lab.vehicle_page
 
 
-class VehiclePage(FieldPage):
-    """Vehicles on the left, the 3D shape or the sheets in the center, fields on the right."""
+def _locked_change(before: dict, after: dict, ref: vt.Ref) -> bool:
+    """Whether an edit would alter what a locked row stands for."""
+    if ref.kind == "part":
+        return before.get(ref.name) != after.get(ref.name)
+    rows = [{r["name"]: r for r in data.get("implements") or []} for data in (before, after)]
+    old, new = rows[0][ref.name], rows[1].get(ref.name)
+    if new is None:
+        return True
+    if ref.kind == "box":
+        return old["parts"][ref.index] not in new["parts"]
+    keys = ("pivot_m", "rest_deg", "range_deg", "parts")
+    return any(old[k] != new[k] for k in keys)
+
+
+class VehiclePage(Picture, Inspector, Publishing, FieldPage):
+    """Vehicle list and parts tree on the left, the picture in the middle, the selection's numbers right."""
 
     def __init__(self, parent, lab, family=None):
         from . import design_lab as ui
@@ -120,443 +135,525 @@ class VehiclePage(FieldPage):
         super().__init__(parent, bg=ui.BG)
         self.lab, self.ui, self.docs = lab, ui, lab.vehicle_docs
         self.family = family or getattr(lab, "vehicle_picked", None) or "civ_truck_01"
-        self.pending, self.photos, self.rows, self.part_at = {}, [], [], None
-        self.doc, self.part, self.point, self.facing = None, "chassis", "headlights", 3
+        self.pending, self.rows, self.tree_rows, self.swatches, self.sections = {}, [], {}, {}, {}
+        self.doc, self.view_state, self.pick_ref, self.point, self.facing = None, None, None, "headlights", 3
+        self.failed, self.open_error, self.role_error, self.kept, self.broken = "", "", "", set(), set()
+        self.poser = self.role_panel = self.checks = self.popup = self.primary = self.role_scroll = None
+        self.size_class, self.short, self.field_wrap, self._check_job = "mid", False, 280, None
         self.state = tk.StringVar(self, "Empty")
         self.view = tk.StringVar(self, "3D shape")
         self.sheet = tk.StringVar(self)
-        self.poses = {part: tk.DoubleVar(self, 0) for part, *_ in POSES}
+        self.init_picture()
+        self._problems = (None, [])
+        self.role_doc = self.open_roles()
         self._build()
         self.open(self.family)
+        self.bind("<Configure>", lambda _e: self.relayout(), add="+")
+        self.bind("<Destroy>", lambda e: e.widget is self and self.cancel_jobs(), add="+")
+
+    @property
+    def layers(self):
+        return self.parts.list
+
+    # ---- selection -----------------------------------------------------------------------
+
+    def ref(self) -> vt.Ref | None:
+        row = self.tree_rows.get(self.view_state.sel) if self.view_state else None
+        return row.ref if row else None
+
+    @property
+    def part(self) -> str:
+        """The selected fixed part by name, else the tree key of what is selected."""
+        sel = self.view_state.sel
+        return sel.removeprefix("part:")
+
+    @part.setter
+    def part(self, value: str):
+        self.view_state.sel = f"part:{value}" if value in vd.PARTS else value
+
+    def select(self, key: str):
+        if not self.flush():
+            self.layers.select(self.view_state.sel)
+            return
+        self.view_state.sel = key
+        if key.startswith("point:"):
+            self.point = key.removeprefix("point:")
+        if key in self.tree_rows:
+            self.layers.select(key)
+        self.parts.refresh_buttons()
+        self.build_fields()
+        self.load_pose()
+        self.draw()
+        self._tag_keys(self)
+
+    # ---- building ------------------------------------------------------------------------
+
+    def button(self, parent, title, action, **kw):
+        button = self.ui.button(parent, title, action, **kw)
+        button.configure(highlightthickness=2, takefocus=1)
+        button.bind("<Return>", lambda _e: button.invoke())
+        return button
 
     def _build(self):
         ui = self.ui
-        head = tk.Frame(self, bg=ui.BG)
-        head.pack(fill="x", pady=(0, 6))
-        ui.label(head, "Vehicles", size=20, bold=True).pack(side="left")
+        bar = self.bar = tk.Frame(self, bg=ui.BG)
+        bar.pack(fill="x", pady=(0, 6))
+        actions = tk.Frame(bar, bg=ui.BG)
+        actions.pack(side="right")
         self.buttons = {}
-        for name, action in (("Publish to game…", self.publish), ("Save draft", self.save_draft),
-                             ("Discard changes…", self.discard), ("Redo", lambda: self.travel(True)),
-                             ("Undo", lambda: self.travel(False))):
-            self.buttons[name] = ui.button(head, name, action, primary=name.startswith("Publish"))
-            self.buttons[name].pack(side="right", padx=(4, 0))
-
-        self.listing = tk.Listbox(self, bg=ui.CARD, fg=ui.INK, selectbackground=ui.ACCENT, selectforeground=ui.BG,
-                                  exportselection=False, highlightthickness=1, highlightbackground=ui.CARD,
-                                  highlightcolor=ui.ACCENT, borderwidth=0, width=22,
-                                  font=("Segoe UI", 11), activestyle="none")
-        self.listing.pack(side="left", fill="y")
-        self.families = vd.families()
-        self.listing.bind("<<ListboxSelect>>", self.pick)
-
-        right = ScrollableFrame(self)
-        right.pack(side="right", fill="y", padx=(10, 0))
-        right._canvas.configure(width=310, bg=ui.CARD)
-        self.fields = tk.Frame(right.interior, bg=ui.CARD, padx=10, pady=8)
-        self.fields.pack(fill="both", expand=True)
-
-        center = tk.Frame(self, bg=ui.BG)
-        center.pack(side="left", fill="both", expand=True, padx=(10, 0))
-        self.title = ui.label(center, "", size=14, bold=True)
+        for name, title, action in (
+                ("Undo", "Undo", lambda: self.travel(False)), ("Redo", "Redo", lambda: self.travel(True)),
+                ("Discard changes…", "Discard…", self.discard), ("Save draft", "Save draft", self.save_draft),
+                ("Publish to game…", "Publish…", self.press_publish)):
+            self.buttons[name] = self.button(actions, title, action, padx=8, pady=4)
+            self.buttons[name].pack(side="left", padx=(4, 0))
+        self.more = self.button(actions, "More ▾", self.more_menu, padx=8, pady=4)
+        views = tk.Frame(bar, bg=ui.BG)
+        views.pack(side="right", padx=10)
+        self.view_buttons = {}
+        for value, title in VIEWS:
+            made = tk.Radiobutton(views, text=title, value=value, variable=self.view, command=self.show_view,
+                                  indicatoron=False, bg=ui.CARD, fg=ui.INK, selectcolor=ui.ACTIVE, bd=0,
+                                  activebackground=ui.CARD_PRESSED, activeforeground=ui.INK, padx=8, pady=4,
+                                  highlightthickness=2, highlightbackground=ui.BG, highlightcolor=ui.ACCENT)
+            made.bind("<Return>", lambda e: e.widget.invoke())
+            made.pack(side="left", padx=(0, 2))
+            self.view_buttons[value] = made
+        heading = tk.Frame(bar, bg=ui.BG)
+        heading.pack(side="left", fill="x", expand=True)
+        self.title = ui.label(heading, "", size=14, bold=True)
         self.title.pack(fill="x")
+        self.state_line = ui.label(heading, "", size=9, color=ui.MUTED)
+        self.state_line.pack(fill="x")
+
+        self.banner_bar = tk.Frame(self, bg=ui.CARD)
+        self.banner_buttons = {}
+        self.body = tk.Frame(self, bg=ui.BG)
+        self.body.pack(fill="both", expand=True)
+        self.message = ui.label(self, "", color=ui.WARN, justify="left", wraplength=900)
+        self.message.pack(side="bottom", fill="x", pady=(4, 0), before=self.body)
+        self._build_left()
+        self._build_center()
+
+        self.right = tk.Frame(self.body, bg=ui.CARD)
+        self.right.pack_propagate(False)
+        scroll = ScrollableFrame(self.right)
+        scroll.pack(fill="both", expand=True)
+        scroll._canvas.configure(bg=ui.CARD)
+        self.fields = tk.Frame(scroll.interior, bg=ui.CARD, padx=10, pady=8)
+        self.fields.pack(fill="both", expand=True)
+        self.wide = tk.Frame(self.body, bg=ui.BG)
+
+        self.keys_tag = f"VehiclePage{id(self)}"
+        for sequence, action in (("<Control-z>", lambda: self.travel(False)), ("<Control-y>", lambda: self.travel(True)),
+                                 ("<Control-s>", self.save_draft), ("<Control-p>", self.press_publish),
+                                 ("<F6>", self.next_area),
+                                 *((f"<Alt-Key-{i}>", lambda v=v: self.go(v)) for i, (v, _) in enumerate(VIEWS, 1))):
+            self.bind_class(self.keys_tag, sequence, lambda _e, run=action: (run(), "break")[1])
+
+    def _build_left(self):
+        ui = self.ui
+        self.left = tk.Frame(self.body, bg=ui.BG)
+        self.left.pack_propagate(False)
+        self.left.pack(side="left", fill="y")
+        self.families = vd.families()
+        choose = self.choose = tk.Frame(self.left, bg=ui.BG)
+        choose.pack(fill="x")
+        self.listing = tk.Listbox(choose, bg=ui.CARD, fg=ui.INK, selectbackground=ui.ACCENT, selectforeground=ui.BG,
+                                  exportselection=False, highlightthickness=2, highlightbackground=ui.BG,
+                                  highlightcolor=ui.ACCENT, borderwidth=0, height=7, font=("Segoe UI", 11),
+                                  activestyle="none")
+        self.listing.bind("<<ListboxSelect>>", self.pick)
+        self.picker = ttk.Combobox(choose, state="readonly", width=16)
+        self.picker.bind("<<ComboboxSelected>>", self.pick)
+        self.copy_button = self.button(choose, "Copy vehicle…", self.copy_menu, pady=3)
+        self.parts = PartsPanel(self.left, self)
+        self.parts.pack(fill="both", expand=True, pady=(6, 0))
+
+    def _build_center(self):
+        ui = self.ui
+        center = self.center = tk.Frame(self.body, bg=ui.BG)
+        center.pack(side="left", fill="both", expand=True, padx=(10, 10))
         bar = tk.Frame(center, bg=ui.BG)
-        bar.pack(fill="x", pady=(4, 6))
-        for text in ("3D shape", "Sprite sheets"):
-            tk.Radiobutton(bar, text=text, value=text, variable=self.view, command=self.show_view, bg=ui.BG, fg=ui.INK,
-                           selectcolor=ui.CARD, activebackground=ui.BG, activeforeground=ui.ACCENT).pack(
-                side="left", padx=(0, 8))
+        bar.pack(fill="x", pady=(0, 4))
         self.state_box = ttk.Combobox(bar, textvariable=self.state, values=list(STATES), state="readonly", width=14)
         self.state_box.bind("<<ComboboxSelected>>", lambda _e: self.draw())
         self.sheet_box = ttk.Combobox(bar, textvariable=self.sheet, state="readonly", width=30)
         self.sheet_box.bind("<<ComboboxSelected>>", lambda _e: self.draw())
-        self.pose_bar = tk.Frame(center, bg=ui.BG)
-        self.pose_bar.pack(fill="x")
-        self.sliders = {}
-        for part, title, low, high in POSES:
-            self.sliders[part] = tk.Scale(self.pose_bar, label=title, variable=self.poses[part], from_=low, to=high,
-                                          orient="horizontal", length=180, takefocus=1, bg=ui.BG, fg=ui.INK,
-                                          troughcolor=ui.CARD, activebackground=ui.ACCENT, highlightthickness=1,
-                                          highlightbackground=ui.BG, highlightcolor=ui.ACCENT,
-                                          command=lambda _v: self.draw())
-        ui.button(self.pose_bar, "Rest pose", self.rest, pady=2).pack(side="right")
-        self.message = ui.label(center, "", color=ui.WARN, justify="left", wraplength=620)
-        self.message.pack(side="bottom", fill="x", pady=(6, 0))
+        turns = tk.Frame(bar, bg=ui.BG)
+        turns.pack(side="right")
+        for title, action in (("◂", lambda: self.turn(-1)), ("▸", lambda: self.turn(1)),
+                              ("Side view", lambda: self.face(SIDE))):
+            self.button(turns, title, action, padx=8, pady=1).pack(side="left", padx=(4, 0))
+        self.canvas = tk.Canvas(center, bg=ui.CARD, width=200, height=120)
+        # Bound before the handles' keys, so a nudge never lands in a sweeping pose.
+        self.canvas.bind("<KeyPress>", lambda _e: self.poser and self.poser.stop() and None, add="+")
+        self.handles = Handles(self.canvas, on_preview=self.drag_preview, on_commit=self.drag_commit,
+                               on_cancel=self.drag_cancel, on_click=self.click_at)
         self.note = ui.label(center, "", color=ui.MUTED, size=9, justify="left", wraplength=620)
         self.note.pack(side="bottom", fill="x", pady=(4, 0))
-        self.strip = tk.Canvas(center, bg=ui.CARD, height=84, highlightthickness=1, takefocus=1,
-                               highlightbackground=ui.CARD, highlightcolor=ui.ACCENT)
-        self.strip.pack(side="bottom", fill="x", pady=(4, 0))
-        self.strip.bind("<Button-1>", self.pick_facing)
-        self.strip.bind("<Left>", lambda _e: self.turn(-1))
-        self.strip.bind("<Right>", lambda _e: self.turn(1))
-        self.canvas = tk.Canvas(center, bg=ui.CARD, width=420, height=300, highlightthickness=0)
+        self.angles_row = tk.Frame(center, bg=ui.BG)
+        self.angles = tk.Canvas(center, bg=ui.CARD, width=200, height=66, highlightthickness=1, takefocus=1,
+                                highlightbackground=ui.CARD, highlightcolor=ui.ACCENT)
+        self.angles.pack(side="bottom", fill="x", pady=(4, 0))
+        self.angles_row.pack(side="bottom", fill="x")
         self.canvas.pack(fill="both", expand=True)
-        self.canvas.bind("<Configure>", lambda _e: self.draw())
-        self.canvas.bind("<Button-1>", self.pick_part)
-        for sequence, redo in (("<Control-z>", False), ("<Control-y>", True)):
-            for widget in (self.listing, self.strip):
-                widget.bind(sequence, lambda _e, redo=redo: self.travel(redo))
+        self.canvas.bind("<Configure>", self.canvas_resized)
+        self.canvas.bind("<Button-1>", self.pick_part, add="+")
+        for sequence, action in (("<bracketleft>", lambda: self.turn(-1)), ("<bracketright>", lambda: self.turn(1)),
+                                 ("<n>", lambda: self.step_part(1)), ("<p>", lambda: self.step_part(-1))):
+            self.canvas.bind(sequence, lambda _e, run=action: run())
+        self.angles.bind("<Button-1>", self.pick_facing)
+        self.angles.bind("<Left>", lambda _e: self.turn(-1))
+        self.angles.bind("<Right>", lambda _e: self.turn(1))
+
+    def _tag_keys(self, widget):
+        """The page's shortcuts work from every control on it."""
+        tags = widget.bindtags()
+        if self.keys_tag not in tags:
+            widget.bindtags((self.keys_tag, *tags))
+        for child in widget.winfo_children():
+            self._tag_keys(child)
+
+    def next_area(self):
+        areas = [self.buttons["Publish to game…"], self.listing if self.listing.winfo_ismapped() else self.picker,
+                 self.layers.tree, self.canvas, self.fields]
+        now = self.focus_get()
+        at = next((i for i, area in enumerate(areas) if now is not None and str(now).startswith(str(area))), -1)
+        for step in range(1, len(areas) + 1):
+            area = areas[(at + step) % len(areas)]
+            if area is self.fields:
+                area = next(_focusable(area), None)
+            if area is not None and area.winfo_ismapped() and str(area.cget("takefocus")) != "0":
+                area.focus_set()
+                return
+
+    def more_menu(self):
+        from .studio_shell import open_popup
+
+        rows = [(title, self.buttons[name].invoke, False) for name, title in
+                (("Undo", "Undo"), ("Redo", "Redo"), ("Discard changes…", "Discard…"), ("Save draft", "Save draft"))
+                if str(self.buttons[name].cget("state")) != "disabled"]
+        return open_popup(self.more, rows or [("Nothing to undo or save", lambda: None, False)])
+
+    def relayout(self):
+        """Fold by window size: the list to a drop-down, then buttons under More, then the eight angles."""
+        top = self.winfo_toplevel()
+        width, height = top.winfo_width(), top.winfo_height()
+        if width <= 1:
+            return
+        unit = max(1.0, self.winfo_fpixels("1i") / 96)
+        size = "wide" if width / unit >= WIDE_PX else "narrow" if width / unit < NARROW_PX else "mid"
+        short = height / unit < SHORT_PX
+        if (size, short) == (self.size_class, self.short) and self.copy_button.winfo_manager():
+            return
+        changed = size != self.size_class
+        self.size_class, self.short = size, short
+        self._place_columns()
+        if changed and self.flush():
+            self.build_fields()
+            self.load_pose()
+            self._tag_keys(self)
+
+    def _place_columns(self):
+        size = self.size_class
+        left, right = COLUMNS[size]
+        self.field_wrap = right - 40
+        self.left.configure(width=left)
+        self.right.configure(width=right)
+        for widget in (self.listing, self.picker, self.copy_button):
+            widget.pack_forget()
+        (self.listing if size == "wide" else self.picker).pack(fill="x")
+        self.copy_button.pack(fill="x", pady=(4, 0))
+        folded = ("Undo", "Redo", "Discard changes…", "Save draft")
+        for button in (*self.buttons.values(), self.more):
+            button.pack_forget()
+        for name, button in self.buttons.items():
+            if not (size == "narrow" and name in folded):
+                button.pack(side="left", padx=(4, 0))
+        if size == "narrow":
+            self.more.pack(side="left", padx=(4, 0))
+        if self.short:
+            self.angles.pack_forget()
+        elif not self.angles.winfo_manager():
+            self.angles.pack(side="bottom", fill="x", pady=(4, 0), before=self.angles_row)
 
     # ---- vehicle -------------------------------------------------------------------------
 
     def open(self, family):
+        if family != self.family:
+            self.lab.vehicle_previous = self.family
         self.family = self.lab.vehicle_picked = family
-        for value in self.poses.values():
-            value.set(0)
+        self.failed, self.preview, self.open_error = "", None, ""
+        self.handles.cancel()
+        if self.poser:
+            self.poser.load(None)
         self.message.configure(text="")
+        self.view_state = self.lab.vehicle_views.get(family)
+        if self.view_state is None:
+            self.view_state = self.lab.vehicle_views[family] = SimpleNamespace(
+                layers=LayerView(folded={"group:points", "group:colours"}), keys=vt.TreeKeys(), sel="part:chassis",
+                seen=set())
+        self.parts.use(self.view_state)
         self.doc = self.docs.get(family)
-        if self.doc is None:
-            try:
-                self.doc = self.docs[family] = vd.VehicleDocument.open(family)
-            except (OSError, ValueError, KeyError, TypeError) as err:
-                self.message.configure(text=f"{names(family)} cannot be opened: {err}")
         try:
-            self.rows = sheets(family)
-            self.sheet_error = ""
+            if self.doc and not (self.doc.dirty or self.doc.from_draft) and self.doc.changed_elsewhere:
+                self.doc = None  # Nothing of the artist's to lose: read the newer file.
+            if self.doc is None:
+                self.doc = vd.VehicleDocument.open(family)
+            vt.rows(self.doc, vt.TreeKeys())
+            self.docs[family] = self.doc
+            self.broken.discard(family)
+        except LOAD_ERRORS as err:
+            self.doc, self.open_error = None, str(err)
+            self.docs.pop(family, None)
+            self.broken.add(family)
+            self.message.configure(text=f"{names(family)} cannot be opened: {err}")
+        try:
+            self.rows, self.sheet_error = sheets(family), ""
         except (ValueError, KeyError, TypeError) as err:
             self.rows, self.sheet_error = [], str(err)
         titles = [f"{i}. {row['title']}" for i, row in enumerate(self.rows, 1)]
         self.sheet_box.configure(values=titles)
         self.sheet.set(titles[0] if titles else "")
+        none = not self.rows and not self.sheet_error
+        self.view_buttons["Sprite sheets"].configure(text="Sheets: none" if none else "Sheets",
+                                                     state="disabled" if none else "normal")
+        if none and self.view.get() == "Sprite sheets":
+            self.view.set("3D shape")
+        if not self.copy_button.winfo_manager():
+            self._place_columns()
+        self.show_view(draw=False)
         self.refresh()
-        self.show_view()
 
-    def pick(self, _event=None):
-        picked = self.listing.curselection()
-        if not picked or self.families[picked[0]] == self.family:
+    def pick(self, event=None):
+        if event is not None and event.widget is self.picker:
+            index = self.picker.current()
+        else:
+            picked = self.listing.curselection()
+            index = picked[0] if picked else -1
+        if index < 0 or self.families[index] == self.family:
             return
         if self.flush():
-            self.open(self.families[picked[0]])
+            self.open(self.families[index])
         else:
             self.refresh_list()
 
     def refresh_list(self):
         self.listing.delete(0, "end")
+        texts = []
         for i, family in enumerate(self.families):
             doc = self.docs.get(family)
             edited = doc.dirty or doc.from_draft if doc else (vd.drafts_root() / f"{family}.json").is_file()
-            self.listing.insert("end", f" {names(family)}{'  (draft)' if edited else ''}")
+            mark = "  ✖ cannot be read" if family in self.broken else "  (draft)" if edited else ""
+            texts.append(f"{names(family)}{mark}")
+            self.listing.insert("end", f" {texts[-1]}")
             if family == self.family:
                 self.listing.selection_set(i)
                 self.listing.see(i)
+        self.picker.configure(values=texts)
+        if self.family in self.families:
+            self.picker.current(self.families.index(self.family))
 
-    def refresh(self):
-        """Everything that follows the document: list marks, fields, buttons, notes and picture."""
+    def refresh_tree(self):
+        state = self.view_state
+        rows = vt.rows(self.doc, state.keys) if self.doc else []
+        self.tree_rows = {row.key: row for row in rows}
+        carriers = {row.parent for row in rows if row.ref.kind == "moving"}
+        for row in rows:  # A moving part's boxes stay folded until opened.
+            if row.ref.kind == "moving" and row.key not in state.seen and row.key not in carriers:
+                state.layers.folded.add(row.key)
+            state.seen.add(row.key)
+        if self.pick_ref is not None:
+            state.sel = next((r.key for r in rows if r.ref == self.pick_ref), state.sel)
+            self.pick_ref = None
+        if rows and state.sel not in self.tree_rows:
+            state.sel = rows[0].key
+        self.parts.set_rows(rows, state.sel if rows else None)
+        self.parts.refresh_buttons()
+
+    def refresh(self, strip_later=False):
+        """Everything that follows the document: list marks, tree, fields, buttons, notes and picture."""
         if not self.winfo_exists():
             return
+        self.refresh_tree()
+        if strip_later:  # Show the edit before the slower columns are rebuilt.
+            self.load_pose()
+            self.draw(strip=False)
+            self.update_idletasks()
+            if not self.winfo_exists():
+                return
         self.refresh_list()
         self.build_fields()
-        doc = self.doc
-        changes = doc.changes() if doc else []
-        on = lambda ok: "normal" if ok else "disabled"
-        for name, ok in (("Publish to game…", changes), ("Save draft", doc and doc.dirty),
-                         ("Discard changes…", doc and (doc.dirty or doc.from_draft)),
-                         ("Undo", doc and doc.can_undo), ("Redo", doc and doc.can_redo)):
-            self.buttons[name].configure(state=on(ok))
-        count = f"{len(changes)} change{'' if len(changes) == 1 else 's'} the game does not have yet"
-        self.title.configure(text=f"{names(self.family)}   ·   {count if changes else 'Same as the game'}")
-        self.draw()
+        self.refresh_header()
+        self.state_banner()
+        self.load_pose()
+        if self.view.get() == "Role":
+            self.show_role()
+        elif self.view.get() == "Check":
+            self.count_checks()
+        self.draw(strip=not strip_later)
+        self._tag_keys(self)
+        self._schedule_checks()
 
     def apply(self, action):
+        """One edit: refused in words, and never on a locked part."""
+        if self.doc is None:
+            return
+        if self.poser:
+            self.poser.stop()
         try:
+            locked = [r for r in self.tree_rows.values() if r.toggles and self.layers.locked(r.key)]
+            if locked:
+                real, self.doc, ref = self.doc, deepcopy(self.doc), self.pick_ref
+                try:
+                    action()
+                    after = self.doc.value
+                finally:
+                    self.doc, self.pick_ref = real, ref
+                for row in locked:
+                    if _locked_change(real.value, after, row.ref):
+                        raise ValueError(self.layers.lock_reason(row.key))
             action()
         except (OSError, ValueError) as err:
             self.message.configure(text=str(err))
+            self.draw()
             return
         self.message.configure(text="")
-        self.after_idle(self.refresh)
-
-    # ---- fields --------------------------------------------------------------------------
-
-    def build_fields(self):
-        for child in self.fields.winfo_children():
-            child.destroy()
-        self.pending.clear()
-        if self.doc is None:
-            return
-        doc, data, ui = self.doc, self.doc.value, self.ui
-        problems = doc.problems()
-        if problems:
-            self._heading("Check")
-            for problem in problems:
-                ui.label(self.fields, ("Must fix: " if problem.blocks else "Look at: ") + problem.text, size=9,
-                         color=ui.WARN, justify="left", wraplength=280).pack(fill="x", pady=1)
-        step = f"{data['voxel_resolution_m']:g}"
-        self._heading("Whole vehicle", f"Scales every part. The game rounds shapes to {step} m steps.")
-        for key, title in SIZES:
-            self._entry(self.fields, title, data["proportions"][key], lambda v, key=key: doc.resize(key, v))
-
-        self._heading("Part")
-        have = [p for p in vd.PARTS if data.get(p) is not None]
-        if self.part not in have:
-            self.part = "chassis"
-        self._choice(self.fields, "Part", self.part, [(vd.label(p), p) for p in have], self.select_part)
-        part, name = data[self.part], self.part
-        if name in vd.BOXES:
-            for title, key, axis in (*((t, "size_m", i) for i, t in enumerate(BOX_SIZE)),
-                                     *((t, "center_m", i) for i, t in enumerate(AXES))):
-                self._entry(self.fields, title, part[key][axis],
-                            lambda v, key=key, axis=axis: doc.set_part(name, key, v, axis))
-        else:
-            for key, title, kind in GEAR[name]:
-                self._entry(self.fields, title, part[key], lambda v, key=key: doc.set_part(name, key, v), kind=kind)
-        if name in PIVOTS:
-            key = PIVOTS[name]
-            for axis, title in enumerate(AXES):
-                self._entry(self.fields, f"Pivot {title.lower()}", part[key][axis],
-                            lambda v, key=key, axis=axis: doc.set_part(name, key, v, axis))
-        self._choice(self.fields, "Painted with", part.get("color_slot", "body"),
-                     [(vd.label(s), s) for s in vd.SLOTS], lambda v: doc.set_part(name, "color_slot", v))
-        row = tk.Frame(self.fields, bg=ui.CARD)
-        row.pack(fill="x", pady=4)
-        missing = [p for p in vd.PARTS if p not in have]
-        if missing:
-            add = tk.Menubutton(row, text="Add part  ▾", bg=ui.CARD, fg=ui.INK, takefocus=1, padx=8, pady=3,
-                                activebackground=ui.ACTIVE, activeforeground=ui.ACCENT)
-            menu = tk.Menu(add, tearoff=False)
-            for p in missing:
-                menu.add_command(label=vd.label(p), command=lambda p=p: self.apply(lambda: self.add_part(p)))
-            add.configure(menu=menu)
-            add.pack(side="left")
-        if name != "chassis":
-            ui.button(row, f"Remove {vd.label(name).lower()}", lambda: self.apply(lambda: doc.remove_part(name)),
-                      pady=3).pack(side="right")
-
-        self._heading("Colours")
-        self.swatches = {}
-        for key in vd.COLOURS:
-            colour = data["livery"].get(key)
-            if not colour:
-                continue
-            row = tk.Frame(self.fields, bg=ui.CARD)
-            row.pack(fill="x", pady=2)
-            ui.label(row, "Burnt" if key == "charred" else vd.label(key), size=9, width=19).pack(side="left")
-            shade = "#%02x%02x%02x" % tuple(round(255 * c) for c in colour[:3])
-            self.swatches[key] = ui.button(row, shade, lambda key=key: self.colour(key), pady=2)
-            ink = ui.BG if sum(colour[:3]) > 1.3 else ui.INK
-            self.swatches[key].configure(bg=shade, fg=ink, activebackground=shade, activeforeground=ink)
-            self.swatches[key].pack(side="right")
-
-        points = {s["name"]: s["translation_m"] for s in data["sockets"]}
-        if self.point not in points:
-            self.point = next(iter(points))
-        lit = self.point in doc.value["state_rules"]["night"].get("lit_sockets", ())
-        note = "" if self.point in LIVE_POINTS else "Lamps show here at night." if lit and self.point in vd.LAMPS else (
-            "Saved in the file. The game does not draw it on this vehicle yet.")
-        self._heading("Attach point", note)
-        self._choice(self.fields, "Point", self.point, [(vd.label(n), n) for n in points], self.select_point)
-        for axis, title in enumerate(AXES):
-            self._entry(self.fields, title, points[self.point][axis],
-                        lambda v, axis=axis: doc.set_socket(self.point, axis, v))
-
-    def add_part(self, name):
-        self.doc.add_part(name)
-        self.part = name
-
-    def select_part(self, name):
-        self.part = name
-
-    def select_point(self, name):
-        self.point = name
-
-    def colour(self, key):
-        now = self.doc.value["livery"][key]
-        picked, _name = colorchooser.askcolor("#%02x%02x%02x" % tuple(round(255 * c) for c in now[:3]),
-                                              title=vd.label(key), parent=self)
-        if picked and self.flush():
-            value = [round(c / 255, 3) for c in picked] + list(now[3:])
-            self.apply(lambda: self.doc.set_value("livery", key, value))
+        self.failed = ""
+        self.after_idle(lambda: self.refresh(strip_later=True))
 
     def travel(self, redo):
-        self.pending.clear()
-        self.apply(self.doc.redo if redo else self.doc.undo)
-
-    # ---- files ---------------------------------------------------------------------------
-
-    def save_draft(self):
-        if self.flush():
-            self.apply(self.doc.save_draft)
-
-    def discard(self):
-        if messagebox.askyesno("Discard changes", f"Go back to the game's version of {names(self.family)}? "
-                               "The draft is deleted and this cannot be undone.", default="no", parent=self):
-            self.pending.clear()
-
-            def back():
-                self.docs[self.family] = self.doc = self.doc.discard_draft()
-            self.apply(back)
-
-    def publish(self):
-        if not self.flush():
-            return
-        doc = self.doc
-        if blocked := [p.text for p in doc.problems() if p.blocks]:
-            self.message.configure(text=blocked[0])
-            return
-        changes = doc.changes()
-        newer = doc.changed_elsewhere
-        text = "\n".join(changes[:14]) + (f"\nand {len(changes) - 14} more" if len(changes) > 14 else "")
-        if newer:
-            text += "\n\nThe game's file changed after you started. Publishing replaces those changes."
-        if not messagebox.askokcancel(f"Publish {names(self.family)}", text + "\n\nThe game shows it after "
-                                      "a restart.", default="cancel" if newer else "ok", parent=self):
-            return
-
-        def write():
-            doc.publish(replace_newer=newer)
-            self.after_idle(lambda: self.message.configure(text="Published. Restart the game to see it."))
-        self.apply(write)
-
-    # ---- picture -------------------------------------------------------------------------
-
-    def show_view(self):
-        shape = self.view.get() == "3D shape"
-        for box in (self.state_box, self.sheet_box):
-            box.pack_forget()
-        (self.state_box if shape else self.sheet_box).pack(side="left")
-        self.draw()
-
-    def rest(self):
-        for value in self.poses.values():
-            value.set(0)
-        self.draw()
-
-    def posed(self):
-        """The preview's quads at rest and as posed. The pose never reaches the document."""
-        data = self.doc.value
-        quads = vd.mesh(data, STATES[self.state.get()])
-        yaw, pitch = (math.radians(self.poses[part].get()) for part, *_ in POSES)
-        return quads, vd.pose(data, quads, yaw, pitch)
-
-    def turn(self, by):
-        self.facing = (self.facing + by) % 8
-        self.draw()
-
-    def pick_facing(self, event):
-        self.strip.focus_set()
-        self.facing = min(7, max(0, event.x * 8 // max(1, self.strip.winfo_width())))
-        self.draw()
-
-    def pick_part(self, event):
-        """Click a part of the 3D shape to edit it."""
-        if self.view.get() != "3D shape" or self.doc is None:
-            return
-        x, y = event.x, event.y
-        inside = self.part_at is not None and 0 <= y < self.part_at.shape[0] and 0 <= x < self.part_at.shape[1]
-        index = self.part_at[y, x] if inside else -1
-        if 0 <= index < len(vd.PARTS) and vd.PARTS[index] != self.part and self.flush():
-            self.part = vd.PARTS[index]
-            self.refresh()
-
-    def draw(self):
-        for canvas in (self.canvas, self.strip):
-            canvas.delete("all")
-        self.photos = []
-        self.show_sliders()
-        if self.view.get() == "3D shape":
-            self.draw_shape()
-        else:
-            self.draw_sheet()
-        cell = max(1, self.strip.winfo_width()) / 8
-        self.strip.create_rectangle(self.facing * cell + 2, 2, (self.facing + 1) * cell - 2,
-                                    self.strip.winfo_height() - 3, outline=self.ui.ACCENT, width=2)
-
-    def show_sliders(self):
-        """A slider for each moving part the vehicle has, on the 3D shape only."""
-        shape = self.view.get() == "3D shape" and self.doc is not None
-        have = [part for part, *_ in POSES if shape and self.doc.value.get(part)]
-        for part, slider in self.sliders.items():
-            if part in have:
-                slider.pack(side="left", padx=(0, 8))
-            else:
-                slider.pack_forget()
-        if have:
-            self.pose_bar.pack(fill="x", before=self.canvas)
-        else:
-            self.pose_bar.pack_forget()
-
-    def draw_pivot(self, scale, origin):
-        """A cross where the picked turret or gun turns."""
-        data = self.doc.value
-        if self.part not in PIVOTS or not data.get(self.part):
-            return
-        at = np.array([data[self.part][PIVOTS[self.part]]] * 4, float)
-        if self.part == "barrel" and data.get("turret"):  # The gun's pivot rides on the turret.
-            at = vd.pose(data, [(at, (0, 1, 0), (0, 0, 0), "turret")], math.radians(self.poses["turret"].get()))[0][0]
-        x, y = vd.project([(at, (0, 1, 0), (0, 0, 0), self.part)], self.facing)[0][0][0][:2] * scale + origin
-        for line in ((x - 8, y, x + 8, y), (x, y - 8, x, y + 8)):
-            self.canvas.create_line(*line, fill=self.ui.WARN, width=2, tags="pivot")
-
-    def draw_shape(self):
         if self.doc is None:
             return
+        self.pending.clear()
+        if self.poser:
+            self.poser.stop()
+        if self.doc.redo() if redo else self.doc.undo():
+            self.failed = ""
+            self.message.configure(text="")
+            self.after_idle(lambda: self.refresh(strip_later=True))
+
+    # ---- views ---------------------------------------------------------------------------
+
+    def go(self, view):
+        if str(self.view_buttons[view].cget("state")) != "disabled" and self.flush():
+            self.view.set(view)
+            self.show_view()
+
+    def show_view(self, draw=True):
+        view = self.view.get()
+        for widget in (self.center, self.right, self.wide, self.state_box, self.sheet_box):
+            widget.pack_forget()
+        if view in ("Role", "Check"):
+            self.wide.pack(side="left", fill="both", expand=True, padx=(10, 0))
+            for child in self.wide.winfo_children():
+                child.pack_forget()
+            if self.tree_rows or self.doc is None:
+                self.show_role() if view == "Role" else self.count_checks()
+        else:
+            if view == "3D shape":
+                self.right.pack(side="right", fill="y")
+                self.state_box.pack(side="left")
+            else:
+                self.sheet_box.pack(side="left")
+            self.center.pack(side="left", fill="both", expand=True, padx=10)
+        if draw:
+            self.load_pose()
+            self.drawn_size = None
+            self.draw()
+            self.refresh_header()
+        if hasattr(self, "keys_tag"):
+            self._tag_keys(self)
+
+    def show_role(self):
+        from .vehicle_role_panel import RolePanel
+
+        if self.role_doc is None or self.doc is None:
+            self.message.configure(text=self.role_error or "Open a vehicle first.")
+            return
+        if self.role_panel is None:
+            self.role_scroll = ScrollableFrame(self.wide)
+            self.role_scroll._canvas.configure(bg=self.ui.BG)
+            self.role_panel = RolePanel(self.role_scroll.interior, self.role_doc, on_changed=self.roles_changed,
+                                        on_picked=self.role_picked, publish_button=False)
+            self.role_panel.pack(fill="both", expand=True)
+        self.role_scroll.pack(fill="both", expand=True)
+        self.role_panel.show(self.family, self.doc.value)
+
+    def role_picked(self):
+        if self.role_panel is not None:
+            self.highlight()
+
+    def roles_changed(self):
+        self.failed = ""
+        self.refresh_header()
+        self._schedule_checks()
+
+    # ---- checks --------------------------------------------------------------------------
+
+    def role_items(self):
+        from .vehicle_checks_panel import CheckItem
+        from .vehicle_role_panel import too_big
+
+        if self.doc is None:
+            return []
+        held = self.role_doc and self.role_doc.held_by(self.family)
+        out = [CheckItem("passes" if held else "missing", "Role", self.used_as() + ".",
+                         target=("role", self.family) if self.role_doc and not held else None)]
         try:
-            rest, quads = self.posed()
-        except (KeyError, TypeError, ValueError, IndexError) as err:
-            self.note.configure(text=f"No picture: {err}")
-            return
-        if not quads:
-            return
-        shapes = [vd.project(quads, f) for f in range(8)]
-        # One scale for all angles, so turning never changes the vehicle's size.
-        # The frame covers the rest shape and the sliders' reach, so posing never changes the size either.
-        reach = [
-            [vd.project(vd.pose(self.doc.value, rest, *angles), f) for f in range(8)]
-            for angles in ((0, 0), (math.pi / 2, 0), (math.pi, 0), (-math.pi / 2, 0), (0, math.pi / 4))]
-        points = np.concatenate([face[0][:, :2] for view in reach for faces in view for face in faces])
-        low, high = points.min(0), points.max(0)
-        middle, span = (low + high) / 2, high - low
+            if warning := too_big(self.doc.value):
+                out.append(CheckItem("missing", "Parking bay", warning))
+        except LOAD_ERRORS:
+            pass  # The shape section already says what is wrong.
+        return out
 
-        def place(canvas, faces, x, wide, tall, picked=None):
-            wide, tall = max(8, int(wide)), max(8, int(tall))
-            scale = .88 * min(wide / span[0], tall / span[1])
-            pixels, parts = vd.render(faces, (wide, tall), (wide / 2 - middle[0] * scale, tall / 2 - middle[1] * scale),
-                                      scale, picked)
-            self.photos.append(ImageTk.PhotoImage(Image.fromarray(pixels), master=self))
-            canvas.create_image(x, 0, image=self.photos[-1], anchor="nw")
-            return scale, parts, (wide / 2 - middle[0] * scale, tall / 2 - middle[1] * scale)
+    def count_checks(self, reload=False):
+        """Fill the check list and put its count in the view's name."""
+        from .vehicle_checks_panel import VehicleChecksPanel, mark
 
-        wide, tall = self.canvas.winfo_width(), self.canvas.winfo_height()
-        scale, self.part_at, origin = place(self.canvas, shapes[self.facing], 0, wide, tall, self.part)
-        self.draw_pivot(scale, origin)
-        self.canvas.create_line(16, tall - 14, 16 + scale, tall - 14, fill=self.ui.INK, width=2)
-        self.canvas.create_text(16, tall - 18, text="1 m", anchor="sw", fill=self.ui.INK, font=("Segoe UI", 9))
-        cell = self.strip.winfo_width() / 8
-        for f, faces in enumerate(shapes):
-            place(self.strip, faces, f * cell, cell, self.strip.winfo_height())
-        hit = " The gun is inside the hull in this pose." if vd.gun_in_hull(quads) else ""
-        self.note.configure(
-            text=f"{FACINGS[self.facing]}. Click a part to edit it, or an angle below to turn the vehicle.{hit}")
+        if self._check_job:
+            self.after_cancel(self._check_job)
+            self._check_job = None
+        if self.checks is None:
+            self.checks = VehicleChecksPanel(self.wide, on_select=self.show_problem)
+        if self.view.get() == "Check":
+            self.checks.pack(fill="both", expand=True)
+        roles = self.role_items()
+        self.checks.show(self.family, self.doc, reload=reload, roles=roles)
+        marks = [mark(item) for item in (*self.checks.result["items"], *roles)]
+        blocks, looks = (sum(m.startswith(sign) for m in marks) for sign in "✖▲")
+        count = f" ✖{blocks}" if blocks else f" ▲{looks}" if looks else ""
+        self.view_buttons["Check"].configure(text=f"3 Check{count}")
+        self._tag_keys(self.checks)
 
-    def draw_sheet(self):
-        index = self.sheet_box.current()
-        if not self.rows or index < 0:
-            self.note.configure(text=self.sheet_error or "This vehicle has no sprite sheets.")
-            return
-        row = self.rows[index]
-        try:
-            with Image.open(repo_root() / row["path"]) as picture:
-                sheet = picture.convert("RGBA")
-        except OSError as err:
-            self.note.configure(text=f"The sheet cannot be opened: {err}")
-            return
-        cols, lines = row["grid"]["columns"], row["grid"]["rows"]
-        w, h = sheet.width // cols, sheet.height // lines
-        cells = [sheet.crop((f % cols * w, f // cols * h, (f % cols + 1) * w, (f // cols + 1) * h)) for f in range(8)]
-        boxes = [c.getbbox() for c in cells if c.getbbox()]
-        if boxes:  # The same crop for every angle, so sizes stay comparable.
-            frame = (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
-            cells = [c.crop(frame) for c in cells]
+    def reload_checks(self):
+        if self.checks is not None:
+            self.count_checks(reload=True)
 
-        def place(canvas, image, x, wide, tall):
-            image = image.copy()
-            image.thumbnail((max(8, int(wide) - 8), max(8, int(tall) - 8)))
-            self.photos.append(ImageTk.PhotoImage(image, master=self))
-            canvas.create_image(x, tall / 2, image=self.photos[-1])
+    def _schedule_checks(self):
+        """Reading the sheets takes a moment, so it waits until the vehicle is on screen."""
+        if self._check_job:
+            self.after_cancel(self._check_job)
+        self._check_job = self.after(250, self.count_checks)
 
-        place(self.canvas, cells[self.facing], self.canvas.winfo_width() / 2, self.canvas.winfo_width(),
-              self.canvas.winfo_height())
-        cell = self.strip.winfo_width() / 8
-        for f, image in enumerate(cells):
-            place(self.strip, image, (f + .5) * cell, cell, self.strip.winfo_height())
-        self.note.configure(text=f"{FACINGS[self.facing]}. {row['note']}")
+    def show_problem(self, kind, target):
+        if kind == "sheet":
+            index = next((i for i, row in enumerate(self.rows) if row["path"] == target), None)
+            if index is not None:
+                self.sheet_box.current(index)
+                self.go("Sprite sheets")
+        elif kind == "role":
+            self.go("Role")
+        elif self.flush():
+            self.view.set("3D shape")
+            self.show_view()
+            self.select(f"{kind}:{target}")
+            self.layers.tree.focus_set()
+
+
+def _focusable(widget):
+    for child in widget.winfo_children():
+        if child.winfo_class() in ("TEntry", "TCombobox", "Button"):
+            yield child
+        yield from _focusable(child)

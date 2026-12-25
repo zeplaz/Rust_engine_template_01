@@ -49,9 +49,10 @@ class RolePanel(tk.Frame):
     """``on_publish`` replaces the Publish button's action, so the page can publish the vehicle first and
     then call ``publish``."""
 
-    def __init__(self, parent, doc: vr.RoleDocument, *, on_changed=None, on_publish=None):
+    def __init__(self, parent, doc: vr.RoleDocument, *, on_changed=None, on_publish=None, on_picked=None,
+                 publish_button=True):
         super().__init__(parent, bg=ui.BG)
-        self.doc, self.on_changed, self.on_publish = doc, on_changed, on_publish
+        self.doc, self.on_changed, self.on_publish, self.on_picked = doc, on_changed, on_publish, on_picked
         self.family, self.data, self.fitting = "", None, []
         self.used = ui.label(self, "", size=12, bold=True)
         self.used.pack(fill="x")
@@ -73,7 +74,8 @@ class RolePanel(tk.Frame):
                                    ("publish", "Publish roles…", self.press_publish)):
             made = ui.button(row, title, action, primary=key == "give", pady=3)
             made.bind("<Return>", lambda e: e.widget.invoke())
-            made.pack(side="left", padx=(0, 4))
+            if key != "publish" or publish_button:  # A page with one Publish of its own hides this one.
+                made.pack(side="left", padx=(0, 4))
             self.buttons[key] = made
         for widget in (self.listing, *self.buttons.values()):
             widget.bind("<Control-z>", lambda _e: self.travel(False))
@@ -115,7 +117,9 @@ class RolePanel(tk.Frame):
         for role in self.fitting:
             holder = self.doc.family(role)
             now = "this vehicle" if holder == self.family else ve.names(holder)
-            if holder != self.family and vr.kind_of(holder) not in roles[role].kinds:
+            if holder != self.family and not (vd.grammar_dir() / f"{holder}.ron").is_file():
+                now += " (not published yet)"
+            elif holder != self.family and vr.kind_of(holder) not in roles[role].kinds:
                 now += " (cannot be used; the game draws its built-in one)"
             mark = "   · not published" if role in self.doc.value else ""
             self.listing.insert("end", f" {vr.role_label(role)}  —  {now}{mark}")
@@ -139,6 +143,8 @@ class RolePanel(tk.Frame):
         for key, ok in states.items():
             self.buttons[key].configure(state="normal" if ok else "disabled")
         self.draw()
+        if self.on_picked:
+            self.on_picked()
 
     def draw(self):
         """This vehicle and the role's holder, from the side and from above, at one scale."""

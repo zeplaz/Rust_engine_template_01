@@ -18,6 +18,7 @@ from rust_engine_mcp.paths import repo_root
 from .scrollable import ScrollableFrame
 from .vehicle_families_panel import load_vehicle_family_spec
 from .vehicle_workspace_panel import (
+    CHECK_ORDER,
     vehicle_generation_history,
     vehicle_promotion_checks,
     vehicle_sheet_tags,
@@ -60,8 +61,8 @@ def _states(detail: str) -> str:
     return _words(detail.partition(" for ")[2].partition(" — ")[0])
 
 
-def _sentence(check: dict) -> tuple[str, str]:
-    """What is wrong or missing, and what to do about it."""
+def _sentence(check: dict, cargo: bool) -> tuple[str, str]:
+    """What is wrong or missing, and what to do about it. ``cargo``: the vehicle carries a load."""
     cid, detail = check["id"], check["detail"]
     if cid == "in_spec":
         return ("Its sprite sheets are not in the sheet list, so nobody has reviewed them.",
@@ -94,12 +95,12 @@ def _sentence(check: dict) -> tuple[str, str]:
         return (f"The game loads a sheet meant for study only: {detail}.",
                 "Point the game's sheet list back at the reviewed sheet.")
     if cid == "load_visible":
-        return (f"No picture of its own for: {_states(detail)}. Players cannot see the cargo.",
-                "Make a loaded sheet.")
+        unseen = " Players cannot see the cargo." if cargo else ""
+        return f"No picture of its own for: {_states(detail)}.{unseen}", "Make a loaded sheet."
     return (f"No picture of its own for: {_states(detail)}. It shows no lights at night.", "Make a night sheet.")
 
 
-def _check_item(check: dict, promotion: dict) -> CheckItem:
+def _check_item(check: dict, promotion: dict, cargo: bool) -> CheckItem:
     cid, status = check["id"], check["status"]
     title = TITLES[cid]
     if promotion.get("shape_only"):
@@ -110,7 +111,7 @@ def _check_item(check: dict, promotion: dict) -> CheckItem:
         return CheckItem("passes", title)
     if status == "skip":
         return CheckItem("skipped", title, "Waits for the sheet list.")
-    text, fix = _sentence(check)
+    text, fix = _sentence(check, cargo)
     target = ("sheet", check["sheet"]) if check.get("sheet") else None
     return CheckItem("wrong" if status == "fail" else "missing", title, text, fix, target, status == "fail")
 
@@ -143,6 +144,23 @@ def vehicle_sheet_rows(family_id: str, *, repo: Path | None = None) -> list[tupl
             for sheet in (fam or {}).get("sheets", ())]
 
 
+def _draft_only(document) -> bool:
+    return document is not None and not document.path.is_file()
+
+
+def _no_sheets_yet(family_id: str) -> dict:
+    """A copy that exists only as a draft has no sheets to check."""
+    checks = [dict(id=cid, status="pass" if cid == "in_spec" else "skip", detail="") for cid in CHECK_ORDER]
+    return {"family_id": family_id, "verdict": "Promoted", "checks": checks, "shape_only": True}
+
+
+def mark(item: CheckItem) -> str:
+    """Mark and word. Only a shape fault stops Publish."""
+    if item.blocks and item.title == "Shape":
+        return "\u2716 Blocks"
+    return "\u25b2 Look at" if item.group in ("wrong", "missing") else "\u25cf Fine"
+
+
 def vehicle_check_list(family_id: str, *, document: vd.VehicleDocument | None = None,
                        promotion: dict | None = None, repo: Path | None = None) -> dict:
     """One vehicle's checks: ``{verdict, items}``, items ordered wrong, missing, passing, skipped.
@@ -164,7 +182,10 @@ def vehicle_check_list(family_id: str, *, document: vd.VehicleDocument | None = 
                                "Correct the vehicle's file or discard its draft.", blocks=True))
     try:
         promotion = promotion or vehicle_promotion_checks(family_id, repo=root)
-        items += [_check_item(check, promotion) for check in promotion["checks"]]
+        if _draft_only(document) and vehicle_spec_family(family_id, load_vehicle_family_spec(repo=root)) is None:
+            promotion = _no_sheets_yet(family_id)
+        cargo = bool(document) and "cargo" in document.value.get("state_rules", {}).get("full", {}).get("parts", ())
+        items += [_check_item(check, promotion, cargo) for check in promotion["checks"]]
     except (OSError, ValueError, KeyError, TypeError) as err:
         items.append(CheckItem("wrong", "Sheets", f"The sheets cannot be checked: {err}",
                                "Correct the file named, then check again.", blocks=True))
@@ -189,6 +210,7 @@ class VehicleChecksPanel(tk.Frame):
         self.ui, self.on_select = ui, on_select
         self.result: dict | None = None
         self.family, self.document, self._key, self._promotion = None, None, None, None
+        self.roles: list[CheckItem] = []
         self.buttons: list[tk.Button] = []
         self._wrapped: list[tk.Label] = []
 
@@ -211,18 +233,21 @@ class VehicleChecksPanel(tk.Frame):
         self.body.pack(fill="both", expand=True)
         self.body.bind("<Configure>", lambda _e: self._wrap())
 
-    def show(self, family: str | None, document: vd.VehicleDocument | None = None, *, reload: bool = False) -> None:
+    def show(self, family: str | None, document: vd.VehicleDocument | None = None, *, reload: bool = False,
+             roles: list[CheckItem] | None = None) -> None:
         """Show one vehicle. Sheets are read once per vehicle; ``reload`` reads them again."""
         if not family:
             return
-        key = (family, json.dumps(document.value) if document else None)
+        roles = list(roles or ())
+        published = bool(document) and document.path.is_file()
+        key = (family, json.dumps(document.value) if document else None, published, tuple(roles))
         if key == self._key and not reload:
             self.document = document
             return
         if reload or family != self.family:
             self._promotion = None
         had_focus = self.focus_get() in self.buttons[1:]
-        self.family, self.document, self._key = family, document, key
+        self.family, self.document, self._key, self.roles = family, document, key, roles
         self.result = vehicle_check_list(family, document=document, promotion=self._promotion)
         self._promotion = self.result["promotion"]
         self._build()
@@ -240,27 +265,31 @@ class VehicleChecksPanel(tk.Frame):
         except (OSError, ValueError, KeyError, TypeError):
             sheet_names = {}
         self.verdict.configure(text=verdict, fg=ui.WARN if verdict == "Blocked" else ui.ACCENT)
-        for group, heading in GROUPS:
-            own = [item for item in items if item.group == group]
+        shape = [item for item in items if item.title == "Shape"]
+        sheets = [item for item in items if item.title != "Shape"]
+        for heading, own in (("Shape", shape), ("Sheets", sheets), ("Role", self.roles)):
             if not own:
                 continue
             self._heading(f"{heading} ({len(own)})")
             for item in own:
-                must = "Must fix · " if item.blocks else ""
-                self._text(f"{must}{item.title}", bold=True, color=ui.WARN if group == "wrong" else ui.INK)
+                word = mark(item)
+                self._text(f"{word} · {item.title}", bold=True, color=ui.INK if word.endswith("Fine") else ui.WARN)
                 if item.text:
-                    self._text(item.text, color=ui.MUTED if group == "skipped" else ui.INK)
+                    self._text(item.text, color=ui.MUTED if item.group == "skipped" else ui.INK)
                 if item.fix:
                     self._text(f"What to do: {item.fix}", color=ui.MUTED)
                 if item.target and self.on_select:
                     kind, target = item.target
-                    title = (f"Show the {sheet_names.get(target, '')} sheet".replace("  ", " ") if kind == "sheet"
-                             else f"Show {vd.label(target).lower()}")
+                    name = (f"{sheet_names.get(target, '')} sheet".strip() if kind == "sheet"
+                            else "role" if kind == "role" else vd.label(target).lower())
+                    title = f"Show me: {name}"
                     self._jump(title, kind, target)
         self._build_sheets()
         self._heading("History")
         try:
             lines = vehicle_generation_history(self.family, plain=True)
+            if _draft_only(self.document):
+                lines = ["Shape: not published yet", *lines[1:]]
         except (OSError, ValueError, KeyError, TypeError) as err:
             lines = [f"The history cannot be read: {err}"]
         for line in lines:
