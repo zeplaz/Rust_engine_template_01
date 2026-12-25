@@ -5,18 +5,20 @@
 //! Pick: the shared map cursor (`FrontMapCursor`, fed by the ortho pick in 2D and by the voxel
 //! ray pick, which hits bridge decks, in 3D). Writes only [`HudRoadFocus`]. A damaged road shows
 //! what its repair costs or waits for; the buttons send a [`RoadRepairRequest`] or a
-//! [`RoadRepairCancel`].
+//! [`RoadRepairCancel`]. A fallen bridge on the player's road shows what rebuilding it costs; the
+//! button queues that [`BridgeRebuild`].
 
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
 
+use crate::construction::bridges::{bridge_rebuild, line_on_order, BridgeBook, BridgeRebuild};
 use crate::construction::corridor_works::road_repair::{
     repair_status, BrokenRun, RoadDamageRead, RoadRepairCancel, RoadRepairQueue, RoadRepairRequest,
 };
-use crate::construction::corridor_works::CorridorWorksBook;
+use crate::construction::corridor_works::{is_local_works_cargo, CorridorWorksBook};
 use crate::construction::site_staging::bill_text;
-use crate::construction::{find_edge_id_for_segment, ActiveBuildTool, BuildingDefinitionRegistry, CorridorNetwork};
+use crate::construction::{find_edge_id_for_segment, ActiveBuildTool, BuildingDefinitionRegistry, ConstructionPlanQueue, CorridorNetwork};
 use crate::economy::logistics::orders::model::OwnerId;
 use crate::economy::logistics::orders::plugin::LogisticsOrdersSnapshotRes;
 use crate::economy::shortage_hint::shortage_lines;
@@ -336,6 +338,127 @@ pub fn road_repair_button_system(
     }
 }
 
+/// Fallen-bridge read for the selected road. Written by [`sync_road_rebuild_report_system`] only.
+#[derive(Resource, Debug, Default, Clone, PartialEq)]
+pub struct HudRoadRebuildReport {
+    /// Price or progress of the rebuild; empty = no fallen bridge of the player's here.
+    pub line: String,
+    /// What the button orders; `None` = no button.
+    pub order: Option<BridgeRebuild>,
+}
+
+/// Publish the rebuild price, or how far the ordered rebuild is, for the road card.
+pub fn sync_road_rebuild_report_system(
+    focus: Res<HudRoadFocus>,
+    network: Res<CorridorNetwork>,
+    bridges: Option<Res<BridgeBook>>,
+    queue: Option<Res<ConstructionPlanQueue>>,
+    works: Option<Res<CorridorWorksBook>>,
+    snapshot: Option<Res<LogisticsOrdersSnapshotRes>>,
+    catalog: Option<Res<BuildingDefinitionRegistry>>,
+    mut report: ResMut<HudRoadRebuildReport>,
+) {
+    let player = OwnerId::PLAYER;
+    let shortages = |line: &mut String, bill: &[(String, f32)]| {
+        if let Some(snapshot) = snapshot.as_deref() {
+            for l in shortage_lines(&snapshot.0, catalog.as_deref(), player, bill) {
+                line.push('\n');
+                line.push_str(&l);
+            }
+        }
+    };
+    let next = focus
+        .segment
+        .zip(bridges.as_deref())
+        .and_then(|((a, b), book)| {
+            let (p, q) = (centre(tile_of(a)), centre(tile_of(b)));
+            let fallen = book.bridges.iter().find(|d| {
+                !d.is_overpass
+                    && !d.rail
+                    && d.fallen_sections() > 0
+                    && d.overlaps(p, q)
+                    && network.segment(d.segment_id).is_some_and(|s| s.owner_slot == player.0)
+            })?;
+            let text = |line: &str| Some(HudRoadRebuildReport { line: line.to_owned(), order: None });
+            if let Some(id) = line_on_order(&network, fallen) {
+                let Some(row) = works.as_deref().and_then(|w| w.works.get(&id)) else {
+                    return text("Bridge rebuild ordered");
+                };
+                let short: Vec<String> = row
+                    .short()
+                    .into_iter()
+                    .filter(|(cargo, _)| !is_local_works_cargo(cargo))
+                    .map(|(cargo, n)| format!("{:.0} {cargo}", n.ceil()))
+                    .collect();
+                let needs = if short.is_empty() { "crew time".to_owned() } else { short.join(", ") };
+                let mut line = format!("Bridge rebuild under way: still needs {needs}");
+                shortages(&mut line, &row.short());
+                return text(&line);
+            }
+            if fallen.overtopped {
+                return text("Fallen bridge: its rebuild waits for the water to go");
+            }
+            let order = bridge_rebuild(&network, fallen)?;
+            if queue.as_deref().is_some_and(|queue| order.queued(queue)) {
+                return text("Bridge rebuild ordered");
+            }
+            let need = order.bill(&network, book);
+            let bill: Vec<(String, u32)> = need.iter().map(|(cargo, n)| (cargo.clone(), *n as u32)).collect();
+            let length_m = centre(order.a).distance(centre(order.b)) * TILE_METRES_GAMEPLAY;
+            let mut line = format!("Fallen bridge\nRebuild of {length_m:.0} m, road and deck: {}", bill_text(&bill));
+            shortages(&mut line, &need);
+            Some(HudRoadRebuildReport { line, order: Some(order) })
+        })
+        .unwrap_or_default();
+    if *report != next {
+        *report = next;
+    }
+}
+
+#[derive(Component)]
+pub struct RoadRebuildCardText;
+
+#[derive(Component)]
+pub struct RoadRebuildButton;
+
+/// Rebuild line and button on the open card; both are gone without something to show.
+pub fn sync_road_rebuild_section_system(
+    rebuild: Res<HudRoadRebuildReport>,
+    mut texts: Query<(&mut Text, &mut Node), With<RoadRebuildCardText>>,
+    mut buttons: Query<&mut Node, (With<RoadRebuildButton>, Without<RoadRebuildCardText>)>,
+) {
+    let shown = |on: bool| if on { Display::Flex } else { Display::None };
+    for (mut text, mut node) in &mut texts {
+        if text.0 != rebuild.line {
+            text.0.clone_from(&rebuild.line);
+        }
+        let display = shown(!rebuild.line.is_empty());
+        if node.display != display {
+            node.display = display;
+        }
+    }
+    for mut node in &mut buttons {
+        let display = shown(rebuild.order.is_some());
+        if node.display != display {
+            node.display = display;
+        }
+    }
+}
+
+/// Orders the rebuild of the fallen bridge on the selected road.
+pub fn road_rebuild_button_system(
+    buttons: Query<(&DeprecatedInteraction, &UiButton), (Changed<DeprecatedInteraction>, With<RoadRebuildButton>)>,
+    rebuild: Res<HudRoadRebuildReport>,
+    queue: Option<ResMut<ConstructionPlanQueue>>,
+) {
+    let (Some(order), Some(mut queue)) = (rebuild.order, queue) else {
+        return;
+    };
+    if buttons.iter().any(|(interaction, state)| ui_button_fired(interaction, state)) {
+        order.queue(&mut queue);
+    }
+}
+
 #[derive(Component)]
 pub struct RoadInfoCardRoot;
 
@@ -512,6 +635,14 @@ pub fn sync_road_info_card_system(
                 .insert(UiTooltip("Haul the material and mend the whole broken stretch".into()));
             spawn_button(root, &kit, "Cancel repair", UiButton::new(UiButtonVariant::Normal).disabled(true), RoadRepairCancelButton)
                 .insert(UiTooltip("Call the repair off; material at its yard goes back to a depot".into()));
+            root.spawn((
+                RoadRebuildCardText,
+                Text::new(""),
+                font.clone(),
+                TextColor(palette.bevy_primary_text()),
+            ));
+            spawn_button(root, &kit, "Rebuild bridge", UiButton::new(UiButtonVariant::Normal), RoadRebuildButton)
+                .insert(UiTooltip("Lay the road over the fallen bridge again; the material is hauled".into()));
             spawn_section_header(root, &kit, "STREET LAMPS");
             root.spawn((
                 RoadLampCardText,
@@ -637,6 +768,89 @@ pub fn road_lamp_card_button_system(
         if ui_button_fired(interaction, state) {
             queue.push(StreetLampStroke::SetStyle { edge, style: swatch.0.clone() });
             set_picker(false);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::construction::bridges::{bridge_for_run, WetRun};
+    use crate::construction::corridor_network::CorridorKind;
+    use crate::construction::corridor_works::register_corridor_works_system;
+    use crate::infrastructure::RoadTier;
+
+    const KIND: CorridorKind = CorridorKind::Road { tier: RoadTier::Paved, lanes: 2 };
+
+    /// A paved road of `owner` along z 10 with a bridge over x 13.5 → 27, its card open on the deck.
+    fn card(owner: u8, fallen: bool) -> App {
+        let t = |x| BuildSiteTile { x, z: 10 };
+        let mut net = CorridorNetwork::default();
+        let road = net.add_segment(KIND, t(0), t(40)).expect("road");
+        net.mark_charged(road, owner);
+        net.finish_works(road);
+        let on_deck = net.segments[0].spans().find(|(a, b)| a.x <= 20 && b.x >= 20).expect("span");
+        let run = WetRun { a: Vec2::new(13.5, 10.5), b: Vec2::new(27.0, 10.5), top_m: 0.0, depth_m: 3.0, current_mps: 1.0 };
+        let mut bridge = bridge_for_run(road, &KIND, run, 5.0, None);
+        bridge.sections[0].fallen = fallen;
+        let mut book = BridgeBook::default();
+        book.bridges.push(bridge);
+        let tile = |t: BuildSiteTile| IVec2::new(t.x as i32, t.z as i32);
+        let mut app = App::new();
+        app.insert_resource(net)
+            .insert_resource(book)
+            .insert_resource(HudRoadFocus { segment: Some((tile(on_deck.0), tile(on_deck.1))) })
+            .init_resource::<ConstructionPlanQueue>()
+            .init_resource::<CorridorWorksBook>()
+            .init_resource::<HudRoadRebuildReport>()
+            .add_systems(Update, (sync_road_rebuild_report_system, road_rebuild_button_system).chain());
+        app.update();
+        app
+    }
+
+    fn press(app: &mut App) {
+        app.world_mut().spawn((RoadRebuildButton, UiButton::new(UiButtonVariant::Normal), DeprecatedInteraction::Pressed));
+        app.update();
+    }
+
+    #[test]
+    fn the_price_shown_is_the_bill_of_the_order() {
+        let app = card(OwnerId::PLAYER.0, true);
+        let shown = app.world().resource::<HudRoadRebuildReport>().clone();
+        let order = shown.order.expect("button");
+        let mut net = app.world().resource::<CorridorNetwork>().clone();
+        let line = net.add_segment(KIND, order.a, order.b).expect("laid over");
+        net.mark_charged(line, 0);
+        let book = app.world().resource::<BridgeBook>().clone();
+        let mut built = App::new();
+        built.insert_resource(net)
+            .insert_resource(book)
+            .init_resource::<CorridorWorksBook>()
+            .add_systems(Update, register_corridor_works_system);
+        built.update();
+        let bill: Vec<(String, u32)> = built.world().resource::<CorridorWorksBook>().works[&line]
+            .bill
+            .iter()
+            .map(|m| (m.cargo.clone(), m.needed as u32))
+            .collect();
+        assert!(shown.line.contains(&bill_text(&bill)), "{} / {bill:?}", shown.line);
+        assert!(bill.iter().any(|(cargo, _)| cargo == "Concrete" || cargo == "Steel" || cargo == "Timber"), "{bill:?}");
+    }
+
+    #[test]
+    fn a_second_click_orders_nothing() {
+        let mut app = card(OwnerId::PLAYER.0, true);
+        press(&mut app);
+        press(&mut app);
+        assert_eq!(app.world().resource::<ConstructionPlanQueue>().plans.len(), 1);
+        let report = app.world().resource::<HudRoadRebuildReport>();
+        assert!(report.order.is_none() && report.line.contains("ordered"), "{}", report.line);
+    }
+
+    #[test]
+    fn an_intact_bridge_or_another_sides_bridge_has_no_button() {
+        for app in [card(OwnerId::PLAYER.0, false), card(1, true)] {
+            assert_eq!(*app.world().resource::<HudRoadRebuildReport>(), HudRoadRebuildReport::default());
         }
     }
 }

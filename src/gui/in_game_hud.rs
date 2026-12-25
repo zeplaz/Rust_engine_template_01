@@ -181,6 +181,7 @@ impl Plugin for InGameHudPlugin {
                 .chain(),
         );
         app.init_resource::<HudLogisticsFocus>()
+            .init_resource::<crate::gui::hud::road_info_card::HudRoadRebuildReport>()
             .init_resource::<HudAggregateSettings>()
             .init_resource::<crate::gui::map_tile_raster::PlayMapPixelMode>()
             .init_resource::<CommandLeftStackState>()
@@ -244,6 +245,10 @@ impl Plugin for InGameHudPlugin {
                         crate::gui::hud::road_info_card::sync_road_repair_section_system
                             .after(crate::gui::hud::road_info_card::sync_road_info_card_system),
                         crate::gui::hud::road_info_card::road_repair_button_system,
+                        crate::gui::hud::road_info_card::sync_road_rebuild_report_system,
+                        crate::gui::hud::road_info_card::sync_road_rebuild_section_system
+                            .after(crate::gui::hud::road_info_card::sync_road_info_card_system),
+                        crate::gui::hud::road_info_card::road_rebuild_button_system,
                     )
                         .chain(),
                     crate::gui::hud::road_info_card::sync_road_lamp_report_system,

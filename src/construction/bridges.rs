@@ -771,6 +771,97 @@ pub fn repair_waits_for_water(book: &BridgeBook, segment_id: u32) -> bool {
     book.bridges.iter().any(|b| b.segment_id == segment_id && !b.is_overpass && b.overtopped)
 }
 
+/// Road line across the deck of `b` that still waits for its material.
+#[must_use]
+pub fn line_on_order(network: &CorridorNetwork, b: &BridgeRecord) -> Option<u32> {
+    network
+        .segments
+        .iter()
+        .find(|s| {
+            !s.kind.is_rail() && network.awaits_works(s.id) && s.spans().any(|(p, q)| b.overlaps(centre(p), centre(q)))
+        })
+        .map(|s| s.id)
+}
+
+/// The order that rebuilds a fallen road bridge: the road laid over it again, billed, hauled and
+/// built like any other line. The road card and the AI both use it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BridgeRebuild {
+    pub a: crate::strategic::BuildSiteTile,
+    pub b: crate::strategic::BuildSiteTile,
+    pub tier: crate::infrastructure::RoadTier,
+    /// The type that fell.
+    pub bridge: BridgeType,
+    /// Faction the road belongs to.
+    pub owner_slot: u8,
+}
+
+/// The rebuild of `b`: the stretch of its own line from before the deck to past it. `None` while it
+/// stands, water is over the deck or a road is already on order across it.
+#[must_use]
+pub fn bridge_rebuild(network: &CorridorNetwork, b: &BridgeRecord) -> Option<BridgeRebuild> {
+    if b.is_overpass || b.rail || b.overtopped || b.fallen_sections() == 0 || line_on_order(network, b).is_some() {
+        return None;
+    }
+    let seg = network.segment(b.segment_id)?;
+    let tier = seg.kind.road_tier()?;
+    let under: Vec<bool> = seg.spans().map(|(p, q)| b.overlaps(centre(p), centre(q))).collect();
+    let mut first = under.iter().position(|u| *u)?;
+    let mut last = under.iter().rposition(|u| *u)? + 1;
+    // A node on the deck or at its foot: take the next one out.
+    let len = b.a.distance(b.b);
+    let clear = |n: crate::strategic::BuildSiteTile| {
+        let along = b.along(centre(n));
+        along < -1.0 || along > len + 1.0
+    };
+    if first > 0 && !clear(seg.nodes[first]) {
+        first -= 1;
+    }
+    if last + 1 < seg.nodes.len() && !clear(seg.nodes[last]) {
+        last += 1;
+    }
+    Some(BridgeRebuild { a: seg.nodes[first], b: seg.nodes[last], tier, bridge: b.bridge_type, owner_slot: seg.owner_slot })
+}
+
+impl BridgeRebuild {
+    fn intent_type(&self) -> super::construction_pipeline::ConstructionType {
+        super::construction_pipeline::ConstructionType::RoadSegment { head: self.a, tail: self.b, tier: self.tier }
+    }
+
+    /// Material the order will be billed (cargo, units).
+    #[must_use]
+    pub fn bill(&self, network: &CorridorNetwork, bridges: &BridgeBook) -> Vec<(String, f32)> {
+        let kind = CorridorKind::Road { tier: self.tier, lanes: self.tier.spec().lanes_default };
+        super::corridor_works::bill_if_laid(network, bridges, kind, self.a, self.b)
+    }
+
+    /// The order waits in the plan queue for the build step.
+    #[must_use]
+    pub fn queued(&self, queue: &super::construction_pipeline::ConstructionPlanQueue) -> bool {
+        use super::construction_pipeline::ConstructionStatus as S;
+        queue.plans.iter().any(|p| {
+            matches!(p.status, S::Requested | S::Validated | S::Building) && p.intent.entity_type == self.intent_type()
+        })
+    }
+
+    /// Queues the order, once.
+    pub fn queue(&self, queue: &mut super::construction_pipeline::ConstructionPlanQueue) {
+        if self.queued(queue) {
+            return;
+        }
+        queue.enqueue(super::construction_pipeline::ConstructionIntent {
+            entity_type: self.intent_type(),
+            world_position: (centre(self.a) + centre(self.b)) * 0.5,
+            rotation: 0.0,
+        });
+        if let Some(plan) = queue.plans.last_mut() {
+            plan.charged = true;
+            plan.owner_slot = self.owner_slot;
+            plan.bridge = Some(self.bridge);
+        }
+    }
+}
+
 /// Segment ids waiting for a bridge rebuild (UI / AI / upgrade).
 #[derive(Resource, Debug, Default, Clone)]
 pub struct BridgeRepairQueue {

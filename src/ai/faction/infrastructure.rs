@@ -4,7 +4,8 @@
 //!
 //! 1. **Clear rubble** off a road or railway near its sites that rubble or a crater blocks
 //!    (cut roads reroute by themselves â€” the router treats them as walls â€” this reopens them).
-//! 2. **Repair** its own washed-out or blast-broken road, one being supplied at a time.
+//! 2. **Repair** its own washed-out or blast-broken road, one being supplied at a time. A fallen
+//!    bridge on its road comes first: the road is laid over it again, which rebuilds the deck.
 //! 3. **Upgrade** a busy road near its sites (volume / capacity â‰¥ `upgrade_vc`; track â†’ dirt â†’
 //!    gravel â†’ paved; worn tracks included).
 //! 4. **Pave** a long truck leg that runs mostly off-road: a gravel road along the route assist.
@@ -20,6 +21,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use super::FactionAiController;
+use crate::construction::bridges::{bridge_rebuild, BridgeBook, BridgeRebuild};
 use crate::construction::corridor_network::{CorridorKind, CorridorNetwork};
 use crate::construction::corridor_link::{CorridorLinkRequest, LinkKind};
 use crate::construction::corridor_works::road_repair::{RoadRepairQueue, RoadRepairRequest};
@@ -36,6 +38,7 @@ use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 #[derive(Clone, Debug, PartialEq)]
 pub enum InfraAction {
     ClearRubble { tiles: Vec<IVec2> },
+    Rebuild(BridgeRebuild),
     Repair { a: BuildSiteTile, b: BuildSiteTile },
     Upgrade { a: BuildSiteTile, b: BuildSiteTile, to: RoadTier },
     PaveLeg { from: Vec2, to: Vec2 },
@@ -49,6 +52,8 @@ pub struct InfraView {
     pub sites: Vec<Vec2>,
     /// Road stretches near its sites: ends, tier, volume / capacity.
     pub roads: Vec<(BuildSiteTile, BuildSiteTile, RoadTier, f32)>,
+    /// Rebuild orders for fallen bridges on its own roads near its sites.
+    pub fallen: Vec<BridgeRebuild>,
     /// Stretches of its own roads near its sites damaged enough to repair (RD-10) that no repair is
     /// on yet. Empty while it may not order another.
     pub damaged: Vec<(BuildSiteTile, BuildSiteTile)>,
@@ -78,6 +83,10 @@ impl InfraView {
 pub fn plan_infrastructure(v: &InfraView, t: &AiRoadTuning, rail_reach: f32, rail_min_tiles: f32) -> Option<InfraAction> {
     if let Some(tiles) = v.blocked.iter().find(|t| !t.is_empty()) {
         return Some(InfraAction::ClearRubble { tiles: tiles.clone() });
+    }
+    // A fallen bridge cuts the road, and a road repair over it waits for the deck.
+    if let Some(order) = v.fallen.first() {
+        return Some(InfraAction::Rebuild(*order));
     }
     // RD-10: a washed-out or blast-broken road is mended before anything new is built.
     if let Some((a, b)) = v.damaged.first() {
@@ -137,6 +146,7 @@ pub struct InfraInputs<'w> {
     debris: Option<Res<'w, crate::economy::logistics::debris_block::DebrisRouteBlockBook>>,
     condition: Option<Res<'w, crate::economy::logistics::road_condition::RoadConditionBook>>,
     repairs: Option<Res<'w, RoadRepairQueue>>,
+    bridges: Option<Res<'w, BridgeBook>>,
     delta: Option<Res<'w, crate::terrain::ground_deform::GroundDeltaBook>>,
     links: Option<Res<'w, crate::construction::corridor_link::CorridorLinkBook>>,
 }
@@ -177,6 +187,11 @@ fn upgradable_sections(net: &CorridorNetwork) -> Vec<(BuildSiteTile, BuildSiteTi
 
 fn centre(t: BuildSiteTile) -> Vec2 {
     Vec2::new(t.x as f32 + 0.5, t.z as f32 + 0.5)
+}
+
+/// Rebuild orders for the fallen bridges on `slot`'s own roads.
+fn fallen_crossings(net: &CorridorNetwork, bridges: &BridgeBook, slot: u8) -> Vec<BridgeRebuild> {
+    bridges.bridges.iter().filter_map(|b| bridge_rebuild(net, b)).filter(|r| r.owner_slot == slot).collect()
 }
 
 impl InfraInputs<'_> {
@@ -243,6 +258,11 @@ impl InfraInputs<'_> {
                 }
             }
         }
+        let mut fallen = match (self.network.as_deref(), self.bridges.as_deref()) {
+            (Some(net), Some(bridges)) => fallen_crossings(net, bridges, slot),
+            _ => Vec::new(),
+        };
+        fallen.retain(|r| near((centre(r.a) + centre(r.b)) * 0.5));
         let offroad = crate::infrastructure::road_tier_table().offroad_speed_mps();
         let legs = self
             .legs
@@ -297,7 +317,7 @@ impl InfraInputs<'_> {
                     .collect()
             })
             .unwrap_or_default();
-        Some(InfraView { sites, roads, damaged, blocked, legs, hauls, yards, stranded, asked })
+        Some(InfraView { sites, roads, fallen, damaged, blocked, legs, hauls, yards, stranded, asked })
     }
 }
 
@@ -363,6 +383,10 @@ fn carry_out(slot: u8, owner: Entity, action: &InfraAction, inputs: &InfraInputs
                 plan.charged = true;
                 plan.owner_slot = slot;
             }
+        }
+        InfraAction::Rebuild(order) => {
+            let Some(queue) = sinks.queue.as_deref_mut() else { return };
+            order.queue(queue);
         }
         InfraAction::PaveLeg { from, to } => {
             // L1: continuous link intent (assist/retry/gaps) â€” not a one-shot silent partial.
@@ -437,6 +461,44 @@ mod tests {
         assert_eq!(plan_infrastructure(&v, &t(), 10.0, 60.0), Some(InfraAction::Repair { a: tile(0, 4), b: tile(8, 4) }), "a damaged road is mended first");
         v.blocked = vec![vec![IVec2::new(3, 0)]];
         assert_eq!(plan_infrastructure(&v, &t(), 10.0, 60.0), Some(InfraAction::ClearRubble { tiles: vec![IVec2::new(3, 0)] }));
+    }
+
+    #[test]
+    fn a_fallen_bridge_on_its_own_road_is_laid_over_once() {
+        use crate::construction::bridges::{bridge_for_run, WetRun};
+        let kind = CorridorKind::Road { tier: RoadTier::Paved, lanes: 2 };
+        let mut net = CorridorNetwork::default();
+        let road = net.add_segment(kind.clone(), tile(0, 10), tile(40, 10)).expect("road");
+        net.mark_charged(road, 1);
+        net.finish_works(road);
+        let run = WetRun { a: Vec2::new(13.5, 10.5), b: Vec2::new(27.0, 10.5), top_m: 0.0, depth_m: 3.0, current_mps: 1.0 };
+        let mut book = BridgeBook::default();
+        book.bridges.push(bridge_for_run(road, &kind, run, 5.0, None));
+        assert!(fallen_crossings(&net, &book, 1).is_empty(), "standing");
+        book.bridges[0].sections[0].fallen = true;
+        assert!(fallen_crossings(&net, &book, 2).is_empty(), "another side's road");
+        book.bridges[0].overtopped = true;
+        assert!(fallen_crossings(&net, &book, 1).is_empty(), "water over the deck");
+        book.bridges[0].overtopped = false;
+
+        let found = fallen_crossings(&net, &book, 1);
+        assert_eq!(found.len(), 1);
+        let order = found[0];
+        let (a, b) = (order.a, order.b);
+        assert!(centre(a).x < 12.5 && centre(b).x > 28.0, "the whole deck: {a:?} {b:?}");
+        assert_eq!((order.tier, order.bridge), (RoadTier::Paved, book.bridges[0].bridge_type));
+        let v = InfraView { fallen: found, damaged: vec![(a, b)], ..Default::default() };
+        assert_eq!(plan_infrastructure(&v, &t(), 10.0, 60.0), Some(InfraAction::Rebuild(order)), "before the road repair");
+
+        let mut queue = ConstructionPlanQueue::default();
+        order.queue(&mut queue);
+        order.queue(&mut queue);
+        assert_eq!(queue.plans.len(), 1, "ordered once");
+        let plan = &queue.plans[0];
+        assert_eq!((plan.charged, plan.owner_slot, plan.bridge), (true, 1, Some(order.bridge)), "billed to the faction");
+        let again = net.add_segment(kind, a, b).expect("laid over");
+        net.mark_charged(again, 1);
+        assert!(fallen_crossings(&net, &book, 1).is_empty(), "on order");
     }
 
     #[test]

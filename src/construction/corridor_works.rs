@@ -35,7 +35,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use self::road_repair::{is_road_repair_works, RoadRepairQueue};
-use super::bridges::BridgeBook;
+use super::bridges::{BridgeBook, BridgeRecord};
 use super::corridor_network::{CorridorKind, CorridorNetwork, CorridorSegment};
 use super::site_staging::{
     choose_depot_yard, choose_staging_area, is_lot_works, road_and_verge_tiles, staging_candidates, LotPlanQueue,
@@ -386,11 +386,51 @@ fn line_length_m(seg: &CorridorSegment) -> f32 {
     seg.spans().map(|(a, b)| centre(a).distance(centre(b))).sum::<f32>() * TILE_METRES_GAMEPLAY
 }
 
-/// The whole bill of a line: its surface plus its own bridges, in whole units.
+/// Fallen decks of other lines that `seg` is laid across, and so rebuilds; each water once.
+fn fallen_decks_under<'a>(seg: &CorridorSegment, bridges: &'a BridgeBook) -> Vec<&'a BridgeRecord> {
+    let mut under: Vec<&BridgeRecord> = Vec::new();
+    for b in &bridges.bridges {
+        if b.is_overpass || b.rail != seg.kind.is_rail() || b.segment_id == seg.id || b.fallen_sections() == 0 {
+            continue;
+        }
+        let counted = under.iter().any(|o| o.overlaps(b.a, b.b))
+            || bridges
+                .bridges
+                .iter()
+                .any(|own| own.segment_id == seg.id && own.fallen_sections() > 0 && own.overlaps(b.a, b.b));
+        if !counted && seg.spans().any(|(p, q)| b.carries(centre(p), centre(q))) {
+            under.push(b);
+        }
+    }
+    under
+}
+
+/// The bill a line `a`-`b` of `kind` would get if it were laid now.
+#[must_use]
+pub(super) fn bill_if_laid(
+    network: &CorridorNetwork,
+    bridges: &BridgeBook,
+    kind: CorridorKind,
+    a: crate::strategic::BuildSiteTile,
+    b: crate::strategic::BuildSiteTile,
+) -> Vec<(String, f32)> {
+    let mut with_line = network.clone();
+    let id = with_line.add_segment(kind, a, b);
+    let line = id.and_then(|id| with_line.segment(id));
+    line.map_or_else(Vec::new, |seg| line_bill(seg, bridges))
+}
+
+/// The whole bill of a line: its surface, its own bridges and the fallen decks it rebuilds, in
+/// whole units. Over a fallen deck it pays that deck, however the water stands now.
 fn line_bill(seg: &CorridorSegment, bridges: &BridgeBook) -> Vec<(String, f32)> {
     let mut bill = Vec::new();
     add_to_bill(&mut bill, &line_materials_per_m(&seg.kind), line_length_m(seg));
-    for b in bridges.bridges.iter().filter(|b| b.segment_id == seg.id) {
+    let rebuilt = fallen_decks_under(seg, bridges);
+    let own = bridges
+        .bridges
+        .iter()
+        .filter(|b| b.segment_id == seg.id && !rebuilt.iter().any(|r| r.overlaps(b.a, b.b)));
+    for b in own.chain(rebuilt.iter().copied()) {
         add_to_bill(&mut bill, &b.bridge_type.spec().materials_per_m, b.length_m());
     }
     bill.iter_mut().for_each(|(_, n)| *n = n.ceil());
