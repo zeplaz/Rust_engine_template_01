@@ -312,8 +312,7 @@ def test_layout_plan_orders_collapse_and_wide_screens_keep_everything(lab):
     lab.shell.relayout(int(2560 * scale), int(1440 * scale))
     assert lab.inspector.winfo_manager() == "pack" and lab.shell.overflowed == ()
     folded = lab.shell.fit_header(500)
-    assert folded and folded[0] == "Toolboxes" and lab.more_button.winfo_manager() == "pack"
-    assert lab.more_menu.index("end") == len(folded) - 1
+    assert folded[:2] == ("Save copy", "Street lamps") and lab.more_button.winfo_manager() == "pack"
     assert lab.save_button.winfo_manager() == "pack"
     lab.shell.relayout(int(900 * scale), int(700 * scale))
     lab.select("Building", "Plan")

@@ -184,3 +184,123 @@ def test_library_button_opens_the_kit_page_for_the_placed_piece(studio):
     assert not win.winfo_exists() and studio.section == kw.SECTION
     assert studio.kit_page.swaps[iid].get()
     assert not studio.errors, studio.errors
+
+
+def draws(page):
+    return len(page.plan.find_all()), len(page.view.find_all())
+
+
+def part_key(page, index, group="parts"):
+    return page._key(group, index)
+
+
+def test_layer_rows_hold_every_group_and_selecting_fields_shows_them(studio):
+    page = kw.open_kits(studio, "cdu_column")
+    page.update()
+    tree = page.layers.tree
+    assert list(tree.get_children()) == ["parts", "ports", "outlets", "lights", "fields"]
+    assert len(tree.get_children("parts")) == len(page.doc.parts())
+    page.pick_row("fields#simulation")
+    page.update()
+    captions = [w.cget("text") for w in walk(page.fields) if isinstance(w, tk.Label)]
+    assert "Workers" in captions and "Width (bays)" not in captions
+    assert str(page.remove_button.cget("state")) == "disabled"
+    before = str(page.doc.piece)
+    page.remove(), page.duplicate(), page.nudge(1, 0)
+    page.pick_row("parts")
+    page.remove()
+    assert str(page.doc.piece) == before and "Pick one" in page.message.cget("text")
+    page.pick_row(part_key(page, 1))
+    assert page.selected == ("parts", 1) and page.focus_row is None
+    assert not studio.errors, studio.errors
+
+
+def test_hidden_rows_are_not_drawn_or_picked_but_still_checked_and_saved(studio):
+    page = kw.open_kits(studio, "cdu_column")
+    page.update()
+    scale, ox, oy = page._frame()
+    x, y, _ = page.doc.parts()[1]["offset_m"]
+    page.select("parts", 1)
+    assert page._hit(ox + x * scale, oy + y * scale) == ("parts", 1)
+    before, piece = draws(page), str(page.doc.piece)
+    page.layers.toggle_show(part_key(page, 1))
+    assert draws(page)[0] == before[0] - 1 and draws(page)[1] < before[1]
+    assert page._hit(ox + x * scale, oy + y * scale) != ("parts", 1)
+    page.nudge(1, 0)
+    assert str(page.doc.piece) == piece and "Hidden" in page.message.cget("text")
+    page.layers.toggle_show("lights")
+    assert page._hit(ox + page.doc.rows("lights")[0]["local_m"][0] * scale,
+                     oy + page.doc.rows("lights")[0]["local_m"][1] * scale) != ("lights", 0)
+    page.doc.move("parts", 1, 40, 4)
+    page.refresh()
+    assert any(p.index == 1 for p in page.problems), "checks use the whole kit"
+    page.travel(False)
+    page.update()
+    page.name.set("Hidden rows")
+    assert page.save()
+    assert str(kd.open_draft(page.doc.path).piece) == piece, "saving keeps hidden rows and no view state"
+    page.doc.set_field("game_height_m", 30.0)
+    page.refresh()
+    page.slug.set("tall")
+    page.publish()
+    published = studio.kit_doc.piece
+    assert len(published["primitive"]["Group"]) == 2 and published["ports"] and published["lights"]
+    assert studio.kit_page.layers.view.hidden, "the view stays with the published kit"
+
+
+def test_locked_rows_cannot_be_moved_removed_or_resized_away(studio):
+    page = kw.open_kits(studio, "cdu_column")
+    page.update()
+    page.select("parts", 1)
+    page.layers.toggle_lock("parts")
+    page.update()
+    before = str(page.doc.piece)
+    scale, ox, oy = page._frame()
+    x, y, _ = page.doc.parts()[1]["offset_m"]
+    at = lambda mx, my: SimpleNamespace(x=ox + mx * scale, y=oy + my * scale)
+    page.press(at(x, y))
+    page.move(at(x + 1, y))
+    page.release(None)
+    assert "Locked" in page.message.cget("text")
+    w, d = (n * pk.BAY_M for n in page.doc.piece["footprint_bays"])
+    page.press(at(w, d))
+    page.move(at(w + 8, d))
+    page.release(None)
+    page.nudge(1, 0)
+    page.remove()
+    page.layers.tree.event_generate("<Delete>")
+    page.update()
+    assert str(page.doc.piece) == before and "Locked" in page.message.cget("text")
+    assert str(page.remove_button.cget("state")) == "disabled"
+    for title in ("Across (m)", "Width (bays)"):
+        assert str(field(page, title).cget("state")) == "disabled", title
+    assert any(isinstance(w_, tk.Label) and "Locked" in w_.cget("text") for w_ in walk(page.fields))
+    page.layers.toggle_lock("parts")
+    page.update()
+    page.nudge(1, 0)
+    assert str(page.doc.piece) != before
+    assert not studio.errors, studio.errors
+
+
+def test_layer_state_follows_its_row_and_survives_leaving_the_page(studio):
+    page = kw.open_kits(studio, "cdu_column")
+    page.add("parts", "Box")
+    page.update()
+    box = part_key(page, 2)
+    page.layers.toggle_lock(box)
+    page.update()
+    page.select("parts", 0)
+    page.remove()
+    page.update()
+    assert part_key(page, 1) == box and page.layers.locked(box) and not page.layers.locked(part_key(page, 0))
+    studio.select("Building", "Plan")
+    settle(studio)
+    page = kw.open_kits(studio)
+    page.update()
+    assert page.layers.locked(box)
+    page.travel(False)
+    page.update()
+    page.travel(False)
+    page.update()
+    assert box not in page.layers.view.locked, "state goes with a row that disappears"
+    assert not studio.errors, studio.errors

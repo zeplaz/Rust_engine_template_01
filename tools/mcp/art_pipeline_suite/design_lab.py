@@ -22,7 +22,9 @@ from rust_engine_mcp.studio_projects import (design_records, filter_designs, lis
 from .scrollable import ScrollableFrame
 from .shape_library import list_shapes, open_shape_editor
 from .plan_canvas import PlanCanvas, ZONE as ZONE_COLOURS, held_reasons, CONNECT
+from .studio_search_box import SearchBox
 from .studio_shell import CONTROL_EDGE
+from .studio_shell import TABS
 from .studio_shell import (BRUSH_KEYS, CENTER_MODES, Inspector, StatusLine, StudioShell, ViewNav,
                            brush_caption, brush_key, coalesce, explain_disabled, group_of,
                            remember_place, return_to_place)
@@ -195,29 +197,39 @@ class DesignLab(tk.Frame):
         header.pack(fill="x")
         self.header_title = label(header, "Artist Studio", size=15, bold=True)
         self.header_title.pack(side="left", padx=(0,22))
+        self.shell = StudioShell(self)
+        self.back_nav = button(header, "‹ Back", self.shell.go_back, padx=8, pady=5, state="disabled")
+        self.back_nav.pack(side="left", padx=(0,8))
+        self.shell.bind_tip(self.back_nav, self.shell.back_tip)
         self.navigation = {}
         # Catalogue administration is distinct from linking a draft to a role.
         self.nav_labels = {"Library": "Designs", "Game buildings": "Catalogue admin"}
-        self.nav_commands = {}
-        for title, fn in (("Library",self.library),("Create",self.editor),("Equipment kits",self.equipment_kits),("Vehicles",self.vehicles),("Materials",self.materials),
-                          ("Street lamps",self.street_lamps),
-                          ("Game buildings",self.game_buildings),("Toolboxes",self.toolboxes)):
-            item = button(header,self.nav_labels.get(title,title),fn)
+        self.nav_commands = {"Library": self.library, "Create": self.editor, "Equipment kits": self.equipment_kits,
+                             "Materials": self.materials, "Vehicles": self.vehicles,
+                             "Street lamps": self.street_lamps, "Game buildings": self.game_buildings,
+                             "Toolboxes": self.toolboxes, "Save copy": lambda: self.save_draft(copy=True)}
+        for title in TABS:
+            item = button(header,self.nav_labels.get(title,title),lambda t=title: self.shell.open_tab(t))
             item.pack(side="left",padx=2)
+            item.bind("<Return>", lambda _e, w=item: w.invoke())
+            self.shell.bind_tip(item, lambda t=title: self.shell.tip(t))
             self.navigation[title] = item
-            self.nav_commands[title] = fn
-        # Secondary actions fold into this labelled menu before the name or Save would clip.
-        self.more_button = tk.Menubutton(header, text="More  ▾", bg=CARD, fg=INK, takefocus=1,
-                                         activebackground=ACTIVE, activeforeground=ACCENT, padx=10, pady=5)
-        self.more_menu = tk.Menu(self.more_button, tearoff=False)
-        self.more_button.configure(menu=self.more_menu)
-        self.nav_commands["Save copy"] = lambda: self.save_draft(copy=True)
+        # Less used pages, and whatever the window has no room for.
+        self.more_button = button(header, "More  ▾", self.shell.open_more, padx=10, pady=5)
+        self.more_button.pack(side="left", padx=2)
+        for key in ("<Return>", "<Down>"):
+            self.more_button.bind(key, lambda _e: self.more_button.invoke())
+        self.shell.bind_tip(self.more_button, self.shell.more_tip)
+        self.search_box = SearchBox(header, self)
+        self.search_box.pack(side="left", padx=(8, 0))
+        parent.bind("<Control-f>", self.search_box.focus_search, add="+")
         self.file_actions = tk.Frame(header,bg=BG)
         self.save_button = button(self.file_actions,"Save design",self.save_draft,primary=True)
         self.save_button.pack(side="right",padx=3)
         self.save_copy_button = button(self.file_actions,"Save copy",lambda:self.save_draft(copy=True))
         self.save_copy_button.pack(side="right",padx=3)
-        label(self.file_actions,"",textvariable=self.title_var,color=MUTED).pack(side="right",padx=12)
+        self.title_label = label(self.file_actions,"",textvariable=self.title_var,color=MUTED)
+        self.title_label.pack(side="right",padx=12)
         tk.Frame(self,height=1,bg=ACTIVE).pack(fill="x")
         self.workspace = tk.Frame(self,bg=BG)
         self.page = tk.Frame(self,bg=BG)
@@ -228,7 +240,6 @@ class DesignLab(tk.Frame):
         self.back = button(footer, "Back", self.previous)
         self.back.pack(side="right", padx=8)
         label(footer, "", textvariable=self.status, color=MUTED, wraplength=610, justify="left").pack(side="left")
-        self.shell = StudioShell(self)
         self.status_line = StatusLine(self.workspace, self, BG, INK, MUTED, WARN)
         self.status_line.pack(side="bottom", fill="x", padx=16)
         rail = tk.Frame(self.workspace, bg=BG, padx=10, pady=4)
@@ -353,7 +364,9 @@ class DesignLab(tk.Frame):
         for key in ("<Control-z>", "<Control-y>", "<Control-s>", "<Control-o>"):
             parent.bind(key, self.shortcut, add="+")
         for n in range(1, 6):
-            parent.bind(f"<Control-Key-{n}>", lambda _e, i=n-1: self.step_shortcut(i), add="+")
+            parent.bind(f"<Control-Key-{n}>", lambda _e, i=n-1: self.tab_shortcut(i), add="+")
+            parent.bind(f"<Alt-Key-{n}>", lambda _e, i=n-1: self.step_shortcut(i), add="+")
+        parent.bind("<Alt-Left>", self.back_shortcut, add="+")
         reasons = ((self.undo, "Undo · nothing to undo in this draft"), (self.redo, "Redo · nothing to redo"),
                    (self.back, "Back · this is the first step"),
                    (self.next, "Export · a package is already being written"),
@@ -570,6 +583,7 @@ class DesignLab(tk.Frame):
     def tick(self):
         """Redraw the animated layer (lights, smoke, fans) about nine times a second."""
         self.anim_job = None
+        self.shell.refresh_marks()  # edits on any page reach the tab dots
         if (self.animate.get() and self.kind == "Building" and self.anchors and self.section == "Create"
                 and self.canvas.winfo_ismapped()):
             self.draw()
@@ -619,10 +633,21 @@ class DesignLab(tk.Frame):
         self.rebuild()
 
     def step_shortcut(self, index):
-        """Ctrl+1…5 returns directly to a step of the current flow."""
+        """Alt+1…5 returns directly to a step of the current flow."""
         flow = FLOW[self.kind]
         if self.section == "Create" and index < len(flow):
             self.select(self.kind, flow[index])
+            return "break"
+
+    def tab_shortcut(self, index):
+        """Ctrl+1…5 opens a header tab, also one that is folded into More."""
+        if self.winfo_ismapped():
+            self.shell.open_tab(TABS[index])
+            return "break"
+
+    def back_shortcut(self, _event=None):
+        if self.winfo_ismapped():
+            self.shell.go_back()
             return "break"
 
     def review_command(self):
@@ -1402,6 +1427,7 @@ class DesignLab(tk.Frame):
         except (OSError, ValueError, KeyError, TypeError) as exc:
             messagebox.showerror("Publish", str(exc), parent=self)
             return
+        self.search_box.changed()
         message = f"Published {result['package']} revision {result['revision']} profile {result['profile']}"
         if result.get("retired"):
             message += f" · retired {result['retired']}"
@@ -2552,17 +2578,20 @@ class DesignLab(tk.Frame):
         name = self.names.get(self.kind,"Untitled "+self.kind.lower())
         dirty = self.draft != self.saved[self.kind]
         self.title_var.set(name[:26]+("   •   Unsaved" if dirty else "   ·   Saved" if self.kind in self.paths else ""))
+        self.shell.refresh_marks()
+        self.shell.fit_header()  # the name changes width
 
     def show_section(self,section):
         if self.timer:
             self.flush()
-        for name in ("kit_page", "material_page"):
+        for name in ("kit_page", "material_page", "vehicle_page"):
             page = getattr(self, name, None)
             if page is not None and page.winfo_exists():
                 page.flush()
+        self.shell.leaving(section)
         self.section = section
-        for title,item in self.navigation.items():
-            item.configure(bg=ACTIVE if title==section else CARD, fg=ACCENT if title==section else INK)
+        self.search_box.changed()
+        self.game_page = None
         self.workspace.pack_forget()
         self.page.pack_forget()
         self.file_actions.pack_forget()
@@ -2574,6 +2603,7 @@ class DesignLab(tk.Frame):
             self.workspace.pack(fill="both",expand=True)
         else:
             self.page.pack(fill="both",expand=True,padx=24,pady=16)
+        self.shell.refresh_marks(force=True)
 
     def editor(self):
         self.show_section("Create")
@@ -2908,6 +2938,7 @@ class DesignLab(tk.Frame):
             messagebox.showerror("Could not save design",str(exc),parent=self)
             return False
         self.saved[kind] = self.drafts[kind]
+        self.search_box.changed()
         self.update_title()
         self.status.set(f"Saved in Library / {kind} / {self.names[kind]}")
         return True

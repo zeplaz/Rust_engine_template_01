@@ -1,6 +1,6 @@
 """Studio shell around the Building draft (W "Toolboxes and layout", "Quality and refresh checks").
 
-Top strip overflow, toolbox state, center view modes with independent zoom and pan, the
+Header tabs, unsaved marks, Back, short pop-ups, top strip overflow, toolbox state, center view modes with independent zoom and pan, the
 selection inspector, the bottom status line, responsive collapse and disabled-command reasons.
 Everything here is view state: nothing enters a Study, a package or an export hash.
 """
@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import tkinter as tk
+from tkinter import ttk
 
+from .aps_tooltips import _Tooltip
 from rust_engine_mcp import study_equipment
 from rust_engine_mcp.study_export_extent import wall_section_problems_for_study
 from rust_engine_mcp.study_plan import entrance_review, inactive_edits, yard_held_bays
@@ -20,8 +22,14 @@ BRUSH_KEYS = {"i": "", "h": "Height", "d": "Door", "x": "Clear"}
 SEVERITY = {"error": "✖ Error", "warning": "▲ Warning", "note": "● Note"}
 # Logical widths (px at 96 dpi) below which the layout gives up space, in this order.
 INSPECTOR_MIN, ONE_DOCK_MIN, SECONDARY_MIN = 1500, 1400, 1000
-# Header items that fold into the overflow menu first; the name and Save design never fold.
-OVERFLOW_ORDER = ("Toolboxes", "Street lamps", "Game buildings", "Materials", "Vehicles", "Equipment kits", "Save copy")
+# Header tabs in the order of the Studio plan ("One workspace"). Library is the Designs tab, and the
+# building editor counts as part of it. Everything else lives under More.
+TABS = ("Library", "Equipment kits", "Materials", "Vehicles", "Street lamps")
+MORE_PAGES = ("Create", "Game buildings", "Toolboxes")
+# Header items that give up room first: the last tabs fold into More. Designs and Save design never fold.
+OVERFLOW_ORDER = ("Save copy", "Street lamps", "Vehicles", "Materials", "Equipment kits")
+DIRTY_MARK = "● "
+BACK_DEPTH = 30
 ZOOM_LIMITS = (0.5, 4.0)
 # B1.12 readability: every Studio gap is a step on the 4 px grid.
 SPACE = (0, 4, 8, 12, 16, 24)
@@ -254,6 +262,276 @@ def collect_issues(study):
     for i, problem in enumerate(wall_section_problems_for_study(study)):
         out.append(Issue(f"wall-{i}", "error", problem["reason"], step="Materials"))
     return out
+
+
+# ------------------------------------------------------------------ short pop-ups
+
+def popup_box(anchor, size, bounds):
+    """Top-left of a pop-up: below its control, above it when there is no room, inside ``bounds``.
+
+    ``anchor`` is (x, y, width, height), ``size`` (width, height), ``bounds`` (left, top, right, bottom).
+    """
+    ax, ay, _aw, ah = anchor
+    width, height = size
+    left, top, right, bottom = bounds
+    x = max(left, min(ax, right - width))
+    y = ay + ah
+    if y + height > bottom:
+        y = ay - height if ay - height >= top else max(top, bottom - height)
+    return x, y
+
+
+def _inside(container, widget):
+    return widget is not None and (str(widget) == str(container) or str(widget).startswith(f"{container}."))
+
+
+class Popup(tk.Toplevel):
+    """A short list of choices beside the control that asked. Use ``open_popup``.
+
+    Esc or a click outside closes it and the keyboard goes back to the control.
+    ``rows`` holds (text, command, marked) and None for a divider.
+    """
+
+    def __init__(self, control, rows):
+        from . import design_lab as d
+
+        super().__init__(control, bg=d.CONTROL_EDGE, padx=1, pady=1)
+        self.withdraw()
+        self.overrideredirect(True)
+        self.control, self.owner = control, control.winfo_toplevel()
+        self.items = []
+        self._had_focus = False
+        for row in rows:
+            if row is None:
+                tk.Frame(self, height=1, bg=d.ACTIVE).pack(fill="x")
+                continue
+            text, command, marked = row
+            item = d.button(self, text, lambda c=command: self.choose(c), selected=marked, anchor="w")
+            item.pack(fill="x")
+            item.bind("<Return>", lambda _e, w=item: w.invoke())
+            item.bind("<Up>", lambda _e, i=len(self.items): self.step(i - 1))
+            item.bind("<Down>", lambda _e, i=len(self.items): self.step(i + 1))
+            self.items.append(item)
+        self.bind("<Escape>", self._escape)
+        self.bind("<FocusIn>", lambda _e: setattr(self, "_had_focus", True))
+        self.bind("<FocusOut>", lambda _e: self.after_idle(self._focus_left))
+        self._watch_owner()
+        self.owner._studio_popup = self
+        self.place_beside()
+
+    def place_beside(self):
+        self.update_idletasks()
+        c, o = self.control, self.owner
+        anchor = c.winfo_rootx(), c.winfo_rooty(), c.winfo_width(), c.winfo_height()
+        screen = 0, 0, self.winfo_screenwidth(), self.winfo_screenheight()
+        if not (screen[0] <= anchor[0] < screen[2] and screen[1] <= anchor[1] < screen[3]):
+            # A second monitor: stay within the window that asked.
+            screen = (o.winfo_rootx(), o.winfo_rooty(),
+                      o.winfo_rootx() + o.winfo_width(), o.winfo_rooty() + o.winfo_height())
+        x, y = popup_box(anchor, (self.winfo_reqwidth(), self.winfo_reqheight()), screen)
+        self.geometry(f"+{x}+{y}")
+        self._owner_box = self._box()
+        self.deiconify()
+        self.lift()
+        try:
+            self.wm_attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        if self.items:
+            self.items[0].focus_force()
+
+    def _box(self):
+        o = self.owner
+        return o.winfo_rootx(), o.winfo_rooty(), o.winfo_width(), o.winfo_height()
+
+    def _watch_owner(self):
+        """One set of bindings per window; they act on whichever pop-up is open."""
+        owner = self.owner
+        if getattr(owner, "_studio_popup_watch", False):
+            return
+        owner._studio_popup_watch = True
+
+        def current():
+            popup = getattr(owner, "_studio_popup", None)
+            return popup if popup is not None and popup.winfo_exists() else None
+
+        def pressed(event):
+            popup = current()
+            if popup and event.widget is not popup.control:  # the control itself toggles
+                popup.close()
+
+        def moved(event):
+            popup = current()
+            if popup and event.widget is owner and popup._box() != popup._owner_box:
+                popup.close()
+
+        def escaped(_event):
+            popup = current()
+            if popup:
+                popup.close()
+                return "break"
+
+        owner.bind("<ButtonPress>", pressed, add="+")
+        owner.bind("<Configure>", moved, add="+")
+        owner.bind("<Escape>", escaped, add="+")
+
+    def step(self, index):
+        self.items[index % len(self.items)].focus_set()
+        return "break"
+
+    def _escape(self, _event=None):
+        self.close()
+        return "break"
+
+    def _focus_left(self):
+        if self.winfo_exists() and self._had_focus and not _inside(self, self.focus_get()):
+            self.close()
+
+    def choose(self, command):
+        self.close()
+        command()
+
+    def close(self):
+        if not self.winfo_exists():
+            return
+        focus = self.focus_get()
+        # A click into another field has already moved the keyboard there; leave it.
+        give_back = focus is None or focus is self.owner or _inside(self, focus)
+        away = focus is None and self._had_focus  # another program has the keyboard
+        control = self.control
+        self.owner._studio_popup = None
+        self.destroy()
+        if give_back and control.winfo_exists():
+            if away:
+                control.focus_set()
+            else:
+                control.focus_force()
+
+
+def open_popup(control, rows):
+    """Open the pop-up of ``control``, or close it when it is already open. Returns it or None."""
+    owner = control.winfo_toplevel()
+    current = getattr(owner, "_studio_popup", None)
+    if current is not None and current.winfo_exists():
+        same = current.control is control
+        current.close()
+        if same:
+            return None
+    return Popup(control, rows)
+
+
+# ------------------------------------------------------------------ unsaved work and places
+
+def unsaved_work(lab):
+    """{page: [names]} of work held in memory only. Read from each page's own state, never copied."""
+    out = {}
+    designs = [lab.names.get(kind) or f"Untitled {kind.lower()}"
+               for kind in lab.drafts if lab.drafts[kind] != lab.saved[kind]]
+    if designs:
+        out["Library"] = designs
+    kit = getattr(lab, "kit_doc", None)
+    if kit is not None and kit.dirty:
+        out["Equipment kits"] = [kit.name or study_equipment.piece_label(kit.piece["piece_id"])]
+    library = getattr(lab, "material_library", None)
+    if library is not None and library.dirty():
+        out["Materials"] = [library.fields(pid)["label"] for pid in library.work]
+    vehicles = [doc.family for doc in getattr(lab, "vehicle_docs", {}).values() if doc.dirty]
+    if vehicles:
+        from .vehicle_editor import names
+
+        out["Vehicles"] = [names(family) for family in vehicles]
+    game = getattr(lab, "game_page", None)
+    if lab.section == "Game buildings" and game is not None and game.dirty():
+        out["Game buildings"] = [game.rid]
+    return out
+
+
+def scrollers(widget):
+    """Every vertically scrolling widget under ``widget``, in a stable order."""
+    found, stack = [], [widget]
+    while stack:
+        item = stack.pop()
+        stack.extend(reversed(item.winfo_children()))
+        if isinstance(item, (tk.Canvas, tk.Listbox, ttk.Treeview)) and str(item.cget("yscrollcommand")):
+            found.append(item)
+    return found
+
+
+def _live(page):
+    return page if page is not None and page.winfo_exists() else None
+
+
+def capture_place(lab):
+    """The open page, what is open on it and how far it is scrolled."""
+    section = lab.section
+    area = lab.workspace if section == "Create" else lab.page
+    place = dict(section=section, scrolls=[w.yview()[0] for w in scrollers(area)])
+    if section == "Create":
+        place.update(kind=lab.kind, step=lab.step, path=lab.paths.get(lab.kind), name=lab.names.get(lab.kind))
+    elif section == "Library":
+        place.update(query=lab._design_query)
+    elif section == "Equipment kits":
+        page = _live(getattr(lab, "kit_page", None))
+        place.update(doc=getattr(lab, "kit_doc", None), instance=getattr(lab, "kit_instance", None),
+                     selected=getattr(page, "selected", None), turn=getattr(page, "turn", 0),
+                     query=page.query.get() if hasattr(page, "query") else "")
+    elif section == "Materials":
+        page = _live(getattr(lab, "material_page", None))
+        place.update(item=getattr(lab, "material_picked", None), query=page.query.get() if page else "")
+    elif section == "Vehicles":
+        page = _live(getattr(lab, "vehicle_page", None))
+        place.update(item=getattr(lab, "vehicle_picked", None))
+        if page:
+            place.update(part=page.part, point=page.point, facing=page.facing, view=page.view.get())
+    elif section == "Game buildings":
+        place.update(item=getattr(getattr(lab, "game_page", None), "rid", None))
+    return place
+
+
+def open_place(lab, place):
+    """Show a captured place again. The caller checks that the page really opened."""
+    section = place["section"]
+    if section == "Create":
+        kind, path = place["kind"], place["path"]
+        if path is not None and lab.paths.get(kind) != path:
+            lab.load_path(path, place["name"])  # asks before it replaces unsaved work
+            if lab.section != "Create" or lab.paths.get(kind) != path:
+                return
+        if (lab.kind, lab.step) != (kind, place["step"]):
+            lab.select(kind, place["step"])
+        lab.editor()
+    elif section == "Library":
+        lab._design_query = place["query"]
+        lab.library()
+    elif section == "Equipment kits":
+        from . import kit_workspace
+
+        doc = place["doc"]
+        if doc is not getattr(lab, "kit_doc", None) and not kit_workspace.confirm_leave(lab):
+            return
+        lab.kit_doc, lab.kit_instance = doc, place["instance"]
+        page = kit_workspace.open_kits(lab)
+        if doc is None:
+            page.query.set(place["query"])
+        elif place["selected"] and place["selected"][1] < len(doc.rows(place["selected"][0])):
+            page.turn, page.selected = place["turn"], place["selected"]
+            page.refresh()
+    elif section == "Materials":
+        lab.materials(place["item"])
+        if place["query"]:
+            lab.material_page.query.set(place["query"])
+    elif section == "Vehicles":
+        lab.vehicles(place["item"])
+        page = lab.vehicle_page
+        if "part" in place:
+            page.part, page.point, page.facing = place["part"], place["point"], place["facing"]
+            page.view.set(place["view"])
+            page.refresh()
+            page.show_view()
+    elif section == "Game buildings":
+        lab.game_buildings(place["item"])
+    else:
+        lab.nav_commands[section]()
 
 
 # ------------------------------------------------------------------ inspector
@@ -522,6 +800,139 @@ class StudioShell:
         self.cursor_known = False
         self.sticky = None  # pinned toolbox section header (B1.7)
         self._installed = False
+        self.trail = []  # places Back can return to, newest last
+        self.restoring = False
+        self.designs_view = "Library"
+        self.header_width = 0
+        self.header_heading = True
+        self._marks = None
+
+    # -- header tabs, unsaved marks and Back
+    def open_tab(self, title):
+        """A tab press. Designs returns to the design in hand, and a second press lists them all."""
+        lab = self.lab
+        if lab.section != title and not self.may_leave():
+            return
+        if title == "Library":
+            if lab.section != "Library":
+                if lab.section != "Create" and self.designs_view == "Create":
+                    lab.editor()
+                else:
+                    lab.library()
+        elif lab.section != title:
+            lab.nav_commands[title]()
+
+    def may_leave(self):
+        """Catalogue admin keeps its edits only on the page, so ask before the page goes."""
+        page = getattr(self.lab, "game_page", None)
+        return self.lab.section != "Game buildings" or page is None or page.confirm_discard()
+
+    def leaving(self, section):
+        """Called by the lab before it replaces the open page with ``section``."""
+        lab = self.lab
+        if not self.restoring and lab.section and section != lab.section:
+            self.trail.append(capture_place(lab))
+            del self.trail[:-BACK_DEPTH]
+        if section in ("Library", "Create"):
+            self.designs_view = section
+
+    def go_back(self):
+        lab = self.lab
+        if not self.trail or not self.may_leave():
+            return False
+        place = self.trail.pop()
+        self.restoring = True
+        try:
+            open_place(lab, place)
+        finally:
+            self.restoring = False
+        if lab.section != place["section"]:  # the artist declined to leave
+            self.trail.append(place)
+            return False
+        lab.update_idletasks()  # the rebuilt page needs its scroll ranges first
+        area = lab.workspace if lab.section == "Create" else lab.page
+        for widget, at in zip(scrollers(area), place["scrolls"]):
+            widget.yview_moveto(at)
+        self.refresh_marks(force=True)
+        return True
+
+    def page_label(self, title):
+        return self.lab.nav_labels.get(title, title)
+
+    def tip(self, title):
+        """Tooltip of a tab: its key, and the work that is not saved."""
+        text = f"{self.page_label(title)}   ·   Ctrl+{TABS.index(title) + 1}"
+        names = unsaved_work(self.lab).get(title)
+        return text + (f"\nUnsaved work: {', '.join(names)}" if names else "")
+
+    def more_tip(self):
+        work = unsaved_work(self.lab)
+        rows = [f"{self.page_label(t)}: {', '.join(work[t])}" for t in (*self.overflowed, *MORE_PAGES)
+                if t in work and t != "Create"]
+        return "Unsaved work\n" + "\n".join(rows) if rows else "More pages"
+
+    def back_tip(self):
+        if not self.trail:
+            return "Back   ·   no earlier page yet"
+        return f"Back to {self.page_label(self.trail[-1]['section'])}   ·   Alt+Left"
+
+    def bind_tip(self, widget, text):
+        """A tooltip whose words are read when it opens, for pointer and keyboard alike."""
+        for event in ("<Enter>", "<FocusIn>"):
+            widget.bind(event, lambda _e: _Tooltip.show_for(widget, text()), add="+")
+        for event in ("<Leave>", "<FocusOut>", "<ButtonPress>", "<Unmap>", "<Destroy>"):
+            widget.bind(event, lambda _e: _Tooltip.hide(), add="+")
+
+    def open_tab_id(self):
+        section = self.lab.section
+        return "Library" if section == "Create" else section
+
+    def more_rows(self):
+        lab, work = self.lab, unsaved_work(self.lab)
+        here = lab.section
+
+        def row(title):
+            mark = DIRTY_MARK if title in work else ""
+            marked = title == (here if title in MORE_PAGES else self.open_tab_id())
+            command = lambda: self.open_tab(title)
+            return mark + self.page_label(title), command, marked
+
+        folded = [row(t) for t in TABS if t in self.overflowed]
+        rows = folded + ([None] if folded else []) + [row(t) for t in MORE_PAGES]
+        if "Save copy" in self.overflowed and here == "Create":
+            rows += [None, ("Save copy", lab.nav_commands["Save copy"], False)]
+        return rows
+
+    def open_more(self):
+        _Tooltip.hide()
+        return open_popup(self.lab.more_button, self.more_rows())
+
+    def refresh_marks(self, force=False):
+        """Open page and unsaved work on the header. Writes only when something changed."""
+        lab = self.lab
+        if not getattr(lab, "more_button", None):
+            return
+        work = unsaved_work(lab)
+        key = (lab.section, tuple(sorted(work)), self.overflowed, bool(self.trail))
+        if key == self._marks and not force:
+            return
+        self._marks = key
+        open_id = self.open_tab_id()
+        for title in TABS:
+            self._mark(lab.navigation[title], self.page_label(title), title == open_id, title in work)
+        under_more = (*(t for t in TABS if t in self.overflowed), *MORE_PAGES)
+        self._mark(lab.more_button, "More  ▾", open_id in under_more and open_id != "Library",
+                   any(t in work for t in under_more if t not in ("Create", "Library")))
+        lab.back_nav.configure(state="normal" if self.trail else "disabled")
+        self.fit_header()
+
+    def _mark(self, item, text, is_open, dirty):
+        from . import design_lab as d
+
+        # Open: bold and underlined, so it reads without colour. Unsaved: a dot.
+        item.configure(text=(DIRTY_MARK if dirty else "") + text, bg=d.ACTIVE if is_open else d.CARD,
+                       fg=d.ACCENT if is_open else d.INK,
+                       font=("Segoe UI", 10, "bold underline") if is_open else ("Segoe UI", 10))
 
     # -- center
     def set_center(self, mode):
@@ -738,38 +1149,50 @@ class StudioShell:
         self.fit_header(pixels)
         return self.layout
 
-    def fit_header(self, width):
-        """Fold secondary header actions into the overflow menu before the name or Save clips."""
+    def fit_header(self, width=None):
+        """Fold the last tabs into More before anything on the header clips.
+
+        ``width`` is the window in pixels, so larger text at 150 % folds sooner by itself.
+        """
         lab = self.lab
+        self.header_width = width or self.header_width
+        width = self.header_width
+        if not width:
+            return self.overflowed
         items = dict(lab.navigation)
         items["Save copy"] = lab.save_copy_button
-        for title in OVERFLOW_ORDER:
-            items[title].pack_forget()
-        lab.more_button.pack_forget()
-        hidden = []
+        hidden, heading = [], True
 
         def needed():
-            used = lab.header_title.winfo_reqwidth() + lab.file_actions.winfo_reqwidth() + 60
-            used += sum(item.winfo_reqwidth() + 4 for t, item in lab.navigation.items() if t not in hidden)
-            used += lab.save_copy_button.winfo_reqwidth() if "Save copy" not in hidden else 0
-            return used + (lab.more_button.winfo_reqwidth() if hidden else 0)
+            used = 32 + lab.back_nav.winfo_reqwidth() + 8 + lab.more_button.winfo_reqwidth() + 8
+            used += lab.search_box.winfo_reqwidth() + 8
+            used += lab.header_title.winfo_reqwidth() + 22 if heading else 0
+            used += sum(lab.navigation[t].winfo_reqwidth() + 4 for t in TABS if t not in hidden)
+            if lab.section == "Create":
+                used += lab.title_label.winfo_reqwidth() + 24 + lab.save_button.winfo_reqwidth() + 6
+                used += 0 if "Save copy" in hidden else lab.save_copy_button.winfo_reqwidth() + 6
+            return used
 
         for title in OVERFLOW_ORDER:
             if needed() <= width:
                 break
             hidden.append(title)
-        for title, item in lab.navigation.items():
+            if title == "Save copy" and needed() > width:
+                heading = False  # the window title already says where we are
+        if tuple(hidden) == self.overflowed and heading == self.header_heading:
+            return self.overflowed
+        for title in OVERFLOW_ORDER:
+            items[title].pack_forget()
+        lab.header_title.pack_forget()
+        if heading:
+            lab.header_title.pack(side="left", padx=(0, 22), before=lab.back_nav)
+        for title in TABS[1:]:
             if title not in hidden:
-                item.pack(side="left", padx=(0, SPACE[1]))
+                items[title].pack(side="left", padx=2, before=lab.more_button)
         if "Save copy" not in hidden:
-            lab.save_copy_button.pack(side="right", padx=(SPACE[1], 0), after=lab.save_button)
-        menu = lab.more_menu
-        menu.delete(0, "end")
-        for title in hidden:
-            menu.add_command(label=lab.nav_labels.get(title, title), command=lab.nav_commands[title])
-        if hidden:
-            lab.more_button.pack(side="left", padx=(0, SPACE[1]))
-        self.overflowed = tuple(hidden)
+            lab.save_copy_button.pack(side="right", padx=3, after=lab.save_button)
+        self.overflowed, self.header_heading = tuple(hidden), heading
+        self.refresh_marks()
         return self.overflowed
 
 

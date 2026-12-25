@@ -24,6 +24,8 @@ from .aps_theme import COLOR_MUTED, FONT_HINT, FONT_MONO_SMALL, FONT_UI_BOLD, GA
 from .state import SuiteState
 from .vehicle_families_panel import (
     ENGINE_STATES,
+    GRAMMAR_DIR_REL,
+    JOB_STATUS_LABELS,
     grammar_expected_spread,
     load_vehicle_catalog,
     load_vehicle_family_spec,
@@ -114,18 +116,38 @@ def vehicle_tag_vocabulary_audit(spec: dict[str, Any] | None = None) -> dict[str
 # ---------------------------------------------------------------- generation history
 
 
+def vehicle_spec_family(family_id: str, spec: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The family's entry in the sheet list, or None."""
+    return next((f for f in (spec or {}).get("families", []) if f["family_id"] == family_id), None)
+
+
+def vehicle_sheet_frame(family_id: str, index: int, *, repo: Path | None = None) -> tuple[dict | None, int, int]:
+    """``(sheet, index held to range, sheet count)`` for one family. The sheet is None when it has none."""
+    fam = vehicle_spec_family(family_id, load_vehicle_family_spec(repo=repo))
+    sheets = (fam or {}).get("sheets") or []
+    if not sheets:
+        return None, index, 0
+    index = max(0, min(index, len(sheets) - 1))
+    return sheets[index], index, len(sheets)
+
+
+def vehicle_sheet_tag_line(sheet: dict[str, Any]) -> str:
+    return " / ".join(label for label, _h in vehicle_sheet_tags(sheet))
+
+
 def vehicle_generation_history(
     family_id: str,
     *,
     spec: dict[str, Any] | None = None,
     repo: Path | None = None,
     jobs_dir: Path | None = None,
+    plain: bool = False,
 ) -> list[str]:
-    """Read-only lineage lines, newest decision last."""
+    """Read-only lineage lines, newest decision last. ``plain`` leaves out code names and hashes."""
     root = repo or repo_root()
     if spec is None:
         spec = load_vehicle_family_spec(repo=root) or {}
-    fam = next((f for f in spec.get("families", []) if f["family_id"] == family_id), None)
+    fam = vehicle_spec_family(family_id, spec)
     lines: list[str] = []
     grammar = load_vehicle_grammar_summary(family_id, repo=root)
     if grammar:
@@ -133,27 +155,48 @@ def vehicle_generation_history(
             f"{grammar[k]:.1f} m" for k in ("length_m", "width_m", "height_m") if grammar[k] is not None
         )
         wheels = f", {grammar['wheels']} wheels" if grammar.get("wheels") else ""
-        lines.append(f"Grammar seed {grammar['seed']} · massing {dims}{wheels} ({grammar['path']})")
+        lines.append(
+            f"Shape: {dims}{wheels}"
+            if plain
+            else f"Grammar seed {grammar['seed']} · massing {dims}{wheels} ({grammar['path']})"
+        )
     else:
-        lines.append("No vehicle grammar file — massing proportions unknown")
+        lines.append("No shape file yet" if plain else "No vehicle grammar file — massing proportions unknown")
     if fam is None:
-        lines.append("Not in the family spec — no pinned sheets, no provenance")
+        lines.append(
+            "No sprite sheets have been made for it"
+            if plain
+            else "Not in the family spec — no pinned sheets, no provenance"
+        )
         return lines
     prov = {"legacy_prebaked": "Legacy pre-baked sheets", "keyframe_pack_rebake": "Keyframe-pack re-bake"}
     seed = spec.get("seed")
-    lines.append(
-        f"{prov.get(spec.get('provenance'), spec.get('provenance'))} · "
-        + (f"render seed {seed}" if seed is not None else "no render seed recorded; identity pinned by sha256")
-    )
+    if plain:
+        baked = "Sheets drawn from the shape" if fam.get("bake") else "Sheets made before the Studio"
+        lines.append(baked)
+    else:
+        lines.append(
+            f"{prov.get(spec.get('provenance'), spec.get('provenance'))} · "
+            + (f"render seed {seed}" if seed is not None else "no render seed recorded; identity pinned by sha256")
+        )
     for sh in fam.get("sheets", []):
         tags = ", ".join(label for label, _h in vehicle_sheet_tags(sh))
-        lines.append(f"Sheet {Path(sh['path']).name} · {tags} · sha {sh['sha256'][:10]}")
-    for r in fam.get("engine_reuse", []):
         lines.append(
-            f"Engine reuses {r['reuses_variant']} for {vehicle_tag_label('load_' + r['load'])} · "
-            f"{vehicle_tag_label('light_' + r['lighting'])}"
+            f"Sheet {Path(sh['path']).name} · {tags}" + ("" if plain else f" · sha {sh['sha256'][:10]}")
+        )
+    for r in fam.get("engine_reuse", []):
+        state = f"{vehicle_tag_label('load_' + r['load'])} · {vehicle_tag_label('light_' + r['lighting'])}"
+        source = r["reuses_variant"]
+        lines.append(
+            f"{state}: the game shows the {source.replace('_', ' ')} picture"
+            if plain
+            else f"Engine reuses {source} for {state}"
         )
     job = vehicle_job_status(family_id, jobs_dir=jobs_dir)
+    if plain:
+        word = "none recorded" if job["state"] == "legacy" else JOB_STATUS_LABELS.get(job["state"], job["state"])
+        lines.append(f"Last sheet job: {word}" + (f" — {job['error']}" if job.get("error") else ""))
+        return lines  # The open gaps are the checks' job; the sheet list words them in code names.
     lines.append(f"Bake job: {job['label']}")
     for gap in spec.get("gaps", []):
         if gap.startswith(family_id) or f" {family_id} " in f" {gap} ":
@@ -190,8 +233,12 @@ CHECK_LABELS = {
 }
 
 
-def _check(cid: str, status: str, detail: str) -> dict[str, str]:
-    return {"id": cid, "label": CHECK_LABELS[cid], "status": status, "detail": detail}
+def _check(cid: str, status: str, detail: str, sheet: str | None = None) -> dict[str, str]:
+    """``sheet`` is the repo path of the sheet to look at, when the check is about one."""
+    out = {"id": cid, "label": CHECK_LABELS[cid], "status": status, "detail": detail}
+    if sheet and status in ("fail", "warn"):
+        out["sheet"] = sheet
+    return out
 
 
 def vehicle_promotion_checks(family_id: str, *, repo: Path | None = None) -> dict[str, Any]:
@@ -199,14 +246,21 @@ def vehicle_promotion_checks(family_id: str, *, repo: Path | None = None) -> dic
 
     ``verdict`` ∈ Blocked | Promoted with gaps | Promoted. Any ``fail`` blocks; ``warn`` = player-visible
     gap the engine papers over with reuse. Checks after a failed prerequisite are ``skip``.
+    A vehicle with a shape file and no sheets anywhere is ``shape_only``: the game draws it from its
+    shape, so nothing about sheets blocks it.
     """
     from rust_engine_mcp.validators.atlas_meta import validate_atlas_meta_v2
 
     root = repo or repo_root()
     spec = load_vehicle_family_spec(repo=root) or {}
     catalog = load_vehicle_catalog(spec, repo=root)
-    fam = next((f for f in spec.get("families", []) if f["family_id"] == family_id), None)
+    fam = vehicle_spec_family(family_id, spec)
     cat = catalog.get(family_id)
+    # Only when both lists could be read: an unreadable list must not pass a vehicle.
+    if catalog and fam is None and cat is None and (root / GRAMMAR_DIR_REL / f"{family_id}.ron").is_file():
+        checks = [_check("in_spec", "pass", "No sprite sheets: the game draws it from its shape")]
+        checks += [_check(cid, "skip", "not needed without sprite sheets") for cid in CHECK_ORDER[1:]]
+        return {"family_id": family_id, "verdict": "Promoted", "checks": checks, "shape_only": True}
     row = next((r for r in vehicle_family_rows(repo=root) if r["family_id"] == family_id), None)
     checks: list[dict[str, str]] = []
 
@@ -217,17 +271,23 @@ def vehicle_promotion_checks(family_id: str, *, repo: Path | None = None) -> dic
 
     if fam is not None:
         bad = []
+        bad_paths = []
         for sh in fam["sheets"]:
             p = root / sh["path"]
             if not p.is_file():
                 bad.append(f"{Path(sh['path']).name} missing")
+                bad_paths.append(sh["path"])
             elif hashlib.sha256(p.read_bytes()).hexdigest() != sh["sha256"]:
                 bad.append(f"{Path(sh['path']).name} changed on disk")
-        checks.append(_check("sheets_pinned", "fail" if bad else "pass", "; ".join(bad) or "all match"))
+                bad_paths.append(sh["path"])
+        checks.append(
+            _check("sheets_pinned", "fail" if bad else "pass", "; ".join(bad) or "all match", next(iter(bad_paths), None))
+        )
         qc = vehicle_massing_qc(
             fam, repo=root, expected_spread=grammar_expected_spread(load_vehicle_grammar_summary(family_id, repo=root))
         )
-        checks.append(_check("massing_qc", qc["status"], massing_qc_line(qc)))
+        flagged = next((s["path"] for s in fam["sheets"] for i in qc["issues"] if i.startswith(f"{s['variant']}:")), None)
+        checks.append(_check("massing_qc", qc["status"], massing_qc_line(qc), flagged))
         rep = validate_atlas_meta_v2(root / fam["atlas_meta"])
         checks.append(
             _check("atlas_meta", "pass" if rep.status == "passed" else "fail", str(rep.summary or rep.status))
@@ -270,6 +330,12 @@ def vehicle_promotion_checks(family_id: str, *, repo: Path | None = None) -> dic
         reused = {(r["load"], r["lighting"]) for r in fam.get("engine_reuse", [])}
         full_reused = sorted(f"{a}/{b}" for a, b in reused if a == "full")
         night_reused = sorted(f"{a}/{b}" for a, b in reused if b == "night")
+
+        def stood_in(axis: str, value: str) -> str | None:
+            by_variant = {s["variant"]: s["path"] for s in fam["sheets"]}
+            rows = (r for r in fam.get("engine_reuse", []) if r[axis] == value)
+            return next((by_variant.get(r["reuses_variant"]) for r in rows), None)
+
         checks.append(
             _check(
                 "load_visible",
@@ -277,6 +343,7 @@ def vehicle_promotion_checks(family_id: str, *, repo: Path | None = None) -> dic
                 f"reuses another sheet for {', '.join(full_reused)} — players cannot see cargo"
                 if full_reused
                 else "empty and loaded differ",
+                stood_in("load", "full"),
             )
         )
         checks.append(
@@ -286,6 +353,7 @@ def vehicle_promotion_checks(family_id: str, *, repo: Path | None = None) -> dic
                 f"reuses another sheet for {', '.join(night_reused)} — no lights at night"
                 if night_reused
                 else "own night sheets",
+                stood_in("lighting", "night"),
             )
         )
     else:
@@ -301,6 +369,8 @@ def vehicle_game_read_notes(promotion: dict[str, Any]) -> list[str]:
     """Promote-down / bubble-up lines derived from the gate (studio ⇄ game balance)."""
     by_id = {c["id"]: c for c in promotion["checks"]}
     notes: list[str] = []
+    if promotion.get("shape_only"):
+        return ["No sprite sheets: the game draws this vehicle from its shape."]
     if by_id.get("load_visible", {}).get("status") == "warn":
         notes.append(
             "Bubble up: the game tracks cargo load, but this family shows no difference — author a loaded sheet."
@@ -419,15 +489,11 @@ class VehicleWorkspacePanel(ttk.Frame):
         self._history.insert("1.0", "\n".join(vehicle_generation_history(family_id)))
         self._notes.set("\n".join(vehicle_game_read_notes(promo)))
 
-        spec = load_vehicle_family_spec() or {}
-        fam = next((f for f in spec.get("families", []) if f["family_id"] == family_id), None)
         preview = row.get("atlas_png")
-        self.sheet_count = len(fam.get("sheets") or ()) if fam else 0
-        if fam and fam.get("sheets"):
-            self.sheet_index = min(self.sheet_index, self.sheet_count - 1)
-            first = fam["sheets"][self.sheet_index]
-            preview = first["path"]
-            tags = " / ".join(label for label, _h in vehicle_sheet_tags(first))
+        sheet, self.sheet_index, self.sheet_count = vehicle_sheet_frame(family_id, self.sheet_index)
+        if sheet:
+            preview = sheet["path"]
+            tags = vehicle_sheet_tag_line(sheet)
             self._tags.set(f"Tags: {tags} | Sheet {self.sheet_index + 1}/{self.sheet_count}")
         self._show_preview(preview)
         self._on_log(f"vehicles workspace · {family_id} · {promo['verdict']}")

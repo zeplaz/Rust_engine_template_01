@@ -15,6 +15,7 @@ from rust_engine_mcp import study_equipment as se
 from rust_engine_mcp import study_equipment_browser as eb
 from rust_engine_mcp.study_instances import instances, row_of
 
+from .layer_list import LayerList, LayerView, Row, RowKeys
 from .scrollable import ScrollableFrame
 from .studio_fields import FieldPage
 
@@ -25,6 +26,7 @@ GROUPS = (("parts", "Parts", tuple(kd.SHAPES)), ("ports", "Ports", ("Pipe", "Con
 ARROWS = {"North": (0, -1), "East": (1, 0), "South": (0, 1), "West": (-1, 0)}
 MARKER_COLOURS = {"ports": "#f2b866", "outlets": "#f16a61", "lights": "#ffe08a"}
 CLEARANCE_COLOUR = "#9275c5"
+FIELD_ROWS = (("placement", "Placement"), ("looks", "Looks"), ("simulation", "Simulation"))
 SIMULATION = (("workers_required", "Workers", int), ("power_draw", "Power draw", float),
               ("rated_capacity_per_tick", "Output per tick", float),
               ("install_cost", "Install cost", float), ("install_labour", "Install labour", float))
@@ -35,6 +37,13 @@ def _size(canvas):
     """Canvas size in pixels, or the requested size before it is first shown."""
     width, height = canvas.winfo_width(), canvas.winfo_height()
     return (width, height) if width > 1 and height > 1 else (canvas.winfo_reqwidth(), canvas.winfo_reqheight())
+
+
+class KitLayers:
+    """View state of one open kit. It is kept on the lab, never in the document."""
+
+    def __init__(self, doc):
+        self.doc, self.view, self.ids = doc, LayerView(), RowKeys()
 
 
 def draw_piece(canvas, piece, turn, finish=None):
@@ -231,6 +240,12 @@ class KitEditor(FieldPage):
         self.pending = {}
         self.problems = []
         self.drag = None
+        self.focus_row = None  # a group or field row highlighted in the list, not one part or marker
+        self.where = {}
+        kept = getattr(lab, "kit_layers", None)
+        if kept is None or kept.doc is not self.doc:
+            kept = lab.kit_layers = KitLayers(self.doc)
+        self.kept = kept
         self._build()
         self.refresh()
 
@@ -257,10 +272,12 @@ class KitEditor(FieldPage):
         self._build_publish()
         left = tk.Frame(self, bg=ui.BG)
         left.pack(side="left", fill="y")
-        self.listing = tk.Listbox(left, bg=ui.CARD, fg=ui.INK, selectbackground=ui.ACCENT, selectforeground=ui.BG,
-                                  exportselection=False, width=28, relief="flat", font=("Segoe UI", 10))
-        self.listing.pack(fill="both", expand=True)
-        add = tk.Menubutton(left, text="Add  ▾", bg=ui.CARD, fg=ui.INK, takefocus=1, padx=10, pady=5,
+        below = tk.Frame(left, bg=ui.BG)
+        below.pack(side="bottom", fill="x")
+        self.layers = LayerList(left, ui, self.kept.view, on_select=self.pick_row,
+                                on_visibility=self.draw, on_lock=self.lock_changed)
+        self.layers.pack(fill="both", expand=True)
+        add = tk.Menubutton(below, text="Add  ▾", bg=ui.CARD, fg=ui.INK, takefocus=1, padx=10, pady=5,
                             activebackground=ui.ACTIVE, activeforeground=ui.ACCENT)
         self.add_menu = tk.Menu(add, tearoff=False)
         for group, title, kinds in GROUPS:
@@ -271,7 +288,7 @@ class KitEditor(FieldPage):
             self.add_menu.add_cascade(label=title, menu=sub)
         add.configure(menu=self.add_menu)
         add.pack(fill="x", pady=(6, 2))
-        row = tk.Frame(left, bg=ui.BG)
+        row = tk.Frame(below, bg=ui.BG)
         row.pack(fill="x")
         self.copy_button = ui.button(row, "Duplicate", self.duplicate, pady=3)
         self.copy_button.pack(side="left", fill="x", expand=True, padx=(0, 2))
@@ -301,8 +318,7 @@ class KitEditor(FieldPage):
         self.view.grid(row=0, column=1, sticky="nsew")
         ui.button(views, "Turn view", self.turn_view, pady=3).grid(row=1, column=1, sticky="e", pady=3)
 
-        self.listing.bind("<<ListboxSelect>>", self.pick_row)
-        self.listing.bind("<Delete>", lambda _e: self.remove())
+        self.layers.tree.bind("<Delete>", lambda _e: self.remove())
         self.plan.bind("<Button-1>", self.press)
         self.plan.bind("<B1-Motion>", self.move)
         self.plan.bind("<ButtonRelease-1>", self.release)
@@ -311,7 +327,7 @@ class KitEditor(FieldPage):
         for key, step in (("Left", (-1, 0)), ("Right", (1, 0)), ("Up", (0, -1)), ("Down", (0, 1))):
             self.plan.bind(f"<{key}>", lambda _e, s=step: self.nudge(*s))
         self.plan.bind("<Delete>", lambda _e: self.remove())
-        for widget in (self.plan, self.listing):
+        for widget in (self.plan, self.layers.tree):
             widget.bind("<Control-z>", lambda _e: self.travel(False))
             widget.bind("<Control-y>", lambda _e: self.travel(True))
 
@@ -358,8 +374,10 @@ class KitEditor(FieldPage):
         for child in self.fields.winfo_children():
             child.destroy()
         self.pending.clear()
-        self._row_fields()
-        self._kit_fields()
+        section = self.focus_row.partition("#") if self.focus_row else ("", "", "")
+        if section[0] != "fields":
+            self._row_fields()
+        self._kit_fields(section[2])
 
     def _finishes(self, first):
         return [(first, None)] + [(se.finish_label(m), m) for m in se.finish_choices()]
@@ -368,6 +386,12 @@ class KitEditor(FieldPage):
         group, index = self.selected
         row = self.doc.rows(group)[index]
         edit = lambda changes: self.doc.edit_row(group, index, changes)
+        locked = self.layers.lock_reason(self._key(group, index))
+
+        def shift(changes):
+            if reason := self.layers.lock_reason(self._key(group, index)):
+                raise ValueError(reason)
+            return edit(changes)
         if group == "parts":
             shape, size = next(iter(row["shape"].items()))
             self._heading(f"Part {index + 1}")
@@ -409,15 +433,45 @@ class KitEditor(FieldPage):
                             lambda v: edit({"particles_per_s": v}))
         place = "offset_m" if group == "parts" else "local_m"
         for axis, name in enumerate(("Across (m)", "Along (m)", "Above base (m)")):
-            self._entry(self.fields, name, row[place][axis],
-                        lambda v, a=axis: edit({place: [v if i == a else n for i, n in enumerate(row[place])]}))
+            entry = self._entry(self.fields, name, row[place][axis],
+                                lambda v, a=axis: shift({place: [v if i == a else n
+                                                                 for i, n in enumerate(row[place])]}))
+            if locked:
+                entry.configure(state="disabled")
+        if locked:
+            self.ui.label(self.fields, locked, color=self.ui.WARN, size=9, justify="left",
+                          wraplength=270).pack(fill="x")
 
-    def _kit_fields(self):
+    def _kit_fields(self, only=""):
+        """The kit's own values: every section, or the one picked under Fields."""
+        if only in ("", "placement"):
+            self._placement_fields()
+        if only in ("", "looks"):
+            self._looks_fields()
+        if only in ("", "simulation"):
+            self._simulation_fields()
+
+    def _placement_fields(self):
         doc, piece = self.doc, self.doc.piece
         w, d = piece["footprint_bays"]
         self._heading("Placement")
-        self._entry(self.fields, "Width (bays)", w, lambda v: doc.resize(v, piece["footprint_bays"][1]), kind=int)
-        self._entry(self.fields, "Depth (bays)", d, lambda v: doc.resize(piece["footprint_bays"][0], v), kind=int)
+        held = self._resize_block()
+
+        def resize(width, depth):
+            if reason := self._resize_block():
+                raise ValueError(reason)
+            return doc.resize(width, depth)
+
+        for entry in (
+                self._entry(self.fields, "Width (bays)", w,
+                            lambda v: resize(v, piece["footprint_bays"][1]), kind=int),
+                self._entry(self.fields, "Depth (bays)", d,
+                            lambda v: resize(piece["footprint_bays"][0], v), kind=int)):
+            if held:
+                entry.configure(state="disabled")
+        if held:
+            self.ui.label(self.fields, held, color=self.ui.WARN, size=9, justify="left",
+                          wraplength=270).pack(fill="x")
         self._entry(self.fields, "Overall height (m)", piece["game_height_m"], lambda v: doc.set_field("game_height_m", v))
         self.ui.button(self.fields, "Match height to parts", lambda: self.apply(doc.match_height),
                        pady=2).pack(anchor="e", pady=2)
@@ -430,6 +484,9 @@ class KitEditor(FieldPage):
         if doc.base:
             self.ui.label(self.fields, "Leave clearance empty to follow the building's recipe.", size=9,
                           color=self.ui.MUTED, justify="left", wraplength=270).pack(fill="x")
+
+    def _looks_fields(self):
+        doc, piece = self.doc, self.doc.piece
         self._heading("Looks")
         self._choice(self.fields, "Body finish", piece.get("material"), self._finishes("Plain colour"),
                      lambda v: doc.set_field("material", v))
@@ -438,6 +495,9 @@ class KitEditor(FieldPage):
         self._choice(self.fields, "Breaks like", piece["damage"],
                      [("Open frame", "OpenFrame"), ("Pressure vessel", "PressureVessel"), ("Tank", "Tank"),
                       ("Building", "Building")], lambda v: doc.set_field("damage", v))
+
+    def _simulation_fields(self):
+        doc, piece = self.doc, self.doc.piece
         self._heading("Simulation", "These numbers change play once a building using this kit is published.")
         for key, name, kind in SIMULATION:
             self._entry(self.fields, name, piece.get(key), lambda v, k=key: doc.set_field(k, v),
@@ -462,17 +522,22 @@ class KitEditor(FieldPage):
         if self.flush():
             index = self.apply(lambda: self.doc.add(group, kind))
             if index is not None:
-                self.selected = (group, index)
+                self.selected, self.focus_row = (group, index), None
 
     def duplicate(self):
-        if self.flush():
+        if self._one_row() and self.flush():
             group, index = self.selected
             new = self.apply(lambda: self.doc.duplicate(group, index))
             if new is not None:
                 self.selected = (group, new)
 
     def remove(self):
+        if not self._one_row():
+            return
         group, index = self.selected
+        if reason := self.layers.lock_reason(self._key(group, index)):
+            self.message.configure(text=reason)
+            return
         self.pending.clear()
         self.apply(lambda: self.doc.remove(group, index))
 
@@ -481,7 +546,15 @@ class KitEditor(FieldPage):
         self.apply(self.doc.redo if redo else self.doc.undo)
 
     def nudge(self, dx, dy):
+        if not self._one_row():
+            return "break"
         group, index = self.selected
+        key = self._key(group, index)
+        reason = self.layers.lock_reason(key) or (
+            "Hidden: show it in the list before moving it." if self.layers.hidden(key) else "")
+        if reason:
+            self.message.configure(text=reason)
+            return "break"
         x, y, _ = self.doc.rows(group)[index]["offset_m" if group == "parts" else "local_m"]
         if self.flush():
             self.doc.move(group, index, x + dx * .25, y + dy * .25, merge=("nudge", group, index))
@@ -493,21 +566,75 @@ class KitEditor(FieldPage):
         self.draw()
 
     def select(self, group, index):
-        if (group, index) != self.selected and self.flush():
-            self.selected = (group, index)
+        if ((group, index) != self.selected or self.focus_row) and self.flush():
+            self.selected, self.focus_row = (group, index), None
+            self.message.configure(text="")
             self.refresh()
 
-    def pick_row(self, _event):
-        picked = self.listing.curselection()
-        if picked and self.entries[picked[0]]:
-            self.select(*self.entries[picked[0]])
-        else:
-            self._mark_row()
+    def pick_row(self, key):
+        """The list highlight moved to a part, a marker, a group or a field section."""
+        if key in self.where:
+            self.select(*self.where[key])
+        elif self.flush():
+            self.focus_row = key
+            self.message.configure(text="")
+            self.refresh()
+            return
+        if not self.focus_row and self.where.get(key) != self.selected:
+            self.layers.select(self._key(*self.selected))
 
     def pick_problem(self, _event):
         picked = self.problem_list.curselection()
         if picked and picked[0] < len(self.problems) and self.problems[picked[0]].group:
             self.select(self.problems[picked[0]].group, self.problems[picked[0]].index)
+
+    # ---- layers --------------------------------------------------------------------------
+
+    def _key(self, group, index):
+        """The list key of a part or marker. It follows the row through edits."""
+        return self.kept.ids.keys(group, self.doc.rows(group))[index]
+
+    def _fill_layers(self):
+        rows, self.where = [], {}
+        for group, title, _ in GROUPS:
+            items = self.doc.rows(group)
+            rows.append(Row(group, title))
+            for i, (key, item) in enumerate(zip(self.kept.ids.keys(group, items), items)):
+                if group == "parts":
+                    name = next(iter(item["shape"]))
+                    rgb = se.finish_rgb(item.get("material") or self.doc.piece.get("material"))
+                    colour = "#%02x%02x%02x" % tuple(rgb)
+                else:
+                    name = item.get(kd.MARKER_ID.get(group, "")) or item["kind"]
+                    colour = MARKER_COLOURS[group]
+                rows.append(Row(key, f"{i + 1}   {name}", group, colour))
+                self.where[key] = (group, i)
+        rows.append(Row("fields", "Fields", show=False, lock=False, only=False))
+        rows += [Row(f"fields#{key}", title, "fields", show=False, lock=False, only=False) for key, title in FIELD_ROWS]
+        self.layers.set_rows(rows, self.focus_row or self._key(*self.selected))
+
+    def _shown(self, group):
+        """``(index, row)`` of the rows the previews draw."""
+        rows = self.doc.rows(group)
+        keys = self.kept.ids.keys(group, rows)
+        return [(i, row) for i, row in enumerate(rows) if not self.layers.hidden(keys[i])]
+
+    def _resize_block(self):
+        """Resizing recentres everything, so one locked row holds the footprint."""
+        if any(self.layers.locked(key) for key in self.where):
+            return "Locked rows would move. Unlock them to change the footprint."
+        return ""
+
+    def _one_row(self):
+        if not self.focus_row:
+            return True
+        self.message.configure(text="Pick one part or marker in the list first.")
+        return False
+
+    def lock_changed(self):
+        if self.flush():
+            self.message.configure(text="")
+            self.refresh()
 
     # ---- plan ----------------------------------------------------------------------------
 
@@ -525,13 +652,13 @@ class KitEditor(FieldPage):
         scale, ox, oy = self._frame()
         near, inside = [], []
         for group in MARKER_COLOURS:
-            for i, row in enumerate(self.doc.rows(group)):
+            for i, row in self._shown(group):
                 x, y, _ = row["local_m"]
                 gap = max(abs(ox + x * scale - px), abs(oy + y * scale - py))
                 if gap <= 7:
                     near.append((gap, (group, i)))
         x, y = (px - ox) / scale, (py - oy) / scale
-        for i, part in enumerate(self.doc.parts()):
+        for i, part in self._shown("parts"):
             x0, y0, x1, y1, _ = pk.shape_extent(part["shape"], tuple(part["offset_m"]))
             if x0 <= x <= x1 and y0 <= y <= y1:
                 inside.append(((x1 - x0) * (y1 - y0), ("parts", i)))
@@ -546,6 +673,9 @@ class KitEditor(FieldPage):
         frame = scale, ox, oy = self._frame()
         w, d = self.doc.piece["footprint_bays"]
         if abs(ox + w * pk.BAY_M * scale - event.x) <= 8 and abs(oy + d * pk.BAY_M * scale - event.y) <= 8:
+            if reason := self._resize_block():
+                self.message.configure(text=reason)
+                return
             self.doc.seal()
             self.drag = dict(frame=frame, corner=True)
             return
@@ -553,6 +683,9 @@ class KitEditor(FieldPage):
         if not hit:
             return
         self.select(*hit)
+        if reason := self.layers.lock_reason(self._key(*hit)):
+            self.message.configure(text=reason)
+            return
         x, y, _ = self.doc.rows(hit[0])[hit[1]]["offset_m" if hit[0] == "parts" else "local_m"]
         self.doc.seal()
         self.drag = dict(frame=frame, row=hit, grab=(x - (event.x - ox) / scale, y - (event.y - oy) / scale))
@@ -598,7 +731,7 @@ class KitEditor(FieldPage):
             canvas.create_rectangle(px(-r), py(-r), px(w + r), py(d + r), outline=CLEARANCE_COLOUR, dash=(4, 3))
         try:
             tops = [(pk.shape_extent(part["shape"], tuple(part["offset_m"])), i, part)
-                    for i, part in enumerate(self.doc.parts())]
+                    for i, part in self._shown("parts")]
         except (TypeError, KeyError):
             tops = []
         for (x0, y0, x1, y1, _), i, part in sorted(tops, key=lambda row: row[0][4]):
@@ -610,7 +743,7 @@ class KitEditor(FieldPage):
             make(px(x0), py(y0), px(x1), py(y1), fill="#%02x%02x%02x" % tuple(rgb),
                  outline=ui.ACCENT if chosen else ui.WARN if not fits else ui.BG, width=3 if chosen else 2 if not fits else 1)
         for group, colour in MARKER_COLOURS.items():
-            for i, row in enumerate(piece.get(group, [])):
+            for i, row in self._shown(group):
                 x, y = px(row["local_m"][0]), py(row["local_m"][1])
                 dx, dy = ARROWS.get(row.get("facing"), (0, 0))
                 if dx or dy:
@@ -620,7 +753,9 @@ class KitEditor(FieldPage):
                                    outline=ui.INK if size == 6 else ui.BG, width=2 if size == 6 else 1)
         canvas.create_rectangle(px(w) - 5, py(d) - 5, px(w) + 5, py(d) + 5, fill=ui.ACCENT, outline=ui.BG)
         try:
-            draw_piece(self.view, piece, self.turn)
+            seen = dict(piece, primitive={"Group": [part for _, part in self._shown("parts")]},
+                        **{group: [row for _, row in self._shown(group)] for group in MARKER_COLOURS})
+            draw_piece(self.view, seen, self.turn)
         except (TypeError, KeyError, ZeroDivisionError, OverflowError):
             self.view.delete("all")
             self.view.create_text(12, 12, anchor="nw", fill=ui.WARN, text="Fix the marked part to see it in 3D.")
@@ -633,21 +768,7 @@ class KitEditor(FieldPage):
         group, index = self.selected
         count = len(self.doc.rows(group))
         self.selected = (group, min(index, count - 1)) if count else ("parts", 0)
-        self.entries, shown = [], []
-        for key, title, _ in GROUPS:
-            shown.append(title.upper())
-            self.entries.append(None)
-            for i, row in enumerate(self.doc.rows(key)):
-                name = next(iter(row["shape"])) if key == "parts" else \
-                    row.get(kd.MARKER_ID.get(key, "")) or row["kind"]
-                shown.append(f"   {i + 1}   {name}")
-                self.entries.append((key, i))
-        self.listing.delete(0, "end")
-        self.listing.insert("end", *shown)
-        for i, entry in enumerate(self.entries):
-            if entry is None:
-                self.listing.itemconfigure(i, foreground=self.ui.MUTED)
-        self._mark_row()
+        self._fill_layers()
         self.build_fields()
         self.draw()
         self.problems = self.doc.problems(self.kits)
@@ -658,15 +779,12 @@ class KitEditor(FieldPage):
         source = f"from {se.piece_label(self.doc.base['piece_id'])}" if self.doc.base else "new kit"
         self.title.configure(text=f"{self.doc.name or 'Unsaved draft'}{' *' if self.doc.dirty else ''}   ·   {source}")
         for item, on in ((self.undo_button, self.doc.can_undo), (self.redo_button, self.doc.can_redo),
-                         (self.remove_button, self.selected[0] != "parts" or len(self.doc.parts()) > 1)):
+                         (self.copy_button, not self.focus_row),
+                         (self.remove_button, not self.focus_row
+                          and not self.layers.locked(self._key(*self.selected))
+                          and (self.selected[0] != "parts" or len(self.doc.parts()) > 1))):
             item.configure(state="normal" if on else "disabled")
         self.gate()
-
-    def _mark_row(self):
-        self.listing.selection_clear(0, "end")
-        row = self.entries.index(self.selected)
-        self.listing.selection_set(row)
-        self.listing.see(row)
 
     def gate(self):
         """Enable publishing, or say what is missing."""
@@ -735,6 +853,7 @@ class KitEditor(FieldPage):
         self.lab.kit_doc = kd.KitDocument.from_kit(se.library()[0], pid)
         self.lab.kit_doc.path, self.lab.kit_doc.name = path, name
         self.lab.kit_doc._saved = (self.lab.kit_doc.piece, name)
+        self.kept.doc = self.lab.kit_doc  # the same kit goes on, so the view stays
         self.lab.kit_instance = None
         page = open_kits(self.lab)
         page.message.configure(text="\n".join(lines))
