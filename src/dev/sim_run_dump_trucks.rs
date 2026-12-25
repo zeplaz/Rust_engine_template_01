@@ -432,14 +432,15 @@ pub fn dump_ai_lot_requests_section(arm: Res<SimDumpArm>, log: Res<AiLotRequestL
 
 /// Events kept of trucks that appear, vanish or hop on screen.
 const FLICKER_EVENTS: usize = 600;
-/// A move this long (m) between two frames is a hop, not driving.
+/// Longest drive in one sim step (m). A frame may cover several steps, and the drawn place may lag
+/// one step behind; a longer move than that is a hop, not driving.
 const HOP_M: f32 = 12.0;
 
 /// Trucks drawn from one frame to the next: when one is hidden, shown again or hops, and what its
 /// order says at that moment (TRK-1).
 #[derive(Resource, Debug, Default)]
 pub struct TruckFlickerLog {
-    last: BTreeMap<u32, (bool, Vec2)>,
+    last: BTreeMap<u32, (bool, Vec2, u64)>,
     counts: BTreeMap<u32, [u32; 2]>,
     events: VecDeque<Value>,
 }
@@ -460,10 +461,11 @@ fn sample_truck_flicker(
     for (p, tf, in_shed) in &trucks {
         let id = p.vehicle_id.0;
         let (shown, at) = (!in_shed, tf.translation.truncate());
-        let Some((was_shown, was_at)) = log.last.insert(id, (shown, at)) else {
+        let Some((was_shown, was_at, was_step)) = log.last.insert(id, (shown, at, clock.steps)) else {
             continue;
         };
-        let hop = shown && was_shown && at.distance(was_at) > HOP_M;
+        let steps = clock.steps.saturating_sub(was_step) + 1;
+        let hop = shown && was_shown && at.distance(was_at) > HOP_M * steps as f32;
         if shown == was_shown && !hop {
             continue;
         }
