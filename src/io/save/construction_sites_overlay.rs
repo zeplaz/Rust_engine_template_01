@@ -4,6 +4,7 @@ use std::path::Path;
 
 use bevy::prelude::*;
 use crate::construction::studio_equipment_state::StudioEquipmentState;
+use crate::construction::DamControl;
 use crate::economy::petroleum_inventory::CrudeGrade;
 use crate::economy::refinery_operation::{PendingRefineryFeeds, RefineryOperation};
 use serde::{Deserialize, Serialize};
@@ -30,6 +31,38 @@ fn default_package_revision() -> u32 {
 pub struct ConstructionSitesOverlaySnapshot {
     pub schema_version: u32,
     pub sites: Vec<SavedConstructionSite>,
+}
+
+/// The player's gate, outlet and turbine settings of one dam.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct SavedDamControl {
+    pub gate_open01: f32,
+    pub outlet_open01: f32,
+    pub mid_outlet_open01: f32,
+    /// Per unit: (setpoint m3/s, available 0..1).
+    pub turbines: Vec<(f32, f32)>,
+}
+
+impl SavedDamControl {
+    fn capture(control: &DamControl) -> Self {
+        Self {
+            gate_open01: control.gate_open01,
+            outlet_open01: control.outlet_open01,
+            mid_outlet_open01: control.mid_outlet_open01,
+            turbines: control.turbines.iter().map(|t| (t.setpoint_m3s, t.available01)).collect(),
+        }
+    }
+
+    fn restore_into(&self, control: &mut DamControl) {
+        control.gate_open01 = self.gate_open01;
+        control.outlet_open01 = self.outlet_open01;
+        control.mid_outlet_open01 = self.mid_outlet_open01;
+        for (unit, &(setpoint, available)) in control.turbines.iter_mut().zip(&self.turbines) {
+            unit.setpoint_m3s = setpoint;
+            unit.available01 = available;
+        }
+        control.sync_turbine_aggregate();
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -66,6 +99,9 @@ pub struct SavedConstructionSite {
     /// Queued repair jobs are not saved: no materials are consumed before work starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refinery_feed: Option<CrudeGrade>,
+    /// Dam sites only; absent in older saves (the dam keeps its default settings).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dam_control: Option<SavedDamControl>,
     pub concrete_required: f32,
     pub steel_required: f32,
     pub fuel_required: f32,
@@ -244,6 +280,7 @@ impl ConstructionSitesOverlaySnapshot {
                 concrete_required: m.concrete_required,
                 equipment_state: equipment.cloned(),
                 refinery_feed: None,
+                dam_control: None,
                 steel_required: m.steel_required,
                 fuel_required: m.fuel_required,
                 machinery_required: m.machinery_required,
@@ -338,6 +375,7 @@ pub fn write_construction_sites_overlay_on_save_flush(
         Option<&StudioEquipmentState>,
     )>,
     refineries: Query<(&ConstructionSite, &RefineryOperation)>,
+    dams: Query<(&ConstructionSite, &DamControl)>,
 ) {
     if !flush.0 {
         return;
@@ -346,6 +384,11 @@ pub fn write_construction_sites_overlay_on_save_flush(
     for (site, op) in &refineries {
         if let Some(row) = snap.sites.iter_mut().find(|row| row.site_id == site.site_id) {
             row.refinery_feed = Some(op.feed);
+        }
+    }
+    for (site, control) in &dams {
+        if let Some(row) = snap.sites.iter_mut().find(|row| row.site_id == site.site_id) {
+            row.dam_control = Some(SavedDamControl::capture(control));
         }
     }
     let path = settings.bundle_dir.join(CONSTRUCTION_SITES_OVERLAY_REL_PATH);
@@ -366,30 +409,51 @@ pub struct ConstructionSitesHydrateState {
     pub hydrated: bool,
 }
 
+type HydrateSiteData = (
+    &'static mut ConstructionSite,
+    Option<&'static mut SiteResourceManifest>,
+    Option<&'static mut StudioEquipmentState>,
+    Option<&'static mut DamControl>,
+);
+
+/// A dam gets its `DamControl` a frame after its commit: each row waits until it is there.
+fn apply_saved_dam_controls(pending: &mut Vec<(u64, SavedDamControl)>, sites: &mut Query<HydrateSiteData>) {
+    if pending.is_empty() {
+        return;
+    }
+    for (site, _, _, control) in sites.iter_mut() {
+        let Some(mut control) = control else {
+            continue;
+        };
+        if let Some(i) = pending.iter().position(|(id, _)| *id == site.site_id) {
+            pending.swap_remove(i).1.restore_into(&mut control);
+        }
+    }
+}
+
 /// Re-commit saved sites through the construction funnel, then patch phase/materials.
 pub fn try_hydrate_construction_sites_on_bundle_dir(
     settings: Option<Res<crate::io::save::WorldSaveBundleSettings>>,
     mut state: ResMut<ConstructionSitesHydrateState>,
     mut commits: MessageWriter<CommitConstructionSiteEvent>,
     mut book: Option<ResMut<SiteConstructionBook>>,
-    mut sites: Query<(
-        &mut ConstructionSite,
-        Option<&mut SiteResourceManifest>,
-        Option<&mut StudioEquipmentState>,
-    )>,
+    mut sites: Query<HydrateSiteData>,
     catalog: Option<Res<BuildingDefinitionRegistry>>,
     mut pending_feeds: Option<ResMut<PendingRefineryFeeds>>,
+    mut pending_dams: Local<Vec<(u64, SavedDamControl)>>,
 ) {
     let Some(settings) = settings else {
         return;
     };
     let bundle = settings.bundle_dir.clone();
     if state.last_bundle_dir.as_ref() == Some(&bundle) && state.hydrate_attempted {
+        apply_saved_dam_controls(&mut pending_dams, &mut sites);
         return;
     }
     state.last_bundle_dir = Some(bundle.clone());
     state.hydrate_attempted = true;
     state.hydrated = false;
+    pending_dams.clear();
     let path = bundle.join(CONSTRUCTION_SITES_OVERLAY_REL_PATH);
     if !path.is_file() {
         return;
@@ -425,19 +489,24 @@ pub fn try_hydrate_construction_sites_on_bundle_dir(
         if let (Some(feed), Some(pending)) = (row.refinery_feed, pending_feeds.as_mut()) {
             pending.0.insert(row.site_id, feed);
         }
-        if let Some(book) = book.as_mut() {
-            book.by_site.insert(
-                SiteId(row.site_id),
-                SiteConstructionStatus {
-                    phase: parse_site_phase(&row.phase),
-                    progress: row.operational_readiness.clamp(0.0, 1.0),
-                },
-            );
+        if let Some(control) = &row.dam_control {
+            pending_dams.push((row.site_id, control.clone()));
         }
     }
     // Patch live site components that already exist (same-session reload).
-    for (mut site, manifest, equipment) in &mut sites {
+    for (mut site, manifest, equipment, _) in &mut sites {
         if let Some(row) = snap.sites.iter().find(|r| r.site_id == site.site_id) {
+            // Only for a site that is already here: the commit refuses an id the book holds,
+            // and writes the row of a new site itself.
+            if let Some(book) = book.as_mut() {
+                book.by_site.insert(
+                    SiteId(row.site_id),
+                    SiteConstructionStatus {
+                        phase: parse_site_phase(&row.phase),
+                        progress: row.operational_readiness.clamp(0.0, 1.0),
+                    },
+                );
+            }
             site.phase = parse_site_phase(&row.phase);
             site.operational_readiness = row.operational_readiness;
             if let (Some(mut equipment), Some(saved)) = (equipment, &row.equipment_state) {
@@ -459,6 +528,7 @@ pub fn try_hydrate_construction_sites_on_bundle_dir(
             }
         }
     }
+    apply_saved_dam_controls(&mut pending_dams, &mut sites);
     for ((variant, from, to, reason), count) in recalls {
         info!(
             target: "save::sites",
@@ -754,6 +824,96 @@ mod tests {
 
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    fn dam_site(site_id: u64) -> ConstructionSite {
+        ConstructionSite {
+            site_id,
+            owner: Entity::PLACEHOLDER,
+            archetype: SiteArchetype::Dam,
+            phase: SiteConstructionPhase::Operational,
+            operational_readiness: 1.0,
+        }
+    }
+
+    fn load_app(dir: &Path) -> App {
+        let mut app = App::new();
+        app.add_message::<CommitConstructionSiteEvent>()
+            .insert_resource(crate::io::save::WorldSaveBundleSettings { bundle_dir: dir.to_path_buf() })
+            .init_resource::<ConstructionSitesHydrateState>()
+            .init_resource::<SiteConstructionBook>()
+            .add_systems(Update, try_hydrate_construction_sites_on_bundle_dir);
+        app
+    }
+
+    #[test]
+    fn dam_settings_come_back_once_the_loaded_dam_exists() {
+        let dir = std::env::temp_dir().join(format!("dam_control_save_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut set = DamControl {
+            gate_open01: 0.9,
+            outlet_open01: 0.1,
+            mid_outlet_open01: 0.6,
+            ..DamControl::default()
+        };
+        set.turbines[1].setpoint_m3s = 40.0;
+        set.turbines[1].available01 = 0.5;
+        set.sync_turbine_aggregate();
+
+        let mut save = App::new();
+        save.insert_resource(crate::io::save::SaveFlushRequested(true))
+            .insert_resource(crate::io::save::WorldSaveBundleSettings { bundle_dir: dir.clone() })
+            .add_systems(Update, write_construction_sites_overlay_on_save_flush);
+        for (id, control) in [(1u64, set.clone()), (2, DamControl::default())] {
+            let footprint = SiteFootprint {
+                tiles: vec![IVec2::new(10 * id as i32, 20)],
+                layer: LayerType::Surface,
+            };
+            save.world_mut().spawn((dam_site(id), footprint, control));
+        }
+        save.update();
+
+        let mut load = load_app(&dir);
+        load.update();
+        // A new site's book row is the commit's to write; a row here makes it refuse the site.
+        assert!(load.world().resource::<SiteConstructionBook>().by_site.is_empty());
+
+        // The commit spawns the sites; the dam control is attached after that.
+        let first = load.world_mut().spawn(dam_site(1)).id();
+        let second = load.world_mut().spawn(dam_site(2)).id();
+        load.update();
+        load.world_mut().entity_mut(first).insert(DamControl::default());
+        load.world_mut().entity_mut(second).insert(DamControl::default());
+        load.update();
+
+        let got = load.world().get::<DamControl>(first).unwrap();
+        assert_eq!(SavedDamControl::capture(got), SavedDamControl::capture(&set));
+        assert_eq!(got.turbine_setpoint_m3s, 20.0);
+        let got = load.world().get::<DamControl>(second).unwrap();
+        assert_eq!(SavedDamControl::capture(got), SavedDamControl::capture(&DamControl::default()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_save_without_dam_settings_still_loads() {
+        let dir = std::env::temp_dir().join(format!("dam_control_old_save_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let row = legacy_row();
+        assert!(row.dam_control.is_none());
+        let snap = ConstructionSitesOverlaySnapshot {
+            schema_version: CONSTRUCTION_SITES_SCHEMA_V1,
+            sites: vec![row],
+        };
+        write_construction_sites_ron(dir.join(CONSTRUCTION_SITES_OVERLAY_REL_PATH), &snap).unwrap();
+
+        let mut load = load_app(&dir);
+        let dam = load.world_mut().spawn((dam_site(7), DamControl::default())).id();
+        load.update();
+
+        assert!(load.world().resource::<ConstructionSitesHydrateState>().hydrated);
+        let got = load.world().get::<DamControl>(dam).unwrap();
+        assert_eq!(SavedDamControl::capture(got), SavedDamControl::capture(&DamControl::default()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
