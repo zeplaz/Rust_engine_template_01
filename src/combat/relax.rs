@@ -165,27 +165,6 @@ impl DenseRelax {
         Self { x0, y0, w, h, cells }
     }
 
-    /// Hash of every input the step reads (control, presence, supply bits of each cell, and
-    /// which cells exist). Equal signatures mean an identical pass.
-    fn signature(&self) -> u64 {
-        // Three independent chains, two slots at a time: most of a settled map's cost was this hash.
-        let mix = |h: u64, v: u64| (h.rotate_left(5) ^ v).wrapping_mul(0x517C_C1B7_2722_0A95);
-        let pair = |v: &[f32]| u64::from(v[0].to_bits()) << 32 | v.get(1).map_or(0, |b| u64::from(b.to_bits()));
-        let (mut a, mut b, mut c) = ((self.w as u64) << 32 ^ self.h as u64, 1_u64, 2_u64);
-        for cell in &self.cells {
-            let Some(cell) = cell else {
-                a = mix(a, u64::MAX);
-                continue;
-            };
-            for ((x, y), z) in cell.control.chunks(2).zip(cell.presence.chunks(2)).zip(cell.supply.chunks(2)) {
-                a = mix(a, pair(x));
-                b = mix(b, pair(y));
-                c = mix(c, pair(z));
-            }
-        }
-        mix(mix(a, b), c)
-    }
-
     fn get(&self, x: i32, y: i32) -> Option<RelaxCell> {
         if x < self.x0 || y < self.y0 {
             return None;
@@ -236,6 +215,81 @@ impl DenseRelax {
             }
         }
     }
+}
+
+fn mix(h: u64, v: u64) -> u64 {
+    (h.rotate_left(5) ^ v).wrapping_mul(0x517C_C1B7_2722_0A95)
+}
+
+/// Hash a run of slot values on four independent chains, two values per step.
+fn absorb(lanes: &mut [u64; 4], values: &[f32]) {
+    for block in values.chunks_exact(8) {
+        for (lane, v) in lanes.iter_mut().zip(block.chunks_exact(2)) {
+            *lane = mix(*lane, u64::from(v[0].to_bits()) << 32 | u64::from(v[1].to_bits()));
+        }
+    }
+}
+
+/// Stamp of every input chunk `c`'s pass reads: control and supply of the chunk and its 1-tile halo,
+/// which of those cells exist, and the presence on them. Reads the overlays in place (`near` is the
+/// 3x3 around `c`, row by row), so a settled chunk costs no box.
+fn input_signature(
+    c: (i32, i32),
+    chunk: (i32, i32),
+    near: &[Option<&ChunkStrategicOverlay>; 9],
+    presence: &BTreeMap<(i32, i32), SlotControl>,
+) -> u64 {
+    let (x0, y0) = (c.0 * chunk.0 - 1, c.1 * chunk.1 - 1);
+    let (x1, y1) = (x0 + chunk.0 + 2, y0 + chunk.1 + 2);
+    let mut lanes = [1_u64, 2, 3, 4];
+    for (i, ov) in near.iter().enumerate() {
+        let Some(ov) = ov else {
+            lanes[0] = mix(lanes[0], u64::MAX - i as u64);
+            continue;
+        };
+        let (cw, ch) = (ov.size.x.max(1) as i32, ov.size.y.max(1) as i32);
+        let (ox, oy) = (ov.chunk_coord.x * cw, ov.chunk_coord.y * ch);
+        let (from, to) = (ox.max(x0), (ox + cw).min(x1));
+        if from >= to {
+            continue;
+        }
+        for y in oy.max(y0)..(oy + ch).min(y1) {
+            let start = ((y - oy) * cw + (from - ox)) as usize;
+            let end = start + (to - from) as usize;
+            absorb(&mut lanes, ov.faction_control[start..end].as_flattened());
+            absorb(&mut lanes, ov.logistics_strength[start..end].as_flattened());
+        }
+    }
+    for x in x0..x1 {
+        for (&(px, py), p) in presence.range((x, y0)..(x, y1)) {
+            let (dx, dy) = (px.div_euclid(chunk.0) - c.0 + 1, py.div_euclid(chunk.1) - c.1 + 1);
+            // Presence on a tile with no overlay is not an input.
+            if near[(dy * 3 + dx) as usize].is_none() {
+                continue;
+            }
+            lanes[0] = mix(lanes[0], u64::from(px as u32) << 32 | u64::from(py as u32));
+            absorb(&mut lanes, p);
+        }
+    }
+    lanes.into_iter().fold(0, mix)
+}
+
+/// The box to relax for chunk `c` with its input stamp, or `None` while `c` stays settled under
+/// the `settled` stamp (decided before anything is allocated or copied).
+fn unsettled_box(
+    c: (i32, i32),
+    chunk: (i32, i32),
+    near: &[Option<&ChunkStrategicOverlay>; 9],
+    presence: &BTreeMap<(i32, i32), SlotControl>,
+    settled: Option<u64>,
+) -> Option<(u64, DenseRelax)> {
+    let sig = input_signature(c, chunk, near, presence);
+    if settled == Some(sig) {
+        return None;
+    }
+    let (x0, y0) = (c.0 * chunk.0 - 1, c.1 * chunk.1 - 1);
+    let (w, h) = ((chunk.0 + 2) as usize, (chunk.1 + 2) as usize);
+    Some((sig, DenseRelax::from_box(x0, y0, w, h, near.iter().flatten().copied(), presence)))
 }
 
 /// One tile's next control from its own state and its present 4-neighbours (unchanged maths).
@@ -373,6 +427,31 @@ fn add_zone_presence(z: &Zone, out: &mut BTreeMap<(i32, i32), SlotControl>) {
     }
 }
 
+/// Presence projected from the Control zones, reused until one of them changes.
+#[derive(Default)]
+pub struct PresenceCache {
+    /// Every input of the projection, in projection order.
+    zones: Vec<(IVec2, u32, u32, usize)>,
+    tiles: BTreeMap<(i32, i32), SlotControl>,
+}
+
+impl PresenceCache {
+    fn refresh(&mut self, control: &[&Zone]) {
+        let key: Vec<_> = control
+            .iter()
+            .map(|z| (z.center_tile, z.radius_tiles.to_bits(), z.intensity.to_bits(), z.faction_slot as usize))
+            .collect();
+        if key == self.zones {
+            return;
+        }
+        self.tiles.clear();
+        for z in control {
+            add_zone_presence(z, &mut self.tiles);
+        }
+        self.zones = key;
+    }
+}
+
 /// Chunks with control in them, plus their 8 neighbours (where control can spill next).
 fn active_chunks<'a>(
     overlays: impl Iterator<Item = &'a ChunkStrategicOverlay>,
@@ -411,6 +490,7 @@ pub fn control_relaxation_system(
     zones: Query<&Zone>,
     mut overlays: Query<(Entity, &mut ChunkStrategicOverlay)>,
     hitch: Option<Res<crate::render::FrameHitchLog>>,
+    mut cache: Local<PresenceCache>,
 ) {
     let _perf = crate::render::PerfScope::new("upd_control_relax");
     let Some(time) = time else { return };
@@ -420,19 +500,17 @@ pub fn control_relaxation_system(
     else {
         return;
     };
-    // Nothing is due yet: skip the presence projection and the chunk index too.
+    // Nothing is due yet: skip the presence check and the chunk index too.
     if let Some(front) = state.queue.front() {
         let last = state.chunk_micros.get(front).copied().unwrap_or(now);
         if state.pops_to_rescan > 0 && now.saturating_sub(last) < step_micros {
             return;
         }
     }
-    let mut presence: BTreeMap<(i32, i32), SlotControl> = BTreeMap::new();
-    for z in zones.iter().filter(|z| z.kind == ZoneKind::Control) {
-        add_zone_presence(z, &mut presence);
-    }
+    cache.refresh(&zones.iter().filter(|z| z.kind == ZoneKind::Control).collect::<Vec<_>>());
+    let presence = &cache.tiles;
     if state.pops_to_rescan == 0 || state.queue.is_empty() {
-        let active = active_chunks(overlays.iter().map(|(_, ov)| ov), &presence, chunk);
+        let active = active_chunks(overlays.iter().map(|(_, ov)| ov), presence, chunk);
         let st = &mut *state;
         st.queue.retain(|c| active.contains(c));
         st.chunk_micros.retain(|c, _| active.contains(c));
@@ -452,8 +530,7 @@ pub fn control_relaxation_system(
     let params = RelaxParams::from_balance(&balance);
     let sub_cap = hitch_relax_substep_cap(hitch.as_deref());
     let max_dt_s = params.max_substep_s * sub_cap as f32;
-    let (w, h) = ((chunk.0 + 2) as usize, (chunk.1 + 2) as usize);
-    let halo_cells = w * h;
+    let halo_cells = (chunk.0 + 2) as usize * (chunk.1 + 2) as usize;
     let mut budget = RELAX_CELLS_PER_FRAME.max(halo_cells);
     let mut relaxed = 0u32;
     while budget >= halo_cells && state.pops_to_rescan > 0 {
@@ -470,20 +547,15 @@ pub fn control_relaxation_system(
         let Some(&entity) = index.get(&c) else { continue };
         // Elapsed sim time beyond `max_dt_s` is dropped (a stall must not dump it into one pass).
         let dt_s = ((now - last) as f32 / 1_000_000.0).min(max_dt_s);
-        let (x0, y0) = (c.0 * chunk.0 - 1, c.1 * chunk.1 - 1);
-        let mut dense = {
-            let covering = (-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (c.0 + dx, c.1 + dy)));
-            let ovs = covering
-                .filter_map(|k| index.get(&k))
-                .filter_map(|e| overlays.get(*e).ok().map(|(_, ov)| ov));
-            DenseRelax::from_box(x0, y0, w, h, ovs, &presence)
-        };
+        let near: [Option<&ChunkStrategicOverlay>; 9] = std::array::from_fn(|i| {
+            let k = (c.0 + (i % 3) as i32 - 1, c.1 + (i / 3) as i32 - 1);
+            index.get(&k).and_then(|e| overlays.get(*e).ok().map(|(_, ov)| ov))
+        });
         // Settled under the same inputs: the pass would leave every cell as it is.
-        let sig = dense.signature();
-        if state.settled.get(&c) == Some(&sig) {
+        let Some((sig, mut dense)) = unsettled_box(c, chunk, &near, presence, state.settled.get(&c).copied()) else {
             state.settled_skips += 1;
             continue;
-        }
+        };
         let n = ((dt_s / params.max_substep_s).ceil() as usize).clamp(1, sub_cap);
         let sub = dt_s / n as f32;
         for _ in 0..n {
@@ -761,4 +833,82 @@ mod tests {
         assert!(c < 1.0, "losing presence relaxes the chunk again (control {c})");
     }
 
+    #[test]
+    fn settled_chunk_builds_no_box_until_it_or_a_neighbour_changes() {
+        let size = (4, 4);
+        let me = ChunkStrategicOverlay::new(IVec2::ZERO, UVec2::splat(4));
+        let mut east = ChunkStrategicOverlay::new(IVec2::new(1, 0), UVec2::splat(4));
+        let mut presence = BTreeMap::new();
+        let stamp = |east: &ChunkStrategicOverlay, presence: &BTreeMap<(i32, i32), SlotControl>, settled: Option<u64>| {
+            let mut near = [None; 9];
+            near[4] = Some(&me);
+            near[5] = Some(east);
+            unsettled_box((0, 0), size, &near, presence, settled).map(|(sig, _)| sig)
+        };
+        let sig = stamp(&east, &presence, None);
+        assert!(sig.is_some());
+        assert_eq!(stamp(&east, &presence, sig), None);
+        // Past the halo, or presence where there is no overlay: not an input.
+        east.faction_control[1][0] = 0.5;
+        presence.insert((-1, 0), [1.0; SLOTS]);
+        assert_eq!(stamp(&east, &presence, sig), None);
+        // The neighbour's tile on the shared edge.
+        east.faction_control[0][0] = 0.5;
+        assert!(stamp(&east, &presence, sig).is_some());
+        east.faction_control[0][0] = 0.0;
+        east.logistics_strength[0][SLOTS - 1] = 0.5;
+        assert!(stamp(&east, &presence, sig).is_some());
+        east.logistics_strength[0][SLOTS - 1] = 0.0;
+        presence.insert((4, 2), [1.0; SLOTS]);
+        assert!(stamp(&east, &presence, sig).is_some());
+    }
+
+    /// Skipping settled chunks gives the same bits as relaxing every due chunk.
+    #[test]
+    fn skipping_settled_chunks_matches_relaxing_all_on_a_mixed_map() {
+        let run = |skip: bool| {
+            let mut balance = FrontBalance::default();
+            balance.control.stamp_gain_per_s = 50.0;
+            let mut app = App::new();
+            app.insert_resource(balance)
+                .insert_resource(SimTimeMicros(0))
+                .init_resource::<ControlRelaxation>()
+                .add_systems(Update, control_relaxation_system);
+            // Held ground that settles at full control, and apart from it ground that keeps decaying.
+            let ents: Vec<_> = [(0, Some((0, 1.0))), (1, None), (2, None), (10, Some((1, 0.7))), (11, None)]
+                .into_iter()
+                .map(|(x, held)| {
+                    let mut ov = ChunkStrategicOverlay::new(IVec2::new(x, 0), UVec2::splat(4));
+                    if let Some((slot, share)) = held {
+                        for c in &mut ov.faction_control {
+                            c[slot] = share;
+                        }
+                    }
+                    app.world_mut().spawn(ov).id()
+                })
+                .collect();
+            let zone = Zone { kind: ZoneKind::Control, faction_slot: 0, center_tile: IVec2::new(2, 2), radius_tiles: 8.0, intensity: 1.0 };
+            let z = app.world_mut().spawn(zone).id();
+            let mut seen = Vec::new();
+            for frame in 1..=40_u64 {
+                if frame == 25 {
+                    app.world_mut().get_mut::<Zone>(z).unwrap().center_tile.x = 9;
+                }
+                if !skip {
+                    app.world_mut().resource_mut::<ControlRelaxation>().settled.clear();
+                }
+                app.world_mut().resource_mut::<SimTimeMicros>().0 = frame * 10_000_000;
+                app.update();
+                for e in &ents {
+                    let ov = app.world().get::<ChunkStrategicOverlay>(*e).unwrap();
+                    seen.extend(ov.faction_control.iter().flatten().map(|v| v.to_bits()));
+                }
+            }
+            (seen, app.world().resource::<ControlRelaxation>().settled_skips)
+        };
+        let ((skipping, skips), (all, none)) = (run(true), run(false));
+        assert!(skips > 0);
+        assert_eq!(none, 0);
+        assert_eq!(skipping, all);
+    }
 }
