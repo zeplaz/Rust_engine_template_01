@@ -3846,6 +3846,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/economy/logistics/orders/fleet_growth.rs` → `pub fn depot_may_build(`
 - **Hard Constraints (Bevy 0.20):** The order simulation stays the only writer of vehicles. A machine is never given cargo. Older saves load.
 - **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), Who owns what. A depot buys a machine from its stock and parks it in two bays. It drives to a job and back by road, can be lost to a flood, and is saved. Play check: buy a bulldozer and send it to a site.
+- **Evidence (2026-12-25):** `batch_1225b`: logistics 307, gui 463, construction 708, save and presentation 195, ai 106 passed, 0 failed. A depot buys from its stock into two bays, sends by road to a tile and calls back; no cargo, lost to floods, saved, older saves load (cb68fc8d). Prices and speeds are first guesses in `construction_machines.ron`. Left: buy a bulldozer in play and send it.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib fleet_growth
@@ -3861,6 +3862,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **New file:** `ground_jobs.rs` in `src/construction`.
 - **Hard Constraints (Bevy 0.20):** The ground queue stays the only way to change height. Work stops with pause and follows time scaling. Volume is counted.
 - **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), steps 3 to 5. A blocked site opens a job; machines or a hand crew work it off from the reachable end, and trucks follow. A lost machine leaves the job open; a save keeps its progress. Play check: break the dam and watch the repair finish.
+- **Evidence (2026-12-25):** `batch_1225b`: logistics 307, gui 463, construction 708, save and presentation 195, ai 106 passed, 0 failed. A blocked site opens a job, worked from the reachable end by machines or a hand crew (fda5ff6c); work rates are first guesses. Left: a dam game in which a job opens, ends and lets trucks through; a save during a job.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ground_jobs
@@ -3887,6 +3889,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/gui/hud/yard_card_section.rs` → `pub fn ask_yard_extensions_system(`
 - **Hard Constraints (Bevy 0.20):** The card only sends requests. Every value comes from the published summary.
 - **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), Yards and purchase. The yard card buys, sends, calls back and switches automatic sending. The site card shows what blocks it, the planned way and progress. Play check: do all of it with the keyboard.
+- **Evidence (2026-12-25):** `batch_1225b`: logistics 307, gui 463, construction 708, save and presentation 195, ai 106 passed, 0 failed. The yard card buys, sends (click a tile, Esc cancels) and calls back, by keyboard except the tile itself. Left: picking the tile by keyboard, the switch for automatic sending (`GroundJobRequest::SetAutoSend` exists), the site card (`GroundJobsFrame`), and a look in play.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib yard_card
@@ -3894,6 +3897,19 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ## Wave 89
+
+### [MACH-AI] Computer players buy machines
+- **Track:** B | **Wave:** 88 | **Status:** [OPEN] | **Depends On:** MACH-FLEET, MACH-JOB
+- **Subsystem Scope:** `src/ai/faction/truck_yard.rs` | **Edit Scope:** `src/ai/faction`
+- **Contract / Entry Points:** `src/construction/ground_jobs.rs` → `pub struct GroundJobsFrame`
+- **New file:** `machine_yard.rs` in `src/ai/faction`.
+- **Hard Constraints (Bevy 0.20):** The AI sends the same purchase request as the player and pays from its stock. It never sees more than its own jobs. No rule for one map.
+- **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), Yards and purchase. An AI side with a ground job worked by hand, and steel and machinery to spare, buys the kind the job needs most, one at a time. It does not buy while its repairs or plants wait for the same material. Play check: in a dam game an AI job is finished with a machine.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib machine_yard
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --charts repair,trucks_held
+```
 
 ### [STU-ROLE-EDIT] Give a vehicle its role in the Studio
 - **Track:** B | **Wave:** 89 | **Status:** [OPEN] | **Depends On:** None
