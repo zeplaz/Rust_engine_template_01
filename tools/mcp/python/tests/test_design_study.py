@@ -142,3 +142,15 @@ def test_over_budget_draft_fails_export_visibly_without_clipping():
     # Nothing clips or loses draft space: the authored size and full footprint stay.
     assert (study.width, study.depth) == (65, 64)
     assert len(study.heights()) == 65 * 64
+
+
+def test_details_are_kept_past_bay_24_on_a_wide_lot():
+    from rust_engine_mcp.design_study import FEATURE_TYPES, Finish, Study, YARD_FILLS, ZONES
+
+    at = (30, 2)
+    study = Study(width=40, depth=4, wall_finishes=((*at, 0, 0, Finish(Study().surface)),), features=((*at, FEATURE_TYPES[0]),),
+                  zones=((*at, tuple(ZONES)[0]),), yard=((*at, tuple(YARD_FILLS)[0]),), locks=(at,),
+                  equipment=((*at, "cdu_column", 0),))
+    assert study.locks == (at,)
+    with pytest.raises(ValueError, match="bay lock"):
+        Study(locks=((2048, 0),))

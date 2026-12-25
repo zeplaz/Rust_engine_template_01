@@ -37,6 +37,10 @@ class StudyAccess:
     pads: tuple = ()  # (id, kind, cells)
     reserved_open: tuple = ()
 
+# studio_package_limits_v1.json: 4096 bays in total and at least 2 on each side.
+MAX_LOT_BAYS = 4096
+MAX_AXIS_BAYS = MAX_LOT_BAYS // 2
+
 
 @dataclass(frozen=True)
 class Study:
@@ -99,7 +103,7 @@ class Study:
         for x, y, z, side, finish in self.wall_finishes:
             key = (x,y,z,side)
             if (any(type(i) is not int for i in key) or not isinstance(finish, Finish)
-                    or not (0 <= x < 24 and 0 <= y < 24 and 0 <= z < 12 and 0 <= side < 4)
+                    or not (0 <= x < MAX_AXIS_BAYS and 0 <= y < MAX_AXIS_BAYS and 0 <= z < 12 and 0 <= side < 4)
                     or key in seen_walls):
                 raise ValueError("Invalid or duplicate local wall finish")
             seen_walls.add(key)
@@ -112,21 +116,21 @@ class Study:
             raise ValueError("Catalog row must be a building file name such as abm_site_v1")
         check_lights(self.lights)
         for layer, names in ((self.features, FEATURE_TYPES), (self.zones, ZONES), (self.yard, YARD_FILLS)):
-            if len(layer) > 576:
+            if len(layer) > MAX_LOT_BAYS:
                 raise ValueError("Too many painted cells")
             for x,y,kind in layer:
-                if (type(x) is not int or type(y) is not int or not 0 <= x < 24
-                        or not 0 <= y < 24 or kind not in names):
+                if (type(x) is not int or type(y) is not int or not 0 <= x < MAX_AXIS_BAYS
+                        or not 0 <= y < MAX_AXIS_BAYS or kind not in names):
                     raise ValueError("Invalid cell feature")
-        if (len(self.locks) > 576 or len(set(self.locks)) != len(self.locks)
-                or any(not isinstance(p, tuple) or len(p) != 2 or any(type(v) is not int or not 0 <= v < 24 for v in p)
+        if (len(self.locks) > MAX_LOT_BAYS or len(set(self.locks)) != len(self.locks)
+                or any(not isinstance(p, tuple) or len(p) != 2 or any(type(v) is not int or not 0 <= v < MAX_AXIS_BAYS for v in p)
                        for p in self.locks)):
             raise ValueError("Invalid bay lock")
         if len(self.equipment) > 200:
             raise ValueError("Too many equipment pieces")
         for row in self.equipment:
             if (len(row) != 4 or any(type(v) is not int for v in (row[0], row[1], row[3]))
-                    or not (0 <= row[0] < 24 and 0 <= row[1] < 24 and 0 <= row[3] < 4)
+                    or not (0 <= row[0] < MAX_AXIS_BAYS and 0 <= row[1] < MAX_AXIS_BAYS and 0 <= row[3] < 4)
                     or not isinstance(row[2], str) or not 0 < len(row[2]) <= 64
                     or any(not (c.isascii() and (c.isalnum() or c == "_")) for c in row[2])):
                 raise ValueError("Invalid equipment piece")
@@ -159,7 +163,7 @@ class Study:
                                or any(not isinstance(value, str) or not value.strip() for value in pin)
                                for pin in pins)):
                     raise ValueError("Invalid connector pins")
-        if len(self.edits) > 576:
+        if len(self.edits) > MAX_LOT_BAYS:
             raise ValueError("Too many plan edits")
         for x, y, h in self.edits:
             if any(type(v) is not int for v in (x,y,h)) or x < 0 or y < 0 or not 0 <= h <= 12:

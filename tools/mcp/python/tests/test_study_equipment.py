@@ -148,7 +148,7 @@ def test_recipe_round_trip_keeps_equipment(tmp_path):
 
 
 def test_bad_equipment_rows_are_refused():
-    for row in ((30, 0, "x", 0), (0, 0, "../x", 0), (0, 0, "x", 4)):
+    for row in ((3000, 0, "x", 0), (0, 0, "../x", 0), (0, 0, "x", 4)):
         with pytest.raises(ValueError):
             Study(equipment=(row,))
 

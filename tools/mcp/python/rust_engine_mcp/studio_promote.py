@@ -34,6 +34,21 @@ def _check_png(path: Path, size: tuple[int, int] | None = None) -> None:
         image.verify()
 
 
+SIGN_MAX_HEIGHT_PX = 64  # studio_package.rs load_signs
+
+
+def _check_sign_strip(path: Path, layout) -> None:
+    """The game cuts the strip into one equal panel per sign and refuses the package otherwise."""
+    panels = len({row["sign_ref"] for row in layout.get("wall_sections", ()) if row.get("sign_ref")})
+    if not panels:
+        return
+    with Image.open(path) as image:
+        width, height = image.size
+    if height > SIGN_MAX_HEIGHT_PX or width < panels or width % panels:
+        raise ValueError(f"Invalid sign strip {path.name}: {width} x {height} px for {panels} signs. "
+                         "Export the design again.")
+
+
 THUMBNAIL_NAME = "thumbnail.png"
 THUMBNAIL_MAX = 256
 
@@ -158,7 +173,7 @@ def update_catalog_tags(row_path: Path, shares: dict) -> dict | None:
         out = out.replace("\n", style["newline"])
     if style["trailing"]:
         out += style["newline"]
-    row_path.write_bytes(out.encode("utf-8"))
+    _replace_file(row_path, out.encode("utf-8"))
     return dict(before=before, after=after)
 
 
@@ -460,6 +475,7 @@ def _prepare_export(export, catalog_id, variant=None):
     signs = source/"signs.png"
     if signs.is_file():
         _check_png(signs)
+        _check_sign_strip(signs, layout)
         files.append(signs)
     elif any(row.get("sign_ref") for row in layout.get("wall_sections", ())):
         raise ValueError("wall_sections references a baked sign but signs.png is missing")
