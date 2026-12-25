@@ -1080,6 +1080,7 @@ fn world_gen_pipeline_tick(
             return;
         };
         let edited = pending.1.take();
+        let keep_ground = std::mem::take(&mut pending.2);
 
         if params.auto_symbolic_land_features {
             params.recompute_symbolic_land_features();
@@ -1088,7 +1089,6 @@ fn world_gen_pipeline_tick(
         let tiles = (run_params.width as u64).saturating_mul(run_params.height as u64);
 
         if phase == WorldGenPhase::Full
-        let keep_ground = std::mem::take(&mut pending.2);
             && (tiles > MAX_WORLD_GEN_TILES
                 || run_params.width > MAX_WORLD_GEN_AXIS
                 || run_params.height > MAX_WORLD_GEN_AXIS)
@@ -1640,6 +1640,7 @@ impl Plugin for WorldGeneratorPlugin {
             .init_state::<WorldGenFlowState>()
             .add_message::<GenerateWorldEvent>()
             .add_message::<PlayEditedGround>()
+            .add_message::<OpenPremadeMap>()
             .add_message::<WorldGenCompletedEvent>()
             .add_message::<crate::gui::editor::world_gen_ui::CancelActiveWorldGenEvent>()
             .add_systems(Startup, merge_world_gen_tuning_overlay)
@@ -1648,7 +1649,7 @@ impl Plugin for WorldGeneratorPlugin {
                 (
                     apply_generate_world_request,
                     apply_play_edited_ground,
-            .add_message::<OpenPremadeMap>()
+                    apply_open_premade_map,
                     cancel_active_world_gen_on_request,
                     world_gen_pipeline_tick,
                     super::world_chunks::sync_world_chunks,
@@ -1657,7 +1658,6 @@ impl Plugin for WorldGeneratorPlugin {
                         // The water takes its bed from the chunks, so they must hold the ground first.
                         .before(crate::systems::water::seed_surface_water_system),
                     world_gen_apply_completion,
-                    apply_open_premade_map,
                 )
                     .chain(),
             );
