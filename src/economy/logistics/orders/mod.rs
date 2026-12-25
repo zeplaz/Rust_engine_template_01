@@ -77,4 +77,8 @@ pub use snapshot::{
     FleetRow, LogisticsOrdersSnapshot, OrderRow, SiteMeta, SiteRole, SiteRow, StockRow,
     VehicleRow, TELEMETRY_FLOAT_QUANT_SCALE,
 };
+pub use sim::machines::{
+    MachineRefusal, MachineSpec, MachineSpecs, MACHINE_STOP_BASE,
+};
+pub use snapshot::{MachineOffer, MachineRow, MachineState, MachineYardRow};
 pub use travel::{LegReplanRequests, PlannedLeg, RoutedTravel, SiteDistanceTravel, SiteLegRouteBook, SiteRailLegBook};

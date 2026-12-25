@@ -212,6 +212,30 @@ impl Plugin for InGameHudPlugin {
             )
             .init_resource::<crate::gui::hud::panel_drag::HudCardPlacements>()
             .init_resource::<crate::gui::hud::plant_info_card::HudSiteShortage>()
+            // MACH-CARD: the yard card's Machines section.
+            .init_resource::<crate::gui::hud::yard_card_section::MachineCardUi>()
+            .add_systems(
+                // Before `Update`, so the map never sees a click or key the section has taken.
+                PreUpdate,
+                (
+                    crate::gui::hud::yard_card_section::machine_send_pick_system,
+                    crate::gui::hud::yard_card_section::machine_card_keyboard_system,
+                )
+                    .chain()
+                    .after(bevy::input::InputSystems)
+                    .after(crate::gui::hud::sim_build_picker_panel::sim_library_keyboard)
+                    .run_if(in_simulation_or_editor),
+            )
+            .add_systems(
+                Update,
+                (
+                    crate::gui::hud::yard_card_section::sync_machine_section_system
+                        .after(crate::gui::hud::yard_card_section::sync_yard_card_section_system),
+                    crate::gui::hud::yard_card_section::paint_machine_focus_system,
+                )
+                    .chain()
+                    .run_if(in_simulation_or_editor),
+            )
             .add_systems(
                 Update,
                 (

@@ -5,7 +5,7 @@
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
 
-use crate::economy::logistics::orders::model::{Vehicle, VehiclePhase};
+use crate::economy::logistics::orders::model::{Vehicle, VehicleMode, VehiclePhase};
 use crate::economy::logistics::orders::plugin::LogisticsOrderSimRes;
 use crate::economy::logistics::orders::sim::IdleReason;
 use crate::economy::logistics::orders::snapshot::held_claim_line;
@@ -41,17 +41,27 @@ pub fn vehicle_card_lines(v: &Vehicle, site_name: &dyn Fn(u32) -> String, select
         format!("Turned back to {} ({done:.0} %){aside}", site_name(yard.0))
     });
     let doing = if v.unknown_legacy_held { "Position unknown · legacy save".to_string() } else if let Some(turned) = turned { turned } else { match &v.phase {
+        VehiclePhase::Idle if matches!(v.mode, VehicleMode::Machine { job: Some(stop), .. } if stop == v.at) => {
+            "standing at the tile it was sent to".to_string()
+        }
         VehiclePhase::Idle => "idle".to_string(),
         VehiclePhase::ToPickup(l) => format!("driving to pick up ({:.0} %)", l.fraction() * 100.0),
         VehiclePhase::Loading(_) if v.signal_hold => "loaded, held at the signal (track ahead occupied)".to_string(),
         VehiclePhase::Loading(_) => "loading".to_string(),
         VehiclePhase::Hauling(l) => format!("hauling ({:.0} %)", l.fraction() * 100.0),
         VehiclePhase::Unloading(_) => "unloading".to_string(),
+        VehiclePhase::Returning(l) if matches!(v.mode, VehicleMode::Machine { job: Some(_), .. }) => {
+            format!("driving to the tile it was sent to ({:.0} %)", l.fraction() * 100.0)
+        }
+        VehiclePhase::Returning(l) if v.mode.is_machine() => format!("driving back to its yard ({:.0} %)", l.fraction() * 100.0),
         VehiclePhase::Returning(l) => format!("no work: driving home ({:.0} %), free for a new job", l.fraction() * 100.0),
     } };
     let kind = match v.mode {
         crate::economy::logistics::orders::model::VehicleMode::Rail { wagons } => format!("TRAIN #{} ({wagons} wagons)", v.id.0),
         crate::economy::logistics::orders::model::VehicleMode::Road => format!("TRUCK #{}", v.id.0),
+        crate::economy::logistics::orders::model::VehicleMode::Machine { kind, .. } => {
+            format!("{} #{}", kind.label().to_uppercase(), v.id.0)
+        }
     };
     let mut lines = vec![
         format!("{kind}  · owner {}", v.owner.0),
@@ -64,6 +74,7 @@ pub fn vehicle_card_lines(v: &Vehicle, site_name: &dyn Fn(u32) -> String, select
             let (from, to) = v.turned_back_to().and_then(|_| v.driving()).map_or((a.source, a.sink), |(way, _)| way);
             lines.push(format!("Route:     {} → {}", site_name(from.0), site_name(to.0)));
         }
+        None if v.mode.is_machine() => {}
         None => lines.push(format!("Cargo:     empty (capacity {})", v.capacity_units)),
     }
     if v.unknown_legacy_held {
@@ -201,7 +212,10 @@ pub fn sync_vehicle_info_card_system(
     if let Some(why) = sim.as_ref().and_then(|s| s.sim.vehicle_hold(v.id)) {
         lines.push(format!("Status:    {why}"));
     }
-    lines.extend(idle_line(sim.as_ref().and_then(|s| s.sim.idle_reason(v.id))));
+    // Orders are for trucks; a machine waits for none.
+    if !v.mode.is_machine() {
+        lines.extend(idle_line(sim.as_ref().and_then(|s| s.sim.idle_reason(v.id))));
+    }
     if let Some(wear) = sim.as_ref().and_then(|s| s.sim.vehicle_flood_wear.get(&v.id)) {
         lines.push(format!("Flood damage: {:.0} % · slower; repaired while parked at a stop", wear * 100.0));
     }
@@ -281,6 +295,36 @@ mod tests {
         assert_eq!(idle_line(Some(IdleReason::Held("held: x"))), None);
         assert_eq!(idle_line(Some(IdleReason::BeingRepaired)), None);
         assert_eq!(idle_line(None), None);
+    }
+
+    #[test]
+    fn a_machine_on_its_way_out_is_not_driving_home() {
+        use crate::economy::logistics::orders::model::MachineKind;
+        let mut v = Vehicle {
+            id: VehicleId(4),
+            owner: OwnerId::PLAYER,
+            class_mask: CargoClassMask(0),
+            capacity_units: 0,
+            speed_mps: 4.0,
+            home: SiteId(1),
+            at: SiteId(1),
+            phase: VehiclePhase::Returning(Leg::new(10)),
+            assignment: None,
+            mode: VehicleMode::Machine { kind: MachineKind::Dozer, job: Some(SiteId(9)) },
+            signal_hold: false,
+            no_route_retries: 0,
+            road_trip: None,
+            stands_m: None,
+            unknown_legacy_held: false,
+            turned_back: None,
+        };
+        let name = |_: u32| "HQ".to_string();
+        let out = vehicle_card_lines(&v, &name, 1, None).join("\n");
+        assert!(out.contains("BULLDOZER #4") && out.contains("to the tile it was sent to"), "{out}");
+        assert!(!out.contains("driving home") && !out.contains("Cargo:"), "{out}");
+        v.mode = VehicleMode::Machine { kind: MachineKind::Dozer, job: None };
+        let back = vehicle_card_lines(&v, &name, 1, None).join("\n");
+        assert!(back.contains("driving back to its yard"), "{back}");
     }
 
     #[test]

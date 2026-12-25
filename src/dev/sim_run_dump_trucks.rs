@@ -194,7 +194,7 @@ fn sample_truck_activity(
         return;
     }
     let mut row = [clock.steps, 0, 0, 0, 0, 0, 0];
-    for v in sim.sim.vehicles.values().filter(|v| !v.mode.is_rail()) {
+    for v in sim.sim.vehicles.values().filter(|v| !v.mode.is_rail() && !v.mode.is_machine()) {
         row[1] += 1;
         let trip = v.road_trip.as_ref();
         if trip.is_some_and(|t| t.is_held()) {
@@ -343,7 +343,7 @@ struct FactionStanding {
 
 fn faction_standing(sim: &LogisticsOrderSim) -> BTreeMap<u8, FactionStanding> {
     let mut out: BTreeMap<u8, FactionStanding> = BTreeMap::new();
-    for v in sim.vehicles.values().filter(|v| !v.mode.is_rail()) {
+    for v in sim.vehicles.values().filter(|v| !v.mode.is_rail() && !v.mode.is_machine()) {
         let f = out.entry(v.owner.0).or_default();
         f.trucks += 1;
         if let Some(reason) = sim.idle_reason(v.id) {

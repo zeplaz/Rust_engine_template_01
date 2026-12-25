@@ -324,6 +324,32 @@ pub enum VehicleMode {
     /// A train: an engine pulling `wagons` (capacity = wagons × wagon load); runs yard → yard on
     /// rail only.
     Rail { wagons: u8 },
+    /// A construction machine (MACH-FLEET): drives by road, never loads. `job`: the stop it was
+    /// sent to; `None` is its home yard.
+    Machine { kind: MachineKind, job: Option<SiteId> },
+}
+
+/// Which construction machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum MachineKind {
+    Dozer,
+    Excavator,
+    Loader,
+    Grader,
+}
+
+impl MachineKind {
+    pub const ALL: [Self; 4] = [Self::Dozer, Self::Excavator, Self::Loader, Self::Grader];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Dozer => "Bulldozer",
+            Self::Excavator => "Excavator",
+            Self::Loader => "Front end loader",
+            Self::Grader => "Grader",
+        }
+    }
 }
 
 impl VehicleMode {
@@ -332,11 +358,35 @@ impl VehicleMode {
         matches!(self, Self::Rail { .. })
     }
 
+    #[must_use]
+    pub const fn is_machine(self) -> bool {
+        matches!(self, Self::Machine { .. })
+    }
+
+    /// Bays it claims in its home yard.
+    #[must_use]
+    pub const fn bays(self) -> usize {
+        match self {
+            Self::Road => 1,
+            Self::Rail { .. } => 0,
+            Self::Machine { .. } => 2,
+        }
+    }
+
+    /// Where a vehicle without a job drives to: a sent machine its stop, all others home.
+    #[must_use]
+    pub const fn drive_goal(self, home: SiteId) -> SiteId {
+        match self {
+            Self::Machine { job: Some(stop), .. } => stop,
+            _ => home,
+        }
+    }
+
     /// Load / unload time multiplier (a train loads wagon by wagon).
     #[must_use]
     pub fn handling_mul(self) -> u32 {
         match self {
-            Self::Road => 1,
+            Self::Road | Self::Machine { .. } => 1,
             Self::Rail { wagons } => 1 + u32::from(wagons) / 4,
         }
     }
@@ -458,7 +508,8 @@ impl Vehicle {
     #[must_use]
     pub fn is_free(&self) -> bool {
         // A train called back is out on the line: it takes work again once it is in a yard.
-        !self.unknown_legacy_held && self.turned_back.is_none()
+        // A machine never takes a job.
+        !self.unknown_legacy_held && self.turned_back.is_none() && !self.mode.is_machine()
             && matches!(self.phase, VehiclePhase::Idle | VehiclePhase::Returning(_)) && self.assignment.is_none()
     }
 
@@ -489,7 +540,9 @@ impl Vehicle {
         match (self.phase, &self.assignment) {
             (VehiclePhase::ToPickup(l), Some(a)) => Some(((self.at, a.source), l)),
             (VehiclePhase::Hauling(l), Some(a)) => Some((self.turned_back.unwrap_or((a.source, a.sink)), l)),
-            (VehiclePhase::Returning(l), None) => Some((self.turned_back.unwrap_or((self.at, self.home)), l)),
+            (VehiclePhase::Returning(l), None) => {
+                Some((self.turned_back.unwrap_or((self.at, self.mode.drive_goal(self.home))), l))
+            }
             _ => None,
         }
     }

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 
 use crate::economy::logistics::orders::{
-    LogisticsOrderSimRes, LogisticsSiteRegistry, SiteId, VehicleId, VehiclePhase,
+    LogisticsOrderSimRes, LogisticsSiteRegistry, MachineKind, SiteId, VehicleId, VehicleMode, VehiclePhase,
 };
 use crate::entities::components::Waypoints;
 use crate::presentation::vehicle_atlas::{
@@ -291,7 +291,7 @@ fn truck_world_xz(
             let dest = site_xz(registry, a.sink)?;
             Some(at.lerp(dest, leg.fraction()))
         }
-        VehiclePhase::Returning(leg) => Some(at.lerp(site_xz(registry, v.home)?, leg.fraction())),
+        VehiclePhase::Returning(leg) => Some(at.lerp(site_xz(registry, v.mode.drive_goal(v.home))?, leg.fraction())),
     }
 }
 
@@ -323,6 +323,19 @@ fn truck_role(is_rail: bool, capacity_units: u32) -> VehicleRole {
     } else {
         VehicleRole::CargoLight
     }
+}
+
+/// A machine is drawn with its own role.
+fn machine_role(mode: VehicleMode) -> Option<VehicleRole> {
+    let VehicleMode::Machine { kind, .. } = mode else {
+        return None;
+    };
+    Some(match kind {
+        MachineKind::Dozer => VehicleRole::MachineDozer,
+        MachineKind::Excavator => VehicleRole::MachineExcavator,
+        MachineKind::Loader => VehicleRole::MachineLoader,
+        MachineKind::Grader => VehicleRole::MachineGrader,
+    })
 }
 
 /// Family of the 2D picture and its size. A train keeps the default family there.
@@ -411,7 +424,7 @@ pub fn sync_truck_presentation(
             VehiclePhase::ToPickup(_) | VehiclePhase::Hauling(_) | VehiclePhase::Returning(_)
         );
         let is_rail = v.mode.is_rail();
-        let role = truck_role(is_rail, v.capacity_units);
+        let role = machine_role(v.mode).unwrap_or_else(|| truck_role(is_rail, v.capacity_units));
         let family = flat_family(role, &atlas, &roles);
         let load = load_key(&v.phase);
         let look = sim.sim.truck_damage.get(id).map(super::vehicle_voxel_mesher::DamageLook::from).unwrap_or_default();
@@ -529,6 +542,9 @@ pub fn sync_truck_presentation(
                 crate::economy::logistics::orders::model::VehicleMode::Road => {
                     (sprite_size, format!("truck:{}", id.0))
                 }
+                crate::economy::logistics::orders::model::VehicleMode::Machine { .. } => {
+                    (sprite_size, format!("machine:{}", id.0))
+                }
             };
             let mut sprite = Sprite {
                 color,
@@ -547,7 +563,8 @@ pub fn sync_truck_presentation(
                             crate::economy::logistics::orders::model::VehicleMode::Rail {
                                 wagons,
                             } => wagons,
-                            crate::economy::logistics::orders::model::VehicleMode::Road => 0,
+                            crate::economy::logistics::orders::model::VehicleMode::Road
+                            | crate::economy::logistics::orders::model::VehicleMode::Machine { .. } => 0,
                         },
                     },
                     TruckVoxelDraw {
@@ -1019,7 +1036,7 @@ fn facing_from_motion(
             .assignment
             .as_ref()
             .and_then(|a| site_xz(registry, a.sink)),
-        VehiclePhase::Returning(_) => site_xz(registry, v.home),
+        VehiclePhase::Returning(_) => site_xz(registry, v.mode.drive_goal(v.home)),
         _ => None,
     };
     let Some(dest) = dest else {

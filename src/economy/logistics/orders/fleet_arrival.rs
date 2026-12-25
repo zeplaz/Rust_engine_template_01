@@ -72,10 +72,11 @@ impl LogisticsOrderSim {
         self.waiting_fleets.get(&home).map_or(0, |rows| rows.iter().map(|w| w.count).sum())
     }
 
-    /// Road trucks based at `home`, wherever they are now: each has a claim on a bay.
+    /// Road trucks based at `home`, wherever they are now. For free bays use
+    /// [`Self::bays_taken_at`], which counts machines too.
     #[must_use]
     pub fn trucks_based_at(&self, home: SiteId) -> usize {
-        self.vehicles.values().filter(|v| v.home == home && !v.mode.is_rail()).count()
+        self.vehicles.values().filter(|v| v.home == home && !v.mode.is_rail() && !v.mode.is_machine()).count()
     }
 
     /// The waiting kind (row of [`Self::waiting_fleets`]) with the smallest share of its trucks here;
@@ -159,7 +160,7 @@ pub fn arrive_waiting_fleets_system(
                 continue;
             }
         }
-        let free = yard.map_or(usize::MAX, |y| site_bays(y, lots.iter()).len().saturating_sub(res.sim.trucks_based_at(home)));
+        let free = yard.map_or(usize::MAX, |y| site_bays(y, lots.iter()).len().saturating_sub(res.sim.bays_taken_at(home)));
         for _ in 0..arrivals.min(free as u64) {
             if !res.sim.admit_waiting_truck(home) {
                 break;
@@ -208,7 +209,7 @@ pub fn report_waiting_trucks_system(
             continue;
         };
         let stuck = match yard {
-            Some(y) => site_bays(y, lots.iter()).len() <= res.sim.trucks_based_at(*home),
+            Some(y) => site_bays(y, lots.iter()).len() <= res.sim.bays_taken_at(*home),
             None => by_hand.is_some_and(|h| h.needed),
         };
         let subject = (*home, yard.is_some());

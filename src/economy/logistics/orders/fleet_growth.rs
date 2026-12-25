@@ -245,8 +245,8 @@ fn stranded_pickups(
     out
 }
 
-/// Whether a depot may build a truck: the `bays` of its yard (`None`: it has no yard yet), the road
-/// trucks `based` there and those still `waiting` for it. `missing_kind`: the owner has no truck that
+/// Whether a depot may build a truck: the `bays` of its yard (`None`: it has no yard yet), the bays
+/// `based` vehicles claim there (a machine claims two) and the trucks still `waiting` for it. `missing_kind`: the owner has no truck that
 /// can fetch some cargo this one carries.
 #[must_use]
 pub fn depot_may_build(bays: Option<usize>, based: usize, waiting: u32, missing_kind: bool) -> bool {
@@ -273,7 +273,7 @@ impl YardRoom<'_, '_> {
             .find(|(id, _)| id.0 == depot)
             .map(|(_, yard)| site_bays(yard, self.lots.iter()).len());
         let sim = &self.sim.sim;
-        depot_may_build(bays, sim.trucks_based_at(depot), sim.trucks_waiting_at(depot), missing_kind)
+        depot_may_build(bays, sim.bays_taken_at(depot), sim.trucks_waiting_at(depot), missing_kind)
     }
 }
 
@@ -552,6 +552,23 @@ mod tests {
     fn a_full_yard_builds_no_truck() {
         assert_eq!(built(1, 0, HOME, vec![short_demand("Gravel", Priority::Normal)]), None);
         assert!(built(2, 0, HOME, vec![short_demand("Gravel", Priority::Normal)]).is_some(), "a bay is free");
+    }
+
+    #[test]
+    fn a_machine_leaves_two_bays_less_for_trucks() {
+        let mut sim = LogisticsOrderSimRes::default();
+        let _ = sim.sim.apply(LogisticsOrderCommand::RegisterSite { site: HOME, name: "Depot".into() });
+        for cargo in ["Steel", "Machinery"] {
+            let _ = sim.sim.apply(LogisticsOrderCommand::SetStock { site: HOME, cargo: CargoKind::new(cargo), on_hand: 100 });
+        }
+        sim.sim.yard_bays.insert(HOME, 2);
+        let _ = sim.sim.apply(LogisticsOrderCommand::BuyMachine {
+            owner: OWNER,
+            home: HOME,
+            kind: crate::economy::logistics::orders::model::MachineKind::Grader,
+        });
+        assert_eq!((sim.sim.bays_taken_at(HOME), sim.sim.trucks_based_at(HOME)), (2, 0));
+        assert!(!depot_may_build(Some(2), sim.sim.bays_taken_at(HOME), 0, false));
     }
 
     #[test]

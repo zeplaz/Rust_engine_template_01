@@ -83,7 +83,7 @@ pub fn ai_extend_yard_for_waiting_trucks_system(
                     yards.iter().find(|(id, _, _, lot)| !lot && id.is_some_and(|id| id.0 == home))?;
                 let lots = yards.iter().filter(|(.., lot)| *lot).map(|(_, y, ..)| y);
                 // A free bay takes the next truck.
-                if site_bays(yard, lots).len() > sim.sim.trucks_based_at(home) {
+                if site_bays(yard, lots).len() > sim.sim.bays_taken_at(home) {
                     return None;
                 }
                 free_yard_extensions(yard, c.slot, tier.copied().unwrap_or_default(), &ground, &queue)

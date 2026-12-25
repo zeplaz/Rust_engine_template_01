@@ -214,12 +214,28 @@ pub fn apply_order_sim_vehicle_flood_system(
     }
 }
 
+/// `lost` vehicles went, `machines` of them construction machines.
+fn flood_loss_label(lost: u64, machines: &[crate::economy::logistics::orders::model::MachineKind]) -> String {
+    let trucks = lost.saturating_sub(machines.len() as u64);
+    let mut parts = Vec::new();
+    if trucks > 0 {
+        parts.push(format!("{trucks} truck{}", if trucks == 1 { "" } else { "s" }));
+    }
+    if !machines.is_empty() {
+        let kinds: Vec<&str> = machines.iter().map(|k| k.label()).collect();
+        let s = if machines.len() == 1 { "" } else { "s" };
+        parts.push(format!("{} machine{s} ({})", machines.len(), kinds.join(", ")));
+    }
+    format!("Flood took {}", parts.join(" and "))
+}
+
 /// Tells the player about trucks a flood took (one line per step, however many went).
 pub fn report_vehicle_flood_losses_system(
     sim: Option<Res<LogisticsOrderSimRes>>,
     tick: Option<Res<crate::systems::sim_control::SimTick>>,
     log: Option<ResMut<crate::sim::effects::PlayerEventLog>>,
     mut told: Local<Option<u64>>,
+    mut told_machines: Local<usize>,
 ) {
     use crate::sim::effects::{push_player_event_row, PlayerEventCategory, PlayerEventRow, PlayerEventSeverity};
     let (Some(sim), Some(mut log)) = (sim, log) else {
@@ -227,6 +243,8 @@ pub fn report_vehicle_flood_losses_system(
     };
     let lost = sim.sim.vehicles_lost_to_flood;
     let new = lost.saturating_sub(told.replace(lost).unwrap_or(0));
+    let machines = &sim.sim.machines_lost_to_flood;
+    let from = std::mem::replace(&mut *told_machines, machines.len()).min(machines.len());
     if new == 0 {
         return;
     }
@@ -237,7 +255,7 @@ pub fn report_vehicle_flood_losses_system(
             category: PlayerEventCategory::Weather,
             severity: PlayerEventSeverity::Crit,
             target_ref: format!("flood_trucks_{lost}"),
-            label: format!("Flood took {new} truck{}", if new == 1 { "" } else { "s" }),
+            label: flood_loss_label(new, &machines[from..]),
             effect_id: 0,
             parent_id: None,
             dispatch_ok: true,
@@ -248,6 +266,14 @@ pub fn report_vehicle_flood_losses_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lost_machine_is_named_as_one() {
+        use crate::economy::logistics::orders::model::MachineKind;
+        assert_eq!(flood_loss_label(1, &[]), "Flood took 1 truck");
+        assert_eq!(flood_loss_label(1, &[MachineKind::Grader]), "Flood took 1 machine (Grader)");
+        assert_eq!(flood_loss_label(3, &[MachineKind::Dozer]), "Flood took 2 trucks and 1 machine (Bulldozer)");
+    }
 
     #[test]
     fn puddles_do_nothing_deep_water_wears_and_a_current_sweeps() {

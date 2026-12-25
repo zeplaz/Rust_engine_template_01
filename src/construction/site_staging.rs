@@ -2545,7 +2545,7 @@ pub fn ai_extend_full_yards_system(
     let mut standing: std::collections::HashMap<u32, usize> = std::collections::HashMap::new();
     for v in sim.sim.vehicles.values() {
         if !v.mode.is_rail() && matches!(v.phase, VehiclePhase::Idle | VehiclePhase::Loading(_) | VehiclePhase::Unloading(_)) {
-            *standing.entry(v.at.0).or_default() += 1;
+            *standing.entry(v.at.0).or_default() += v.mode.bays();
         }
     }
     for (site, n) in standing {

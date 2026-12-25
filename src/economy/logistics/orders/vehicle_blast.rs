@@ -9,7 +9,7 @@
 
 use bevy::prelude::*;
 
-use super::model::VehicleId;
+use super::model::{VehicleId, VehicleMode};
 use super::plugin::{LogisticsOrderSimRes, LogisticsSiteRegistry};
 use super::truck_parts::TruckPart;
 use super::vehicle_fire::travel_xz;
@@ -109,6 +109,10 @@ pub fn report_truck_part_losses_system(
         return;
     }
     let more = if new > 1 { format!(" (+{} more parts)", new - 1) } else { String::new() };
+    let what = match sim.sim.vehicles.get(&id).map(|v| v.mode) {
+        Some(VehicleMode::Machine { kind, .. }) => format!("machine {} ({})", id.0, kind.label()),
+        _ => format!("truck {}", id.0),
+    };
     push_player_event_row(
         &mut log,
         PlayerEventRow {
@@ -116,7 +120,7 @@ pub fn report_truck_part_losses_system(
             category: PlayerEventCategory::Combat,
             severity: PlayerEventSeverity::Warn,
             target_ref: format!("blast_truck_parts_{lost}"),
-            label: format!("Blast hit truck {}, {}{more}", id.0, damage.label()),
+            label: format!("Blast hit {what}, {}{more}", damage.label()),
             effect_id: 0,
             parent_id: None,
             dispatch_ok: true,

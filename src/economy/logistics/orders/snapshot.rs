@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::systems::navigation::LogisticsCostForecastBook;
 
 use super::model::*;
+use super::sim::machines::MachineRefusal;
 use super::sim::{LogisticsOrderSim, OrderEventKind, TravelModel};
 use super::source_pick::{build_site_adjacency, build_site_adjacency_forecast};
 
@@ -227,6 +228,49 @@ pub struct VehicleRow {
     pub rail: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MachineState {
+    InYard,
+    Outbound,
+    OnSite,
+    Returning,
+}
+
+/// A construction machine. Machines are not in [`LogisticsOrdersSnapshot::vehicles`] or the fleet
+/// rows, so nothing takes them for trucks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MachineRow {
+    pub id: VehicleId,
+    pub owner: OwnerId,
+    pub kind: MachineKind,
+    pub home: SiteId,
+    pub state: MachineState,
+    /// The tile it was sent to; `None` when it is home or on its way there.
+    pub tile: Option<[i32; 2]>,
+    pub confirmed_pose_m: Option<[f32; 2]>,
+    /// Stopped by damage, or waiting for a way.
+    pub held: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MachineOffer {
+    pub kind: MachineKind,
+    /// `(cargo, units)` from the depot's stock.
+    pub price: Vec<(String, u32)>,
+    /// Why it cannot be bought now; `None` when it can.
+    pub refusal: Option<MachineRefusal>,
+}
+
+/// What a depot's yard card needs about machines.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MachineYardRow {
+    pub site: SiteId,
+    pub owner: OwnerId,
+    /// Machines based here, wherever they are.
+    pub machines: u32,
+    pub offers: Vec<MachineOffer>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FleetRow {
     pub owner: OwnerId,
@@ -255,6 +299,9 @@ pub struct LogisticsOrdersSnapshot {
     pub demands: Vec<DemandRow>,
     pub vehicles: Vec<VehicleRow>,
     pub fleets: Vec<FleetRow>,
+    pub machines: Vec<MachineRow>,
+    /// One row per depot with a truck yard.
+    pub machine_yards: Vec<MachineYardRow>,
     pub events: Vec<EventRow>,
     pub rejected: Vec<String>,
     /// `(order owner, site holder)` pairs that may not haul to or from each other.
@@ -362,6 +409,22 @@ fn vehicle_eta(sim: &LogisticsOrderSim, v: &Vehicle, travel: &dyn TravelModel) -
     })
 }
 
+fn machine_yard_row(sim: &LogisticsOrderSim, site: SiteId, owner: OwnerId) -> MachineYardRow {
+    MachineYardRow {
+        site,
+        owner,
+        machines: sim.vehicles.values().filter(|v| v.home == site && v.mode.is_machine()).count() as u32,
+        offers: MachineKind::ALL
+            .into_iter()
+            .map(|kind| MachineOffer {
+                kind,
+                price: sim.machine_specs.get(kind).price.clone(),
+                refusal: sim.machine_refusal(owner, site, kind),
+            })
+            .collect(),
+    }
+}
+
 /// Build the full snapshot. Deterministic: rows follow id order.
 #[must_use]
 pub fn build_snapshot(
@@ -433,6 +496,25 @@ pub fn build_snapshot_with_forecast(
     let mut next_eta: BTreeMap<OrderId, u32> = BTreeMap::new();
     let mut fleets: BTreeMap<OwnerId, FleetRow> = BTreeMap::new();
     for v in sim.vehicles.values() {
+        if let VehicleMode::Machine { kind, job } = v.mode {
+            let standing = matches!(v.phase, VehiclePhase::Idle);
+            snap.machines.push(MachineRow {
+                id: v.id,
+                owner: v.owner,
+                kind,
+                home: v.home,
+                state: match job {
+                    Some(stop) if standing && v.at == stop => MachineState::OnSite,
+                    Some(_) => MachineState::Outbound,
+                    None if standing && v.at == v.home => MachineState::InYard,
+                    None => MachineState::Returning,
+                },
+                tile: job.and_then(|stop| sim.machine_stops.get(&stop).copied()),
+                confirmed_pose_m: v.road_trip.as_ref().map(|t| t.confirmed_pose_m()),
+                held: sim.truck_stopped(v.id) || v.road_trip.as_ref().is_some_and(|t| t.is_held()),
+            });
+            continue;
+        }
         let f = fleets.entry(v.owner).or_insert(FleetRow {
             owner: v.owner,
             ..Default::default()
@@ -492,6 +574,11 @@ pub fn build_snapshot_with_forecast(
         fleets.entry(w.owner).or_insert(FleetRow { owner: w.owner, ..Default::default() }).arriving += w.count;
     }
     snap.fleets = fleets.into_values().collect();
+    for &site in sim.yard_bays.keys() {
+        // A site without placement (headless tests) is the player's.
+        let owner = meta.get(&site).map_or(OwnerId::PLAYER, |m| m.owner);
+        snap.machine_yards.push(machine_yard_row(sim, site, owner));
+    }
 
     // One pass over vehicles/orders instead of per-row scans (O(orders × vehicles) before).
     let mut vehicles_per_order: BTreeMap<OrderId, u32> = BTreeMap::new();

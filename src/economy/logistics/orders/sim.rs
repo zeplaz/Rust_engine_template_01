@@ -381,6 +381,23 @@ pub enum LogisticsOrderCommand {
         speed_mps: f32,
         cost: Vec<(CargoKind, u32)>,
     },
+    /// A depot buys a construction machine at the price of [`machines::MachineSpecs`], into two
+    /// bays of its yard (all or nothing).
+    BuyMachine {
+        owner: OwnerId,
+        home: SiteId,
+        kind: MachineKind,
+    },
+    /// Send a machine by road to a tile; it waits there until called back or sent on.
+    SendMachine {
+        owner: OwnerId,
+        vehicle: VehicleId,
+        tile: [i32; 2],
+    },
+    CallBackMachine {
+        owner: OwnerId,
+        vehicle: VehicleId,
+    },
     /// A yard builds a train from its own stock (RD-7): `cost` is debited atomically (all or
     /// nothing), then the train joins the owner's fleet at `home` like [`Self::AddTrain`].
     BuildTrain {
@@ -512,6 +529,9 @@ pub struct OrderEvent {
     pub kind: OrderEventKind,
 }
 
+#[path = "machines.rs"]
+pub mod machines;
+
 #[path = "train_care.rs"]
 mod train_care;
 pub use train_care::IdleReason;
@@ -589,6 +609,9 @@ pub struct LogisticsOrderSim {
     pub vehicles_lost_to_flood: u64,
     #[serde(skip)]
     pub cargo_lost_to_flood: u64,
+    /// The machines among them, in the order they were lost. Not persisted.
+    #[serde(skip)]
+    pub machines_lost_to_flood: Vec<MachineKind>,
     /// HAUL-AMPLIFY-1: per-owner capacity scale from formations (1.0 default). Not persisted.
     #[serde(skip)]
     pub haul_capacity_mul_by_owner: BTreeMap<OwnerId, f32>,
@@ -610,6 +633,17 @@ pub struct LogisticsOrderSim {
     /// Ticks each truck has stood without work. Not persisted.
     #[serde(skip)]
     idle_ticks: BTreeMap<VehicleId, u32>,
+    /// Where machines were sent: stop id → tile.
+    #[serde(default)]
+    pub machine_stops: BTreeMap<SiteId, [i32; 2]>,
+    #[serde(default)]
+    next_stop: u32,
+    /// Machine prices and speeds, and the bays of each depot's yard, published by
+    /// [`machines::sync_machine_yards_system`]. Not persisted.
+    #[serde(skip)]
+    pub machine_specs: machines::MachineSpecs,
+    #[serde(skip)]
+    pub yard_bays: BTreeMap<SiteId, usize>,
     next_order: u32,
     next_vehicle: u32,
     /// Who holds each site, published by the adapter. Not persisted.
@@ -747,7 +781,12 @@ impl LogisticsOrderSim {
             }
         }
         for vid in lost {
+            let machine = self.vehicles.get(&vid).and_then(|v| match v.mode {
+                VehicleMode::Machine { kind, .. } => Some(kind),
+                _ => None,
+            });
             if let Some(cargo) = self.remove_destroyed_vehicle(vid) {
+                self.machines_lost_to_flood.extend(machine);
                 self.cargo_lost_to_flood = self.cargo_lost_to_flood.saturating_add(u64::from(cargo));
                 self.vehicles_lost_to_flood = self.vehicles_lost_to_flood.saturating_add(1);
             }
@@ -980,6 +1019,9 @@ impl LogisticsOrderSim {
                     speed_mps,
                 })
             }
+            C::BuyMachine { owner, home, kind } => self.buy_machine(owner, home, kind),
+            C::SendMachine { owner, vehicle, tile } => self.send_machine(owner, vehicle, tile),
+            C::CallBackMachine { owner, vehicle } => self.set_machine_goal(owner, vehicle, None),
             C::BuildTrain { owner, home, wagons, wagon_capacity, speed_mps, cost } => {
                 if !self.sites.contains_key(&home) {
                     return CommandOutcome::Rejected(format!("train home {} unknown", home.0));
@@ -1539,6 +1581,7 @@ impl LogisticsOrderSim {
         self.advance_demand_adverts();
         self.allocate(travel);
         self.send_idle_trucks_home(travel);
+        self.dispatch_machines(travel);
         self.prune_finished();
         self.tick += 1;
     }
@@ -1587,7 +1630,7 @@ impl LogisticsOrderSim {
 
     /// The way home closed before the truck pulled out: it waits where it stands.
     fn call_off_return(&mut self, vid: VehicleId, travel: &dyn TravelModel) {
-        let Some(v) = self.vehicles.get_mut(&vid) else { return };
+        let Some(v) = self.vehicles.get_mut(&vid).filter(|v| !v.mode.is_machine()) else { return };
         let not_left = v.road_trip.as_ref().is_some_and(|t| t.points_m.is_empty());
         if matches!(v.phase, VehiclePhase::Returning(_)) && not_left && travel.travel_ticks(v.at, v.home, v.speed_mps).is_none() {
             v.phase = VehiclePhase::Idle;
@@ -2011,6 +2054,7 @@ impl LogisticsOrderSim {
         let v = self.vehicles.get_mut(&vid).expect("caller checked");
         let mode = v.mode;
         let goal = v.called_back_to();
+        let drive_goal = mode.drive_goal(v.home);
         if let (Some((from, to)), VehiclePhase::Hauling(l) | VehiclePhase::Returning(l)) = (v.turned_back, &mut v.phase) {
             if to != goal {
                 // It only cleared the line for another train: back again, by the signals.
@@ -2023,7 +2067,7 @@ impl LogisticsOrderSim {
         let Some(a) = v.assignment.clone() else {
             if matches!(v.phase, VehiclePhase::Returning(_)) {
                 v.stop_trip();
-                v.at = if called_back { goal } else { v.home };
+                v.at = if called_back { goal } else { drive_goal };
             }
             v.phase = VehiclePhase::Idle;
             return;

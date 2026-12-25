@@ -429,7 +429,7 @@ pub fn truck_leg_key(v: &crate::economy::logistics::orders::Vehicle) -> u64 {
     let turned = v.turned_back.map_or(0, |(from, _)| (u64::from(from.0) + 1) << 48);
     let Some(a) = v.assignment.as_ref() else {
         return match v.phase {
-            VehiclePhase::Returning(_) => turned ^ ((u64::from(v.at.0) << 32) | (u64::from(v.home.0) << 8) | 5),
+            VehiclePhase::Returning(_) => turned ^ ((u64::from(v.at.0) << 32) | (u64::from(v.mode.drive_goal(v.home).0) << 8) | 5),
             _ => 0,
         };
     };

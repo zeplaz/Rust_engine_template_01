@@ -1799,7 +1799,7 @@ struct OrdersPanelTree<'w, 's> {
 }
 
 /// Next enabled control in on-screen order, wrapping; enters at either end.
-fn next_control(enabled: &[bool], current: Option<usize>, back: bool) -> Option<usize> {
+pub(crate) fn next_control(enabled: &[bool], current: Option<usize>, back: bool) -> Option<usize> {
     let len = enabled.len();
     let start = current.unwrap_or(if back { 0 } else { len.saturating_sub(1) });
     (1..=len)
@@ -1808,7 +1808,7 @@ fn next_control(enabled: &[bool], current: Option<usize>, back: bool) -> Option<
 }
 
 /// How far to scroll (logical px) so a span shows inside the view; zero when it already does.
-fn reveal_delta(view_top: f32, view_height: f32, top: f32, height: f32) -> f32 {
+pub(crate) fn reveal_delta(view_top: f32, view_height: f32, top: f32, height: f32) -> f32 {
     let below = (top + height - (view_top + view_height)).max(0.0);
     below.min(top - view_top)
 }

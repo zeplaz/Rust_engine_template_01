@@ -83,6 +83,8 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | What a power cut would switch off | src/construction/power_lines/cut_input.rs | PowerCutPreview (writer preview_power_cut_hover_system), read by the HUD hover card |
 | Fallen bridge rebuild order | src/construction/bridges.rs | BridgeRebuild, bridge_rebuild, line_on_order. The road card (HudRoadRebuildReport) and the AI both queue it |
 | Sites trucks cannot reach | src/construction/way_in.rs | WayInBlocked (`named`, `line`), plan_way_in (pure: grading and road tiles), WayInSet |
+| Construction machines | src/economy/logistics/orders/machines.rs | VehicleMode::Machine, MachineSpecs (`construction_machines.ron`), BuyMachine / SendMachine / CallBackMachine; snapshot rows `machines`, `machine_yards` |
+| Ground jobs that open a way | src/construction/ground_jobs.rs | GroundJobBook (sole writer), GroundJobsFrame (read), GroundJobRequest, MachineWorkRates, GroundJobsSet |
 | What damaged a grid node | src/construction/power_lines/node_damage.rs | `PowerNodeHealth::causes`, `damage_node_by`, `damage_cause_line` |
 | Edge construction state | src/strategic/construction_book.rs | CorridorConstructionBook resource |
 | Transport simulation | src/systems/transport/mod.rs | TransportSimulationPlugin |

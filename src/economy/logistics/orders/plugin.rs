@@ -422,6 +422,8 @@ impl Plugin for LogisticsOrdersPlugin {
             .init_resource::<super::plant_demand::DepotStockDemandBook>()
             .init_resource::<super::auto_supply::AutoSupplyPolicy>()
             .init_resource::<super::fleet_growth::FleetGrowthPolicy>()
+            .init_resource::<super::sim::machines::MachineSpecs>()
+            .add_systems(Startup, super::sim::machines::load_machine_specs_system)
             .init_resource::<super::weather_haul::HaulWeatherDump>()
             .init_resource::<super::stuck_watchdog::TruckStuckTuning>()
             .init_resource::<super::stuck_watchdog::TruckStuckBook>()
@@ -501,7 +503,9 @@ impl Plugin for LogisticsOrdersPlugin {
                         sync_logistics_order_sites_system,
                         super::access::publish_order_site_access_system,
                         drop_queued_requests_on_play_load_system,
+                        super::sim::machines::sync_machine_yards_system,
                         apply_logistics_order_requests_system,
+                        super::sim::machines::publish_machine_stops_system,
                         super::fleet_arrival::arrive_waiting_fleets_system,
                         super::fleet_arrival::report_waiting_trucks_system,
                         super::yard_surface::sync_paved_yards_system,

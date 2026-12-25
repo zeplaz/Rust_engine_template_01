@@ -1,0 +1,17 @@
+// Construction machines: what a depot pays (tonnes from its own stock), how fast each drives and
+// how much earth it works (m3 per sim second, by kind of work). A kind with 0 cannot do that work.
+// First pass, not confirmed (plan_construction_machines_v1.md).
+(
+    dozer: (price: [("Steel", 12), ("Machinery", 6)], speed_mps: 4.0,
+        work: (rubble: 8.0, cut: 4.0, steep: 0.0, fill: 8.0, surface: 8.0)),
+    excavator: (price: [("Steel", 12), ("Machinery", 8)], speed_mps: 5.0,
+        work: (rubble: 5.0, cut: 6.0, steep: 5.0, fill: 3.0, surface: 0.0)),
+    loader: (price: [("Steel", 9), ("Machinery", 5)], speed_mps: 9.0,
+        work: (rubble: 5.0, cut: 1.5, steep: 0.0, fill: 5.0, surface: 0.0)),
+    grader: (price: [("Steel", 10), ("Machinery", 6)], speed_mps: 10.0,
+        work: (rubble: 0.0, cut: 0.0, steep: 0.0, fill: 0.0, surface: 10.0)),
+    // A crew with hand tools: this share of the best machine's rate, for any work.
+    hand_share: 0.1,
+    // Natural ground cut deeper than this (m) is a steep slope.
+    steep_cut_m: 2.0,
+)
