@@ -10,7 +10,7 @@ Paths below start at the repository root. Each row points to a definition. Read 
 | Live plugin registration | src/engine/engine_with_worldgen.rs | EnginePlugin::build assembles the app from src/main.rs. src/engine/engine.rs holds the legacy stub. |
 | Drone inventory by role and catalog | src/combat/drone_missions.rs | DronePackage, count_catalog |
 | Fire material properties | src/terrain/fire/fuel.rs | FuelMaterialKind, FuelMaterialDef, fuel_material_def |
-| Operator input and tick advancement | src/systems/sim_control.rs | SimStepClock resource, SimControlSystemSet (ApplyOperatorInput, AdvanceSimTick); SimDayClock (game clock: HUD, sun, sky, lamps; writer publish_sim_day_clock), SimControlState.day_length_secs (Options → Day length, scenario SetDayLength) |
+| Operator input and tick advancement | src/systems/sim_control.rs | SimStepClock resource, SimControlSystemSet (LatchStep in First: a single step runs one whole frame; ApplyOperatorInput, AdvanceSimTick); SimDayClock (game clock: HUD, sun, sky, lamps; writer publish_sim_day_clock), SimControlState.day_length_secs (Options → Day length, scenario SetDayLength) |
 | Whole-map work spread over frames | src/systems/map_round.rs | MapRound (ROUND_CELLS_PER_FRAME cells a frame; `turn`, `elapsed`, `at_start`). Used by strategic coupling, fuel moisture, chunk ecology, background hydrology, logistics overlay, stand census and flood. Water steps spread separately: WaterAdvance (surface_water.rs), WATER_SPREAD_MS (solver_tick.rs); FloodSiteReadinessBook is a dense grid (`depth_at`) |
 | Generated river channels | src/terrain/generation/river_channels.rs | lay_river_channels, RiverChannels (beds, land shape). Called by the world-gen finalize step around apply_water_grid_with_beds |
 | Links from loose river ends to other water | src/terrain/generation/river_links.rs | link_heads, Rivers, Link. Used by lay_river_channels only |
@@ -31,6 +31,8 @@ Paths below start at the repository root. Each row points to a definition. Read 
 | Atmosphere | src/systems/atmosphere/pipeline.rs | AtmospherePipelineSet |
 | Weather | src/systems/weather/mod.rs | WeatherSimulationPlugin |
 | Surface water | src/systems/water/solver_tick.rs | WaterClock, SurfaceWaterSolverPlugin |
+| Fire chunks without heat | src/systems/fire/chunk_fire_overlay.rs | FireColdChunks (writer: the overlay tick). The ember system skips them; a chunk written after the tick is read again |
+| Height changes waiting for terrain | src/substrate/registry.rs | WorldSubstrateRegistry::add_height_delta is the only way in; it marks the chunk pending |
 | Water presentation snapshot | src/systems/water/visual_frame.rs | SurfaceWaterVisualFrame |
 | Simulation attention | src/systems/sim_attention.rs | SimAttentionFrame, SimAttentionPlugin |
 | Street orientation and block edges | src/strategic/settlement/block_frame.rs | BlockFrame, BlockFrameBook, street_edge_tiles |
@@ -76,7 +78,11 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Dry start of the premade dam map | src/scenario/dam_flood/author_valley.rs | `dry_dam_water_grid_system` |
 | Dam gate and turbine settings in a save | src/io/save/construction_sites_overlay.rs | `SavedDamControl`, `SavedConstructionSite::dam_control` |
 | Settled chunks of territory control | src/combat/relax.rs | `PresenceCache` (system `Local`), `ControlRelaxation` |
+| Ground hidden from a radar | src/combat/air_defense/coverage.rs | RadarMaskView, RadarEye, hidden_area_strokes; drawn by the front mesh and the air coverage lens |
 | Grid node health and knockout preview | src/construction/power_lines/node_damage.rs | PowerNodeDamageBook, PowerNodeHealth, PowerNodeKind, preview_island_offline_from_node_knockout |
+| What a power cut would switch off | src/construction/power_lines/cut_input.rs | PowerCutPreview (writer preview_power_cut_hover_system), read by the HUD hover card |
+| Fallen bridge rebuild order | src/construction/bridges.rs | BridgeRebuild, bridge_rebuild, line_on_order. The road card (HudRoadRebuildReport) and the AI both queue it |
+| Sites trucks cannot reach | src/construction/way_in.rs | WayInBlocked (`named`, `line`), plan_way_in (pure: grading and road tiles), WayInSet |
 | What damaged a grid node | src/construction/power_lines/node_damage.rs | `PowerNodeHealth::causes`, `damage_node_by`, `damage_cause_line` |
 | Edge construction state | src/strategic/construction_book.rs | CorridorConstructionBook resource |
 | Transport simulation | src/systems/transport/mod.rs | TransportSimulationPlugin |
@@ -176,6 +182,9 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 | Equipment kit editor | tools/mcp/python/rust_engine_mcp/kit_document.py, tools/mcp/art_pipeline_suite/kit_workspace.py | KitDocument owns edits, drafts and checks. Publishing adds a kit under a new ID and never changes an old one. |
 | Material editor | tools/mcp/python/rust_engine_mcp/material_library.py, tools/mcp/art_pipeline_suite/material_workspace.py | MaterialLibrary is the editor of profiles and maps, with undo across files. material_textures hashes tell drawn maps from hand-made ones. |
 | Vehicle editor | tools/mcp/python/rust_engine_mcp/vehicle_document.py, tools/mcp/art_pipeline_suite/vehicle_editor.py | VehicleDocument is the only Studio writer of assets/configs/vehicles/grammar. Its mesh mirrors vehicle_voxel_mesher.rs through tests/fixtures/vehicle_mesh_v1.json. vehicle_sheets.py bakes staged 2D hull and turret sheets from it and installs approved ones. |
+| Vehicles page parts | tools/mcp/art_pipeline_suite/vehicle_{picture,parts_panel,inspector,publish,copy_popup,handles,pose_strip,role_panel,checks_panel}.py | Mixins and widgets of VehiclePage. Handles gives a Change that the page writes once; PoseStrip never touches the document |
+| Vehicle parts tree and roles | tools/mcp/python/rust_engine_mcp/{vehicle_tree,vehicle_roles}.py | rows, add_moving, nest, copy, mirror, remove, refusal; RoleDocument (draft and publish of the role file) |
+| Studio links, search and layers | tools/mcp/art_pipeline_suite/{studio_links,studio_search,studio_search_box,layer_list,old_page_header}.py | open(lab, kind, id), SearchBox.changed, LayerList with LayerView, PageHeader |
 | Turrets on the 2D map | src/presentation/formation_turrets.rs | MemberTurret (child sprite of a member body) reads Formation::aim. VehicleTurretAtlas in vehicle_atlas.rs holds the sheets. |
 | Vehicle part damage | src/combat/formation_parts.rs | formation_parts_system is the only writer of MemberDamage and FormationCondition. Reads FormationLoss from combat_resolve_system and the `parts` table of front_balance_v1.ron. Movement and fire read the condition. |
 | Military bodies in 3D | src/render/pixel_world/military.rs | sync_pixel_world_military draws the members from formation_view::living_member_set, aimed with formation_turrets::wanted_bearing. |
