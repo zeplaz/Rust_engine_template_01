@@ -316,6 +316,21 @@ pub struct FireTickScratch {
     sleep_wake: HashSet<IVec2>,
     /// Sim seconds banked per idle chunk (see [`IDLE_CHUNK_STEP_S`]).
     idle_dt: HashMap<IVec2, f32>,
+    /// Chunks whose last idle step left nothing to do (see [`QuietChunk`]).
+    quiet: HashMap<Entity, QuietChunk>,
+}
+
+/// A chunk with no heat, smoke, toxic or burned window and every cell at its fuel ceiling: its
+/// cells are not read again until something changes. Dropped by any outside write to its overlay or
+/// stand, a stand config change, a new fuel ceiling, lightning, or a burning neighbour.
+#[derive(Clone, Copy)]
+struct QuietChunk {
+    /// [`u32::MAX`] under a seeded stand, else the chunk profile's ceiling bits (0 with no profile).
+    ceiling: u32,
+    cells: usize,
+    mean_fuel: f32,
+    /// Non-water cells, for [`FireEcologyStats::fuel_gated_spark_cells`].
+    land_cells: u64,
 }
 
 /// An idle chunk (nothing burning, smoking or held, not woken by a neighbour, no lightning) can
@@ -349,13 +364,25 @@ pub fn chunk_fire_overlay_tick(
         Option<&VegetationField>,
         Option<&ChunkFuelProfile>,
         Option<&FireFuelField>,
-        Option<&ChunkCellStand>,
+        Option<Ref<ChunkCellStand>>,
         Option<&ChunkCellFuelMoisture>,
         &mut ChunkFireOverlay,
         &mut ChunkSurfaceFire,
         &mut ChunkEnvironmentDirty,
     )>,
 ) {
+    // Looked at on every run, also with no step due: a later run no longer sees the change.
+    if stand_cfg.as_ref().is_some_and(|c| c.is_changed()) {
+        bufs.quiet.clear();
+    }
+    if !bufs.quiet.is_empty() {
+        for (entity, _, _, _, _, _, _, _, _, stand, _, ovl, _, _) in &mut q {
+            if ovl.is_changed() || stand.is_some_and(|s| s.is_changed()) {
+                bufs.quiet.remove(&entity);
+            }
+        }
+    }
+
     // PH-1: fire advances on whole sim steps (fixed dt), not frame time.
     let Some((step_ix, dt)) = sim_steps.whole_steps() else {
         return;
@@ -371,7 +398,10 @@ pub fn chunk_fire_overlay_tick(
     bufs.sleep_wake.clear();
     // Pass 1: which chunks have a live spread source (no vector clones yet).
     let mut active_coords = HashSet::new();
-    for (_entity, chunk, matrix, _wx, _, _, _, _, _, _, _, ovl, ..) in q.iter() {
+    for (entity, chunk, matrix, _wx, _, _, _, _, _, _, _, ovl, ..) in q.iter() {
+        if bufs.quiet.contains_key(&entity) {
+            continue;
+        }
         let sx = matrix.size.x as usize;
         let sy = matrix.size.y as usize;
         let n = sx * sy;
@@ -425,6 +455,7 @@ pub fn chunk_fire_overlay_tick(
         taken,
         water,
         idle_dt,
+        quiet: quiet_chunks,
         ..
     } = &mut *bufs;
 
@@ -438,17 +469,30 @@ pub fn chunk_fire_overlay_tick(
         veg_opt,
         prof_opt,
         fuel_opt,
-        stand_opt,
+        stand_ref,
         fuel_m_opt,
         mut ovl,
         mut surf,
         mut dirty,
     ) in &mut q
     {
+        let stand_opt: Option<&ChunkCellStand> = stand_ref.as_deref();
         let lod_s = lod.map(|l| l.dt_scale()).unwrap_or(1.0);
         let mut dt_e = dt * lod_s;
+        let cells = (matrix.size.x * matrix.size.y) as usize;
+        let ceiling = if stand_opt.is_some_and(|s| s.is_seeded()) {
+            u32::MAX
+        } else {
+            prof_opt.map_or(0, |p| profile_cell_fuel_seed(p).to_bits())
+        };
+        let known = quiet_chunks
+            .get(&entity)
+            .copied()
+            .filter(|c| c.ceiling == ceiling && c.cells == cells);
         // Idle chunks bank their time and step at a slow cadence (read-only checks: no change mark).
-        let idle = wx.lightning_risk <= 0.0 && !sleep_wake.contains(&chunk.coord) && overlay_sleeping(&ovl);
+        let idle = wx.lightning_risk <= 0.0
+            && !sleep_wake.contains(&chunk.coord)
+            && (known.is_some() || overlay_sleeping(&ovl));
         if idle {
             let bank = idle_dt.entry(chunk.coord).or_insert_with(|| idle_phase(chunk.coord) * IDLE_CHUNK_STEP_S);
             *bank += dt_e;
@@ -466,9 +510,28 @@ pub fn chunk_fire_overlay_tick(
                 continue;
             }
             dt_e = std::mem::take(bank);
+            // The step of a quiet chunk would change nothing: report it without reading cells.
+            if let Some(c) = known.filter(|c| surf.heat == 0.0 && surf.fuel == c.mean_fuel) {
+                let old_growth = prof_opt
+                    .map(|p| p.old_growth)
+                    .or_else(|| veg_opt.map(|v| v.old_growth))
+                    .unwrap_or(0.0);
+                let fuel_gate = fuel_ignition_gate(prof_opt.map(|p| p.wildland_fuel_mass).unwrap_or(0.0));
+                witness.chunks_sampled = witness.chunks_sampled.saturating_add(1);
+                if fuel_gate <= 0.0 {
+                    witness.chunks_fuel_gated = witness.chunks_fuel_gated.saturating_add(1);
+                }
+                witness.fuel_gated_spark_cells = witness.fuel_gated_spark_cells.saturating_add(c.land_cells);
+                witness.accumulate_chunk(0.0, c.mean_fuel, old_growth, fuel_gate > 0.0);
+                if dirty.fire_field {
+                    dirty.fire_field = false;
+                }
+                continue;
+            }
         } else if let Some(banked) = idle_dt.remove(&chunk.coord) {
             dt_e += banked;
         }
+        quiet_chunks.remove(&entity);
         // One change-detection write per chunk instead of one per cell access.
         let ovl: &mut ChunkFireOverlay = &mut ovl;
 
@@ -928,6 +991,22 @@ pub fn chunk_fire_overlay_tick(
         }
 
         witness.accumulate_chunk(mean_h, mean_f, old_growth, fuel_gate > 0.0);
+
+        // Water cells count too: one that drains later must already be at its ceiling.
+        let settled = idle
+            && quiet
+            && stand.is_none_or(|s| {
+                (0..n).all(|i| {
+                    let cap = s.fuel_cap[i];
+                    ovl.fuel[i] >= cap || cap <= 1e-6 || stand_cfg.litter(s.kind[i]) <= 0.0
+                })
+            });
+        if settled {
+            quiet_chunks.insert(
+                entity,
+                QuietChunk { ceiling, cells: n, mean_fuel: mean_f, land_cells: fuel_gated_sparks },
+            );
+        }
 
         if mean_h > 0.035 {
             if !dirty.fire_field {
@@ -1502,5 +1581,108 @@ mod link_tests {
         assert_eq!(one_per_frame.heat, faster_frames.heat);
         assert_eq!(one_per_frame.fuel, faster_frames.fuel);
         assert_eq!(one_per_frame.burn_hold, faster_frames.burn_hold);
+    }
+
+    /// One 3x3 chunk at (0, 0) on a hand-driven step clock (its first idle step is after 4 s).
+    fn quiet_app(overlay: ChunkFireOverlay) -> (App, Entity) {
+        use crate::systems::sim_control::SimStepClock;
+        let (matrix, _) = grid();
+        let mut wx = ChunkWeather::default();
+        wx.wind_mps = Vec2::new(-8.0, 0.0); // the west neighbour is the head of any fire
+        wx.wind_speed = 0.65;
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(SimControlState { paused: false, steps_remaining: 0, speed: 1.0, ..Default::default() })
+            .init_resource::<SimStepClock>()
+            .init_resource::<ChunkEnvironmentPersistHooks>()
+            .init_resource::<FireEcologyStats>()
+            .add_systems(Update, chunk_fire_overlay_tick);
+        let e = app
+            .world_mut()
+            .spawn((
+                Chunk::default(),
+                matrix,
+                wx,
+                overlay,
+                ChunkSurfaceFire::default(),
+                ChunkEnvironmentDirty::default(),
+            ))
+            .id();
+        (app, e)
+    }
+
+    /// One frame with `due` whole sim steps.
+    fn frame(app: &mut App, due: u32) {
+        let mut c = app.world_mut().resource_mut::<crate::systems::sim_control::SimStepClock>();
+        c.due = due;
+        c.steps += u64::from(due);
+        app.update();
+    }
+
+    fn fuel_of(app: &App, e: Entity) -> f32 {
+        app.world().get::<ChunkFireOverlay>(e).unwrap().fuel[4]
+    }
+
+    #[test]
+    fn a_quiet_chunk_is_not_walked_again() {
+        let (mut app, e) = quiet_app(grid().1);
+        for _ in 0..6 {
+            frame(&mut app, 1);
+        }
+        let written = app.world().entity(e).get_ref::<ChunkFireOverlay>().unwrap().last_changed();
+        for _ in 0..12 {
+            frame(&mut app, 1);
+        }
+        let now = app.world().entity(e).get_ref::<ChunkFireOverlay>().unwrap().last_changed();
+        assert_eq!(written, now, "a walk takes the overlay mutably");
+        assert!(app.world().resource::<FireEcologyStats>().chunks_sampled >= 18);
+    }
+
+    #[test]
+    fn heat_written_between_steps_wakes_a_quiet_chunk() {
+        let (mut app, e) = quiet_app(grid().1);
+        for _ in 0..6 {
+            frame(&mut app, 1);
+        }
+        {
+            let mut ovl = app.world_mut().get_mut::<ChunkFireOverlay>(e).unwrap();
+            ovl.heat[4] = 0.7;
+            ovl.fuel[4] = 0.9;
+        }
+        // A frame with no step due must not lose the write.
+        frame(&mut app, 0);
+        frame(&mut app, 1);
+        let heat = app.world().get::<ChunkFireOverlay>(e).unwrap().heat.clone();
+        assert!(heat[3] > 0.0, "the fire spreads downwind: {heat:?}");
+    }
+
+    #[test]
+    fn regrowth_is_unchanged_and_a_raised_ceiling_wakes_the_chunk() {
+        use crate::systems::ecology::StandKind;
+        let (_, mut overlay) = grid();
+        overlay.fuel.fill(0.3);
+        let (mut app, e) = quiet_app(overlay);
+        let mut stand = ChunkCellStand::new(9);
+        stand.kind = vec![StandKind::Timber; 9];
+        stand.full_cap = vec![0.6; 9];
+        stand.fuel_cap = vec![0.6; 9];
+        stand.seeded = true;
+        app.world_mut().entity_mut(e).insert(stand);
+        let litter = StandBurnConfig::default().litter(StandKind::Timber);
+        for _ in 0..8 {
+            frame(&mut app, 1);
+        }
+        let twice = regrow_fuel(regrow_fuel(0.3, 0.6, litter, 4.0), 0.6, litter, 4.0);
+        assert!((fuel_of(&app, e) - twice).abs() < 1e-6, "{} vs {twice}", fuel_of(&app, e));
+
+        app.world_mut().get_mut::<ChunkFireOverlay>(e).unwrap().fuel.fill(0.6);
+        for _ in 0..8 {
+            frame(&mut app, 1);
+        }
+        app.world_mut().get_mut::<ChunkCellStand>(e).unwrap().fuel_cap.fill(0.8);
+        for _ in 0..8 {
+            frame(&mut app, 1);
+        }
+        assert!(fuel_of(&app, e) > 0.6, "regrows toward the new ceiling: {}", fuel_of(&app, e));
     }
 }
