@@ -1,0 +1,16 @@
+{
+  "profile_id": "texture_banf_05",
+  "seed": 1483,
+  "generator": "concrete",
+  "size": 512,
+  "paths": {
+    "albedo": "assets/materials/textures/texture_banf_05/albedo.png",
+    "normal": "assets/materials/textures/texture_banf_05/normal.png",
+    "roughness": "assets/materials/textures/texture_banf_05/roughness.png"
+  },
+  "sha256": {
+    "normal": "414a86f9d9c6029c598f0ee887850f25e008b45e1ab38ae8a80d922d5865ee5d",
+    "roughness": "c25f3e92c5d58eef3b0506f58e8201f97fddfa1b9a38b17ca82c862ae7eb8f0f"
+  },
+  "follows": "5d45fd705d64cc0036453d15407a712678dab0df0f3455cbe0cb7a9a4fcb2183"
+}

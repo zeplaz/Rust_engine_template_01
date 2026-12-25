@@ -1,0 +1,16 @@
+{
+  "profile_id": "texture_skill026_08",
+  "seed": 1774,
+  "generator": "concrete",
+  "size": 512,
+  "paths": {
+    "albedo": "assets/materials/textures/texture_skill026_08/albedo.png",
+    "normal": "assets/materials/textures/texture_skill026_08/normal.png",
+    "roughness": "assets/materials/textures/texture_skill026_08/roughness.png"
+  },
+  "sha256": {
+    "normal": "9e45bcac6f443bd61ac8978f0ad1d4c35de7c3087325fbaf065a5e9cf70a73a7",
+    "roughness": "1cb4af4d0aaf8c57bdd24b440f01f76bffb11f10eacfd14f2dbc861c2a9ae26a"
+  },
+  "follows": "68e8a9d215ed24d51213b9b1ac95ec37c5bfa156fae1956edba1d83caa93f265"
+}

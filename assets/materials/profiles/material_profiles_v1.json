@@ -365,6 +365,516 @@
         "normal": "assets/materials/textures/concrete_shell_01/normal.png",
         "roughness": "assets/materials/textures/concrete_shell_01/roughness.png"
       }
+    },
+    "texture_024_01": {
+      "generator": "concrete",
+      "seed": 1222,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture 024 01",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_024_01/albedo.png",
+        "normal": "assets/materials/textures/texture_024_01/normal.png",
+        "roughness": "assets/materials/textures/texture_024_01/roughness.png"
+      },
+      "pack": "texture_024",
+      "source": "texture_024.tif"
+    },
+    "texture_024_02": {
+      "generator": "concrete",
+      "seed": 1223,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture 024 02",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_024_02/albedo.png",
+        "normal": "assets/materials/textures/texture_024_02/normal.png",
+        "roughness": "assets/materials/textures/texture_024_02/roughness.png"
+      },
+      "pack": "texture_024",
+      "source": "texture_024.tif"
+    },
+    "texture_024_03": {
+      "generator": "concrete",
+      "seed": 1224,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture 024 03",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_024_03/albedo.png",
+        "normal": "assets/materials/textures/texture_024_03/normal.png",
+        "roughness": "assets/materials/textures/texture_024_03/roughness.png"
+      },
+      "pack": "texture_024",
+      "source": "texture_024.tif"
+    },
+    "texture_024_04": {
+      "generator": "concrete",
+      "seed": 1225,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture 024 04",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_024_04/albedo.png",
+        "normal": "assets/materials/textures/texture_024_04/normal.png",
+        "roughness": "assets/materials/textures/texture_024_04/roughness.png"
+      },
+      "pack": "texture_024",
+      "source": "texture_024.tif"
+    },
+    "texture_024_05": {
+      "generator": "concrete",
+      "seed": 1226,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture 024 05",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_024_05/albedo.png",
+        "normal": "assets/materials/textures/texture_024_05/normal.png",
+        "roughness": "assets/materials/textures/texture_024_05/roughness.png"
+      },
+      "pack": "texture_024",
+      "source": "texture_024.tif"
+    },
+    "texture_024_06": {
+      "generator": "concrete",
+      "seed": 1227,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture 024 06",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_024_06/albedo.png",
+        "normal": "assets/materials/textures/texture_024_06/normal.png",
+        "roughness": "assets/materials/textures/texture_024_06/roughness.png"
+      },
+      "pack": "texture_024",
+      "source": "texture_024.tif"
+    },
+    "texture_024_07": {
+      "generator": "concrete",
+      "seed": 1228,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture 024 07",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_024_07/albedo.png",
+        "normal": "assets/materials/textures/texture_024_07/normal.png",
+        "roughness": "assets/materials/textures/texture_024_07/roughness.png"
+      },
+      "pack": "texture_024",
+      "source": "texture_024.tif"
+    },
+    "texture_024_08": {
+      "generator": "concrete",
+      "seed": 1229,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture 024 08",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_024_08/albedo.png",
+        "normal": "assets/materials/textures/texture_024_08/normal.png",
+        "roughness": "assets/materials/textures/texture_024_08/roughness.png"
+      },
+      "pack": "texture_024",
+      "source": "texture_024.tif"
+    },
+    "texture_025_01": {
+      "generator": "concrete",
+      "seed": 1223,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture 025 01",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_025_01/albedo.png",
+        "normal": "assets/materials/textures/texture_025_01/normal.png",
+        "roughness": "assets/materials/textures/texture_025_01/roughness.png"
+      },
+      "pack": "texture_025",
+      "source": "texture_025.tif"
+    },
+    "texture_025_02": {
+      "generator": "concrete",
+      "seed": 1224,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture 025 02",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_025_02/albedo.png",
+        "normal": "assets/materials/textures/texture_025_02/normal.png",
+        "roughness": "assets/materials/textures/texture_025_02/roughness.png"
+      },
+      "pack": "texture_025",
+      "source": "texture_025.tif"
+    },
+    "texture_025_03": {
+      "generator": "concrete",
+      "seed": 1225,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture 025 03",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_025_03/albedo.png",
+        "normal": "assets/materials/textures/texture_025_03/normal.png",
+        "roughness": "assets/materials/textures/texture_025_03/roughness.png"
+      },
+      "pack": "texture_025",
+      "source": "texture_025.tif"
+    },
+    "texture_025_04": {
+      "generator": "concrete",
+      "seed": 1226,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture 025 04",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_025_04/albedo.png",
+        "normal": "assets/materials/textures/texture_025_04/normal.png",
+        "roughness": "assets/materials/textures/texture_025_04/roughness.png"
+      },
+      "pack": "texture_025",
+      "source": "texture_025.tif"
+    },
+    "texture_025_05": {
+      "generator": "concrete",
+      "seed": 1227,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture 025 05",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_025_05/albedo.png",
+        "normal": "assets/materials/textures/texture_025_05/normal.png",
+        "roughness": "assets/materials/textures/texture_025_05/roughness.png"
+      },
+      "pack": "texture_025",
+      "source": "texture_025.tif"
+    },
+    "texture_025_06": {
+      "generator": "concrete",
+      "seed": 1228,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture 025 06",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_025_06/albedo.png",
+        "normal": "assets/materials/textures/texture_025_06/normal.png",
+        "roughness": "assets/materials/textures/texture_025_06/roughness.png"
+      },
+      "pack": "texture_025",
+      "source": "texture_025.tif"
+    },
+    "texture_025_07": {
+      "generator": "concrete",
+      "seed": 1229,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture 025 07",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_025_07/albedo.png",
+        "normal": "assets/materials/textures/texture_025_07/normal.png",
+        "roughness": "assets/materials/textures/texture_025_07/roughness.png"
+      },
+      "pack": "texture_025",
+      "source": "texture_025.tif"
+    },
+    "texture_025_08": {
+      "generator": "concrete",
+      "seed": 1230,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture 025 08",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_025_08/albedo.png",
+        "normal": "assets/materials/textures/texture_025_08/normal.png",
+        "roughness": "assets/materials/textures/texture_025_08/roughness.png"
+      },
+      "pack": "texture_025",
+      "source": "texture_025.tif"
+    },
+    "texture_025_09": {
+      "generator": "concrete",
+      "seed": 1231,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture 025 09",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_025_09/albedo.png",
+        "normal": "assets/materials/textures/texture_025_09/normal.png",
+        "roughness": "assets/materials/textures/texture_025_09/roughness.png"
+      },
+      "pack": "texture_025",
+      "source": "texture_025.tif"
+    },
+    "texture_banf_01": {
+      "generator": "concrete",
+      "seed": 1479,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture Banf 01",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_banf_01/albedo.png",
+        "normal": "assets/materials/textures/texture_banf_01/normal.png",
+        "roughness": "assets/materials/textures/texture_banf_01/roughness.png"
+      },
+      "pack": "texture_banf",
+      "source": "texture_banf_[acl-1raw.tif"
+    },
+    "texture_banf_02": {
+      "generator": "concrete",
+      "seed": 1480,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture Banf 02",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_banf_02/albedo.png",
+        "normal": "assets/materials/textures/texture_banf_02/normal.png",
+        "roughness": "assets/materials/textures/texture_banf_02/roughness.png"
+      },
+      "pack": "texture_banf",
+      "source": "texture_banf_[acl-1raw.tif"
+    },
+    "texture_banf_03": {
+      "generator": "concrete",
+      "seed": 1481,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture Banf 03",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_banf_03/albedo.png",
+        "normal": "assets/materials/textures/texture_banf_03/normal.png",
+        "roughness": "assets/materials/textures/texture_banf_03/roughness.png"
+      },
+      "pack": "texture_banf",
+      "source": "texture_banf_[acl-1raw.tif"
+    },
+    "texture_banf_04": {
+      "generator": "concrete",
+      "seed": 1482,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture Banf 04",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_banf_04/albedo.png",
+        "normal": "assets/materials/textures/texture_banf_04/normal.png",
+        "roughness": "assets/materials/textures/texture_banf_04/roughness.png"
+      },
+      "pack": "texture_banf",
+      "source": "texture_banf_[acl-1raw.tif"
+    },
+    "texture_banf_05": {
+      "generator": "concrete",
+      "seed": 1483,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture Banf 05",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_banf_05/albedo.png",
+        "normal": "assets/materials/textures/texture_banf_05/normal.png",
+        "roughness": "assets/materials/textures/texture_banf_05/roughness.png"
+      },
+      "pack": "texture_banf",
+      "source": "texture_banf_[acl-1raw.tif"
+    },
+    "texture_banf_06": {
+      "generator": "concrete",
+      "seed": 1484,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture Banf 06",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_banf_06/albedo.png",
+        "normal": "assets/materials/textures/texture_banf_06/normal.png",
+        "roughness": "assets/materials/textures/texture_banf_06/roughness.png"
+      },
+      "pack": "texture_banf",
+      "source": "texture_banf_[acl-1raw.tif"
+    },
+    "texture_banf_07": {
+      "generator": "concrete",
+      "seed": 1485,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture Banf 07",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_banf_07/albedo.png",
+        "normal": "assets/materials/textures/texture_banf_07/normal.png",
+        "roughness": "assets/materials/textures/texture_banf_07/roughness.png"
+      },
+      "pack": "texture_banf",
+      "source": "texture_banf_[acl-1raw.tif"
+    },
+    "texture_banf_08": {
+      "generator": "concrete",
+      "seed": 1486,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture Banf 08",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_banf_08/albedo.png",
+        "normal": "assets/materials/textures/texture_banf_08/normal.png",
+        "roughness": "assets/materials/textures/texture_banf_08/roughness.png"
+      },
+      "pack": "texture_banf",
+      "source": "texture_banf_[acl-1raw.tif"
+    },
+    "texture_banf_09": {
+      "generator": "concrete",
+      "seed": 1487,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture Banf 09",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_banf_09/albedo.png",
+        "normal": "assets/materials/textures/texture_banf_09/normal.png",
+        "roughness": "assets/materials/textures/texture_banf_09/roughness.png"
+      },
+      "pack": "texture_banf",
+      "source": "texture_banf_[acl-1raw.tif"
+    },
+    "texture_skill026_01": {
+      "generator": "concrete",
+      "seed": 1767,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture Skill026 01",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_skill026_01/albedo.png",
+        "normal": "assets/materials/textures/texture_skill026_01/normal.png",
+        "roughness": "assets/materials/textures/texture_skill026_01/roughness.png"
+      },
+      "pack": "texture_skill026",
+      "source": "texture_skill026.tif"
+    },
+    "texture_skill026_02": {
+      "generator": "concrete",
+      "seed": 1768,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture Skill026 02",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_skill026_02/albedo.png",
+        "normal": "assets/materials/textures/texture_skill026_02/normal.png",
+        "roughness": "assets/materials/textures/texture_skill026_02/roughness.png"
+      },
+      "pack": "texture_skill026",
+      "source": "texture_skill026.tif"
+    },
+    "texture_skill026_03": {
+      "generator": "concrete",
+      "seed": 1769,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture Skill026 03",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_skill026_03/albedo.png",
+        "normal": "assets/materials/textures/texture_skill026_03/normal.png",
+        "roughness": "assets/materials/textures/texture_skill026_03/roughness.png"
+      },
+      "pack": "texture_skill026",
+      "source": "texture_skill026.tif"
+    },
+    "texture_skill026_04": {
+      "generator": "concrete",
+      "seed": 1770,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture Skill026 04",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_skill026_04/albedo.png",
+        "normal": "assets/materials/textures/texture_skill026_04/normal.png",
+        "roughness": "assets/materials/textures/texture_skill026_04/roughness.png"
+      },
+      "pack": "texture_skill026",
+      "source": "texture_skill026.tif"
+    },
+    "texture_skill026_05": {
+      "generator": "concrete",
+      "seed": 1771,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture Skill026 05",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_skill026_05/albedo.png",
+        "normal": "assets/materials/textures/texture_skill026_05/normal.png",
+        "roughness": "assets/materials/textures/texture_skill026_05/roughness.png"
+      },
+      "pack": "texture_skill026",
+      "source": "texture_skill026.tif"
+    },
+    "texture_skill026_06": {
+      "generator": "concrete",
+      "seed": 1772,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture Skill026 06",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_skill026_06/albedo.png",
+        "normal": "assets/materials/textures/texture_skill026_06/normal.png",
+        "roughness": "assets/materials/textures/texture_skill026_06/roughness.png"
+      },
+      "pack": "texture_skill026",
+      "source": "texture_skill026.tif"
+    },
+    "texture_skill026_07": {
+      "generator": "concrete",
+      "seed": 1773,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture Skill026 07",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_skill026_07/albedo.png",
+        "normal": "assets/materials/textures/texture_skill026_07/normal.png",
+        "roughness": "assets/materials/textures/texture_skill026_07/roughness.png"
+      },
+      "pack": "texture_skill026",
+      "source": "texture_skill026.tif"
+    },
+    "texture_skill026_08": {
+      "generator": "concrete",
+      "seed": 1774,
+      "roughness_base": 0.85,
+      "metallic": 0.0,
+      "label": "Texture Skill026 08",
+      "category": "other",
+      "textures": {
+        "albedo": "assets/materials/textures/texture_skill026_08/albedo.png",
+        "normal": "assets/materials/textures/texture_skill026_08/normal.png",
+        "roughness": "assets/materials/textures/texture_skill026_08/roughness.png"
+      },
+      "pack": "texture_skill026",
+      "source": "texture_skill026.tif"
     }
   }
 }
