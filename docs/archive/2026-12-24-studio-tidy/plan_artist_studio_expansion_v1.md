@@ -5,10 +5,10 @@
 | **Id** | **PLAN-ARTIST-STUDIO-EXPANSION-v1** |
 | **Status** | **CLOSED 2026-11-24** — P0–P4 shipped. Next cuts 1–2 also landed (massing schema requires `seed`, floors 1–4; engine loads the studio massing override, `construction/mod.rs:381`); cut 3 (RND-09 instanced batches) only if column count grows. |
 | **Date** | 2026-11-15 |
-| **Parents** | [`plan_three_track_execution_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_three_track_execution_v1.md) · [`plan_building_grammar_evolution_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_building_grammar_evolution_v1.md) · [`plan_voxel_massing_presentation_v1.md`](plan_voxel_massing_presentation_v1.md) |
-| **Voxels** | **In scope** (Studio massing/param frames + engine presentation). [`DR-VOXEL-OCCUPATION`](plan_deferral_registry_v1.md) gates **sim occupation authority replace** only — not a ban on voxel work. Upgrade program: [`plan_ref_books_upgrade_v3.md`](plan_ref_books_upgrade_v3.md). |
+| **Parents** | [`plan_three_track_execution_v1.md`](../2026-11-repo-cleanup/src-dev/plan_three_track_execution_v1.md) · [`plan_building_grammar_evolution_v1.md`](../2026-11-repo-cleanup/src-dev/plan_building_grammar_evolution_v1.md) · [`plan_voxel_massing_presentation_v1.md`](../../../src/dev/plan_voxel_massing_presentation_v1.md) |
+| **Voxels** | **In scope** (Studio massing/param frames + engine presentation). [`DR-VOXEL-OCCUPATION`](../../../src/dev/plan_deferral_registry_v1.md) gates **sim occupation authority replace** only — not a ban on voxel work. Upgrade program: [`plan_ref_books_upgrade_v3.md`](../../../src/dev/plan_ref_books_upgrade_v3.md). |
 
-> **Promote to game (standing).** When this work turns up an idea that would improve how the game renders, or how it shows a simulation need or outcome, promote it: open a board card with an engine owner, the contract it attaches to and one play check. When the game needs something that the studio or grammar cannot show or control, such as demand, supply, damage or circulation, bubble it up here. Weigh both directions and record the decision in [task reviews §7](../../docs/artist_studio_task_reviews.md#7--bring-studio-and-grammar-ideas-into-the-game).
+> **Promote to game (standing).** When this work turns up an idea that would improve how the game renders, or how it shows a simulation need or outcome, promote it: open a board card with an engine owner, the contract it attaches to and one play check. When the game needs something that the studio or grammar cannot show or control, such as demand, supply, damage or circulation, bubble it up here. Weigh both directions and record the decision in [task reviews §7](../../artist_studio_task_reviews.md#7--bring-studio-and-grammar-ideas-into-the-game).
 
 ## Summary
 
@@ -29,7 +29,7 @@ Treat Artist Studio as the **creative DCC**: parametric frames, grammars, modifi
 **Anti-pattern:** every creative step = `geometry_run_job` / Blender round-trip.  
 **Preferred loop:** edit param frame → grammar/modifier/connection preview in Studio → engine presentation read → escalate to Blender only when the frame cannot express the intent.
 
-**Agent continuity:** Studio work rides [`plan_ref_books_upgrade_v3.md`](plan_ref_books_upgrade_v3.md) §0.1 — tripwire on response-stop / lazy / confused exits; no user ping on §0 locks (“Studio = DCC”, voxels in scope); cut the next OPEN tools-suite or v3 slice when blocked.
+**Agent continuity:** Studio work rides [`plan_ref_books_upgrade_v3.md`](../../../src/dev/plan_ref_books_upgrade_v3.md) §0.1 — tripwire on response-stop / lazy / confused exits; no user ping on §0 locks (“Studio = DCC”, voxels in scope); cut the next OPEN tools-suite or v3 slice when blocked.
 
 ## Locked decisions
 
@@ -79,7 +79,7 @@ Dashboards and Blender status must surface `grammar_rule_chain`, seed, and mater
 
 ## Book lanes — Voxel/Massing presentation (parallel)
 
-Parent contract: [`plan_voxel_massing_presentation_v1.md`](plan_voxel_massing_presentation_v1.md) §8.
+Parent contract: [`plan_voxel_massing_presentation_v1.md`](../../../src/dev/plan_voxel_massing_presentation_v1.md) §8.
 
 | Book | Why it maps here |
 |:---|:---|

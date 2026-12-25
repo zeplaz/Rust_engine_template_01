@@ -3,11 +3,11 @@
 | Field | Value |
 |:---|:---|
 | **Id** | **PLAN-3D-UNITS-v1** |
-| **Status** | **PROPOSED** 2026-12-01 — operator decisions locked 12-01 (§5) |
-| **Couples** | [`plan_military_presentation_v1.md`](plan_military_presentation_v1.md) MP-5/MP-6 · [`plan_artist_studio_vehicle_refine_v1.md`](plan_artist_studio_vehicle_refine_v1.md) V1/V3 · [`plan_aps_grammar_evolution_v1.md`](plan_aps_grammar_evolution_v1.md) (building grammar tooling) · [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) VD-8 · [`plan_destruction_render_extras_v1.md`](plan_destruction_render_extras_v1.md) DX-6/DX-7 · [`plan_drone_families_v1.md`](plan_drone_families_v1.md) DR-8 (drone / munition bodies) · [`plan_physics_scale_v1.md`](plan_physics_scale_v1.md) (2–5k movers) · MCP production rules (`.claude/skills/mcp-production-rules`) |
+| **Status** | **ADOPTED** 2026-12-01; U-2 done, open: U-3, U-6 — operator decisions locked 12-01 (§5) |
+| **Couples** | [`plan_military_presentation_v1.md`](plan_military_presentation_v1.md) MP-5/MP-6 · [`plan_studio_editors_v1.md`](plan_studio_editors_v1.md#vehicle-workflow) V1/V3 · [`plan_aps_grammar_evolution_v1.md`](plan_aps_grammar_evolution_v1.md) (building grammar tooling) · [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) VD-8 · [`plan_destruction_render_extras_v1.md`](plan_destruction_render_extras_v1.md) DX-6/DX-7 · [`plan_drone_families_v1.md`](plan_drone_families_v1.md) DR-8 (drone / munition bodies) · [`plan_physics_scale_v1.md`](plan_physics_scale_v1.md) (2–5k movers) · MCP production rules (`.claude/skills/mcp-production-rules`) |
 | **Board** | [`coder_todos_v1.md`](coder_todos_v1.md) §3e — program **#44** (ids **U-***); lanes / pickup order in board §3.0 · sequence wave **W7** ([`plan_program_sequence_v1.md`](plan_program_sequence_v1.md)) |
 
-## 0. What exists (survey 2026-12-01)
+## 0. Survey of 2026-12-01 (history)
 
 - **No vehicle / unit 3D models anywhere.** 0 of 296 GLBs is a vehicle (`prop_tank_*` is a storage tank; `bus_bay_*` is the shelter).
 - **All vehicle art is hand-made 8-facing iso sprite sheets** (512 px cells, no recorded source or seed):

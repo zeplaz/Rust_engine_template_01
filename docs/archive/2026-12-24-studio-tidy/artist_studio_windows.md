@@ -20,9 +20,9 @@ The main window starts in Library. Library lists saved designs and open art requ
 | Vehicles / Families | Choose an existing family for reference. Keep load, time and facing sheets grouped by family. |
 | Workspace | The atlas and metadata remain useful for existing assets. Create adds editable side elevations. A frame scrubber and scale reference remain useful additions. |
 
-**Create** and the production tools share one root and swap the visible content. Closing Studio withdraws the root before destroying widgets. The [workflow](artist_studio_workflow.md) lists the controls, outputs and limits of each step.
+**Create** and the production tools share one root and swap the visible content. Closing Studio withdraws the root before destroying widgets. The [workflow](../../artist_studio_workflow.md) lists the controls, outputs and limits of each step.
 
 The review covers code, automated Tk navigation and live Blender rendering. A visual sign-off on every panel, theme and display scale remains outstanding.
 
-> **Promote to game (standing).** When this work turns up an idea that would improve how the game renders, or how it shows a simulation need or outcome, promote it: open a board card with an engine owner, the contract it attaches to and one play check. When the game needs something that the studio or grammar cannot show or control, such as demand, supply, damage or circulation, bubble it up here. Weigh both directions and record the decision in [task reviews §7](artist_studio_task_reviews.md#7--bring-studio-and-grammar-ideas-into-the-game).
+> **Promote to game (standing).** When this work turns up an idea that would improve how the game renders, or how it shows a simulation need or outcome, promote it: open a board card with an engine owner, the contract it attaches to and one play check. When the game needs something that the studio or grammar cannot show or control, such as demand, supply, damage or circulation, bubble it up here. Weigh both directions and record the decision in [task reviews §7](../../artist_studio_task_reviews.md#7--bring-studio-and-grammar-ideas-into-the-game).
 

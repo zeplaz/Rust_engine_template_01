@@ -5,15 +5,15 @@
 | **Id** | **PLAN-ARTIST-STUDIO-VEHICLE-REFINE-v1** |
 | **Status** | **PARTIAL** · V0 inventored · **S1 shell** (Vehicles lane Families+Workspace) · V1/V2 still open |
 | **Owners** | `@designer-mcp` (specs/bake), `@coder-mcp` (schemas/CLI), `@coder` (engine truck presentation), `@designer` (Studio UX) |
-| **Parents** | [`plan_artist_studio_expansion_v1.md`](plan_artist_studio_expansion_v1.md) (**CLOSED** — reopen only via this child) · [`design_tile_bake_spine_convergence_v1.md`](design_tile_bake_spine_convergence_v1.md) · [`plan_procedural_building_tiles_production_v1.md`](plan_procedural_building_tiles_production_v1.md) |
+| **Parents** | [`plan_artist_studio_expansion_v1.md`](plan_artist_studio_expansion_v1.md) (**CLOSED** — reopen only via this child) · [`design_tile_bake_spine_convergence_v1.md`](../../../src/dev/design_tile_bake_spine_convergence_v1.md) · [`plan_procedural_building_tiles_production_v1.md`](../../../src/dev/plan_procedural_building_tiles_production_v1.md) |
 
-> **Promote to game (standing).** When this work turns up an idea that would improve how the game renders, or how it shows a simulation need or outcome, promote it: open a board card with an engine owner, the contract it attaches to and one play check. When the game needs something that the studio or grammar cannot show or control, such as demand, supply, damage or circulation, bubble it up here. Weigh both directions and record the decision in [task reviews §7](../../docs/artist_studio_task_reviews.md#7--bring-studio-and-grammar-ideas-into-the-game).
+> **Promote to game (standing).** When this work turns up an idea that would improve how the game renders, or how it shows a simulation need or outcome, promote it: open a board card with an engine owner, the contract it attaches to and one play check. When the game needs something that the studio or grammar cannot show or control, such as demand, supply, damage or circulation, bubble it up here. Weigh both directions and record the decision in [task reviews §7](../../artist_studio_task_reviews.md#7--bring-studio-and-grammar-ideas-into-the-game).
 
 ## December 16 handoff
 
 Commit `68c0172e` added vehicle QC, artist tags, history and promotion checks alongside the Plan page and linked catalog import. Keep the APS-V1 sheet inspection, APS-S1 designer sign-off and APS-S2 operator walkthrough open. Check the engine's existing truck presentation and supply-scaled lighting before proposing new bindings.
 
-The next [representative activity review](../../docs/artist_studio_task_reviews.md#representative-activity) uses one loading bay. FB-6 owns the presentation contract, FB-7 the first game scene, FB-8 the Studio preview and FB-9 the comparison with real quantities. FB-3/4/5 retain ownership of building emissions. No additional fleet simulation is required.
+The next [representative activity review](../../artist_studio_task_reviews.md#representative-activity) uses one loading bay. FB-6 owns the presentation contract, FB-7 the first game scene, FB-8 the Studio preview and FB-9 the comparison with real quantities. FB-3/4/5 retain ownership of building emissions. No additional fleet simulation is required.
 
 ## Why
 

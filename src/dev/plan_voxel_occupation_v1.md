@@ -6,7 +6,7 @@
 | **Slice** | **PLAN-REF-BOOKS-UPGRADE-v3** wave V3 **X1** (charter only — **no X2 impl**) |
 | **Owner** | `@planner` (charter) → **X2** `@coder` + `@sim-steward` (EV/Cx gate) |
 | **Status** | **OCC-P5 DONE** 2026-12-01 — Default **on** (`VoxelOccupationConfig`); env `"0"|"false"|"off"` forces off. Save overlay already live. |
-| **Parents** | [`plan_ref_books_upgrade_v3.md`](plan_ref_books_upgrade_v3.md) · [`plan_voxel_massing_presentation_v1.md`](plan_voxel_massing_presentation_v1.md) (**VOXEL-MASSING-PRES-001**) · [`plan_artist_studio_expansion_v1.md`](plan_artist_studio_expansion_v1.md) · [`construction_invariants.md`](construction_invariants.md) |
+| **Parents** | [`plan_ref_books_upgrade_v3.md`](plan_ref_books_upgrade_v3.md) · [`plan_voxel_massing_presentation_v1.md`](plan_voxel_massing_presentation_v1.md) (**VOXEL-MASSING-PRES-001**) · [`plan_studio_editors_v1.md`](plan_studio_editors_v1.md#direction) · [`construction_invariants.md`](construction_invariants.md) |
 | **Book rows (dual-cite)** | **NEW:** **PCG-06** (aig3:8.5–8.5.2) · **ECS-15** (gea4v2:16.2.2) · **LEGACY:** `shape_grammars` (aig_e3 p748) · `asset_pipeline` (gea_v1_e4 p68) |
 | **Deferral** | **DR-VOXEL-OCCUPATION** — **CLOSED** 2026-11-15 (`voxel_occupation_authority_live.json`) |
 | **Steward EV/Cx** | 2026-11-15 review said PASS; its JSON record was a gitignored debug file and is not evidence (CQ-84). Evidence now: tests in `src/strategic/site/voxel_occupation.rs` (`cq07_default_config_is_off_until_save_proven`, `voxel_occupation_snapshot_ron_round_trip`, `apply_site_commit_appends_on_recommit_and_picks_lowest_site_id`, `voxel_occupation_commit_authority_writes_and_blocks_reserve`). |

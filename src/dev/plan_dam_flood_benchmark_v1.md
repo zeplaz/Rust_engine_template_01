@@ -366,3 +366,5 @@ cleanup prerequisites (§9) ─▶ DF-0 ─▶ DF-1 ─▶ DF-2 ─┬─▶ DF-
 | Version | Date | Notes |
 |:---|:---|:---|
 | 0.1.0 | 2026-11-16 | Charter draft from operator scene brief + code survey (water, structures/damage/missiles, ecology/power/review). Supersedes WSS HY-005/006. |
+
+The dam models `dam_{embankment,gravity,weir,arch}_v1` are in `_module_index`; attaching them is presentation only.

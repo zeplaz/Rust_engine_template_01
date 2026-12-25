@@ -1,6 +1,6 @@
 # PLAN-BUILDING-CATALOG-v1 · What a building catalog is, in the Studio and in the game
 
-**Status:** CAT-0 ADOPTED 2026-12-17; B/C slices open · **Owner:** construction (`construction/building_definitions.rs`, roles and the library snapshot), Studio tools (`tools/mcp/art_pipeline_suite/`, `rust_engine_mcp/`), build UI (`gui/hud/sim_build_picker_*`) · **Extends:** [LIB-0](plan_studio_process_kits_v1.md#lib-0-decision-adopted-by-operator-2026-12-17) (adopted, unchanged here), [SEI-0](plan_studio_engine_ingest_v1.md#sei-0-decision-adopted-by-operator-2026-12-17), [PAR-REV](plan_engine_studio_parity_v1.md#slices) · **Board:** CAT-*
+**Status:** CAT-0 ADOPTED 2026-12-17; open: CAT-2 (menu look), CAT-7, CAT-9-REFIT · **Owner:** construction (`construction/building_definitions.rs`, roles and the library snapshot), Studio tools (`tools/mcp/art_pipeline_suite/`, `rust_engine_mcp/`), build UI (`gui/hud/sim_build_picker_*`) · **Extends:** [LIB-0](plan_studio_process_kits_v1.md#lib-0-decision-adopted-by-operator-2026-12-17) (adopted, unchanged here), [SEI-0](plan_studio_engine_ingest_v1.md#sei-0-decision-adopted-by-operator-2026-12-17), [PAR-REV](plan_engine_studio_parity_v1.md#slices) · **Board:** CAT-*
 
 ## Why this plan
 

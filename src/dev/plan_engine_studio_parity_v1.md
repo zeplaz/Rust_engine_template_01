@@ -3,7 +3,7 @@
 | Field | Value |
 |:---|:---|
 | **Id** | **PLAN-ENGINE-STUDIO-PARITY-v1** |
-| **Status** | **ADOPTED** by operator 2026-12-17 (limits rule and crate track included) · PAR-NUM DONE 2026-12-18 UTC · PAR-0, PAR-PKG, PAR-READY OPEN in wave order · PAR-REV ADOPTED 2026-12-17 (pinned revisions, refit), split 2026-12-17 into PAR-REVDIR (wave 4), PAR-PIN (A, wave 6, ADOPTED 2026-12-17: split simulation profile), CSP-SAVE-REV (wave 9), PAR-REVDRAW (wave 13) so revisions do not wait for PAR-PKG · PAR-SCHEMA ADOPTED 2026-12-17 · PAR-CRATE awaits its Track A decision and CS-0 |
+| **Status** | **ADOPTED** by operator 2026-12-17 (limits rule and crate track included) · PAR-NUM DONE 2026-12-18 UTC · PAR-0, PAR-PKG done; PAR-READY open · PAR-REV ADOPTED 2026-12-17 (pinned revisions, refit), split 2026-12-17 into PAR-REVDIR (wave 4), PAR-PIN (A, wave 6, ADOPTED 2026-12-17: split simulation profile), CSP-SAVE-REV (wave 9), PAR-REVDRAW (wave 13) so revisions do not wait for PAR-PKG · PAR-SCHEMA ADOPTED 2026-12-17 · PAR-CRATE awaits its Track A decision and CS-0 |
 | **Gate for** | [PLAN-COMMAND-STUDIO-v1](plan_command_studio_v1.md): every CSP build card depends on **PAR-READY** |
 | **Builds on** | [Studio ingest](plan_studio_engine_ingest_v1.md) (SEI-*, top priority) — this plan does not duplicate SEI cards |
 | **Board** | PAR-* cards in waves 4–15 (moved earlier 2026-12-17 by operator: PAR-0, CS-0 wave 5; PAR-SCHEMA, PAR-CRATE wave 7; PAR-NUM 10; PAR-PKG 14; PAR-READY 15); PAR-REV in [wave 29](coder_todos_v1.md#wave-29) |

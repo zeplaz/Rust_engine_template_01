@@ -1,12 +1,12 @@
 # Artist Studio · seven task reviews
 
-Use the [workflow](artist_studio_workflow.md) for operation and the [game asset audit](artist_studio_game_asset_review.md) for source evidence. The example **Foundry courtyard** in Library has two warehouse entries, two stacks, a tank, lamps, a vent, a transformer and four use tags.
+Use the [workflow](artist_studio_workflow.md) for operation and the [game asset audit](artist_studio_workflow.md#map-and-bake-contract) for source evidence. The example **Foundry courtyard** in Library has two warehouse entries, two stacks, a tank, lamps, a vent, a transformer and four use tags.
 
 ## 1 · Plan, shape and scale
 
 **Finding** — A numeric paint brush in a separate tab hid the relationship between floor count and the silhouette. A fixed grid also made the true width difficult to judge.
 
-**Change** — The Plan page shows the plan and building together. Expand plan for small squares. Choose 2–24 bays on either axis, or 8–96 m. One left click adds one storey, starting at one on an empty bay. Right click removes one down to empty. Heights stop at 12. The main editor preserves the last bay. Clear the outline in the shape editor to start from scratch. The grid shows metre dimensions, height numbers, entrance edges and dashed 16 m intervals. Arrow keys move the cursor. Space and Delete edit the height.
+**Change** — The Plan page shows the plan and building together. Expand plan for small squares. Lots start at 2 bays a side, up to 4,096 bays in total. One left click adds one storey, starting at one on an empty bay. Right click removes one down to empty. Heights stop at 12. The main editor preserves the last bay. Clear the outline in the shape editor to start from scratch. The grid shows metre dimensions, height numbers, entrance edges and dashed 16 m intervals. Arrow keys move the cursor. Space and Delete edit the height.
 
 **Check** — Paint a hole, restore it, edit a high bay, shrink and restore the grid, and undo. The plan and building must agree. Hidden manual features receive a review warning.
 
@@ -38,7 +38,7 @@ Use the [workflow](artist_studio_workflow.md) for operation and the [game asset 
 
 **Finding** — The registered module set contains 58 GLBs and no emissive texture bindings. A gameplay tile is four bays across. A transformer marker does not establish electrical demand.
 
-**Change** — The staged layout stores local coordinates, tile and intra-tile offsets, door and prop references, use tags, emission lookup indices and inactive edits. The coordinate frame is local before site rotation. The [asset review](artist_studio_game_asset_review.md) traces construction, damage and presentation.
+**Change** — The staged layout stores local coordinates, tile and intra-tile offsets, door and prop references, use tags, emission lookup indices and inactive edits. The coordinate frame is local before site rotation. The [asset review](artist_studio_workflow.md#map-and-bake-contract) traces construction, damage and presentation.
 
 **Check** — Compare the saved layout against the module catalog. A separate validated placement adapter is still required for runtime utility endpoints, damage roles and exact painted geometry.
 
@@ -64,13 +64,13 @@ Use the [workflow](artist_studio_workflow.md) for operation and the [game asset 
 | Idea | Source | Direction | Game gain | Gap before it lands | Decision |
 |---|---|---|---|---|---|
 | Supply-scaled window light: full, 35% and dark | §4 | Promote | Players see a shortage per building, not just on the grid | Night still at the overload stage. Judge 35% at play zoom | Promoted · [APS-PROMO-LIGHT](../src/dev/coder_todos_v1.md#wave-18), code ready. Tests pin studio brownout to the engine's 0.35 |
-| Exported bay masks and emission lookups | §4, §5 | Promote | Lit windows follow the real facade | Needs the validated placement adapter. No emissive bindings in the 58 registered GLBs | Promote · APS-PROMO-MASK, Track A design gate |
-| Door spans and street entrances | §3 | Promote | Entrances and frontage match circulation in [urban rooms](../src/dev/plan_town_growth_v1.md#urban-rooms) | Play check in the next Studio comparison round | Promote · APS-PROMO-DOOR, in code |
+| Exported bay masks and emission lookups | §4, §5 | Promote | Lit windows follow the real facade | `studio_package.rs` reads the bay masks; one test on a broken tile is left | Promote · APS-PROMO-MASK, Track A design gate |
+| Door spans and street entrances | §3 | Promote | Entrances and frontage match circulation in [urban rooms](../src/dev/plan_town_growth_v1.md#urban-rooms) | Play check in the next Studio comparison round | Done · APS-PROMO-DOOR |
 | Grammar rule chain and seed per building | [Grammar plan](../src/dev/plan_aps_grammar_evolution_v1.md) | Promote | Towns gain variety the player can notice between districts | Two districts still to be judged at play zoom. Tags, weathering and materials change no silhouette | Review · APS-PROMO-GRAM. `grammar-variety` finds 41 rule chains over 120 buildings. 23 of 24 massing pairs differ in footprint, size or height. Play takes only the footprint from the grammar and draws the roof from the style pack, so grammar roofs never reach play. Only IndustrialWarehouse is used by a catalog building |
 | CivicBlock `stepped_block` vs `row_infill` | APS-PROMO-GRAM sweep | Promote | Two civic massings a player can tell apart | Same width, depth, height and solid footprint in metres. A roof change would not show: play ignores grammar roofs, `roof_flat_parapet` and `roof_terrace` are not slots in either civic style pack, and no catalog building uses CivicBlock | Candidate · separate them by footprint or setback once CivicBlock reaches play. Letting grammar roofs reach play is a Track A extraction change |
 | Electrical demand from use tags | §5 | Bubble up | A transformer or workshop tag reflects real load | An artist has not yet used the panel | Bubbled up · APS-BUB-LOAD. Automated Tk walk passes. The Plan page picks the game row and shows its MW and transformer share. Export carries `power_review` |
 | Damage roles | §5 | Bubble up | Artists see how a design breaks and burns | Compare a studio ruin with a blast in play | Bubbled up · APS-BUB-DMG. Automated Tk walk passes. The Plan page previews the engine's four stages with floors lost per tile |
-| Loaded and night vehicle sheets | Vehicle workspace | Bubble up | Ural and bus read differently when loaded or at night, as the game already tracks | Five military families borrow Ural art. Ural and bus have no loaded or night sheets | Flagged in the workspace promotion checks (APS-S2). Sheets still to author |
+| Loaded and night vehicle sheets | Vehicle workspace | Bubble up | Ural and bus read differently when loaded or at night, as the game already tracks | Military sheets were installed on 2026-12-22. Ural and bus have no loaded or night sheets | Flagged in the workspace promotion checks (APS-S2). Sheets still to author |
 | Sprite proportion vs grammar metres | Vehicle families | Promote | A `truck_view` play check that sprites keep the grammar's length to width | Per-facing art proportions remain the studio's massing QC | Promoted · APS-PROMO-SCALE, code ready. `catalog_sprites_keep_grammar_metres` checks square cells, sheet grids and no clamp rescale |
 | Painted stacks and vents as emitters | Plan page | Promote | Operating buildings smoke and steam from the stack the artist placed | Play check in the next Studio comparison round with FB-4 | Promote · [FB-5](../src/dev/coder_todos_v1.md#wave-2), in code |
 | Day, Dusk and Night preview | §4 | Both, landed | Studio matches the engine's time and phase gating | — | Keep |
@@ -98,7 +98,7 @@ Three open items move from "wait" to work aligned with [urban rooms](../src/dev/
 
 - **Civic blocks enter play through town growth, not the catalog.** Colonial block recipes already place `CivicBlock` lots. They lose the grammar on the way: the recipe district `colonial` is not a CivicBlock district, growth files the lot as `CivilHousing` and the footprint becomes 1×1. TOWN-CIVIC defines that path. A test scenario then grows one civic street and square for the play check (CIVIC-SCENE).
 - **Civic massings differ by frontage, not roof.** `row_infill` should hold a continuous street wall. `stepped_block` should step back to open a forecourt. Players read that difference as street versus square edge. The current grammar gives both the same size and footprint, and play draws roofs from the style pack. TOWN-CIVIC carries the setback rule. Civic roof slots that no pack defines either gain modules through the art pipeline or switch to pack slots. That change updates the CivicBlock golden hashes.
-- **Vehicle sheets show load and time of day.** Simulation readability asks that a loaded truck, an empty one and a night convoy read differently. Ural and bus need loaded and night sheets. The five military families need their own art in place of Ural stand-ins. APS-VEH-SHEETS runs them through the art pipeline with seeded batches and the studio's massing QC.
+- **Vehicle sheets show load and time of day.** Simulation readability asks that a loaded truck, an empty one and a night convoy read differently. Ural and bus need loaded and night sheets. The five military families have their own sheets since 2026-12-22. APS-VEH-SHEETS runs them through the art pipeline with seeded batches and the studio's massing QC.
 
 Review this table at the end of each studio round. A promoted idea gets a board card and moves to the done log with its play check. A rejected one keeps one line saying why.
 
@@ -117,7 +117,7 @@ Reuse the FB-5 local coordinates for placement where appropriate. An exhaust anc
 | Procedural textures | Save a brick recipe. Pin it, change the joint width, compare the 3 × 3 repeat, then inspect relief under a grazing light. Check that mortar recesses in height and rises in depth. Reuse the saved finish on a building. | The nine procedural maps include albedo, height, depth, bump, normal, roughness, metallic, AO and packed ORM. The oblique swatch approximates parallax. Check the target shader and UV scale before promotion. |
 | Vehicle styles | Change the body, bays, axles and stripe. Compare two finishes on the same silhouette. Export a side view and compare the proportions against the fleet atlas. | The study cannot certify wheel clearance or produce the full directional sprite set. |
 | Blender and manual edits | Render a street view, edit the plan while the render runs, then refresh the stale frame. Inspect the rear and roof. Import the staged recipe in Blender for mesh edits. | The preview uses a temporary scene. Save manual mesh work separately in Blender. Regenerating a recipe does not merge those changes. |
-| Production panels and performance | Check [all 15 windows](artist_studio_windows.md). Switch to a related specialist tool and back, then close Studio. Check keyboard focus, clipping and whether the draft survived. | The shell shares one main window. The older specialist editors own separate production files. Manual display-scale and close-animation checks are still open. |
+| Production panels and performance | Check [all 15 windows](../src/dev/handoff/studio_links_v1.md). Switch to a related specialist tool and back, then close Studio. Check keyboard focus, clipping and whether the draft survived. | The shell shares one main window. The older specialist editors own separate production files. Manual display-scale and close-animation checks are still open. |
 
 ## Automated coverage
 

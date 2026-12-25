@@ -1,6 +1,6 @@
 # Handoff index (2026-12-17)
 
-- [Studio and engine refinery handoff](studio_engine_refinery_v1.md) · Individual equipment health, graded crude, separate fuels, construction and measured operations. Proposed, pending joint verification. First pass carries equipment IDs into sites and saves; live economy stays on generic Fuel until PK-7.
+- [Studio and engine refinery handoff](studio_engine_refinery_v1.md) · Individual equipment health, graded crude, separate fuels, construction and measured operations. Signed off 2026-12-19. First pass carries equipment IDs into sites and saves; live economy stays on generic Fuel until PK-7.
 - [Big test round 2026-12-18](test_round_2026-12-18.md) · Every uncommitted change, grouped, with the commands and play checks for one joint round.
 
 
@@ -25,7 +25,7 @@ Each lane note has the state, numbered next steps, files and commands.
 | Worldgen power grid | master (merged 12-06) | [worldgen_power_grid.md](worldgen_power_grid.md) | worlds build a grid so power limits production |
 | Roads: auto LV service drop, full-width grading | master (merged 12-06) | [roads_lv_grading.md](roads_lv_grading.md) | every building powered and connected; real road earthworks |
 | Flood aftermath (roads, houses, dam wreck, erosion, water layers) | master | [flood_aftermath.md](flood_aftermath.md) | a flood leaves washed-out roads, wrecked houses, rubble and cut banks; every water layer tracked |
-| Street lamps and Studio art requests | master | [street_lamps_art_requests.md](street_lamps_art_requests.md) | lamps follow road damage; Library shows art tickets with handoff at any status |
+| Street lamps and Studio art requests | master | [`plan_street_lamps_art_requests_v1.md`](../plan_street_lamps_art_requests_v1.md#slices) | lamps follow road damage; Library shows art tickets with handoff at any status |
 | Rail v2 (RL-10 dump done or in progress → RL-2 blocks → RL-1 double track → RL-3 loops) | master (merged 12-06) | [rail_v2.md](rail_v2.md) + [`plan_rail_v2.md`](../plan_rail_v2.md) | signalled, double-track rail |
 
 All lanes are merged into master (12-06). The roads and worldgen branches both wrote the power-line commit; both building service drops and AI-built lines now go through `commit_power_segments`. The worldgen lane's seeded prebuilt-grid test is green. Fresh maps still start with no grid. `src/economy/logistics/orders/front_roads.rs` is wired into the logistics snapshot set, see the chain_supply note.

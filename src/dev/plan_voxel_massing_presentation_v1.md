@@ -117,5 +117,5 @@ APS massing_preview.json  ≈  VoxelColumnRequest[]
 
 **Future (blocked until DR-VOXEL-OCCUPATION):** sim voxel occupation plan — serial after presentation lanes are green; do not grow Lane B/C into dig authority.
 
-**Studio charter:** [`plan_artist_studio_expansion_v1.md`](plan_artist_studio_expansion_v1.md) § Book lanes.  
+**Studio charter:** [`plan_studio_editors_v1.md`](plan_studio_editors_v1.md#direction) § Book lanes.  
 **Readable-env spine:** [`plan_studio_massing_grammar_bridge_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_studio_massing_grammar_bridge_v1.md).

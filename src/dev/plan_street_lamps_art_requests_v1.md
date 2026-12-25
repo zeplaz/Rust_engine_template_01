@@ -5,7 +5,6 @@
 | **Id** | **PLAN-STREET-LAMPS-ART-REQUESTS-v1** |
 | **Status** | **IN CODE** 2026-12-17 |
 | **Owners** | render/`power_lights` (engine lamps), Artist Studio (preview + Library queue), MCP CLI (agent/debugger submit) |
-| **Handoff** | [`handoff/street_lamps_art_requests.md`](handoff/street_lamps_art_requests.md) — resume from any slice |
 
 Street lamps stay **presentation fixtures**, not construction entities. Agents and debuggers file **art requests** onto the Studio Library. The running game writes dumps and captures only.
 
@@ -77,6 +76,10 @@ StudioTask remains the Blender/bake bus. Engine board cards remain code work.
 | ART-1 | Request schema, CLI, Library queue, any-state handoff | `art_request.py` + Library section |
 | SL-4 | Road-card strokes and save overlay | `road_info_card.rs` + `street_lamps_overlay.rs` |
 | SL-5 | Night playcheck, GPU instancing, lamp cost | handoff note |
+
+**Resume.** `ticket_board.mjs SL-LAMP --brief`; `python -m rust_engine_mcp.cli art-request-list`; focused tests `street_lamps::`, `power_lights::`, `test_art_request.py`, `test_street_lamp_preview.py`.
+**Still open (2026-12-17).** Night capture of washed-out against dry road; GPU instancing of lamp prototypes; lamp repair cost (waits on D-7).
+Seed art request: `art_street_lamp_styles` (`assets/staging/artist_studio/art_requests/`).
 
 ## Out of this program
 

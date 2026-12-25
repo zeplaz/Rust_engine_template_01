@@ -1,6 +1,6 @@
 # Artist Studio · from a plan to a reviewed package
 
-Run `python tools/mcp/art_pipeline_suite/run.py` from the checkout using the packages in `tools/mcp/requirements.txt`. See the [seven task reviews](artist_studio_task_reviews.md), [production window review](artist_studio_windows.md) and [game asset audit](artist_studio_game_asset_review.md).
+Run `python tools/mcp/art_pipeline_suite/run.py` from the checkout using the packages in `tools/mcp/requirements.txt`. See the [seven task reviews](artist_studio_task_reviews.md), [production window review](../src/dev/handoff/studio_links_v1.md) and [game asset audit](artist_studio_workflow.md#map-and-bake-contract).
 
 > **Promote to game (standing).** When this work turns up an idea that would improve how the game renders, or how it shows a simulation need or outcome, promote it: open a board card with an engine owner, the contract it attaches to and one play check. When the game needs something that the studio or grammar cannot show or control, such as demand, supply, damage or circulation, bubble it up here. Weigh both directions and record the decision in [task reviews §7](artist_studio_task_reviews.md#7--bring-studio-and-grammar-ideas-into-the-game).
 
@@ -53,6 +53,10 @@ Related tools open the relevant existing editor in the same window. Return throu
 | ao / orm | Local cavity approximation and packed red occlusion, green roughness, blue metallic |
 
 The Blender material wires color, normal, roughness and metallic. Other maps are named, unconnected Non-Color nodes. Connecting every relief source at once exaggerates depth. Use the depth map with a compatible parallax shader or height for displacement. Neither is automatically enabled in game. Production review still requires matching the orthographic camera, light rig, facing, load and state used by the target tile bake.
+
+**Game facts to author against.** A bay is 4 x 4 m, a storey 3 m, a game tile 16 m (4 x 4 bays). A painted stack, vent, tank or transformer has no simulation function by itself; model names do not set power load.
+Supply below 95 % reads as short (window light 35 %); shed or unconnected is dark. Real light comes from a camera-near pool of 24 lamps, the nearest two with shadows.
+At the 2026-12-16 audit none of the 58 indexed GLBs bound an emissive texture.
 
 ## Grammar and pipeline findings
 

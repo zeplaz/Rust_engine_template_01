@@ -5,7 +5,7 @@
 | **Id** | **PLAN-REF-BOOKS-UPGRADE-v3** |
 | **Status** | **PROGRAM CLOSE · review resolved 2026-11-24** (re-graded rows wired; residual in the defer-unlock plan) — was: **REVIEWED 2026-11-16** — ledger counts in §2.1 track `adoption.tsv` (CQ-80); several rows re-graded UNWIRED/PARTIAL in cleanup §5. V0–V4 cuttable ★ closed; residual unlock: [`plan_ref_books_defer_unlock_v1.md`](plan_ref_books_defer_unlock_v1.md) |
 | **Date** | 2026-11-15 · closed 2026-11-15 |
-| **Parents** | [`plan_ref_books_upgrade_v2.md`](plan_ref_books_upgrade_v2.md) (**WAVES 0–S CLOSED**) · [`plan_ref_books_upgrade_use_v1.md`](plan_ref_books_upgrade_use_v1.md) (**SHIPPED**) · [`plan_artist_studio_expansion_v1.md`](plan_artist_studio_expansion_v1.md) · [`plan_voxel_massing_presentation_v1.md`](plan_voxel_massing_presentation_v1.md) · [`plan_shared_atmosphere_weather_fire_v1.md`](plan_shared_atmosphere_weather_fire_v1.md) |
+| **Parents** | [`plan_ref_books_upgrade_v2.md`](plan_ref_books_upgrade_v2.md) (**WAVES 0–S CLOSED**) · [`plan_ref_books_upgrade_use_v1.md`](plan_ref_books_upgrade_use_v1.md) (**SHIPPED**) · [`plan_studio_editors_v1.md`](plan_studio_editors_v1.md#direction) · [`plan_voxel_massing_presentation_v1.md`](plan_voxel_massing_presentation_v1.md) · [`plan_shared_atmosphere_weather_fire_v1.md`](plan_shared_atmosphere_weather_fire_v1.md) |
 | **Obeys** | `AGENTS.md` · one writer · Sim→View→Render→UI · Studio = DCC (parametric frames) · play UI only · no test-shaped production |
 | **Written for** | Any agent. Dual-matrix orient is mandatory; voxels are **in scope**. |
 | **Continuity** | §0.1 honest exits — `BLOCKED` / `UNWIRED` / asking are valid exits; marking unwired work ADOPTED is the failure. |
@@ -17,7 +17,7 @@
 | **Voxels = full scope** | Voxel / massing work is **in** this program — presentation, studio param frames, engine consumers, and (when chartered) sim occupation. Do **not** treat “presentation-only forever” as a freeze; push the upgrade across tools **and** voxel surfaces. Prior `DR-VOXEL-OCCUPATION` is a **sequencing gate for sim-authority replacement**, not a ban on voxel work. |
 | **Dual matrices = parallel combined** | Legacy keyword matrix **and** new concept matrix are **one orient**. Both run every slice. Not alternatives, not “risky dual source” — complementary coverage (keywords ↔ rows ↔ pages ↔ code). |
 | **Tools suite first multiplier** | Artist Studio, MCP, `studio_dash`, validators, `sim_review`, `ref_books_index` / legacy lookup — upgrade these so voxel + grammar + debug loops stay parametric and measurable. |
-| **Studio = DCC** | Parametric frames / grammars / modifiers / connection logic in Studio; Blender/audio escalate only when the frame cannot express intent ([`plan_artist_studio_expansion_v1.md`](plan_artist_studio_expansion_v1.md) § Creative DCC). |
+| **Studio = DCC** | Parametric frames / grammars / modifiers / connection logic in Studio; Blender/audio escalate only when the frame cannot express intent ([`plan_studio_editors_v1.md`](plan_studio_editors_v1.md#direction) § Creative DCC). |
 
 ### 0.1 Honest exits (replaces "Anti-stall", removed 2026-11-16)
 
@@ -143,7 +143,7 @@ Owner default `@coder-mcp` / `@designer-mcp` unless Files are under `src/`.
 
 ### S0 🧠 Parametric frame contract — V5 C3 R2 · Needs T0
 - **Refs**: NEW IO-09 · ECS-15 · PCG-06 · LEGACY `asset_pipeline` · `shape_grammars` · `ai_tools`
-- **Files**: `tools/mcp/schemas/` (frame schema), `studio_task` docs, [`plan_artist_studio_expansion_v1.md`](plan_artist_studio_expansion_v1.md)
+- **Files**: `tools/mcp/schemas/` (frame schema), `studio_task` docs, [`plan_studio_editors_v1.md`](plan_studio_editors_v1.md#direction)
 - **Do**: define **ParamFrame** JSON (seed, grammar chain, modifiers, connection graph ids, massing intent) as StudioTask payload family; Studio edits frames without requiring bpy.
 - **Don't**: mirror every Blender knob; don’t write sim occupation from Studio.
 - **Accept**: schema validate · one APS panel round-trip writes/reads a frame · dual-cite in commit.

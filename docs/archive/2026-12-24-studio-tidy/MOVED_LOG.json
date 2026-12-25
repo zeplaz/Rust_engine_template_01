@@ -1,0 +1,76 @@
+{
+  "schema": "archive_moved_log_v1",
+  "archive_root": "docs/archive/2026-12-24-studio-tidy",
+  "moved_at": "2026-12-24T00:00:00+00:00",
+  "dry_run": false,
+  "moved_count": 11,
+  "skipped_missing": [],
+  "moved": [
+    {
+      "from": "src/dev/plan_artist_studio_vehicle_refine_v1.md",
+      "to": "docs/archive/2026-12-24-studio-tidy/plan_artist_studio_vehicle_refine_v1.md",
+      "bucket": "merged",
+      "now_in": "src/dev/plan_studio_editors_v1.md#vehicle-workflow"
+    },
+    {
+      "from": "src/dev/plan_artist_studio_expansion_v1.md",
+      "to": "docs/archive/2026-12-24-studio-tidy/plan_artist_studio_expansion_v1.md",
+      "bucket": "merged",
+      "now_in": "src/dev/plan_studio_editors_v1.md#direction"
+    },
+    {
+      "from": "docs/artist_studio_windows.md",
+      "to": "docs/archive/2026-12-24-studio-tidy/artist_studio_windows.md",
+      "bucket": "merged",
+      "now_in": "src/dev/handoff/studio_links_v1.md"
+    },
+    {
+      "from": "docs/artist_studio_game_asset_review.md",
+      "to": "docs/archive/2026-12-24-studio-tidy/artist_studio_game_asset_review.md",
+      "bucket": "merged",
+      "now_in": "docs/artist_studio_workflow.md#map-and-bake-contract"
+    },
+    {
+      "from": "src/dev/handoff/artist_v2_handoff.md",
+      "to": "docs/archive/2026-12-24-studio-tidy/artist_v2_handoff.md",
+      "bucket": "merged",
+      "now_in": "src/dev/plan_artist_workflow_v2.md#verification-and-design-review"
+    },
+    {
+      "from": "src/dev/handoff/street_lamps_art_requests.md",
+      "to": "docs/archive/2026-12-24-studio-tidy/street_lamps_art_requests.md",
+      "bucket": "merged",
+      "now_in": "src/dev/plan_street_lamps_art_requests_v1.md#slices"
+    },
+    {
+      "from": "src/dev/handoff/studio_ingest_2026-12-17.md",
+      "to": "docs/archive/2026-12-24-studio-tidy/studio_ingest_2026-12-17.md",
+      "bucket": "finished",
+      "now_in": "docs/archive/2026-12-24-studio-tidy/studio_ingest_2026-12-17.md"
+    },
+    {
+      "from": "src/dev/orchestrator_signoff_snapshot_20260526_v1.md",
+      "to": "docs/archive/2026-12-24-studio-tidy/orchestrator_signoff_snapshot_20260526_v1.md",
+      "bucket": "finished",
+      "now_in": "docs/archive/2026-12-24-studio-tidy/orchestrator_signoff_snapshot_20260526_v1.md"
+    },
+    {
+      "from": "src/dev/dam_flood_aps_park_v1.md",
+      "to": "docs/archive/2026-12-24-studio-tidy/dam_flood_aps_park_v1.md",
+      "bucket": "finished",
+      "now_in": "docs/archive/2026-12-24-studio-tidy/dam_flood_aps_park_v1.md"
+    },
+    {
+      "from": "src/dev/handoff/artist_v2_coverage.md",
+      "to": "docs/archive/2026-12-24-studio-tidy/artist_v2_coverage.md",
+      "bucket": "finished",
+      "now_in": "docs/archive/2026-12-24-studio-tidy/artist_v2_coverage.md"
+    },
+    {
+      "from": "src/dev/handoff/studio_gap_audit_v2.md",
+      "to": "docs/archive/2026-12-24-studio-tidy/studio_gap_audit_v2.md",
+      "bucket": "finished",
+      "now_in": "docs/archive/2026-12-24-studio-tidy/studio_gap_audit_v2.md"
+    }
+  ]
+}

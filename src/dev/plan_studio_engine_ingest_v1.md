@@ -1,6 +1,6 @@
 # PLAN-STUDIO-ENGINE-INGEST-v1 · Artist Studio buildings in the game
 
-**Status:** TOP PRIORITY (operator 2026-12-17) · **Owner:** construction (placement, damage), render/pixel_world (mesh, lights), presentation (effects), economy (tags) · **Gate:** Artist Studio *Review & export → Test in game*
+**Status:** In code; open: SEI-CLEAR, APS-PROMO-MASK. Order follows the board · **Owner:** construction (placement, damage), render/pixel_world (mesh, lights), presentation (effects), economy (tags) · **Gate:** Artist Studio *Review & export → Test in game*
 
 ## Product stance (operator)
 
@@ -12,14 +12,14 @@ What an artist authors in the Studio should show up and behave the same in the g
 
 | # | Card | Wave | Track | What it closes | Start |
 |---|---|---|---|---|---|
-| 1 | **SEI-PLOT-POWER** | 1 | B | Generator and line on the pad; served, brownout and idle copies | **Now** |
-| 2 | **SEI-NIGHT** | 1 | B | A test can set the time of day (`SetTimeOfDay`, sim control stays the writer) | **Now** |
+| 1 | **SEI-PLOT-POWER** | 1 | B | Generator and line on the pad; served, brownout and idle copies | Done |
+| 2 | **SEI-NIGHT** | 1 | B | A test can set the time of day (`SetTimeOfDay`, sim control stays the writer) | Done |
 | 3 | **SEI-0** | 1 | A | Contract: rotation, package link, height cap, brownout, light budget | **Decided 12-17** |
-| 3a | **SEI-ROT** | 1 | B | Rotation survives save and load; Studio plot copies carry a placement | **Now** |
+| 3a | **SEI-ROT** | 1 | B | Rotation survives save and load; Studio plot copies carry a placement | Done |
 | 4 | **SEI-CLEAR** | 1 | A | Clear grass and scrub on the whole pad through the stand owner | Decision |
 | 5 | **APS-PROMO-MASK** | 1 (was 18) | A | Bay-mask adapter. Decision adopted 12-17; PG-17 no longer blocks | Formal close |
 | 6 | **FB-3** | 1 (was 5) | A | Operating state and building emitters (exhaust domain, outlets by catalog and outlet ID) | Decision adopted; FB-4 builds the domain |
-| 7 | **SEI-1** | 2 | B | Package loader, validation, promote tool, `dump_studio_package` | **Now** |
+| 7 | **SEI-1** | 2 | B | Package loader, validation, promote tool, `dump_studio_package` | Done |
 | 8 | **SEI-PLOT-STRIKE** | 2 | B | Damaged copy by a real strike (`BlastIntentQueue`), night runs | After SEI-PLOT-POWER, SEI-NIGHT |
 | 9 | **APS-PROMO-DOOR** | 2 (was 19) | A | Door spans reserved in the construction funnel | In code; next Studio comparison round |
 | 10 | **APS-TAG-SIM** | 2 (was 19) | A | Use tags become catalog multipliers (power, workers, storage, Reinforced) | In code; next Studio comparison round |

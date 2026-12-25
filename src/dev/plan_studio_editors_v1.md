@@ -27,6 +27,11 @@ Known gaps: cargo bed, wreck pivot, headlights and taillights change the picture
 3. **Edit what the game reads.** The material editor marks each field as *in game* or *Studio preview only*. The vehicle editor edits the grammar RON, which already drives 3D shape and sprite size.
 4. **No silent loss.** Every editor has undo and redo, an unsaved prompt, drafts that reopen, atomic writes and a prompt before replacing hand-made art.
 
+**Standing choices (expansion plan, closed 2026-11-24).** Tk stays the Studio shell; no Electron rewrite. The Studio is the authoring tool; Blender and audio tools are optional sinks on the same schemas through `StudioTask` (`rust_engine_mcp/studio_task.py`).
+Dashboards are static HTML from JSON. Massing is presentation only and never writes occupation (`DR-VOXEL-OCCUPATION`).
+The Blender add-on and headless runs call the same job schemas. Dashboards and Blender status show the grammar rule chain, seed and material choice.
+Parametric frames and grammars come before mandatory backend calls. Instanced massing batches only if column count grows.
+
 ## Kit workspace
 
 Layout: parts list on the left, plan and 3D preview in the center, inspector on the right, publish bar below.
@@ -138,6 +143,11 @@ Each tab follows the same five steps, so an artist learns it once: **pick → ed
 | STU-EXPORT | Trace and time every published file into the game; test both checks together | — |
 | STU-FLOW | Count steps and times on every tab, then remove the slow ones | STU-NAV |
 
+**Carried from the vehicle refine plan.** Reuse shipped art before new art (`civ_truck_01`, `ural_01`, `bus_01`). Final vehicle art is never AI generated; bakes are seeded. The game reads promoted files only and Studio never writes simulation state.
+Still open: sheet inspection (VPART-2D), the checks page (STU-VEH-CHECKS) and FB-8 (Studio preview of one door, bay, worker path and truck; waits for FB-6).
+Studio stays the authoring tool; Blender only to re-export keyframes (`utils/Light_keysshotsetup.blend` is recovery input, not a ship mesh). Out of scope: replacing the logistics simulation, skeletal truck animation.
+`assets/data/trucks.dat` and `assets/configs/vehicles/civ_truck_template.json` (typed as a bus) were listed as stale; no verdict yet.
+
 ## Old tab review
 
 Traced 2026-12-22 by reading each tab's writers and the Rust loaders. Nothing was removed. **Verdicts that retire something wait for the operator.**
@@ -175,5 +185,5 @@ Closed 2026-12-22: STU-KIT-FIX, STU-KIT-DOC, STU-MAT-SAFE, STU-MAT-EDITOR, STU-V
 
 | Open | Waits for |
 |---|---|
-| STU-KIT-WORKSPACE, STU-VEH-EDITOR | One live look, after OPS-WATCH |
+| STUDIO-LOOK | One live look; items 11 and 13 cover the kit and vehicle pages |
 | STU-OLD-TABS | Operator's call on the retire rows above |

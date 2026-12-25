@@ -1,6 +1,6 @@
 # Street lamps and Studio art requests
 
-**Plan:** [`plan_street_lamps_art_requests_v1.md`](../plan_street_lamps_art_requests_v1.md)
+**Plan:** [`plan_street_lamps_art_requests_v1.md`](../../../src/dev/plan_street_lamps_art_requests_v1.md)
 
 Handoff is allowed at any slice. Read the plan contracts, then the slice table. Do not restart finished slices.
 

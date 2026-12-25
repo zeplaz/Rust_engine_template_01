@@ -158,3 +158,7 @@ Read-only pages (presets, rules, states, vehicle lists, jobs) need no undo.
 ### Waits for the operator (removes a page or a path)
 R1 old Materials tab (after its generate/filter features move or are dropped). R2 Families + Workspace (after STU-VEH-CHECKS). R3 Layout hints page. R4 3D grid page (check pilot export users first).
 R5 merge the three landscape pages into one. R6 Create "Vehicle" sketch and its Designs tile. R7 "Promote exported building" (Publish covers it). R8 landscape atlas keep/drop, with the drawing decision.
+
+**Carry into STU-CATALOG (from the 2026-12-16 window review).** Catalog: show module coverage before sending to Assembly. Materials: a tiled repeat and lit swatch judge relief better than the colour sphere. Variants: pin the base row beside the draft. Atlas: inspect at sprite size for empty or clipped frames; a pack success says nothing about material coverage.
+Dashboard: show report time and input paths. Grammar: label node edges. Landscape atlas: run the batch and check outputs; dispatch does not claim registration.
+Sign-off across panels, themes and display scales is still outstanding.

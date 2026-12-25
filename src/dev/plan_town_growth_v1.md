@@ -241,7 +241,7 @@ No new witness file is required to start. The city launch `city_faction_progress
 
 ## Studio dashboards (cross-link)
 
-World-builder HTML reports reuse [`tools/studio_dash/mission_adapter.py`](../../tools/studio_dash/mission_adapter.py) (`emit_worldgen_dashboard`) — same kit as APS Dashboard. Charter: [`plan_artist_studio_expansion_v1.md`](plan_artist_studio_expansion_v1.md) §P4.
+World-builder HTML reports reuse [`tools/studio_dash/mission_adapter.py`](../../tools/studio_dash/mission_adapter.py) (`emit_worldgen_dashboard`) — same kit as APS Dashboard. Charter: [`plan_studio_editors_v1.md`](plan_studio_editors_v1.md#direction) §P4.
 
 ## Changelog
 

@@ -55,4 +55,4 @@ Tests: `python -m pytest tools/studio_dash/tests/test_render_report.py -q`
 
 Voxel presentation demo: [`demo_massing_override.md`](demo_massing_override.md) · parent plan slice **S3** (`plan_ref_books_upgrade_v3.md`).
 
-Charter: `src/dev/plan_artist_studio_expansion_v1.md` · dual-cite **IO-09** · **ECS-15** · **PCG-06** + `asset_pipeline` · `shape_grammars`.
+Charter: `src/dev/plan_studio_editors_v1.md` · dual-cite **IO-09** · **ECS-15** · **PCG-06** + `asset_pipeline` · `shape_grammars`.

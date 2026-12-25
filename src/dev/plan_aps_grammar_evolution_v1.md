@@ -4,9 +4,7 @@
 |:---|:---|
 | **Program ID** | **PLAN-APS-GRAMMAR-EVOLUTION-001** |
 | **Status** | **NEARLY DONE 2026-11-27** — grammar set reports tier **G4**; **APS-GRAM-P3-002 landed** (`placement_rule_id` on each module placement in `assembly.py` + `assembly_graph_node_v1.schema.json`). Residual: regenerate example snapshots / APS UI copy if still showing “assign after regenerate”. |
-| **Machine queue** | [`aps_grammar_evolution_queue.json`](../tools/orchestrator/queues/aps_grammar_evolution_queue.json) (15 rows) |
 | **Agent board** | [`aps_grammar_evolution_agent_todos_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/aps_grammar_evolution_agent_todos_v1.md) |
-| **Dispatch** | [`aps_grammar_evolution_dispatch_orders_v1.md`](../tools/orchestrator/queues/aps_grammar_evolution_dispatch_orders_v1.md) |
 | **Witness** | [`plan_aps_grammar_evolution_witness_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_aps_grammar_evolution_witness_v1.md) |
 | **Presence correction** | [`planner_routing_aps_presence_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/planner_routing_aps_presence_v1.md) · [`design_aps_default_presence_audit_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_aps_default_presence_audit_v1.md) |
 | **Date** | 2026-06-07 · **G3 reconcile** 2026-06-21 |

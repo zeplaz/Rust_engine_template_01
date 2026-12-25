@@ -1,6 +1,6 @@
 # Studio ingest handoff · 2026-12-17
 
-Stay on master. Read [plan](../plan_studio_engine_ingest_v1.md#implementation-review-2026-12-17) and [Studio workflow](../../../docs/artist_studio_workflow.md). Board remains open. APS-PROMO-DOOR, FB-4 and FB-5 are in code and wait on the next Studio comparison play check. Do not push unless asked.
+Stay on master. Read [plan](../../../src/dev/plan_studio_engine_ingest_v1.md#implementation-review-2026-12-17) and [Studio workflow](../../artist_studio_workflow.md). Board remains open. APS-PROMO-DOOR, FB-4 and FB-5 are in code and wait on the next Studio comparison play check. Do not push unless asked.
 
 ## Afternoon update (committed)
 

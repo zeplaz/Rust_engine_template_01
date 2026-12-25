@@ -1,6 +1,6 @@
 # Studio to engine handoff · equipment health and refinery operations
 
-18 December 2026 · Proposed implementation sequence · master · Bevy 0.20
+18 December 2026 · Signed off 2026-12-19 (PK-7, done log) · master · Bevy 0.20
 
 **First playable goal.** Before buying a crude shipment, compare the products this particular plant can deliver, the consequences of taking one installed machine offline, and the cost of keeping a second route available. After a disruption, the plant card must explain the changed deliveries and give the player a recovery choice.
 
@@ -9,7 +9,7 @@
 ## Evidence and authority
 
 - [Petroleum simulation notes, sections 4–16](../../../docs/archive/2026-06-prompts-guides/runbooks/guides/petroleum_industry_simulation_runbook_v1.md) and [petroleum UI notes](../../../docs/archive/2026-06-prompts-guides/ui_phases/guides/ui/petroleum_industry_ui_snippet_v1.md) describe intent. Their example enums, schedules and UI are historical. Use current Bevy UI and engine owners.
-- [Artist parity](../plan_artist_parity_v2.md), [artist handoff](artist_v2_handoff.md), [board](../coder_todos_v1.md). PK-7 is a proposed A design gate dependent on PK-0 and APS-TAG-SIM. Economy owner signs effects before activation. Preserve PG-20 priority for shared grid work. Do not reopen the Bevy migration.
+- [Artist parity](../plan_artist_parity_v2.md), [artist handoff](../plan_artist_workflow_v2.md#verification-and-design-review), [board](../coder_todos_v1.md). PK-7 is a proposed A design gate dependent on PK-0 and APS-TAG-SIM. Economy owner signs effects before activation. Preserve PG-20 priority for shared grid work. Do not reopen the Bevy migration.
 - [Role](../../../assets/configs/buildings/industrial_fuel_refinery.json) still consumes Oil, Labour and Electricity and declares Fuel. [ResourceType](../../entities/types/p_enumz.rs) still has Oil and Fuel. [Kit](../../../assets/configs/buildings/process_kits/refinery.ron) already describes required distillation, heating, storage, flare and cooling, plus optional vacuum distillation, hydrocracking, catalytic cracking, reforming, hydrotreating, coking, sulfur recovery and loading. These declarations do not establish a working process graph.
 - [EIA refining inputs and outputs](https://www.eia.gov/energyexplained/oil-and-petroleum-products/refining-crude-oil-inputs-and-outputs.php) and [crude quality](https://www.eia.gov/todayinenergy/detail.php?id=8130) support independent density and sulfur dimensions. Numerical game recipes, limits, resilience and coefficients below are design choices. No real facility or weapon performance data is required.
 

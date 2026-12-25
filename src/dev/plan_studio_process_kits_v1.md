@@ -1,6 +1,6 @@
 # PLAN-STUDIO-PROCESS-KITS-v1 · Equipment kits for Studio buildings
 
-**Status:** PK-0 and LIB-0 ADOPTED 2026-12-17 · PK-7 adopted 2026-12-18 (partial); B/C slices open · **Owner:** Studio tools (`tools/mcp/art_pipeline_suite/`, `rust_engine_mcp/study_*`), render/pixel_world (package read, drawing), MCP art lane (GLB pieces), economy (optional unit effects) · **Parent:** [Studio ingest](plan_studio_engine_ingest_v1.md) · **Board:** PK-*
+**Status:** PK-0 and LIB-0 ADOPTED 2026-12-17 · PK-1 to PK-5, PK-7, PK-9 and LIB-1 done; open: PK-6, PK-8, PK-CHEM, LIB-2 · **Owner:** Studio tools (`tools/mcp/art_pipeline_suite/`, `rust_engine_mcp/study_*`), render/pixel_world (package read, drawing), MCP art lane (GLB pieces), economy (optional unit effects) · **Parent:** [Studio ingest](plan_studio_engine_ingest_v1.md) · **Board:** PK-*
 
 ## Product stance (operator)
 

@@ -5,7 +5,7 @@
 | **Status** | **ADOPTED** 2026-12-22. The operator chose that [part damage changes play](#adopted-rules). |
 | **Request** | Operator, 2026-12-22: vehicles need moving parts and components (engine, tyres) that can be damaged. A tank needs a turret that turns. |
 | **Builds on** | [3D units](plan_3d_units_v1.md) (vehicle grammar, U-2 to U-6) · DX-7 (parked per-unit damage) |
-| **Board** | Done: VPART-SPLIT, VPART-AIM, VPART-HITS · In code, live look open: VPART-2D, VPART-3D, VPART-EFFECTS · Wave 65: VPART-EDITOR · Wave 66: VPART-TRUCKS · Wave 67: VPART-LOOK, VPART-CARD |
+| **Board** | Done: VPART-SPLIT, VPART-AIM, VPART-HITS, VPART-EDITOR · In code, live look open: VPART-2D, VPART-3D, VPART-EFFECTS, VPART-TRUCKS, VPART-LOOK, VPART-CARD |
 
 ## What exists
 
