@@ -181,7 +181,7 @@ def test_undo_survives_closing_and_refuses_when_the_game_files_moved_on(studio, 
     assert files(game, vs.staging()) == before
 
 
-@pytest.mark.parametrize("version, needed", [("grader_01", "no place for the grader"),
+@pytest.mark.parametrize("version, needed", [("grader_01", "cannot show the grader"),
                                              ("grader_01_blade", "trial shape")])
 def test_accepting_what_cannot_be_installed_records_it_and_says_what_is_missing(version, needed, studio, game):
     before = files(game)
@@ -251,7 +251,7 @@ def test_bad_folders_are_named_with_a_reason_and_never_break_the_window(studio, 
     assert [i.family for i in window.items] == ["grader_01"]
     assert {name for name, _reason in window.skipped} == {"notes", "old_draft", "broken", "ural_01"}
     text = window.left_out.cget("text")
-    assert "Not shown" in text and "atlas_meta.json" in text
+    assert "Not shown" in text and "no description file" in text
 
 
 def test_it_opens_quickly_fits_the_screen_and_takes_larger_text(studio, game):

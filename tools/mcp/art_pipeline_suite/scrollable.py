@@ -20,6 +20,7 @@ class ScrollableFrame(ttk.Frame):
         self._last_scrollregion: tuple[int, int, int, int] | None = None
 
         self._canvas = tk.Canvas(self, highlightthickness=0, borderwidth=0)
+        self._system_bg, self._painted = str(self._canvas.cget("bg")), None
         self._vscroll = ttk.Scrollbar(self, orient=tk.VERTICAL, command=self._canvas.yview)
         self._hscroll: ttk.Scrollbar | None = None
         if enable_horizontal:
@@ -46,7 +47,23 @@ class ScrollableFrame(ttk.Frame):
             area_id=f"aps-scrollable-{id(self)}",
         )
 
+    def _match_colours(self) -> None:
+        """One colour behind the rows: the caller's canvas colour, else the theme's frame colour."""
+        colour = str(self._canvas.cget("bg"))
+        if colour == self._painted:
+            return
+        style = ttk.Style(self)
+        if colour == self._system_bg:  # Left alone the canvas is near white in every theme.
+            colour = str(style.lookup("TFrame", "background")) or colour
+            self._canvas.configure(bg=colour)
+        else:
+            name = f"Scroll{colour.lstrip('#')}.TFrame"
+            style.configure(name, background=colour)
+            self.interior.configure(style=name)
+        self._painted = colour
+
     def _on_interior_configure(self, _event=None) -> None:
+        self._match_colours()
         # Debounce: schedule one scrollregion update + wheel rebind at idle rather
         # than recomputing on every nested <Configure>, which is the source of the
         # scroll tearing/flicker on Windows Tk.
@@ -69,6 +86,7 @@ class ScrollableFrame(ttk.Frame):
             self._canvas.configure(scrollregion=bbox)
 
     def _on_canvas_configure(self, event) -> None:
+        self._match_colours()
         if not self._enable_horizontal:
             # Skip redundant width writes (each one re-lays-out the interior).
             if self._canvas.itemcget(self._interior_id, "width") != str(event.width):

@@ -13,7 +13,7 @@ from rust_engine_mcp.design_study import (
     BODIES, FACADES, SHAPES, SKIES, Study, Surface, building_frame, building_scene, read_project,
     plan_image, repo_root, stage, vehicle_image,
 )
-from rust_engine_mcp.study_preview import (BEHAVIOURS, HZ_SCALE, LIGHT_KINDS, LIGHT_TYPES, LIGHT_WHEN,
+from rust_engine_mcp.study_preview import (BEHAVIOURS, HZ_SCALE, LIGHT_IN_GAME, LIGHT_KINDS, LIGHT_TYPES, LIGHT_WHEN,
                                            OPERATING, OPERATING_NAMES, PULSE_CHZ, PreviewState, AIMED, SWIVELS, ARC_DEG, RPM, heading_vector)
 from rust_engine_mcp.surface_rules import PALETTES, generate_maps, is_library, relight, source_stamp
 from rust_engine_mcp.studio_projects import (design_records, filter_designs, list_projects,
@@ -124,6 +124,29 @@ INK, MUTED, BG, CARD, ACTIVE, ACCENT = ("#edf3fc","#aab9cc","#111722","#1c2635",
 # Pressed / disabled button states and the 3D stage backdrop (named so panels never carry raw hex).
 ACCENT_PRESSED, CARD_PRESSED, DISABLED_INK, STAGE_BG = ("#93efda","#32485f","#69798b","#202c3c")
 WARN = "#f2b866"
+
+
+SHORT_PREVIEW = 480  # Pixels of preview column under which its notes give way to the views.
+
+
+REQUEST_WORDS = {"queued": "Waiting"}
+
+
+def plain_id(text):
+    return str(text).replace("_", " ").capitalize()
+
+
+def role_choices():
+    """(row, name) for the role pickers. The id stays only where two roles share a name."""
+    pairs = [(row, text.rsplit("  ·  ", 1)[0]) for row, text in catalog_choices()]
+    names = [name for _, name in pairs]
+    return [(row, f"{name}  ·  {row}" if names.count(name) > 1 else name) for row, name in pairs]
+
+
+def role_names(ids):
+    """What a role picker shows for each id: its name, or the id when the game has no name for it."""
+    names = dict(role_choices())
+    return [names.get(row, row) for row in ids]
 
 
 def label(parent, text, *, size=10, color=INK, bold=False, **kwargs):
@@ -342,6 +365,7 @@ class DesignLab(tk.Frame):
         self.plan.on_select_toggle = self.shell.toggle_select
         self.plan.on_brush_key = self.brush_shortcut
         self.plan.on_blocked = self.status.set
+        self.plan.on_layers_room = self.layout_preview
         self.plan.brush_keys = BRUSH_KEYS
         self.plan_nav = self.plan.nav = ViewNav(self.plan, self.plan.draw)
         self.canvas = tk.Canvas(self.stage_area, bg=STAGE_BG, highlightthickness=0, width=240, height=240)
@@ -358,7 +382,7 @@ class DesignLab(tk.Frame):
         for caption, delta in (("View left", -1), ("Reset view", 0), ("View right", 1)):
             button(self.view_controls, caption, lambda n=delta: self.turn_draft(n),
                    padx=4, pady=3).pack(side="left", padx=1)
-        bar = tk.Frame(preview, bg=BG)
+        bar = self.pin_bar = tk.Frame(preview, bg=BG)
         bar.pack(fill="x", pady=(8,0))
         self.pin_button = button(bar, "Pin version", self.pin_current)
         self.pin_button.pack(side="left")
@@ -369,6 +393,7 @@ class DesignLab(tk.Frame):
         self.state_bar = self.build_state_bar(preview)
         self.trace_label = label(preview, "", textvariable=self.trace, color=MUTED, wraplength=460, justify="left")
         self.trace_label.pack(fill="x", pady=(6,0))
+        preview.bind("<Configure>", self.fit_preview_notes, add="+")
         for key in ("<Control-z>", "<Control-y>", "<Control-s>", "<Control-o>"):
             parent.bind(key, self.shortcut, add="+")
         for n in range(1, 6):
@@ -387,6 +412,33 @@ class DesignLab(tk.Frame):
         self.thumbnails = {}
         self.select("Building")
         self.anim_job = self.after(120, self.tick)
+
+    def fit_preview_notes(self, event):
+        """A short window (or large text) drops the two notes so the plan and draft stay visible."""
+        short = event.height < SHORT_PREVIEW
+        self.place_pin_bar(short, event.width)
+        if short == (not self.trace_label.winfo_manager()):
+            return
+        if short:
+            self.state_note.pack_forget()
+            self.trace_label.pack_forget()
+        else:
+            self.state_note.pack(fill="x", pady=(4,0))
+            self.trace_label.pack(fill="x", pady=(6,0))
+        self.fit_state_bar()
+
+    def place_pin_bar(self, short, width):
+        """In a short window the pin buttons share the top row, which gives the views one more row."""
+        top = self.render.master
+        need = sum(w.winfo_reqwidth() for w in (self.render, self.center_bar, self.pin_bar)) + 40
+        target = top if short and width >= need else self.preview_frame
+        if str(self.pin_bar.pack_info().get("in")) == str(target):
+            return
+        self.pin_bar.pack_forget()
+        if target is top:
+            self.pin_bar.pack(in_=top, side="left", padx=8)
+        else:
+            self.pin_bar.pack(in_=target, fill="x", pady=(8,0), after=self.stage_area)
 
     def build_state_bar(self, parent):
         """Preview-state controls under every Building view. Nothing here enters the design."""
@@ -424,7 +476,12 @@ class DesignLab(tk.Frame):
             if width < 20:
                 return
             x, y, line_height = 0, 0, 0
-            for group in groups:
+            shown = groups
+            trace = getattr(self, "trace_label", None)
+            if trace is not None and not trace.winfo_manager():  # Short: the heading gives up its room.
+                title.place_forget()
+                shown = groups[1:]
+            for group in shown:
                 needed = group.winfo_reqwidth() + 8
                 if x and x + needed > width:
                     x, y, line_height = 0, y + line_height, 0
@@ -773,7 +830,23 @@ class DesignLab(tk.Frame):
         show(self.brush_open.get(key, title == self.active_group))
         return body
 
+    def brush_bar_key(self, rows):
+        """Everything the brush bar shows, or None when the kit library cannot say."""
+        try:
+            kits = (study_equipment.families(), study_equipment.finish_choices(),
+                    study_equipment.palette(self.draft.catalog_id, self.equip_family.get())
+                    if self.equip_family.get() else None)
+        except (ValueError, KeyError, OSError):
+            return None
+        return repr((rows is BRUSH_ROWS, self.step, self.brush.get(), self.shell.pins.get(self.step, ()),
+                     self.draft.catalog_id, self.equip_family.get(), self.equip_turn, self.equip_finish.get(), kits))
+
     def build_brush_bar(self, rows=BRUSH_ROWS):
+        key = self.brush_bar_key(rows)
+        if key is not None and key == getattr(self, "brush_bar_built", None) and self.brush_bar.winfo_children():
+            if rows is BRUSH_ROWS:  # Most edits leave every button as it was; making them again is slow.
+                self.refresh_equipment_note()
+            return
         for child in self.brush_bar.winfo_children():
             child.destroy()
         self.palette_buttons = {}
@@ -824,6 +897,7 @@ class DesignLab(tk.Frame):
         if rows is BRUSH_ROWS:
             self.build_equipment_row()
             self.build_connector_row()
+        self.brush_bar_built = self.brush_bar_key(rows)
 
     def pin_brush(self, kind):
         self.shell.toggle_pin(self.step, kind)
@@ -1036,6 +1110,7 @@ class DesignLab(tk.Frame):
     def action(self, title, fn):
         item = button(self.host, title, fn, selected=True)
         item.pack(fill="x", pady=4)
+        item.bind("<Configure>", lambda e: item.configure(wraplength=max(80, e.width - 24)))
         return item
 
     def field(self, title, key, choices, var=None):
@@ -1082,7 +1157,8 @@ class DesignLab(tk.Frame):
         else:
             self.render.pack_forget()
         if self.kind=="Building":
-            self.state_bar.pack(fill="x", before=self.trace_label)
+            below = {"before": self.trace_label} if self.trace_label.winfo_manager() else {}
+            self.state_bar.pack(fill="x", **below)
         else:
             self.state_bar.pack_forget()
         if self.on_plan():
@@ -1358,6 +1434,7 @@ class DesignLab(tk.Frame):
         result = []
         win = tk.Toplevel(self)
         win.title(title)
+        win.configure(bg=BG)  # Before the prompt: its label takes this colour.
         win.transient(self.winfo_toplevel())
         win.grab_set()
         label(win, prompt, wraplength=380, justify="left").pack(padx=16, pady=(14, 8))
@@ -1370,7 +1447,6 @@ class DesignLab(tk.Frame):
         for item in choices:
             item.configure(takefocus=1, highlightthickness=2, highlightbackground=BG, highlightcolor=ACCENT)
             item.bind("<Return>", lambda _e, w=item: w.invoke())
-        win.configure(bg=BG)
         follow_popup_rules(win, focus=choices[0])
         self.wait_window(win)
         return result[0] if result else None
@@ -1592,11 +1668,29 @@ class DesignLab(tk.Frame):
             self.commit(study, rebuild=study.shape != source.shape or study.shape_name != source.shape_name)
         return True
 
-    def commit(self, study, rebuild=False, merge=False):
-        """One undo step per call; ``merge`` folds a brush-stroke continuation into the last step."""
+    def locked_edit(self, study):
+        """Why the open building draft may not become ``study``: it would change a locked plan layer."""
+        return self.plan.layers.edit_refusal(self.draft, study) if self.kind == "Building" else ""
+
+    def refuse_edit(self, reason):
+        def restore():
+            self.rebuild()  # A field that already shows the refused value goes back.
+            self.plan.say(reason)  # After the caller, so its own success message does not stay.
+        self.status.set(reason)
+        self.after_idle(restore)
+
+    def commit(self, study, rebuild=False, merge=False, new_design=False):
+        """One undo step per call; ``merge`` folds a brush-stroke continuation into the last step.
+
+        False when a locked layer refused it. ``new_design`` fills a design just created, which
+        takes nothing from anyone, so locks left from the last one do not apply.
+        """
         if self.timer:
             self.after_cancel(self.timer)
             self.timer = None
+        if not new_design and (reason := self.locked_edit(study)):
+            self.refuse_edit(reason)
+            return False
         if study != self.draft and not (merge and self.history[self.kind]):
             self.history[self.kind].append(self.draft)
             self.history[self.kind] = self.history[self.kind][-80:]
@@ -1608,6 +1702,7 @@ class DesignLab(tk.Frame):
             self.rebuild()
         else:
             self.refresh()
+        return True
 
     def travel(self, redo):
         self.flush()
@@ -1779,7 +1874,8 @@ class DesignLab(tk.Frame):
         x,y,kind,colour,behaviour,chz,irregular,when,aim,swivel,arc,rpm = self.draft.lights[self.light_sel]
         host, self.host = self.host, self.light_editor
         label(self.light_editor, f"{kind} · bay {x+1},{y+1}", bold=True).pack(fill="x", pady=(6,0))
-        label(self.light_editor, "Game: "+LIGHT_TYPES[kind]["engine"], color=MUTED, size=9,
+        label(self.light_editor, "In the game: " + LIGHT_IN_GAME.get(kind, "not drawn, Studio only"),
+              color=MUTED, size=9,
               wraplength=250, justify="left").pack(fill="x")
         row = tk.Frame(self.light_editor, bg=CARD)
         row.pack(fill="x", pady=4)
@@ -1914,6 +2010,9 @@ class DesignLab(tk.Frame):
         lights[self.light_sel] = tuple(row)
         before = self.draft
         study = replace(before, lights=tuple(lights))
+        if reason := self.locked_edit(study):
+            self.refuse_edit(reason)
+            return
         # A light's colour, rhythm, aim and swivel only change the animated layer over the cached
         # building image, one bay of the plan, its list line and the control that changed.
         if self.timer:
@@ -2007,6 +2106,9 @@ class DesignLab(tk.Frame):
         diff = study_variants.diff_text(study_variants.candidate_diff(self.draft, study))
         if study == self.draft:
             self.status.set(f"Seed {seed} proposes no change · nothing applied")
+            return
+        if reason := self.locked_edit(study):  # Before asking to apply what would be refused.
+            self.refuse_edit(reason)
             return
         if not messagebox.askyesno("Apply generated design?",
                                   f"Current\n{previous}\n\nSeed {seed}\n{detail}\n\n{diff}", parent=self):
@@ -2342,8 +2444,11 @@ class DesignLab(tk.Frame):
             self.canvas.place_forget()
             self.plan.place(x=0,y=0,relwidth=1,relheight=1,width=0,height=0)
         elif self.stage_area.winfo_width()>=620:
-            self.plan.place(x=0,y=0,relwidth=.52,relheight=1,width=-3,height=0)
-            self.canvas.place(relx=.52,x=3,y=0,rely=0,relwidth=.48,relheight=1,width=-3,height=0)
+            share = .52
+            if self.plan.layers.is_open:  # Room for the list beside the plan, not over it.
+                share = max(share, min(.8, (self.plan.layers.width()+320)/self.stage_area.winfo_width()))
+            self.plan.place(x=0,y=0,relwidth=share,relheight=1,width=-3,height=0)
+            self.canvas.place(relx=share,x=3,y=0,rely=0,relwidth=1-share,relheight=1,width=-3,height=0)
         else:
             self.plan.place(x=0,y=0,relwidth=1,relheight=.58,height=-3,width=0)
             self.canvas.place(relx=0,x=0,y=3,rely=.58,relwidth=1,relheight=.42,width=0,height=-3)
@@ -2380,7 +2485,7 @@ class DesignLab(tk.Frame):
             else:
                 self.strike_tools.pack_forget()
             self.after_idle(self.fit_state_bar)
-            self.state_note.configure(text=f"{state.name}: {state.effects}\nSim: {state.sim}{damage}")
+            self.state_note.configure(text=f"{state.name}: {state.effects}\nIn the game: {state.cause}{damage}")
         self.undo.configure(state="normal" if self.history[self.kind] else "disabled")
         self.redo.configure(state="normal" if self.future[self.kind] else "disabled")
         pin = self.pins.get(self.kind)
@@ -2665,7 +2770,7 @@ class DesignLab(tk.Frame):
         tiles.pack(fill="x")
         for i,(kind,desc) in enumerate((
                 ("Building","Shape a footprint, paint heights and check the lighting in Blender."),
-                ("Texture","Create a seamless surface, inspect its maps and export a PBR set."),
+                ("Texture","Create a repeating surface, check its texture maps and export them."),
                 ("Vehicle","Design a side view with a body style, wheels and finish."))):
             tiles.columnconfigure(i,weight=1,uniform="tile")
             box = tk.Frame(tiles,bg=CARD,padx=16,pady=12)
@@ -2685,7 +2790,7 @@ class DesignLab(tk.Frame):
         game = tk.Frame(self.page,bg=CARD,padx=16,pady=10)
         game.pack(fill="x",pady=(14,0))
         label(game,"Start from a role",size=13,bold=True).pack(side="left",padx=(0,14))
-        choices = catalog_choices()
+        choices = role_choices()
         self.game_choice = ttk.Combobox(game,state="readonly",width=58,values=[t for _,t in choices])
         if choices:
             self.game_choice.current(0)
@@ -2729,7 +2834,7 @@ class DesignLab(tk.Frame):
         box.pack(side="left",padx=8)
         box.bind("<KeyRelease>", lambda _e, v=var: self._set_search(v.get()))
         button(search,"Clear",lambda: self._set_search("")).pack(side="left")
-        label(area,"Saved in assets / staging / artist_studio    ·    Search filters name, role, category, style pack and status.",
+        label(area,"Search looks at name, role, category, style pack and status.",
               color=MUTED).pack(fill="x",pady=(0,8))
         scroll = ScrollableFrame(area)
         scroll.pack(fill="both",expand=True)
@@ -2766,13 +2871,13 @@ class DesignLab(tk.Frame):
             label(row,"Open" + (" · Unsaved" if dirty else ""),color=MUTED).pack(side="left",padx=6)
         details = []
         if record["catalog_id"]:
-            details.append("role · " + record["catalog_id"])
+            details.append("role · " + dict(role_choices()).get(record["catalog_id"], record["catalog_id"]))
         if record["placement"]:
             details.append("appears in game as " + record["placement"])
         elif record["placement_reason"]:
             details.append(record["placement_reason"])
         if record["forked_from"]:
-            details.append("forked from " + record["forked_from"][:8])
+            details.append("copied from another design " + record["forked_from"][:8])
         label(row,"   ·   ".join(details),color=MUTED).pack(side="left",padx=12)
         for package in record["packages"]:
             rev = tk.Frame(parent,bg=ACTIVE,padx=12,pady=3)
@@ -2790,7 +2895,7 @@ class DesignLab(tk.Frame):
         head.pack(fill="x")
         label(head,"Art requests",size=13,bold=True).pack(side="left")
         button(head,"Street lamps preview",self.street_lamps).pack(side="right")
-        label(box,"Agents, debuggers and play notes file work here. Claim a row, then hand it off at any status.",
+        label(box,"Requests for new art appear here. Claim one to work on it, or pass it on with a note.",
               color=MUTED,wraplength=720,justify="left").pack(fill="x",pady=(4,8))
         rows = art_request.list_requests(limit=12)
         if not rows:
@@ -2799,16 +2904,16 @@ class DesignLab(tk.Frame):
         for row in rows:
             line = tk.Frame(box,bg=ACTIVE,padx=8,pady=6)
             line.pack(fill="x",pady=(0,4))
-            label(line,f"{row['kind']}  ·  {row['status']}",color=ACCENT,bold=True).pack(side="left")
+            label(line,f"{plain_id(row['kind'])}  ·  {REQUEST_WORDS.get(row['status'], plain_id(row['status']))}",color=ACCENT,bold=True).pack(side="left")
             label(line,row["title"],size=11).pack(side="left",padx=10)
             if row.get("claimed_by"):
                 label(line,row["claimed_by"],color=MUTED).pack(side="left")
             rid = row["request_id"]
             button(line,"Close",lambda i=rid:self._close_art_request(i)).pack(side="right")
-            button(line,"Handoff",lambda i=rid:self._handoff_art_request(i)).pack(side="right",padx=4)
+            button(line,"Pass on",lambda i=rid:self._handoff_art_request(i)).pack(side="right",padx=4)
             button(line,"Claim",lambda i=rid:self._claim_art_request(i)).pack(side="right",padx=4)
             if row.get("resume"):
-                label(box,"Resume: "+row["resume"],color=MUTED,wraplength=720,justify="left").pack(fill="x")
+                label(box,"Next: "+row["resume"].replace("_"," "),color=MUTED,wraplength=720,justify="left").pack(fill="x")
             if row.get("handoff_note"):
                 label(box,row["handoff_note"],color=MUTED,wraplength=720,justify="left").pack(fill="x")
 
@@ -2822,10 +2927,10 @@ class DesignLab(tk.Frame):
 
     def _handoff_art_request(self, request_id):
         from rust_engine_mcp import art_request
-        note = simpledialog.askstring("Handoff", "What should the next person pick up?", parent=self)
+        note = simpledialog.askstring("Pass on", "What should the next person pick up?", parent=self)
         if not note:
             return
-        resume = simpledialog.askstring("Handoff", "Resume hint (optional).", parent=self) or ""
+        resume = simpledialog.askstring("Pass on", "Where to start (optional).", parent=self) or ""
         try:
             art_request.handoff(request_id, note=note, claimed_by="studio", resume=resume)
         except (OSError, ValueError, FileNotFoundError) as exc:
@@ -2857,41 +2962,48 @@ class DesignLab(tk.Frame):
         if self.kind != "Building":
             self.select("Building", PLAN)
         self.plan.picked = None
-        self.commit(study)
+        if not self.commit(study):
+            # The calling page stays in front, so say it where it cannot be missed.
+            messagebox.showinfo("Plan not changed", self.status.get(), parent=self)
+            return False
+        return True
 
     def street_lamps(self):
         from PIL import ImageTk
-        from rust_engine_mcp.street_lamp_preview import STATES, TIERS, preview_image
+        from rust_engine_mcp.street_lamp_preview import STATE_WORDS, STATES, TIER_WORDS, TIERS, preview_image
         self.show_section("Street lamps")
         label(self.page,"Street lamps",size=20,bold=True).pack(fill="x")
-        label(self.page,"Same fixture states the game draws: night row, flooded dark, damaged gaps, washed-out or fallen missing posts, stripped runs, burnt-out after repair.",
+        label(self.page,"See the lamps as the game draws them: lit at night, dark when flooded, gaps where posts are damaged, washed away, fallen or removed, and burnt out after a repair.",
               color=MUTED,wraplength=760,justify="left").pack(fill="x",pady=(4,10))
         controls = tk.Frame(self.page,bg=BG)
         controls.pack(fill="x")
         self.lamp_tier = getattr(self,"lamp_tier", tk.StringVar(self,"paved"))
         self.lamp_state = getattr(self,"lamp_state", tk.StringVar(self,"intact_night"))
         self.lamp_punched = getattr(self,"lamp_punched", ())
-        tier = ttk.Combobox(controls,state="readonly",textvariable=self.lamp_tier,values=TIERS,width=14)
-        state = ttk.Combobox(controls,state="readonly",textvariable=self.lamp_state,values=STATES,width=16)
+        def chooser(var, keys, words):
+            box = ttk.Combobox(controls,state="readonly",values=[words[k] for k in keys],width=16)
+            box.set(words.get(var.get(), var.get()))
+            box.bind("<<ComboboxSelected>>", lambda _e: (var.set(keys[box.current()]), self.street_lamps()))
+            return box
+        tier = chooser(self.lamp_tier, TIERS, TIER_WORDS)
+        state = chooser(self.lamp_state, STATES, STATE_WORDS)
         tier.pack(side="left")
         state.pack(side="left",padx=8)
-        tier.bind("<<ComboboxSelected>>", lambda _e: self.street_lamps())
-        state.bind("<<ComboboxSelected>>", lambda _e: self.street_lamps())
         button(controls,"Refresh preview",self.street_lamps,primary=True).pack(side="left")
         brushes = tk.Frame(self.page,bg=BG)
         brushes.pack(fill="x",pady=(8,0))
-        button(brushes,"Punch lamp 1",lambda:self._lamp_preview_punch(1)).pack(side="left")
-        button(brushes,"Restore preview run",self._lamp_preview_restore).pack(side="left",padx=6)
-        button(brushes,"Strip preview run",lambda:self.lamp_state.set("stripped") or self.street_lamps()).pack(side="left")
+        button(brushes,"Knock down one lamp",lambda:self._lamp_preview_punch(1)).pack(side="left")
+        button(brushes,"Put the lamps back",self._lamp_preview_restore).pack(side="left",padx=6)
+        button(brushes,"Remove all lamps",lambda:self.lamp_state.set("stripped") or self.street_lamps()).pack(side="left")
         image = preview_image(self.lamp_tier.get(), self.lamp_state.get(), punched=tuple(self.lamp_punched))
         photo = ImageTk.PhotoImage(image, master=self)
         canvas = tk.Label(self.page, image=photo, bg=BG)
         canvas.image = photo
         canvas.pack(pady=12)
-        label(self.page,"Preview strokes stay in Studio. In game, pick a road and use the card: strip, restore, restyle, night hours, relight.",
+        label(self.page,"These buttons change this preview only. In the game, pick a road and use its card to remove, restore or restyle the lamps, set night hours or relight them.",
               color=MUTED,wraplength=760,justify="left").pack(fill="x")
-        label(self.page,"Style pack: assets / config / infrastructure / street_lamp_styles_v1.json",
-              color=MUTED).pack(fill="x")
+        from .lamp_panel import attach
+        attach(self)
 
     def _lamp_preview_punch(self, index):
         punched = set(getattr(self,"lamp_punched", ()))
@@ -2977,9 +3089,10 @@ class DesignLab(tk.Frame):
             messagebox.showinfo("Export in progress","Wait for the package to finish writing.",parent=self)
             return False
         self.flush()
-        from . import kit_workspace, material_workspace, vehicle_editor
+        from . import kit_workspace, lamp_panel, material_workspace, vehicle_editor
         return (all(self.confirm_replace(kind) for kind in FLOW) and kit_workspace.confirm_leave(self)
-                and material_workspace.confirm_leave(self) and vehicle_editor.confirm_leave(self))
+                and material_workspace.confirm_leave(self) and vehicle_editor.confirm_leave(self)
+                and lamp_panel.confirm_leave(self))
 
     def activate(self,kind,study,path,name):
         if kind==self.kind:
@@ -3014,7 +3127,7 @@ class DesignLab(tk.Frame):
             starter = self.start_from.get()
             if kind=="Building" and starter in HOME_STARTERS:
                 # A separate step on the new design, so Undo returns to the open plan.
-                self.commit(home_starter(starter,self.defaults[kind]),True)
+                self.commit(home_starter(starter,self.defaults[kind]),True,new_design=True)
                 self.start_from.set(OPEN_PLAN)
                 self.status.set(f"Started from {starter} · Undo returns to the open plan")
         except (OSError,ValueError) as exc:
@@ -3067,7 +3180,7 @@ class DesignLab(tk.Frame):
         if current and current not in ids:
             ids.insert(0, current)
         choices = ["", *ids]
-        self.role_picker = ttk.Combobox(self.host, state="readonly", values=["Unlinked art draft", *ids])
+        self.role_picker = ttk.Combobox(self.host, state="readonly", values=["Unlinked art draft", *role_names(ids)])
         self.role_picker.pack(fill="x", pady=4)
         self.role_picker.current(choices.index(current))
         bind_aps_tooltip(self.role_picker, "studio_game_building")

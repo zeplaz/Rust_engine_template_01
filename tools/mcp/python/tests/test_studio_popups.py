@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from art_pipeline_suite import studio_shell
-from art_pipeline_suite.design_lab import CHANNELS, SURFACES, button
+from art_pipeline_suite.design_lab import BG, CHANNELS, SURFACES, button
 
 from test_study_equipment import lab, settle  # noqa: F401  (lab is a fixture)
 
@@ -54,6 +54,9 @@ def test_publish_choices(shown, monkeypatch):
 
     def wait(win):
         opened.append(win)
+        for item in win.winfo_children():
+            if item.winfo_class() == "Label":  # Light theme once left the question unreadable.
+                assert item.cget("bg") == win.cget("bg") == BG
         check(shown, win, shown.home)
 
     monkeypatch.setattr(shown.lab, "wait_window", wait)
@@ -112,3 +115,47 @@ def test_window_box_never_covers_the_control_when_it_can_go_beside():
     assert studio_shell.window_box((100, 300, 80, 30), (400, 600), screen) == (180, 100)
     assert studio_shell.window_box((1100, 300, 80, 30), (400, 600), screen) == (700, 100)
     assert studio_shell.window_box((100, 50, 80, 30), (400, 300), screen) == (100, 80)
+
+
+def test_a_short_window_keeps_the_plan_and_draft_visible(shown):
+    """STU-FLOW: at large text the notes under the preview once squeezed both views to nothing."""
+    lab, root = shown.lab, shown.root
+    lab.editor()
+    lab.select("Building", "Plan")
+    root.geometry("1280x640+40+40")
+    pump(root)
+    settle(lab)
+    pump(root)
+    assert not lab.state_note.winfo_ismapped() and not lab.trace_label.winfo_ismapped()
+    assert lab.stage_area.winfo_height() >= 150
+    root.geometry("1280x900+40+40")
+    pump(root)
+    settle(lab)
+    pump(root)
+    assert lab.state_note.winfo_ismapped() and lab.trace_label.winfo_ismapped()
+
+
+def test_role_picker_shows_names_and_the_plan_key_does_not_overlap(shown):
+    lab, root = shown.lab, shown.root
+    lab.editor()
+    lab.select("Building", "Role & Game Link")
+    settle(lab)
+    values = lab.role_picker.cget("values")[1:]
+    assert any(" " in value for value in values)  # Names, not ids such as industrial_fuel_refinery.
+    assert len(set(values)) == len(values)
+
+    before = root.tk.call("tk", "scaling")
+    try:
+        root.tk.call("tk", "scaling", float(before) * 1.5)
+        lab.select("Building", "Lighting")
+        root.geometry("1280x900+40+40")
+        pump(root)
+        settle(lab)
+        lab.plan.legend(360, 40, {"Door", "Equipment", "Clear", "Light"}, set(), True)
+        words = [lab.plan.bbox(i) for i in lab.plan.find_withtag("legend") if lab.plan.type(i) == "text"]
+        assert len(words) > 4
+        for n, a in enumerate(words):
+            for b in words[n + 1:]:
+                assert a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] + 2 or b[3] <= a[1] + 2, (a, b)
+    finally:
+        root.tk.call("tk", "scaling", before)

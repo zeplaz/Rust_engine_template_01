@@ -14,6 +14,7 @@ from tkinter import font as tkfont, ttk
 from .aps_tooltips import _Tooltip
 
 COLUMNS = (("show", "Show"), ("lock", "Lock"), ("only", "Only"))
+CELL_WORDS = {"show": ("● on", "◌ off", "○ off"), "lock": ("■ yes", "▣ yes", "□ no"), "only": ("◆ yes",)}
 KEYS_HINT = "H show  ·  L lock  ·  S show alone"
 
 
@@ -134,9 +135,12 @@ class LayerList(tk.Frame):
         self.tree.configure(yscrollcommand=scroll.set)
         self.tree.heading("#0", text="Layer", anchor="w")
         self.tree.column("#0", width=width, minwidth=90, stretch=True)
+        heading = tkfont.nametofont("TkHeadingFont", root=self)
         for name, title in COLUMNS:
             self.tree.heading(name, text=title)
-            self.tree.column(name, width=44, minwidth=40, stretch=False, anchor="center")
+            # Wide enough for the words at this text size, not a fixed count of pixels.
+            need = max(heading.measure(title), *(self._font.measure(word) for word in CELL_WORDS[name])) + 12
+            self.tree.column(name, width=max(44, need), minwidth=40, stretch=False, anchor="center")
         scroll.pack(side="right", fill="y")
         self.tree.pack(side="left", fill="both", expand=True)
         self.tree.tag_configure("off", foreground=ui.MUTED)

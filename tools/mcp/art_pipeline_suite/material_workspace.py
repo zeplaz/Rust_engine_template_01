@@ -216,7 +216,9 @@ class MaterialPage(FieldPage):
         dirty = bool(pid) and self.library.dirty(pid)
         on = lambda ok: "normal" if ok and idle else "disabled"
         for name, item in self.buttons.items():
-            item.configure(state=on(pid and (dirty if name == "Save" else not dirty or name == "Find uses")))
+            item.configure(state=on(pid and (dirty if name == "Save" else
+                                             not dirty or name in ("Find uses", "Use"))))
+        self.buttons["Use"].configure(text=("Save and use" if dirty else "Use") + " on building  ▾")
         self.new_button.configure(state=on(True))
         self.scan_button.configure(state=on(True))
         self.undo_button.configure(state=on(self.library.can_undo))
@@ -231,7 +233,7 @@ class MaterialPage(FieldPage):
         if "albedo" in own:
             text += ". Pattern, colour and seed have no effect until you replace the picture."
         if dirty:
-            text += "\nSave before copying, moving or using it."
+            text += "\nSave before copying or moving it. Using it on the building saves it first."
         self.source.configure(text=text)
 
     # ---- fields --------------------------------------------------------------------------
@@ -356,7 +358,7 @@ class MaterialPage(FieldPage):
         self.lab.visible_key = None
         self.lab.refresh()
 
-    def write(self, work, pid=None, text=""):
+    def write(self, work, pid=None, text="", then=None):
         """File work off the UI thread, then show ``pid``."""
         if self.busy or not self.flush():
             return
@@ -373,10 +375,12 @@ class MaterialPage(FieldPage):
             else:
                 self.gate()
             self.message.configure(text=str(error) if error else text)
+            if then and not error:
+                then()
 
         self._background(work, done)
 
-    def save(self):
+    def save(self, then=None):
         if self.busy or not self.pid or not self.flush() or not self.library.dirty(self.pid):
             return
         pid, swap = self.pid, False
@@ -387,7 +391,7 @@ class MaterialPage(FieldPage):
                 "Choose No to keep them and save the settings.", default="no", icon="warning", parent=self)
             if swap is None:
                 return
-        self.write(lambda: self.library.save(pid, replace_hand_made=swap), text=f"Saved {pid}.")
+        self.write(lambda: self.library.save(pid, replace_hand_made=swap), text=f"Saved {pid}.", then=then)
 
     def _ask_id(self, title, start):
         answer = simpledialog.askstring(title, "ID: lower-case letters, numbers and underscores", parent=self,
@@ -468,7 +472,9 @@ class MaterialPage(FieldPage):
         from .vehicle_editor import names
 
         docs = getattr(self.lab, "vehicle_docs", {})
-        return {**self.lab.drafts, **{names(f): d.value for f, d in docs.items() if d.dirty}}
+        kit = getattr(self.lab, "kit_doc", None)
+        kits = {f"kit {kit.name or kit.piece['piece_id']}": kit.piece} if kit is not None and kit.dirty else {}
+        return {**self.lab.drafts, **kits, **{names(f): d.value for f, d in docs.items() if d.dirty}}
 
     def find_uses(self):
         pid, drafts = self.pid, self.drafts()
@@ -499,17 +505,35 @@ class MaterialPage(FieldPage):
             menu.add_command(label=f"{se.piece_label(pid)} at bay {x + 1}, {y + 1}",
                              command=lambda i=i: self.use_on_piece(i))
 
+    def _saved_first(self, use):
+        """Use a finish only as saved: save unsaved settings, then run ``use``. Both can be undone."""
+        if not self.flush():
+            return
+        if self.library.dirty(self.pid):
+            self.save(then=lambda: use(saved=True))
+        else:
+            use(saved=False)
+
     def use_on_walls(self):
-        study = self.lab.drafts["Building"]
-        self._use(replace(study, surface=replace(study.surface, material=self.pid)), "The building's walls")
+        self._saved_first(self._walls)
 
     def use_on_piece(self, index):
+        self._saved_first(lambda saved: self._piece(index, saved))
+
+    def _walls(self, saved):
+        study = self.lab.drafts["Building"]
+        self._use(replace(study, surface=replace(study.surface, material=self.pid)), "The building's walls", saved)
+
+    def _piece(self, index, saved):
         study = self.lab.drafts["Building"]
         x, y, pid, turn, *_rest = study.equipment[index]
-        self._use(se.revise(study, index, x, y, pid, turn, self.pid), se.piece_label(pid))
+        self._use(se.revise(study, index, x, y, pid, turn, self.pid), se.piece_label(pid), saved)
 
-    def _use(self, study, what):
+    def _use(self, study, what, saved):
         name = self.library.fields(self.pid)["label"]
-        self.lab.commit_page(study)
-        self.message.configure(text=f"{what} now use{'' if what.endswith('walls') else 's'} {name}. "
-                                    "Undo it on the Create page.")
+        if not self.lab.commit_page(study):
+            self.message.configure(text=self.lab.status.get())
+            return
+        self.message.configure(text=f"{'Saved. ' if saved else ''}{what} now use{'' if what.endswith('walls') else 's'} "
+                                    f"{name}. Undo on the Designs tab takes it off the building"
+                                    + ("; Undo here takes back the save." if saved else "."))

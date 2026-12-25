@@ -18,6 +18,8 @@ from .layer_list import LayerList, Row
 LAYERS = (("height", "Height"), ("rooms", "Rooms"), ("doors", "Doors"), ("equipment", "Equipment"),
           ("lights", "Lights"), ("yard", "Yard marks"))
 NAMES = dict(LAYERS)
+# How a sentence goes on after the layer name: "Rooms are locked", "Height is locked".
+BE = {key: "is" if key in ("height", "equipment") else "are" for key, _ in LAYERS}
 ACCESS_BRUSHES = ("Road tie", "Access path", "Service area", "Reserved open")
 
 
@@ -102,13 +104,19 @@ class PlanLayers:
         self.panel.place(relx=1, x=-4, y=36, anchor="ne")
         self.panel.lift()
         self.list.tree.focus_set()
-        self.canvas.draw()
+        self._resized()
 
     def close(self) -> None:
         if not self.is_open:
             return
         self.panel.place_forget()
         (self.opener or self.button).focus_set()
+        self._resized()
+
+    def _resized(self) -> None:
+        """The list opened or closed: the shell may give the plan more room."""
+        if self.canvas.on_layers_room:
+            self.canvas.on_layers_room()
         self.canvas.draw()
 
     def _escape(self, _event):
@@ -144,21 +152,36 @@ class PlanLayers:
         if key is None:
             return ""
         if self.locked(key):
-            return f"{NAMES[key]} is locked, so the brush skips it. Open Layers (Y) and press L to unlock."
+            return f"{NAMES[key]} {BE[key]} locked, so the brush does nothing here. Open Layers (Y) and press L to unlock."
         if self.hidden(key):
             alone = self.list.view.alone
-            how = f"press S on {NAMES[alone]} to show all" if alone else f"press H on {NAMES[key]} to show it"
-            return f"{NAMES[key]} is hidden. Open Layers (Y) and {how} before editing."
+            how = f"press S on {NAMES[alone]} to show all" if alone else f"press H on {NAMES[key]}"
+            return f"{NAMES[key]} {BE[key]} hidden. Open Layers (Y) and {how} before editing."
         return ""
 
     def _side_effect(self, keys, clearing=False) -> str:
         """Why an edit that reaches into these layers is refused."""
         for key in keys:
             if self.locked(key):
-                return f"Skipped: this would change {NAMES[key]}, which is locked."
+                return f"Skipped: this would change {NAMES[key]}, which {BE[key]} locked."
             if clearing and self.hidden(key):
-                return f"Skipped: this would erase {NAMES[key]}, which is hidden."
+                return f"Skipped: this would erase {NAMES[key]}, which {BE[key]} hidden."
         return ""
+
+    def edit_refusal(self, before, after) -> str:
+        """The one check for a whole-draft edit: why ``before`` may not become ``after``, or "".
+
+        Undo, Redo and opening another design do not ask: they take nothing away for good.
+        """
+        if not any(self.locked(key) for key, _ in LAYERS):
+            return ""
+        keys = [key for key in changed(before, after) if self.locked(key)]
+        if not keys:
+            return ""
+        held = [NAMES[key] for key in keys]
+        names = held[0] if len(held) == 1 else ", ".join(held[:-1]) + " and " + held[-1]
+        verb, it = ("is", "it") if len(keys) == 1 and BE[keys[0]] == "is" else ("are", "them")
+        return f"{names} {verb} locked, so this change was not made. Open Layers (Y) and press L to unlock {it}."
 
     def paint_refusal(self, study, x, y, brush, remove, turn) -> str:
         """Why this brush may not change this bay: its own layer, or one the edit would reach into."""

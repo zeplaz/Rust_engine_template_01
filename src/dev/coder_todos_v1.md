@@ -3875,6 +3875,19 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ## Wave 88
 
+### [MACH-LAND] Bulldozer and front loader tools in the Ecology menu
+- **Track:** B | **Wave:** 88 | **Status:** [OPEN] | **Depends On:** MACH-JOB
+- **Subsystem Scope:** `src/construction/land_work.rs` | **Edit Scope:** `src/gui/hud/sim_build_picker_panel.rs`
+- **Contract / Entry Points:** `src/construction/land_work.rs` → `pub const fn machine(self) -> MachineKind`
+- **Hard Constraints (Bevy 0.20):** The preview changes nothing. Ground jobs stay the only owner of the work and the ground queue the only way to change height.
+- **Acceptance & Verification Gate:** Operator request 2026-12-25; [Machines plan](plan_construction_machines_v1.md#land-orders-from-the-player). Each machine has a submenu with its tools. A box shows dig, fill, m³ and time before the order; a refused order says why; open work can be read and stopped. Play check: level a slope, fill a crater, raise a bank and place a building on it.
+- **Evidence (2026-12-25):** In code: both submenus, box preview, order, progress and stop. 137 tests in the touched groups passed, 0 failed, among them the cancelled land order. Left: a look in the game and the play check.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib land_work
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --charts repair,trucks_held
+```
+
 ### [MACH-LOOK] Show machines at work
 - **Track:** B | **Wave:** 88 | **Status:** [OPEN] | **Depends On:** MACH-JOB, MACH-ART
 - **Subsystem Scope:** `src/presentation/vehicle_voxel_mesher.rs` | **Edit Scope:** `src/render/pixel_world`, `src/presentation`
@@ -4002,7 +4015,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), From Studio to game. A table names each published file, its writer, both checks, its reader, size and time. One test per kind sends a good and a bad file through both sides. Each difference or unread file gets a fix or a ticket.
 - **Progress (2026-12-25):** Traced and merged: catalogue tags are written whole or not at all, and a sign strip the game would refuse is refused at publish. One good and one bad file tested per kind. Faults found, still open: (1) published equipment adds no power, workers or capacity because `sim_profile.json` lacks those fields; (2) the shipped refinery variant has only its numbers file in `rev_1/`, so the game draws the plain building and a new revision cannot be published; (3) publish does not run the game's own check; (4) equipment warnings skip packages with revisions; (5) vehicle sheets are installed file by file; (6) 13.6 of 21.4 MB of textures are never read by the game; (7) street lamps have no publish and fall back silently. Load time in the game is not measured.
 - **Progress (2026-12-25, later):** Publish now runs the game's package check when `studio_package_check` is built and writes nothing if it refuses. The hand-made refinery `rev_1` is kept and the next revision can be published (59 tests pass). Hold that revision until fault 1 is decided: it would have no equipment numbers.
-- **Still open:** (1) who supplies equipment power, workers and capacity; recommended: the package stores unit ids and the game adds up the kit numbers. (2) Rust, `building_definitions.rs` `read_studio_variant`: a revisioned variant with neither a root layout nor connector pins is skipped. (3) Rust, `studio_entrance.rs` `StudioEquipmentVerdicts::load` reads only the root layout, not the pinned revision. Both found by reading, not run. (4) Street lamps have no publisher.
+- **Still open:** (1) who supplies equipment power, workers and capacity; recommended: the package stores unit ids and the game adds up the kit numbers. (2) and (3) Fixed and tested in Rust: a revisioned variant without pins loads, and the equipment check reads the live revision. (4) Done: street lamps have a publisher (`street_lamp_document.py`, `lamp_panel.py`); its five values are display only.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
@@ -4049,7 +4062,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs` → `pub(crate) fn box_finish<`
 - **Hard Constraints (Bevy 0.20):** Every edit can be undone. Keyboard reach and readable contrast in both themes. The Studio writes no simulation numbers. Hidden is never saved or published.
 - **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), One workspace. Rooms, doors, equipment, lights, yard marks and height can be hidden, locked or shown alone. Brushes skip locked layers and say so.
-- **Progress (2026-12-25):** The plan has six layers with show, lock and show alone (`plan_layers.py`, key Y); brushes skip locked and hidden layers and say why. 15 new tests pass. Left: side panels (light editor, equipment window, shape and lot fields, Generate) can still change a locked layer; a real package export with a hidden layer; the operator tries it.
+- **Progress (2026-12-25):** The plan has six layers with show, lock and show alone (`plan_layers.py`, key Y); brushes skip locked and hidden layers and say why. 15 new tests pass. Side panels, Generate and kit swaps ask the same check and say why they refuse; a package export holds hidden layers. Left: the operator tries it.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
@@ -4066,6 +4079,9 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), Flow on every tab. A test walks each tab through its real controls, counts steps and measures times against the table. What misses the goal is fixed or gets a ticket. Player check: the operator does one full pass per tab.
 - **Also checks (merged 2026-12-24):** The operator's pass judges every page: text size and contrast, pointer and keyboard feel, 1280x720 at 150 %, plan kept on resize, role change and return, brush and wall-finish round trips, and plan, draft and game match. Headless evidence so far: 51 and 282 tests (2026-12-19).
 - **Merged cards:** Takes over ART-AUTHOR; the old cards are in the [done log](../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md).
+- **Progress (2026-12-25):** `test_studio_flow.py` walks every tab and prints steps and times. Goals missed: first opening of Vehicles 0.95 s and Materials 0.32 s (goal 0.3 s), edits 0.12 to 0.15 s on Designs, Kits and Vehicles (goal 0.1 s), Materials 4 steps (goal 3), Street lamps cannot publish. Pictures of every page at 100 and 150 percent text led to a list of 12 layout and wording faults; two subagents work on it.
+- **Theme (2026-12-25):** There is no switch, and the Studio pages have fixed dark colours, so earlier "both themes" results did not cover them. Decide: one dark look, or a full light one with a switch.
+- **Progress (2026-12-25, later):** Wording and button faults of the list are fixed; Materials take 3 steps; Street lamps publish in 2. Layout at 150 percent text is repaired. Median times now: edits on Designs 0.10 s, Kits 0.03 s, Vehicles 0.15 s (goal 0.1 s; the picture itself changes after 0.02 s); Vehicles opens in 0.22 s, the slow first openings did not come back. Left: the template button on the role page and the last lamp note at 150 percent, long port names, the operator pass per tab, the theme decision.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
@@ -4081,7 +4097,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/presentation/vehicle_grammar/validate.rs` → `pub fn validate_vehicle_grammar(`
 - **Hard Constraints (Bevy 0.20):** Every edit can be undone. Keyboard reach and readable contrast in both themes. The Studio writes no simulation numbers. The page says that vehicles use the colour, not the texture.
 - **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), One workspace. A part takes its colour from a material; a material lists the walls, kits and vehicles that use it, with links both ways.
-- **Progress (2026-12-25):** Vehicle side done: a part takes the average colour of a material, saved as `material_links`, with undo; the page says the texture is not used and when the material changed since. The material page links to the vehicles that use a material. Left: kits, the loader test run, a try in the open Studio.
+- **Progress (2026-12-25):** Vehicle side done: a part takes the average colour of a material, saved as `material_links`, with undo; the page says the texture is not used and when the material changed since. The material page links to the vehicles that use a material. Kits already took a material; two finishes with one name can no longer be mixed up, and an unsaved kit counts under Find uses. The loader accepts `material_links`. Left: a try in the open Studio.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_grammar

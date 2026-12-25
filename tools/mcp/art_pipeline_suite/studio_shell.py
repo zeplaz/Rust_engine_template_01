@@ -566,6 +566,9 @@ def unsaved_work(lab):
     game = getattr(lab, "game_page", None)
     if lab.section == "Game buildings" and game is not None and game.dirty():
         out["Game buildings"] = [game.rid]
+    lamps = getattr(lab, "lamp_doc", None)
+    if lamps is not None and lamps.dirty:
+        out["Street lamps"] = ["lamp looks"]
     return out
 
 

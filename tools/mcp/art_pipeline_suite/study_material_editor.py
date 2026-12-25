@@ -384,7 +384,11 @@ def open_editor(lab, presets, channels, face=None):
     button(bar,"Save applied",lambda:file_op("save"))
     button(bar,"Save sample PNG",lambda:file_op("png"))
     button(bar,"Cancel",close)
-    button(bar,"Update draft",lambda:close(True))
+    # The one main button: it keeps the work.
+    ttk.Style(win).configure("Main.TButton", background=theme.COLOR_ACCENT, foreground=theme.COLOR_PANEL_BG,
+                             font=theme.FONT_UI_BOLD)
+    ttk.Style(win).map("Main.TButton", background=[("active", theme.COLOR_ACCENT)])
+    ttk.Button(bar, text="Update draft", style="Main.TButton", command=lambda: close(True)).pack(side="right", padx=2)
     text.trace_add("write",render)
     grid.bind("<Button-1>",lambda e:dot(e,begin=True))
     grid.bind("<B1-Motion>",dot)

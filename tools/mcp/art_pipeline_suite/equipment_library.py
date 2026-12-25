@@ -29,23 +29,35 @@ def finish_ids(lab):
     return ids
 
 
+GROUP_WORDS = {"Family": "Family", "Recipe slot": "Job in the role", "Model": "Model", "Variant": "Version"}
+
+
+CHANGE_WORDS = {"Cosmetic": "Changes the look only.", "Simulation": "Changes how the site works."}
+
+
+def plain(text) -> str:
+    """An id as words: ``oil_well`` reads Oil well."""
+    text = str(text).replace("_", " ")
+    return text[:1].upper() + text[1:]
+
+
 def card_text(c) -> str:
     """Library card body: one fact per line, metric units, unknowns named."""
     w, d, h = c["dims_m"]
     ports = ", ".join(f"{p['kind']} {p['facing']}" for p in c["ports"]) or "none"
-    lines = [f"{w:g} × {d:g} m footprint · {h:g} m tall   ({c['scale']})",
-             f"Mount · {c['mount']}",
-             f"Clearance · {c['clearance_bays']} bays ({c['clearance_m']:g} m) · {c['clearance_source']}",
-             f"Compatible port types · {', '.join(c['connection_types']) or 'none'}",
-             f"Ports · {ports}   ·   outlets {c['outlets']}",
-             "Capacity · " + (f"{c['capacity']['value']:g} {c['capacity']['unit']}" if c["capacity"] is not None else c["capacity_note"]),
-             f"Geometry · {c['geometry']}   ·   finish {se.finish_label(c['finish'])}",
-             f"Recipe slot · {c['role'] + ' ' + c['slot'] if c['slot'] else 'not in the linked recipe'}"
-             + (f"   ·   installed {c['installed']}" if c["installed"] else "")]
+    lines = [f"{w:g} × {d:g} m on the plan · {h:g} m tall   ({c['scale']})",
+             f"Stands on · {plain(c['mount'])}",
+             f"Free space around it · {c['clearance_bays']} bays ({c['clearance_m']:g} m)",
+             f"Connects · {', '.join(c['connection_types']) or 'nothing'}",
+             f"Connection points · {ports}   ·   outlets {c['outlets']}",
+             "Capacity · " + (f"{c['capacity']['value']:g} {c['capacity']['unit']}" if c["capacity"] is not None else "not set for this kit"),
+             f"Finish · {se.finish_label(c['finish'])}",
+             f"Job in the linked role · {plain(c['role'] + ' ' + c['slot']) if c['slot'] else 'none'}"
+             + (f"   ·   on the plan {c['installed']}" if c["installed"] else "")]
     if c["rated_capacity_per_tick"] is not None:
-        lines.append(f"Rated output · {c['rated_capacity_per_tick']:g} per tick")
+        lines.append(f"Output · {c['rated_capacity_per_tick']:g} per game step")
     if c["workers_required"] is not None:
-        lines.append(f"Staffing · {c['workers_required']} workers")
+        lines.append(f"Workers · {c['workers_required']}")
     if c["missing"]:
         lines.append("Missing · " + "; ".join(c["missing"]))
     return "\n".join(lines)
@@ -88,11 +100,12 @@ def open_library(lab, index=None, *, unit=None):
         frame.pack(side="left", fill="both", expand=True, padx=12, pady=12)
     all_label = "All families"
     fam_values = families if old else [all_label, *families]
-    family = tk.StringVar(win, (own if own in families else families[0]) if old or own else all_label)
+    family = tk.StringVar(win, plain((own if own in families else families[0]) if old or own else all_label))
     if unit and not old:
-        family.set(own if own in families else all_label)
+        family.set(plain(own if own in families else all_label))
+    family_id = lambda: next((f for f in fam_values if plain(f) == family.get()), family.get())
     show = tk.StringVar(win, start["filter"])
-    group = tk.StringVar(win, start["group"])
+    group = tk.StringVar(win, GROUP_WORDS[start["group"]])
     search = tk.StringVar(win, start["search"])
     finish = tk.StringVar(win, se.finish_label(se.finish_for(source, *old[:3])) if old else lab.equip_finish.get())
     if finish.get() not in names:
@@ -102,7 +115,7 @@ def open_library(lab, index=None, *, unit=None):
     visible = []
     label(left, "REPLACE MODEL · same family" if old else "PROCESS EQUIPMENT", size=9, color=MUTED, bold=True).pack(fill="x")
     label(left, "Equipment family", size=9, color=MUTED).pack(fill="x")
-    ttk.Combobox(left, textvariable=family, values=fam_values, state="readonly").pack(fill="x", pady=4)
+    ttk.Combobox(left, textvariable=family, values=[plain(v) for v in fam_values], state="readonly").pack(fill="x", pady=4)
     if not old:
         filters = tk.Frame(left, bg=BG)
         filters.pack(fill="x", pady=2)
@@ -113,8 +126,8 @@ def open_library(lab, index=None, *, unit=None):
         row = tk.Frame(left, bg=BG)
         row.pack(fill="x", pady=2)
         label(row, "Group by", size=9).pack(side="left")
-        ttk.Combobox(row, textvariable=group, values=eb.GROUPS, state="readonly", width=12).pack(side="left", padx=6)
-    label(left, "Search by function or kit (stage, port, family)", size=9).pack(fill="x")
+        ttk.Combobox(row, textvariable=group, values=list(GROUP_WORDS.values()), state="readonly", width=15).pack(side="left", padx=6)
+    label(left, "Search by name, job or connection", size=9).pack(fill="x")
     entry = ttk.Entry(left, textvariable=search)
     entry.pack(fill="x", pady=4)
     listing = tk.Listbox(left, bg=CARD, fg=INK, selectbackground=ACCENT, selectforeground=BG,
@@ -129,7 +142,7 @@ def open_library(lab, index=None, *, unit=None):
     title.pack(fill="x")
     view = tk.Canvas(right, width=320, height=212, bg=CARD, highlightthickness=0)
     view.pack(pady=5)
-    label(right, "Ghost · occupied area (teal outline) · connectors (amber) · chosen finish", size=8,
+    label(right, "Teal outline: space used · amber dots: connections · shown in the chosen finish", size=8,
           color=MUTED).pack(fill="x")
     detail = label(right, "", size=9, justify="left", wraplength=340)
     detail.pack(fill="x")
@@ -147,7 +160,7 @@ def open_library(lab, index=None, *, unit=None):
         found, reason = info["attachments"], info["attachments_reason"]
         links = ", ".join(f"{c['kind']} ↔ {c['label']} ({c['bay'][0]+1},{c['bay'][1]+1})"
                           for c in info["connections"]) or "none"
-        label(right, f"Instance {iid} · bay {old[0]+1},{old[1]+1}\nCompatible port candidates · {links}", size=9,
+        label(right, f"Piece {iid} · bay {old[0]+1},{old[1]+1}\nCan connect to · {links}", size=9,
               color=MUTED, justify="left", wraplength=340).pack(before=title, fill="x")
         location = tk.Frame(right, bg=BG)
         location.pack(before=controls, fill="x", pady=4)
@@ -199,7 +212,7 @@ def open_library(lab, index=None, *, unit=None):
                 message.configure(text=str(err))
                 return
             kind, why = eb.change_kind(source, updated)
-            kind_note.configure(text=f"{kind} change · {why}" if updated != source else "No change yet")
+            kind_note.configure(text=CHANGE_WORDS.get(kind, why) if updated != source else "No change yet")
             warn = []
             if lost:
                 warn.append("Replacement loses " + ", ".join(f"{l['kind']} to {l['label']}" for l in lost))
@@ -209,30 +222,30 @@ def open_library(lab, index=None, *, unit=None):
             message.configure(text="\n".join(warn))
         else:
             g = eb.ghost(source, pid, 0, 0, state["turn"], names[finish.get()])
-            kind_note.configure(text=f"Covers {len(g['cells'])} bays · {len(g['ports'])} connectors · "
-                                     "placing is a Simulation change; finish alone is Cosmetic")
+            kind_note.configure(text=f"Covers {len(g['cells'])} bays · {len(g['ports'])} connection points. "
+                                     "Placing it changes how the site works; the finish only changes the look.")
         accept.configure(state="normal")
 
     def populate(*_):
         listing.delete(0, "end")
         visible.clear()
-        fam = None if family.get() == all_label else family.get()
+        fam = None if family.get() == all_label else family_id()
         if old:
             groups = [("Installed", [eb.card(source, old[2])])]
             groups += [("Swap", [eb.card(source, c["piece_id"]) for c in eb.swap_choices(source, iid)
                                  if not search.get() or search.get().casefold() in c["label"].casefold()])]
         else:
             try:
-                groups = eb.browse(source, filter=show.get(), search=search.get(), group=group.get(), family=fam)
+                groups = eb.browse(source, filter=show.get(), search=search.get(), group=next(k for k, v in GROUP_WORDS.items() if v == group.get()), family=fam)
             except ValueError as err:
                 empty.configure(text=str(err))
                 groups = []
         for heading, cards in groups:
             for c in cards:
                 lost = eb.lost_connections(source, iid, c["piece_id"]) if old and c["piece_id"] != old[2] else []
-                tail = f"   ·   loses candidates {', '.join(l['kind'] for l in lost)}" if lost else ""
-                tail += f"   ·   installed {c['installed']}" if c["installed"] and not old else ""
-                listing.insert("end", f"{heading}   ·   {c['label']}{tail}")
+                tail = f"   ·   loses {', '.join(l['kind'] for l in lost)}" if lost else ""
+                tail += f"   ·   on the plan {c['installed']}" if c["installed"] and not old else ""
+                listing.insert("end", f"{plain(heading).replace('this recipe', 'this role')}   ·   {c['label']}{tail}")
                 visible.append(c["piece_id"])
         empty.configure(text="" if visible else
                         f"Nothing matches {show.get()} · '{search.get()}'. Clear the search or choose All.")
@@ -266,10 +279,12 @@ def open_library(lab, index=None, *, unit=None):
         open_kits(lab, state["pid"], iid if old and state["pid"] == old[2] else None)
 
     def reselect(study, x, y, pid, turn):
+        if not lab.commit(study):
+            return False
         lab.plan.picked = (x, y, pid, turn)
-        lab.commit(study)
         if hasattr(lab.plan, "highlight_pick"):
             lab.plan.highlight_pick()
+        return True
 
     def apply(remove=False, reset=False):
         if lab.draft != source:
@@ -287,17 +302,21 @@ def open_library(lab, index=None, *, unit=None):
                 message.configure(text=str(exc))
                 return
             if remove:
-                lab.plan.picked = None
-                lab.commit(updated)
+                done = lab.commit(updated)
+                if done:
+                    lab.plan.picked = None
             else:
                 i = index_of_id(updated, iid)
-                reselect(updated, *updated.equipment[i])
+                done = reselect(updated, *updated.equipment[i])
+            if not done:
+                message.configure(text=lab.status.get())  # A locked layer: the window stays.
+                return
             lab.status.set(("Removed" if remove else "Reset" if reset else "Updated") + f" {iid} · Undo restores")
         else:
             if lab.step != PLAN:
                 lab.select("Building", PLAN)
             picked_families = [f for f in families if f in pieces[state["pid"]]["families"]]
-            chosen_family = family.get()
+            chosen_family = family_id()
             if chosen_family not in picked_families:
                 chosen_family = own if own in picked_families else next(iter(picked_families), families[0])
             lab.equip_family.set(chosen_family)

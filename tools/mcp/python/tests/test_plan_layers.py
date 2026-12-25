@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import json
+import time
 
 import pytest
 
@@ -133,7 +135,7 @@ def test_clear_and_height_do_not_reach_into_a_locked_layer(lab):
     before = lab.draft
     lab.set_brush("Clear")
     lab.plan.click(ev(lab, 2, 2))
-    assert lab.draft == before and "Rooms, which is locked" in info(lab)
+    assert lab.draft == before and "Rooms, which are locked" in info(lab)
     lab.set_brush("Height")
     lab.plan.cursor = (2, 2)
     heights = before.heights()
@@ -182,7 +184,7 @@ def test_locked_doors_refuse_the_door_brush(lab):
         lab.plan.click(ev(lab, 0, 4, num=num))
         lab.plan.drag_release(ev(lab, 0, 4, num=num))
     settle(lab)
-    assert lab.draft == before and "Doors is locked" in info(lab)
+    assert lab.draft == before and "Doors are locked" in info(lab)
 
 
 def test_hidden_is_view_only(lab, tmp_path):
@@ -197,7 +199,7 @@ def test_hidden_is_view_only(lab, tmp_path):
     assert lab.recipe() == before  # What Save and Export are given.
     lab.set_brush("Workshop")
     lab.plan.click(ev(lab, 4, 2))
-    assert lab.draft == before and "Rooms is hidden" in info(lab)
+    assert lab.draft == before and "Rooms are hidden" in info(lab)
     for key in KEYS:
         toggle(lab, key, "h")
     assert lab.plan.find_withtag("equipment") and lab.plan.find_withtag("lights")
@@ -222,3 +224,131 @@ def test_changed_names_the_layers_an_edit_reaches(lab):
     assert changed(study, study) == []
     assert changed(study, replace(study, zones=())) == ["rooms"]
     assert changed(study, paint_bay(study, 3, 2, "Clear")) == ["equipment", "lights"]
+
+
+def lock(lab, *keys):
+    """Lock through the list itself; the key presses are covered above."""
+    for key in keys:
+        lab.plan.layers.list.toggle_lock(key)
+    settle(lab)
+
+
+@pytest.mark.parametrize("key,edit", [
+    ("rooms", lambda s: replace(s, zones=())),
+    ("lights", lambda s: replace(s, lights=())),
+    ("yard", lambda s: replace(s, yard=())),
+    ("equipment", lambda s: replace(s, equipment=(), equipment_ids=())),
+    ("height", lambda s: paint_bay(s, 4, 2, "Height")),
+])
+def test_no_panel_edit_changes_a_locked_layer(lab, key, edit):
+    start(lab, furnished())
+    lock(lab, key)
+    before, past = lab.draft, len(lab.history["Building"])
+    assert lab.commit(edit(before)) is False
+    lab.status.set("A caller's own success message")
+    settle(lab)
+    name = dict(LAYERS)[key]
+    assert lab.draft == before and len(lab.history["Building"]) == past
+    verb = "is" if name in ("Height", "Equipment") else "are"
+    assert lab.status.get().startswith(f"{name} {verb} locked, so this change was not made")
+    assert f"{name} {verb} locked" in info(lab) or not lab.plan.winfo_ismapped()
+    lock(lab, key)
+    assert lab.commit(edit(before)) is True and lab.draft != before
+
+
+def test_clear_button_fields_and_lot_respect_locks(lab):
+    start(lab, furnished())
+    lock(lab, "height", "rooms", "yard")
+    before = lab.draft
+    lab.commit(replace(before, features=(), zones=()), True)  # "Reset features & tags"
+    settle(lab)
+    lab.vars["width"].set(str(before.width + 2))  # Growing adds empty strips: nothing locked changes.
+    assert lab.resize_lot_command() is not False
+    settle(lab)
+    assert lab.draft.width == before.width + 2 and lab.draft.zones == before.zones
+    grown = lab.draft
+    lab.commit(replace(grown, shape="Block", shape_name="", edits=()), True)  # A new shape.
+    settle(lab)
+    assert lab.draft == grown
+
+
+def test_light_editor_respects_locked_lights(lab):
+    start(lab, furnished())
+    lab.select("Building", "Lighting")
+    settle(lab)
+    lab.light_sel = 0
+    lab.refresh_light_panel()
+    lock(lab, "lights")
+    before = lab.draft
+    lab.set_light(3, "#ff0000")
+    settle(lab)
+    lab.remove_light()
+    settle(lab)
+    assert lab.draft == before and "Lights are locked" in lab.status.get()
+
+
+def test_undo_redo_and_another_design_still_work_with_locks(lab, tmp_path):
+    start(lab, furnished())
+    lab.commit(replace(lab.draft, zones=()))
+    lock(lab, *KEYS)
+    lab.travel(False)
+    assert lab.draft.zones
+    lab.travel(True)
+    assert not lab.draft.zones
+    other = open_refinery()
+    lab.activate("Building", other, tmp_path / "other.json", "Other")
+    lab.rebuild()
+    settle(lab)
+    assert lab.draft == other
+    assert lab.commit(furnished(), True, new_design=True) is True  # A starter on a new design.
+
+
+def test_hidden_layers_are_in_the_exported_package(lab, tmp_path):
+    start(lab, furnished())
+    for key in KEYS:
+        lab.plan.layers.list.toggle_show(key)
+    settle(lab)
+    lab.paths["Building"], lab.names["Building"] = tmp_path / "project.json", "Hidden layers"
+    lab.size.set("256")
+    lab.stage_study()
+    deadline = time.perf_counter() + 120
+    while lab.busy:
+        lab.update()
+        assert time.perf_counter() < deadline
+        time.sleep(0.05)
+    (path,) = (tmp_path / "exports").glob("*/recipe.json")
+    rules = json.loads(path.read_text(encoding="utf-8"))["rules"]
+    draft = lab.draft
+    for name in ("zones", "lights", "yard", "features", "equipment", "edits"):
+        rows = getattr(draft, name)
+        assert [list(r) for r in rows] == rules[name], name
+    assert draft.zones and draft.lights and draft.yard and draft.equipment
+    assert "hidden" not in path.read_text(encoding="utf-8").lower()
+
+
+def test_open_list_does_not_cover_the_plan_in_the_narrow_split_view(lab):
+    start(lab, furnished())
+    shown(lab)
+    window = lab.winfo_toplevel()
+    window.geometry("1500x900+0+0")
+    settle(lab)
+    lab.plan.layers.open()
+    settle(lab)
+    ox, _, p = lab.plan.grid_box
+    assert p >= 14 and ox + p * lab.draft.width <= lab.plan.layers.panel.winfo_x()
+    assert lab.canvas.winfo_ismapped()
+    wide = lab.plan.winfo_width()
+    lab.plan.layers.close()
+    settle(lab)
+    assert lab.plan.winfo_width() < wide
+
+
+def test_a_swap_from_another_page_is_refused_and_said(lab, monkeypatch):
+    start(lab, furnished())
+    lock(lab, "equipment")
+    said = []
+    monkeypatch.setattr("art_pipeline_suite.design_lab.messagebox.showinfo", lambda *a, **_k: said.append(a))
+    before = lab.draft
+    assert lab.commit_page(replace(before, equipment=(), equipment_ids=())) is False
+    settle(lab)
+    assert lab.draft == before and "Equipment is locked" in said[0][1]

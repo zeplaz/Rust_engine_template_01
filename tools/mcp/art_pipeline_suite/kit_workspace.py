@@ -46,6 +46,12 @@ class KitLayers:
         self.doc, self.view, self.ids = doc, LayerView(), RowKeys()
 
 
+# equipment_kits.rs box_finish: which finish each box wears. Only the albedo picture is read.
+LOOKS_NOTE = ("The game wraps the material's picture on the kit, not only its colour, shrunk to 128 pixels. "
+              "A part with its own finish keeps it. A building can give one placed kit another body finish. "
+              "Trim takes only the trim finish. Plain colour means no picture.")
+
+
 def draw_piece(canvas, piece, turn, finish=None):
     """Shaded view of a kit, scaled to the canvas."""
     from .design_lab import ACCENT, CARD
@@ -305,8 +311,10 @@ class KitEditor(FieldPage):
         center.pack(side="left", fill="both", expand=True, padx=(10, 0))
         self.message = ui.label(center, "", color=ui.WARN, justify="left", wraplength=640)
         self.message.pack(side="bottom", fill="x")
-        ui.label(center, "Drag a part or marker to move it. Drag the corner to resize. Arrow keys move the "
-                         "selection by 0.25 m.", color=ui.MUTED, size=9).pack(side="bottom", fill="x")
+        hint = ui.label(center, "Drag a part or marker to move it. Drag the corner to resize. Arrow keys move the "
+                                "selection by 0.25 m.", color=ui.MUTED, size=9, justify="left")
+        hint.pack(side="bottom", fill="x")
+        hint.bind("<Configure>", lambda e: hint.configure(wraplength=max(120, e.width - 8)))
         views = tk.Frame(center, bg=ui.BG)
         views.pack(fill="both", expand=True)
         views.columnconfigure((0, 1), weight=1, uniform="view")
@@ -371,13 +379,12 @@ class KitEditor(FieldPage):
     # ---- fields --------------------------------------------------------------------------
 
     def build_fields(self):
-        for child in self.fields.winfo_children():
-            child.destroy()
         self.pending.clear()
         section = self.focus_row.partition("#") if self.focus_row else ("", "", "")
-        if section[0] != "fields":
-            self._row_fields()
-        self._kit_fields(section[2])
+        with self.reusing(self.fields):
+            if section[0] != "fields":
+                self._row_fields()
+            self._kit_fields(section[2])
 
     def _finishes(self, first):
         return [(first, None)] + [(se.finish_label(m), m) for m in se.finish_choices()]
@@ -427,7 +434,7 @@ class KitEditor(FieldPage):
                 for key, name in (("capacity_per_tick", "Capacity per tick"), ("clearance_m", "Clear space (m)")):
                     self._entry(self.fields, name, row.get(key), lambda v, k=key: edit({k: v}), optional=True)
                 if note := self.doc.port_note(index):
-                    self.ui.label(self.fields, note, color=self.ui.WARN, size=9).pack(fill="x")
+                    self._note(self.fields, note, color=self.ui.WARN, size=9)
             elif group == "outlets":
                 self._entry(self.fields, "Particles per second", row.get("particles_per_s"),
                             lambda v: edit({"particles_per_s": v}))
@@ -439,8 +446,7 @@ class KitEditor(FieldPage):
             if locked:
                 entry.configure(state="disabled")
         if locked:
-            self.ui.label(self.fields, locked, color=self.ui.WARN, size=9, justify="left",
-                          wraplength=270).pack(fill="x")
+            self._note(self.fields, locked, color=self.ui.WARN, size=9, justify="left", wraplength=270)
 
     def _kit_fields(self, only=""):
         """The kit's own values: every section, or the one picked under Fields."""
@@ -470,11 +476,9 @@ class KitEditor(FieldPage):
             if held:
                 entry.configure(state="disabled")
         if held:
-            self.ui.label(self.fields, held, color=self.ui.WARN, size=9, justify="left",
-                          wraplength=270).pack(fill="x")
+            self._note(self.fields, held, color=self.ui.WARN, size=9, justify="left", wraplength=270)
         self._entry(self.fields, "Overall height (m)", piece["game_height_m"], lambda v: doc.set_field("game_height_m", v))
-        self.ui.button(self.fields, "Match height to parts", lambda: self.apply(doc.match_height),
-                       pady=2).pack(anchor="e", pady=2)
+        self._action(self.fields, "Match height to parts", lambda: self.apply(doc.match_height))
         self._choice(self.fields, "Stands on", piece["mount"],
                      [("Ground", "Ground"), ("Roof", "Roof"), ("Ground or roof", "Either")],
                      lambda v: doc.set_field("mount", v))
@@ -482,8 +486,8 @@ class KitEditor(FieldPage):
         self._entry(self.fields, "Clearance (bays)", piece.get(clearance), lambda v: doc.set_field(clearance, v),
                     kind=int, optional=True)
         if doc.base:
-            self.ui.label(self.fields, "Leave clearance empty to follow the building's recipe.", size=9,
-                          color=self.ui.MUTED, justify="left", wraplength=270).pack(fill="x")
+            self._note(self.fields, "Leave clearance empty to follow the building's recipe.", size=9,
+                       color=self.ui.MUTED, justify="left", wraplength=270)
 
     def _looks_fields(self):
         doc, piece = self.doc, self.doc.piece
@@ -492,6 +496,7 @@ class KitEditor(FieldPage):
                      lambda v: doc.set_field("material", v))
         self._choice(self.fields, "Trim finish", piece.get("trim_material"), self._finishes("Plain colour"),
                      lambda v: doc.set_field("trim_material", v))
+        self._note(self.fields, LOOKS_NOTE, size=9, color=self.ui.MUTED, justify="left", wraplength=270)
         self._choice(self.fields, "Breaks like", piece["damage"],
                      [("Open frame", "OpenFrame"), ("Pressure vessel", "PressureVessel"), ("Tank", "Tank"),
                       ("Building", "Building")], lambda v: doc.set_field("damage", v))
@@ -867,6 +872,6 @@ class KitEditor(FieldPage):
                 swapped.append(iid)
             except (ValueError, KeyError) as err:
                 refused.append(f"{iid} was not swapped: {err}")
-        if swapped:
-            self.lab.commit_page(study)
+        if swapped and self.lab.commit_page(study) is False:
+            swapped, refused = [], [*refused, "Nothing was swapped: the plan's Equipment layer is locked."]
         return swapped, refused

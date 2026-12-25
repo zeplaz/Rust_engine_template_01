@@ -28,7 +28,7 @@ SECTION = "Vehicles"
 VIEWS = (("3D shape", "1 Shape"), ("Role", "2 Role"), ("Check", "3 Check"), ("Sprite sheets", "Sheets"))
 # Window width from which the list shows and every section is open, and below which buttons fold.
 WIDE_PX, NARROW_PX, SHORT_PX = 1500, 1100, 700
-COLUMNS = {"wide": (300, 380), "mid": (240, 320), "narrow": (200, 280)}
+COLUMNS = {"wide": (300, 380), "mid": (256, 320), "narrow": (232, 280)}
 LOAD_ERRORS = (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError)
 
 
@@ -376,7 +376,7 @@ class VehiclePage(Picture, Inspector, Publishing, FieldPage):
         grow = max(1.0, min(self.unit, 0.6 * self.winfo_toplevel().winfo_width() / (left + right)))
         left, right = round(left * grow), round(right * grow)
         self.field_wrap = right - round(40 * grow)
-        self.parts.fit(left, self.unit)
+        self.parts.fit(left, self.unit, self.short)
         self.left.configure(width=left)
         self.right.configure(width=right)
         for widget in (self.listing, self.picker, self.copy_button):
@@ -511,7 +511,8 @@ class VehiclePage(Picture, Inspector, Publishing, FieldPage):
             self.show_role()
         elif self.view.get() == "Check":
             self.count_checks()
-        self.draw(strip=not strip_later)
+        if not strip_later:  # An edit drew the main picture above; the eight angles follow on their own.
+            self.draw()
         self._tag_keys(self)
         self._schedule_checks()
 

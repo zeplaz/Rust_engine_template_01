@@ -11,6 +11,7 @@ from tkinter import messagebox, ttk
 from rust_engine_mcp import vehicle_document as vd
 from rust_engine_mcp import vehicle_tree as vt
 
+from .aps_tooltips import _Tooltip
 from .layer_list import KEYS_HINT, LayerList, Row
 from .studio_shell import open_popup
 
@@ -34,6 +35,10 @@ class PartsPanel(tk.Frame):
             self.buttons[key].grid(row=i // 3, column=i % 3, sticky="ew", padx=1, pady=1)
             foot.columnconfigure(i % 3, weight=1, uniform="tree")
 
+        for button in self.buttons.values():
+            button.bind("<Enter>", self._why, add="+")
+            button.bind("<Leave>", lambda _e: _Tooltip.hide(), add="+")
+
         self.list = LayerList(self, ui, on_select=page.select, on_visibility=self.visibility, on_lock=self.locked,
                               on_rename=self.rename, height=6, width=90)
         self.list.pack(fill="both", expand=True)
@@ -51,13 +56,31 @@ class PartsPanel(tk.Frame):
                                  ("<Alt-Left>", lambda: self.nest(-1)), ("<Alt-Right>", lambda: self.nest(1))):
             self.list.tree.bind(sequence, lambda _e, run=action: (run(), "break")[1])
 
-    def fit(self, width: int, unit: float) -> None:
+    def fit(self, width: int, unit: float, short: bool = False) -> None:
         """Column widths and wrapping for a column ``width`` pixels wide at ``unit`` times text size."""
         for name in ("show", "lock", "only"):
             # 38 px at 100 percent; the glyph and word need less than the full text growth.
             self.list.tree.column(name, width=round(38 + 26 * (unit - 1)), minwidth=round(36 + 26 * (unit - 1)))
         for label in (self.reason, self.list.status):
             label.configure(wraplength=width - 8)
+        self.keep_room_for_rows(short)
+
+    def keep_room_for_rows(self, short: bool) -> None:
+        """In a short window the key help and button reasons move to tooltips, so the rows stay."""
+        hint = next(c for c in self.list.winfo_children()
+                    if isinstance(c, tk.Label) and c is not self.list.status)
+        if short == (not self.reason.winfo_manager()):
+            return
+        if short:
+            hint.pack_forget()
+            self.reason.pack_forget()
+        else:
+            hint.pack(side="bottom", fill="x", before=self.list.box)
+            self.reason.pack(side="bottom", fill="x", before=self.list)
+
+    def _why(self, event) -> None:
+        if not self.reason.winfo_manager() and str(event.widget.cget("state")) == "disabled" and self.reason.cget("text"):
+            _Tooltip.show_for(event.widget, self.reason.cget("text"))
 
     # ---- rows ----------------------------------------------------------------------------
 

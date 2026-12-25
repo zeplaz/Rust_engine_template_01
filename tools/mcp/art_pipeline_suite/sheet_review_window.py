@@ -25,6 +25,13 @@ STATE_COLOURS = {sr.WAITING: "COLOR_ACCENT", sr.IN_GAME: "COLOR_PASS", sr.ACCEPT
                  sr.REJECTED: "COLOR_FAIL", sr.OUT_OF_DATE: "COLOR_WARN"}
 
 
+def plain_reason(reason: str) -> str:
+    """Why a folder is not shown, without file names."""
+    if "atlas_meta.json" in reason:
+        return "These pictures have no description file. Draw them again."
+    return reason
+
+
 def new_art_button(parent, make_button, root: Path | None = None) -> tk.Button:
     """A "New art (n waiting)" button for a Studio page. ``make_button(parent, title, action)``."""
     def title() -> str:
@@ -83,9 +90,10 @@ class ReviewWindow(tk.Toplevel):
             for key in keys.split():
                 self.bind(key, lambda e, s=step: self.arrow(e, s))
         self.bind("<Destroy>", lambda e: e.widget is self and self._stop(), add="+")
-        self.refresh()
+        self.refresh(thumbs=False)
         first = next((i for i in self.items if i.state == sr.WAITING), self.items[0] if self.items else None)
-        self.select(first)
+        self.select(first)  # The chosen vehicle's pictures are read before the small ones in the list.
+        self.read_thumbs()
         follow_popup_rules(self, focus=self.items_box, size=SIZE)
 
     # ---- building --------------------------------------------------------------------
@@ -190,7 +198,7 @@ class ReviewWindow(tk.Toplevel):
 
     # ---- the list ----------------------------------------------------------------------
 
-    def refresh(self):
+    def refresh(self, thumbs: bool = True):
         try:
             self.items, self.skipped = sr.scan(self.root_dir)
         except (OSError, ValueError, KeyError) as error:
@@ -203,17 +211,21 @@ class ReviewWindow(tk.Toplevel):
             reasons: dict[str, list[str]] = {}
             for name, reason in self.skipped:
                 reasons.setdefault(reason, []).append(name)
-            lines = [f"{', '.join(names[:3])}{' and more' if len(names) > 3 else ''}: {reason}"
+            lines = [f"{', '.join(names[:3])}{' and more' if len(names) > 3 else ''}: {plain_reason(reason)}"
                      for reason, names in list(reasons.items())[:3]]
             self.left_out.configure(text="Not shown\n" + "\n".join(lines))
+        if thumbs:
+            self.read_thumbs()
+        self.draw_list()
+
+    def read_thumbs(self):
         for item in self.items:
             version = item.versions[0]
             self.fetch(("thumb", version.key, version.sheets_sha), self.read_thumb, version)
-        self.draw_list()
 
     @staticmethod
     def read_thumb(version):
-        return sr.new_cells(version, "empty", "midday")[0][1]
+        return sr.new_cells(version, "empty", "midday", count=2)[0][1]
 
     def row_px(self) -> int:
         return round(52 * self.unit)
@@ -230,7 +242,7 @@ class ReviewWindow(tk.Toplevel):
             picture = self.pictures.get(key)
             if picture is not None:
                 if (key, side) not in self.thumbs:
-                    self.thumbs[key, side] = ImageTk.PhotoImage(picture.resize((side, side), Image.Resampling.LANCZOS))
+                    self.thumbs[key, side] = ImageTk.PhotoImage(picture.resize((side, side), Image.Resampling.LANCZOS), master=self)
                 box.create_image(4 + side // 2, top + high // 2, image=self.thumbs[key, side])
             x = side + 10
             box.create_text(x, top + high // 2, text=item.name, anchor="sw", fill=theme.COLOR_TEXT_BODY,
@@ -303,8 +315,13 @@ class ReviewWindow(tk.Toplevel):
         version = self.version
         for button in (self.accept_button, self.reject_button, self.confirm_button, self.cancel_button):
             button.pack_forget()
+        # Ready: filled with an accent edge. Not ready: outlined, and it says why.
         self.undo_button.configure(state="normal" if self.history else "disabled",
-                                   text=f"Undo {self.history[-1].title}" if self.history else "Undo")
+                                   text=f"Undo {self.history[-1].title}" if self.history else "Nothing to undo yet",
+                                   bg=theme.COLOR_SELECT_BG if self.history else theme.COLOR_PANEL_BG,
+                                   highlightbackground=theme.COLOR_ACCENT if self.history else theme.COLOR_PANEL_BG,
+                                   relief="flat" if self.history else "solid", bd=0 if self.history else 1,
+                                   disabledforeground=theme.COLOR_TEXT_BODY)
         if version is None:
             self.name.configure(text="No staged art")
             self.state.configure(text="")
@@ -456,6 +473,7 @@ class ReviewWindow(tk.Toplevel):
             self.pictures[key] = None if job.exception() else job.result()
         if done:
             self.draw_list()
+        if any(key[0] == "view" for key in done):  # Small pictures do not change the large ones.
             self.draw_soon()
         if self.jobs:
             self.poll_job = self.after(15, self.poll)
@@ -512,7 +530,8 @@ class ReviewWindow(tk.Toplevel):
                                font=theme.FONT_UI_BOLD if bold else theme.FONT_SMALL, **kw)
 
         def place(cell, x, y, side):
-            photo = ImageTk.PhotoImage(cell.resize((max(1, side), max(1, side)), Image.Resampling.LANCZOS))
+            photo = ImageTk.PhotoImage(cell.resize((max(1, side), max(1, side)), Image.Resampling.LANCZOS),
+                                       master=self)
             self.photos.append(photo)
             canvas.create_image(x, y, image=photo)
 
@@ -579,3 +598,6 @@ class ReviewWindow(tk.Toplevel):
         self.poll_job = self.draw_job = None
         self.jobs.clear()
         self.pool.shutdown(wait=False, cancel_futures=True)
+        # Free the pictures here: Tk images left to be collected on a reading thread can stall it.
+        self.thumbs.clear()
+        self.photos.clear()

@@ -7,7 +7,9 @@ invents sizes. Package rows follow the adopted PK-0 contract.
 """
 from __future__ import annotations
 
+import json
 import math
+from collections import Counter
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -338,10 +340,29 @@ def finish_choices() -> list[str]:
 
 
 def finish_label(material: str | None) -> str:
+    """A finish's short name, or its library name when several materials share the short one."""
     if not material:
         return "Kit default"
-    words = [w for w in material.split("_") if not w.isdigit()]
-    return " ".join(words).capitalize()
+    path = repo_root() / "assets/materials/profiles/material_profiles_v1.json"
+    stamp = path.stat().st_mtime_ns if path.is_file() else 0
+    return _shared_names(path, stamp).get(material) or _short_name(material)
+
+
+def _short_name(material: str) -> str:
+    return " ".join(w for w in material.split("_") if not w.isdigit()).capitalize()
+
+
+@lru_cache(maxsize=1)
+def _shared_names(path: Path, _stamp: int) -> dict[str, str]:
+    """Library names of the materials whose short names would read the same in a list."""
+    try:
+        rows = json.loads(path.read_text(encoding="utf-8"))["profiles"]
+    except (OSError, ValueError, KeyError):
+        return {}
+    short = Counter(map(_short_name, rows))
+    named = {pid: str(row.get("label") or pid) for pid, row in rows.items() if short[_short_name(pid)] > 1}
+    taken = Counter(named.values())
+    return {pid: f"{name} ({pid})" if taken[name] > 1 else name for pid, name in named.items()}
 
 
 def finish_rgb(material: str | None) -> tuple[int, int, int]:

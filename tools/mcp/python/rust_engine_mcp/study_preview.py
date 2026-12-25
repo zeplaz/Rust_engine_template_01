@@ -41,25 +41,32 @@ class OperatingState:
     warning: bool
     sim: str
     effects: str
+    # The same cause in plain words; ``sim`` names the engine code and is not shown.
+    cause: str
 
 
 OPERATING_STATES = (
     OperatingState("Powered · running", "Powered", "Powered", "Work", 1.0, 1.0, False,
                    "PowerState::Connected and current_throughput > 0.05 → VisualActionPhase::Work",
-                   "Windows and lamps lit. Stacks smoke and vents steam at full load. Fans turn."),
+                   "Windows and lamps lit. Stacks smoke and vents steam at full load. Fans turn.",
+                   "the site has power and is producing."),
     OperatingState("Powered · idle", "Powered", "Powered", "Idle", 0.0, 0.4, False,
                    "PowerState::Connected and current_throughput ≤ 0.05 (no order, starved or no workers) → Idle",
-                   "Lights on. No smoke or steam. Fans turn slowly."),
+                   "Lights on. No smoke or steam. Fans turn slowly.",
+                   "the site has power but no work: no order, no materials or no workers."),
     OperatingState("Powered · paused", "Powered", "Powered", "Idle", 0.0, 0.4, False,
                    "FacilityFlowState.output_full: stall reason “production paused” until trucks haul output → Idle",
                    "Lights on. Production stops, so stacks and vents go quiet. Fans turn slowly. "
-                   "The game draws this exactly like idle; only the info card says production paused."),
+                   "The game draws this exactly like idle; only the info card says production paused.",
+                   "the store is full, so production waits for trucks to haul it away."),
     OperatingState("Brownout", "Brownout", "Short", "Work", SHORT_WINDOW_OUTPUT, SHORT_WINDOW_OUTPUT, True,
                    "PowerState::Overloaded below SHORT_SUPPLY_RATIO → PowerLightState::Short; output × power share",
-                   "Windows at 35%. Red warning lamp blinks. Reduced smoke. Slow fans."),
+                   "Windows at 35%. Red warning lamp blinks. Reduced smoke. Slow fans.",
+                   "the site gets too little power, so it produces less."),
     OperatingState("Unpowered", "Off", "Unpowered", "Idle", 0.0, 0.0, True,
                    "PowerState::Disconnected → PowerLightState::Unpowered; no throughput → Idle",
-                   "Windows and lamps dark. Red warning lamp blinks. Everything stops."),
+                   "Windows and lamps dark. Red warning lamp blinks. Everything stops.",
+                   "the site has no power."),
 )
 OPERATING = {s.name: s for s in OPERATING_STATES}
 OPERATING_NAMES = tuple(OPERATING)
@@ -79,6 +86,9 @@ LIGHT_TYPES = {
     "Lighthouse": dict(colour="#fff4d6", behaviour="Steady", when="Powered",
                        engine="studio only", swivel="Rotate"),
 }
+# What the light editor says each type is in the game; ``engine`` above is what the export carries.
+LIGHT_IN_GAME = {"Roof lamp": "the warm building lamp", "Wall lamp": "the lamp at an entrance",
+                 "Beacon": "the building warning lamp (blinks every 1.2 s)"}
 # Lights that throw a beam and can be aimed, swept or rotated.
 AIMED = ("Floodlight", "Beacon", "Lighthouse")
 # Swivel: Fixed points at the aim; Sweep swings across the arc centred on the aim and back;

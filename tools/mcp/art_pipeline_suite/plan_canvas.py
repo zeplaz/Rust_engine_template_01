@@ -1,6 +1,7 @@
 """Responsive bay editor. The plan stays interactive while the shaded view renders."""
 from dataclasses import asdict
 import tkinter as tk
+from tkinter import font as tkfont
 
 from rust_engine_mcp.study_geometry import (
     resolved_features, entrance_sides, connector_kind, connector_refusal, connector_row,
@@ -91,6 +92,9 @@ def held_reasons(study, heights):
     return out
 
 
+SHORT_CELL = 12  # Pixels of bay, at 100 percent text, under which the key is left out.
+
+
 class PlanCanvas(tk.Canvas):
     def __init__(self, parent, paint):
         super().__init__(parent, bg="#111c29", highlightthickness=2, highlightbackground="#111c29",
@@ -99,6 +103,8 @@ class PlanCanvas(tk.Canvas):
         # The last layer refusal, shown first in the info line; the shell may also take it.
         self.blocked_note = ""
         self.on_blocked = None
+        # The shell widens the plan while the layer list is open.
+        self.on_layers_room = None
         # Strike mode: clicks place an impact point (metres) instead of painting.
         self.on_strike = None
         self.strike_mode = False
@@ -270,12 +276,14 @@ class PlanCanvas(tk.Canvas):
         self.delete("all")
         self._describe_key = None
         w,h = self.winfo_width(),self.winfo_height()
-        if w - self.layers.width() >= 260:
+        if w - self.layers.width() >= 220:
             w -= self.layers.width()  # Keep the plan beside the open list, not under it.
         nx,ny = self.study.width,self.study.depth
         zoom, (panx, pany) = self.nav.state() if self.nav else (1.0, (0, 0))
-        p = max(1,int(min((w-24)//nx,(h-150)//ny)*zoom))
-        ox,oy = (w-p*nx)//2+panx, (h-p*ny)//2-22+pany
+        unit = max(1.0, self.winfo_fpixels("1i")/96)  # Text size; the key grows with it.
+        short = h > 1 and (h-150*unit)/ny < SHORT_CELL*unit  # Tiny squares: the key gives its room to the grid.
+        p = max(1,int(min((w-24)//nx,(h-(100 if short else round(150*unit)))//ny)*zoom))
+        ox,oy = (w-p*nx)//2+panx, (h-p*ny)//2-(0 if short else 22)+pany
         self.grid_box = ox,oy,p
         self.create_text(12,16,text=f"PLAN    {nx} × {ny} bays    ·    {nx*4} × {ny*4} m",fill="#70e0c3",anchor="w",font=("Segoe UI",9,"bold"))
         self.create_text(w/2,oy-12,text=f"{nx*4} m",fill="#b6c6dc")
@@ -385,7 +393,8 @@ class PlanCanvas(tk.Canvas):
         if self.study.equipment and show_equipment:
             used_features.add("Equipment")
         self.create_text(w/2,oy+p*ny+12,text="STREET",fill="#ffce83")
-        self.legend(w,oy+p*ny+34,used_features,used_zones,lost,used_yard)
+        if not short:
+            self.legend(w,oy+p*ny+34,used_features,used_zones,lost,used_yard)
         info = ("Strike mode   ·   left click places an impact, right click removes the nearest"
                 if self.strike_mode else (self.brush+" brush" if self.brush else "Inspect   ·   click a piece to edit")) + (
                 "" if self.damage=="Intact" else f"   ·   {self.damage} preview, red = floors lost")
@@ -766,11 +775,13 @@ class PlanCanvas(tk.Canvas):
             items.append(("clear", "Cleared (no generated equipment)"))
         if lost:
             items.append(("lost", "Floors lost"))
+        font = tkfont.Font(self, family="Segoe UI", size=9)
+        line = max(18, font.metrics("linespace") + 4)
         x = 14
         for kind, name in items:
-            width = 26 + 7*len(name)
-            if x + width > w - 8:
-                x, y = 14, y + 18
+            width = 30 + font.measure(name)  # Measured, so large text does not run into the next entry.
+            if x + width > w - 8 and x > 14:
+                x, y = 14, y + line
             if kind == "door":
                 self.create_line(x, y, x+12, y, fill=DOOR, width=4, tags="legend")
             elif kind == "zone":

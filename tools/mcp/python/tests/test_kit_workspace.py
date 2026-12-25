@@ -172,6 +172,25 @@ def test_updating_a_kit_swaps_only_the_chosen_piece(studio):
     assert not studio.errors, studio.errors
 
 
+def test_a_locked_equipment_layer_refuses_the_swap_and_the_page_says_so(studio, monkeypatch):
+    from art_pipeline_suite import design_lab
+
+    monkeypatch.setattr(design_lab.messagebox, "showinfo", lambda *_a, **_k: None)
+    studio.commit(two_flares(), rebuild=True)
+    settle(studio)
+    first = next(iid for iid, row in instances(studio.drafts["Building"]) if row[2] == "flare_stack")
+    before = studio.drafts["Building"]
+    monkeypatch.setattr(studio.plan.layers, "locked", lambda key: key == "equipment")
+    page = kw.open_kits(studio, "flare_stack", first)
+    type_in(page, "Workers", "2")
+    page.slug.set("held")
+    page.gate()
+    page.publish()
+    said = studio.kit_page.message.cget("text")
+    assert studio.drafts["Building"] == before
+    assert "Equipment layer is locked" in said and "Swapped" not in said, said
+
+
 def test_library_button_opens_the_kit_page_for_the_placed_piece(studio):
     from art_pipeline_suite.equipment_library import open_library
 

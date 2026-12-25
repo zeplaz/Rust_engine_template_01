@@ -196,8 +196,8 @@ def blocker(version: Version, root: Path | None = None) -> str:
         return ("This is a trial shape, not the shape the game uses. Still needed: put its change into the "
                 "shape file, draw the sheets again and review them.")
     if version.family not in vs.KINDS or version.family not in catalog(root):
-        return (f"The game has no place for the {name_of(version.family).lower()} yet. Still needed: a programmer "
-                f"adds {version.family} to the game's vehicle sheet list and to the sheet installer.")
+        return (f"The game cannot show the {name_of(version.family).lower()} from a sheet yet. "
+                "Your choice is kept until it can.")
     try:
         vs.plan_install(version.family, root)
     except (ValueError, OSError, KeyError) as error:
@@ -333,11 +333,11 @@ def _with_turret(hull: list[Image.Image], path: Path, grid: dict, forward: float
     return hull
 
 
-def new_cells(version: Version, load: str, light: str) -> tuple[list[Image.Image], bool]:
-    """Eight directions of a staged sheet, and whether it has its own sheet for this load."""
+def new_cells(version: Version, load: str, light: str, count: int = 8) -> tuple[list[Image.Image], bool]:
+    """The first ``count`` directions of a staged sheet, and whether it has its own sheet for this load."""
     rows = {(row["load"], row["lighting"]): row["file"] for row in version.meta["sheets"]}
     own = (load, light) in rows
-    cells = _cells(version.folder / rows.get((load, light), rows["empty", light]), version.meta["grid"])
+    cells = _cells(version.folder / rows.get((load, light), rows["empty", light]), version.meta["grid"], count)
     turret = version.meta.get("turret")
     if turret:
         top = next(row["file"] for row in turret["sheets"] if row["lighting"] == light)

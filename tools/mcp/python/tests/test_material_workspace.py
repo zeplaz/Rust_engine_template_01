@@ -150,3 +150,15 @@ def test_find_uses_names_an_unsaved_vehicle_and_links_to_it(page, lab, monkeypat
     assert f"Go to {names(family)}" in [row[0] for row in shown]
     doc.dirty = False
     assert names(family) not in page.drafts()
+
+
+def test_an_unsaved_kit_counts_as_a_user_of_its_material(page, lab, monkeypatch):  # noqa: F811
+    from rust_engine_mcp import kit_document as kd
+
+    doc = kd.KitDocument.new("refinery")
+    monkeypatch.setattr(lab, "kit_doc", doc, raising=False)
+    before = set(page.drafts())
+    doc.piece["material"] = "brick_red_01"
+    added = set(page.drafts()) - before
+    assert doc.dirty and len(added) == 1
+    assert any(added.copy().pop() in row for row in page.library.users("brick_red_01", page.drafts()))

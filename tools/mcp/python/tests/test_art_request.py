@@ -69,7 +69,7 @@ def test_library_buttons_claim_hand_over_and_close(tmp_path, monkeypatch, lab): 
 
     press("Claim")
     assert saved()["claimed_by"] == "studio"
-    press("Handoff")
+    press("Pass on")
     assert "arms next" in json.dumps(saved())
     press("Close")
     assert saved()["status"] == "closed"

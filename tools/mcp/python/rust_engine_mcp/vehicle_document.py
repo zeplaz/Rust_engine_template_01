@@ -717,13 +717,15 @@ def _sha(data: bytes) -> str:
 
 
 def _write(path: Path, text: str) -> None:
+    from .studio_promote import _rename
+
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", dir=path.parent, suffix=".tmp",
                                      delete=False) as handle:
         staged = Path(handle.name)
         handle.write(text)
     try:
-        os.replace(staged, path)
+        _rename(staged, path, move=os.replace)  # Waits when Windows still holds the file.
     finally:
         staged.unlink(missing_ok=True)
 

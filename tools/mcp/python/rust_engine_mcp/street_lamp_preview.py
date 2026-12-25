@@ -12,6 +12,10 @@ from .paths import repo_root
 STYLE_PACK = "assets/config/infrastructure/street_lamp_styles_v1.json"
 STATES = ("intact_night", "flooded", "damaged", "washed_out", "fallen", "burnt_out", "relit", "stripped")
 TIERS = ("gravel", "paved", "concrete", "motorway")
+STATE_WORDS = {"intact_night": "Lit at night", "flooded": "Flooded", "damaged": "Damaged",
+               "washed_out": "Washed out", "fallen": "Fallen", "burnt_out": "Burnt out",
+               "relit": "Lit again", "stripped": "Posts removed"}
+TIER_WORDS = {"gravel": "Gravel road", "paved": "Paved road", "concrete": "Concrete road", "motorway": "Motorway"}
 
 
 def load_styles() -> dict:
@@ -41,8 +45,9 @@ def preview_image(
     tier: str = "paved",
     state: str = "intact_night",
     punched: tuple[int, ...] = (),
+    styles: dict | None = None,
 ) -> Image.Image:
-    styles = load_styles()
+    styles = load_styles() if styles is None else styles
     style = styles.get(tier) or styles.get("paved") or {}
     spacing = float(style.get("spacing_m") or 30.0)
     pole_h = float(style.get("pole_h_m") or 6.0)
@@ -55,6 +60,7 @@ def preview_image(
         draw.rectangle((20, 78, 620, 118), fill="#2d5f9a")
     count = max(1, int(180 / max(spacing, 10.0) * 4))
     pole_px = max(16, int(pole_h * 4.2))
+    bulb = max(3, min(12, round(float(style.get("bulb_half") or 0.07) / 0.07 * 6)))
     for i in range(count):
         x = 50 + i * int(540 / max(count - 1, 1))
         fixture = fixture_for_state(state, i, punched)
@@ -65,11 +71,12 @@ def preview_image(
         pole = "#3a2c24" if fixture == "burnt_out" else "#8a8d93"
         draw.rectangle((x - 2, top, x + 2, 78), fill=pole)
         if fixture == "standing_lit" or state == "relit":
-            draw.ellipse((x - 6, top - 8, x + 6, top + 4), fill=colour)
+            draw.ellipse((x - bulb, top - bulb - 2, x + bulb, top + bulb - 2), fill=colour)
             draw.ellipse((x - 16, 108, x + 16, 128), outline=colour)
         else:
             draw.ellipse((x - 5, top - 6, x + 5, top + 4), fill="#2a2c30")
-    draw.text((24, 12), f"{tier} · {state} · {spacing:.0f} m · {pole_h:.1f} m pole", fill="#edf3fc")
+    draw.text((24, 12), f"{TIER_WORDS.get(tier, tier)} · {STATE_WORDS.get(state, state)} · posts {spacing:.0f} m apart · "
+                         f"{pole_h:.1f} m tall", fill="#edf3fc")
     draw.text((24, 150), "gap = missing · short dark post = burnt-out · flooded/damaged = dark bulb", fill="#aab9cc")
     return img
 

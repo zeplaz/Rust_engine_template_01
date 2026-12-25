@@ -19,6 +19,7 @@ from .studio_shell import explain_disabled
 
 HIGHLIGHT = "#ff5a48"
 MINI = 236
+ACTION_WRAP = 230  # Pixels: inside the side panel at any text size.
 
 
 def plan_cells_text(cells, limit=3) -> str:
@@ -82,7 +83,7 @@ def draw_mini_plan(canvas, study, marks=(), selected=()):
 
 
 def build_role_workspace(lab, host):
-    from .design_lab import ACCENT, CARD, INK, MUTED, WARN, PLAN, button, label
+    from .design_lab import ACCENT, CARD, INK, MUTED, WARN, PLAN, button, label, role_names
 
     lab.host = host
     draft = lab.draft
@@ -91,13 +92,13 @@ def build_role_workspace(lab, host):
     if current and current not in ids:
         ids.insert(0, current)
     choices = ["", *ids]
-    lab.note(f"Linked · {current or link.UNLINKED}\n{link.link_summary(draft)}\n"
+    lab.note(f"{link.link_summary(draft)}\n"
              "Preview compares a role with this plan. Applying a role keeps every plan edit.")
 
     picker_row = tk.Frame(host, bg=CARD)
     picker_row.pack(fill="x", pady=4)
     label(picker_row, "Link this draft to a catalog role", size=9, color=MUTED).pack(fill="x")
-    lab.role_picker = ttk.Combobox(picker_row, state="readonly", values=[link.UNLINKED, *ids])
+    lab.role_picker = ttk.Combobox(picker_row, state="readonly", values=[link.UNLINKED, *role_names(ids)])
     lab.role_picker.pack(fill="x", pady=2)
     button(picker_row, "Open role in catalog admin",
            lambda: lab.game_buildings(chosen() or None)).pack(anchor="w", pady=(4, 8))
@@ -137,6 +138,7 @@ def build_role_workspace(lab, host):
 
     lab.role_apply = button(actions, "Apply role", apply, primary=True)
     lab.role_apply.pack(fill="x", pady=2)
+    explain_disabled(lab.role_apply, "Choose a different role in the list first.", lab.status_line.show_hint)
     lab.role_preview = button(actions, "Preview", lambda: preview(), selected=True)
     lab.role_preview.pack(fill="x", pady=2)
     lab.role_unlink = button(actions, "Unlink", unlink, state="normal" if current else "disabled")
@@ -146,6 +148,8 @@ def build_role_workspace(lab, host):
     button(actions, "Return to Plan", lambda: lab.select("Building", PLAN)).pack(fill="x", pady=2)
     button(actions, "Save variant", lambda: lab.save_draft(copy=True)).pack(fill="x", pady=2)
     button(actions, "Start from role template (new draft)", template).pack(fill="x", pady=2)
+    for item in actions.winfo_children():
+        item.configure(wraplength=ACTION_WRAP, justify="center")  # Long names wrap at large text.
     lab.role_feedback = label(host, "", size=9, color=MUTED, wraplength=250, justify="left")
     lab.role_feedback.pack(fill="x", pady=(4, 2))
 
@@ -179,13 +183,14 @@ def build_role_workspace(lab, host):
                 child.destroy()
         details = pages["Role"]
         role = chosen()
-        lab.role_apply.configure(text="Apply role" if role else "Remove link",
-                                 state="disabled" if role == current else "normal")
+        # "Remove link" only when there is a link to remove.
+        lab.role_apply.configure(text="Apply role" if role or not current else "Remove link")
+        ready(role != current)
         try:
             result = link.compare(lab.draft, role)
         except (OSError, ValueError, KeyError) as exc:
             lab.role_feedback.configure(text=f"Cannot review this role. {exc}")
-            lab.role_apply.configure(state="disabled")
+            ready(False)
             return
         lab.role_result = result
         cand, cur = result["candidate"], result["current"]
@@ -274,6 +279,10 @@ def build_role_workspace(lab, host):
             bind_aps_tooltip(lab.power_label, "studio_game_power")
         except Exception:
             pass
+
+    def ready(on):
+        """Highlight the main button only while a press would do something."""
+        lab.role_apply.configure(state="normal" if on else "disabled", bg=ACCENT if on else CARD)
 
     def link_candidate(role):
         from dataclasses import replace
