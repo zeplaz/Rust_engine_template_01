@@ -219,12 +219,59 @@ def _colour(data, slot, palette):
     return livery["body" if slot == "faction" else slot]
 
 
-def _box(out, centre, size, colour, bend=0.0):
+def _bounds(centre, size, bend):
     half = size * _F(.5)
     lo, hi = centre - half, centre + half
     if bend > 0:
         hi[1] *= _F(1 - bend * .15)
         lo[0] += _F(bend * .05) * size[0]
+    return lo, hi
+
+
+def _round(sides):
+    turn = 2 * np.pi * np.arange(sides) / sides
+    return np.stack([np.cos(turn), np.sin(turn)], 1) * .5
+
+
+def _belt(length, height):
+    """``belt_profile``: straight runs with half circles at both ends, in a unit square."""
+    end = min(1.0, height / length)
+    out = []
+    for side in (-.5, .5):
+        turn = np.pi * (side + np.arange(BELT_END_STEPS + 1) / BELT_END_STEPS)
+        out.append(np.stack([-side * (1 - end) + np.cos(turn) * .5 * end, np.sin(turn) * .5], 1))
+    return np.concatenate(out)
+
+
+def _prism(out, centre, size, colour, bend, axis, profile):
+    """``solid_prism``: a rounded part in the space of a box. Axis 2 for wheels and belts, 0 for barrels."""
+    lo, hi = _bounds(centre, size, bend)
+    n = len(profile)
+    rings = []
+    for w in (-.5, .5):
+        unit = np.empty((n, 3))
+        unit[:, axis], unit[:, 1], unit[:, 2 - axis] = w, profile[:, 1], profile[:, 0]
+        rings.append(np.asarray(lo + (hi - lo) * (unit + .5), _F))
+    faces = []
+    for ring, sign in zip(rings, (-1, 1)):
+        normal = tuple(sign * int(k == axis) for k in range(3))
+        faces += [(ring[[i, i + 1, n - 2 - i, n - 1 - i]], normal) for i in range(n // 2 - 1)]
+    for i in range(n):
+        j = (i + 1) % n
+        p = np.stack([rings[0][i], rings[0][j], rings[1][j], rings[1][i]])
+        normal = np.cross(p[1] - p[0], p[2] - p[0])
+        normal = normal / max(np.linalg.norm(normal), 1e-9)
+        if normal @ ((p[0] + p[2]) / 2 - (lo + hi) / 2) < 0:
+            normal = -normal
+        faces.append((p, tuple(float(v) for v in normal)))
+    for p, normal in faces:
+        if np.dot(np.cross(p[1] - p[0], p[2] - p[0]), normal) < 0:
+            p = p[[0, 3, 2, 1]]
+        out.append((p, normal, colour))
+
+
+def _box(out, centre, size, colour, bend=0.0):
+    lo, hi = _bounds(centre, size, bend)
     (x0, y0, z0), (x1, y1, z1) = lo, hi
     c = np.array([(x0, y1, z0), (x1, y1, z0), (x1, y1, z1), (x0, y1, z1),
                   (x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1)], _F)
@@ -240,6 +287,8 @@ def _socket(data, name):
     return next((s["translation_m"] for s in data["sockets"] if s["name"] == name), None)
 
 
+# As in the engine's mesher.
+TYRE_SIDES, SMALL_ROUND_SIDES, BELT_END_STEPS, ROAD_WHEEL_PROUD_M = 12, 8, 4, .04
 LAMPS = dict(headlights=[1.0, .93, .7, 1.0], taillights=[.95, .08, .05, 1.0])
 
 
@@ -345,16 +394,22 @@ def mesh(data: dict, state: str, angles: dict | None = None) -> list[tuple]:
         if name in BOXES:
             least = res * .5 if name == "barrel" else res
             amount = (.45 if state == "wreck" else bend) if name == "turret" else bend * .3 if name == "barrel" else bend
-            _box(out, _snap(part["center_m"], res), _snap(np.maximum(vec(*part["size_m"]), _F(least)), res),
-                 colour, amount)
+            shape = (_snap(part["center_m"], res), _snap(np.maximum(vec(*part["size_m"]), _F(least)), res),
+                     colour, amount)
+            if name == "barrel":
+                _prism(out, *shape, 0, _round(SMALL_ROUND_SIDES))
+            else:
+                _box(out, *shape)
         elif name == "wheels":
             radius, gap = _F(part["diameter_m"]) * _F(.5), _F(part["axle_spacing_m"])
             axles = max(1, part["count"] // 2)
             start = -(gap * _F(axles - 1)) * _F(.5)
             for i in range(axles):
                 for side in (-1, 1):
-                    _box(out, _snap(vec(start + gap * _F(i), _F(ground) + radius, side * _F(part["track_width_m"])), res),
-                         _snap(vec(radius * _F(1.4), part["diameter_m"], radius * _F(.7)), res), colour, bend * .5)
+                    # Not snapped to the voxel size: that would lift small wheels off the ground.
+                    _prism(out, vec(start + gap * _F(i), _F(ground) + radius, side * _F(part["track_width_m"])),
+                           vec(part["diameter_m"], part["diameter_m"], radius * _F(.7)), colour, bend * .5,
+                           2, _round(TYRE_SIDES))
         else:
             run, tall = _F(part["run_length_m"]), _F(part["height_m"])
             wheels = max(1, part["road_wheels"])
@@ -362,11 +417,13 @@ def mesh(data: dict, state: str, angles: dict | None = None) -> list[tuple]:
             step = span / _F(wheels - 1) if wheels > 1 else _F(0)
             for side in (-1, 1):
                 z = side * _F(part["track_width_m"])
-                _box(out, _snap(vec(0, _F(ground) + tall * _F(.5), z), res), _snap(vec(run, tall, max(res, .2)), res),
-                     colour, bend * .4)
+                wide = max(res, .2)
+                _prism(out, vec(0, _F(ground) + tall * _F(.5), z), vec(run, tall, wide), colour, bend * .4,
+                       2, _belt(run, tall))
                 for i in range(wheels):
-                    _box(out, _snap(vec(-span * _F(.5) + step * _F(i), _F(ground) + tall * _F(.35), z), res),
-                         _snap(np.full(3, tall * _F(.55), _F), res), colour)
+                    _prism(out, vec(-span * _F(.5) + step * _F(i), _F(ground) + tall * _F(.35), z),
+                           vec(tall * _F(.55), tall * _F(.55), wide + ROAD_WHEEL_PROUD_M), colour, 0.0,
+                           2, _round(SMALL_ROUND_SIDES))
         out[first:] = [(*quad, name) for quad in out[first:]]
     if state != "wreck":  # A wreck has lost its implements.
         _implements(out, data, res, palette, angles, bend * .3)
@@ -418,11 +475,12 @@ def pose(data: dict, quads: list[tuple], yaw: float = 0.0, pitch: float = 0.0) -
 
 
 def gun_in_hull(quads: list[tuple]) -> bool:
-    """Whether the gun's box cuts into a hull box. Touching faces do not count."""
+    """Whether the gun cuts into a hull box. Touching faces do not count."""
     def boxes(*names):
         for name in names:
             own = [q for q in quads if q[3] == name]
-            yield from (own[i:i + 6] for i in range(0, len(own), 6))
+            faces = 6 if name != "barrel" else max(1, len(own))  # The barrel is one rounded shape.
+            yield from (own[i:i + faces] for i in range(0, len(own), faces))
 
     def shape(box):
         points = np.concatenate([q[0] for q in box]).astype(float)
@@ -758,7 +816,7 @@ def render(faces, size: tuple[int, int], origin: tuple[float, float], scale: flo
            accent=(110, 227, 196)):
     """Depth-tested picture: an RGBA array, and the index of the part under each pixel (-1 for none).
 
-    Every face is a parallelogram, because parts are boxes that only ever stretch.
+    A face is any flat convex outline. Neighbours in one plane, as on a wheel, get no line between them.
     """
     wide, tall = size
     colour = np.zeros((tall, wide, 4), np.uint8)
@@ -767,7 +825,8 @@ def render(faces, size: tuple[int, int], origin: tuple[float, float], scale: flo
     part_at = np.full((tall, wide), -1)
     names = [*PARTS, "cargo", "lights"]
     names += dict.fromkeys(f[2] for f in faces if f[2] not in names)
-    for index, (points, rgb, part) in enumerate(faces):
+    index, last = -1, None
+    for points, rgb, part in faces:
         p = points[:, :2] * scale + origin
         x0, y0 = np.maximum(np.floor(p.min(0)).astype(int), 0)
         x1, y1 = np.minimum(np.ceil(p.max(0)).astype(int) + 1, (wide, tall))
@@ -778,8 +837,15 @@ def render(faces, size: tuple[int, int], origin: tuple[float, float], scale: flo
         gx, gy = np.arange(x0, x1) + .5 - p[0, 0], (np.arange(y0, y1) + .5 - p[0, 1])[:, None]
         u, v = (gx * b[1] - gy * b[0]) / det, (gy * a[0] - gx * a[1]) / det
         depth = points[0, 2] + u * (points[1, 2] - points[0, 2]) + v * (points[3, 2] - points[0, 2])
+        slope = np.linalg.solve([a, b], [points[1, 2] - points[0, 2], points[3, 2] - points[0, 2]])
+        flat = last and last[:2] == (part, rgb) and np.allclose(
+            points[:, 2], last[3] + (p - last[2]) @ last[4], atol=1e-4)
+        index += not flat
+        last = part, rgb, p[0], points[0, 2], slope
         box = np.s_[y0:y1, x0:x1]
-        hit = (u >= 0) & (u <= 1) & (v >= 0) & (v <= 1) & (depth > near[box] + 1e-6)
+        hit = depth > near[box] + 1e-6
+        for (x, y), (nx, ny) in zip(p, np.roll(p, -1, 0)):  # Inside every side.
+            hit &= np.sign(det) * ((nx - x) * (gy + p[0, 1] - y) - (ny - y) * (gx + p[0, 0] - x)) >= -1e-9
         near[box][hit], face_at[box][hit], part_at[box][hit] = depth[hit], index, names.index(part)
         colour[box][hit] = (*rgb, 255)
     for at, chosen in ((face_at, None), (part_at, names.index(picked) if picked in names else None)):

@@ -12,14 +12,14 @@
       "load": "empty",
       "lighting": "midday",
       "file": "tile_map_excavator_01_hull_midday.png",
-      "sha256": "e61623777a989e1867b40ec06c472dace402107a373d6229369e851a218c6ddd"
+      "sha256": "83bfa55db53bfbfe9429eb76880e0c4f769dda5b627b2ce510552f1eb68325e2"
     },
     {
       "variant": "empty_night",
       "load": "empty",
       "lighting": "night",
       "file": "tile_map_excavator_01_hull_night.png",
-      "sha256": "c4d75b13202c76785e169dafdbd4f75bfda72c0ffb485622846b20f16f51ceed"
+      "sha256": "019f5bc6bb33135678b26831d6add326efe7c27865596171d9e589406b565b05"
     }
   ],
   "grid": {

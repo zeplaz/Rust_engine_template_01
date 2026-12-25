@@ -17,7 +17,7 @@ use crate::presentation::vehicle_grammar::{
     VehicleGrammarRegistryRes, VehicleMeshState, HOUSE_PARENT,
 };
 
-/// What a run of boxes in a vehicle mesh belongs to. Anything not listed is the fixed hull.
+/// What a run of quads in a vehicle mesh belongs to. Anything not listed is the fixed hull.
 /// `left` is the vehicle's left when it faces +X (the -Z side).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MovingPart {
@@ -58,6 +58,15 @@ const BARE_METAL: [f32; 4] = [0.35, 0.35, 0.37, 1.0];
 /// A thrown track lies flat: its thickness and how far it sits out from the vehicle (metres).
 const THROWN_TRACK_THICK_M: f32 = 0.1;
 const THROWN_TRACK_OUT_M: f32 = 0.5;
+/// Sides of a tyre, and of the smaller road wheels and gun barrels. Multiples of four, so a wheel has
+/// a corner right at the bottom and stands on the ground.
+const TYRE_SIDES: usize = 12;
+const SMALL_ROUND_SIDES: usize = 8;
+/// Steps in each round end of a track belt, and the vertices the whole belt makes.
+const BELT_END_STEPS: usize = 4;
+const BELT_VERTICES: usize = prism_quads(2 * (BELT_END_STEPS + 1)) * 4;
+/// How far road wheels stand out of the belt, both sides together (metres).
+const ROAD_WHEEL_PROUD_M: f32 = 0.04;
 /// Share of its length a thrown track trails behind.
 const THROWN_TRACK_BACK: f32 = 0.3;
 /// Most a lost gun hangs (radians).
@@ -261,8 +270,8 @@ impl VehicleVoxelMesh {
                     }
                 }
                 MovingPart::Track { left } if lost_side(left) => {
-                    // The first box of the group is the belt, the rest are road wheels.
-                    let belt = g.vertices.start..g.vertices.start + 24;
+                    // The first shape of the group is the belt, the rest are road wheels.
+                    let belt = g.vertices.start..g.vertices.start + BELT_VERTICES;
                     let span = |axis: usize| {
                         belt.clone().map(|i| self.positions[i][axis]).fold(
                             (f32::MAX, f32::MIN),
@@ -381,14 +390,7 @@ impl MeshAccum {
     }
 
     fn solid_box(&mut self, center: Vec3, size: Vec3, color: [f32; 4], bend: f32) {
-        let half = size * 0.5;
-        let mut lo = center - half;
-        let mut hi = center + half;
-        // Deterministic scorch bend: nudge max corner slightly.
-        if bend > 0.0 {
-            hi.y *= 1.0 - bend * 0.15;
-            lo.x += bend * 0.05 * size.x;
-        }
+        let (lo, hi) = bent_bounds(center, size, bend);
         let uv_n = |n: Vec3| n;
         let corners = |y0: f32, y1: f32| {
             [
@@ -412,6 +414,30 @@ impl MeshAccum {
         self.quad([c[0], c[3], c[7], c[4]], uv_n(Vec3::NEG_X), color);
     }
 
+    /// A rounded part filling the same space as [`Self::solid_box`]. `profile` is its outline in a unit
+    /// square about 0: convex, an even number of corners. `along` is Z for wheels and belts (outline in
+    /// x, y) or X for barrels (outline in z, y). Quads only, as every moving group expects.
+    fn solid_prism(&mut self, center: Vec3, size: Vec3, color: [f32; 4], bend: f32, along: Vec3, profile: &[Vec2]) {
+        let (lo, hi) = bent_bounds(center, size, bend);
+        let at = |p: Vec2, w: f32| {
+            let unit = if along == Vec3::X { Vec3::new(w, p.y, p.x) } else { Vec3::new(p.x, p.y, w) };
+            lo + (hi - lo) * (unit + 0.5)
+        };
+        let n = profile.len();
+        for (w, normal) in [(-0.5, -along), (0.5, along)] {
+            for i in 0..n / 2 - 1 {
+                self.quad([i, i + 1, n - 2 - i, n - 1 - i].map(|k| at(profile[k], w)), normal, color);
+            }
+        }
+        for (i, a) in profile.iter().enumerate() {
+            let b = profile[(i + 1) % n];
+            let p = [at(*a, -0.5), at(b, -0.5), at(b, 0.5), at(*a, 0.5)];
+            let normal = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or(Vec3::Y);
+            let out = normal.dot((p[0] + p[2]) * 0.5 - (lo + hi) * 0.5);
+            self.quad(p, if out < 0.0 { -normal } else { normal }, color);
+        }
+    }
+
     fn quad(&mut self, p: [Vec3; 4], n: Vec3, c: [f32; 4]) {
         let base = self.positions.len() as u32;
         let face = (p[1] - p[0]).cross(p[2] - p[0]);
@@ -428,6 +454,45 @@ impl MeshAccum {
         self.indices
             .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
     }
+}
+
+/// Low and high corner of a part. Deterministic scorch bend: nudge max corner slightly.
+fn bent_bounds(center: Vec3, size: Vec3, bend: f32) -> (Vec3, Vec3) {
+    let half = size * 0.5;
+    let (mut lo, mut hi) = (center - half, center + half);
+    if bend > 0.0 {
+        hi.y *= 1.0 - bend * 0.15;
+        lo.x += bend * 0.05 * size.x;
+    }
+    (lo, hi)
+}
+
+/// Quads in a [`MeshAccum::solid_prism`] whose outline has `corners` corners.
+const fn prism_quads(corners: usize) -> usize {
+    corners + 2 * (corners / 2 - 1)
+}
+
+/// Outline points at `steps` angles from `from` on, `turn` apart (radians).
+fn arc(steps: usize, from: f32, turn: f32) -> impl Iterator<Item = Vec2> {
+    (0..steps).map(move |i| Vec2::from_angle(from + turn * i as f32) * 0.5)
+}
+
+fn round_profile(sides: usize) -> Vec<Vec2> {
+    arc(sides, 0.0, std::f32::consts::TAU / sides as f32).collect()
+}
+
+/// A belt seen from the side: straight runs with half circles at both ends.
+fn belt_profile(length: f32, height: f32) -> Vec<Vec2> {
+    let end = (height / length).min(1.0);
+    let half_turn = std::f32::consts::PI;
+    [-0.5_f32, 0.5]
+        .into_iter()
+        .flat_map(|side| {
+            let hub = -side * (1.0 - end);
+            arc(BELT_END_STEPS + 1, side * half_turn, half_turn / BELT_END_STEPS as f32)
+                .map(move |p| Vec2::new(hub + p.x * end, p.y))
+        })
+        .collect()
 }
 
 fn turn_about(pivot: Vec3, turn: Quat) -> Transform {
@@ -501,7 +566,6 @@ fn emit_box_part(
 fn emit_wheels(
     accum: &mut MeshAccum,
     grammar: &VehicleGrammar,
-    res: f32,
     bend: f32,
     palette: StatePalette,
 ) {
@@ -510,6 +574,7 @@ fn emit_wheels(
     };
     let color = part_color(grammar, w.color_slot, palette);
     let radius = w.diameter_m * 0.5;
+    let profile = round_profile(TYRE_SIDES);
     let y = grammar.ground_contact_y + radius;
     let axles = (w.count / 2).max(1);
     let span = w.axle_spacing_m * (axles.saturating_sub(1) as f32).max(0.0);
@@ -517,10 +582,11 @@ fn emit_wheels(
     for i in 0..axles {
         let x = start_x + w.axle_spacing_m * i as f32;
         for side in [-1.0_f32, 1.0] {
-            let center = snap3(Vec3::new(x, y, side * w.track_width_m), res);
-            let size = snap3(Vec3::new(radius * 1.4, w.diameter_m, radius * 0.7), res);
+            // Not snapped to the voxel size: that would lift small wheels off the ground.
+            let center = Vec3::new(x, y, side * w.track_width_m);
+            let size = Vec3::new(w.diameter_m, w.diameter_m, radius * 0.7);
             let from = accum.positions.len();
-            accum.solid_box(center, size, color, bend * 0.5);
+            accum.solid_prism(center, size, color, bend * 0.5, Vec3::Z, &profile);
             accum.moving(MovingPart::Wheel { axle: i, left: side < 0.0 }, from, center);
         }
     }
@@ -538,11 +604,12 @@ fn emit_tracks(
     };
     let color = part_color(grammar, t.color_slot, palette);
     let y = grammar.ground_contact_y + t.height_m * 0.5;
+    let (belt, wheel) = (belt_profile(t.run_length_m, t.height_m), round_profile(SMALL_ROUND_SIDES));
     for side in [-1.0_f32, 1.0] {
-        let center = snap3(Vec3::new(0.0, y, side * t.track_width_m), res);
-        let size = snap3(Vec3::new(t.run_length_m, t.height_m, res.max(0.2)), res);
+        let center = Vec3::new(0.0, y, side * t.track_width_m);
+        let size = Vec3::new(t.run_length_m, t.height_m, res.max(0.2));
         let from = accum.positions.len();
-        accum.solid_box(center, size, color, bend * 0.4);
+        accum.solid_prism(center, size, color, bend * 0.4, Vec3::Z, &belt);
         let wheels = t.road_wheels.max(1);
         let span = t.run_length_m * 0.8;
         let start = -span * 0.5;
@@ -553,12 +620,9 @@ fn emit_tracks(
         };
         for i in 0..wheels {
             let x = start + step * i as f32;
-            let wc = snap3(
-                Vec3::new(x, grammar.ground_contact_y + t.height_m * 0.35, side * t.track_width_m),
-                res,
-            );
-            let ws = snap3(Vec3::splat(t.height_m * 0.55), res);
-            accum.solid_box(wc, ws, color, 0.0);
+            let wc = Vec3::new(x, grammar.ground_contact_y + t.height_m * 0.35, side * t.track_width_m);
+            let ws = Vec3::new(t.height_m * 0.55, t.height_m * 0.55, size.z + ROAD_WHEEL_PROUD_M);
+            accum.solid_prism(wc, ws, color, 0.0, Vec3::Z, &wheel);
         }
         accum.moving(MovingPart::Track { left: side < 0.0 }, from, center);
     }
@@ -730,11 +794,11 @@ pub fn mesh_vehicle_state(grammar: &VehicleGrammar, state: VehicleMeshState) -> 
                     let size = snap3(Vec3::from_array(b.size_m).max(Vec3::splat(res * 0.5)), res);
                     let color = part_color(grammar, b.color_slot, palette);
                     let from = accum.positions.len();
-                    accum.solid_box(center, size, color, bend * 0.3);
+                    accum.solid_prism(center, size, color, bend * 0.3, Vec3::X, &round_profile(SMALL_ROUND_SIDES));
                     accum.moving(MovingPart::Gun, from, Vec3::from_array(b.elevation_pivot_m));
                 }
             }
-            PartId::Wheels => emit_wheels(&mut accum, grammar, res, bend, palette),
+            PartId::Wheels => emit_wheels(&mut accum, grammar, bend, palette),
             PartId::Tracks => emit_tracks(&mut accum, grammar, res, bend, palette),
             PartId::Cargo => emit_cargo(&mut accum, grammar, res, palette),
         }
@@ -992,7 +1056,7 @@ mod tests {
                 let mesh = mesh_vehicle_state(g, state);
                 let mut owner = vec![false; mesh.positions.len()];
                 for group in &mesh.groups {
-                    assert!(!group.vertices.is_empty() && group.vertices.len() % 24 == 0, "{what}");
+                    assert!(!group.vertices.is_empty() && group.vertices.len() % 4 == 0, "{what}");
                     for i in group.vertices.clone() {
                         assert!(!std::mem::replace(&mut owner[i], true), "{what}: vertex {i} moves twice");
                     }
@@ -1045,6 +1109,38 @@ mod tests {
         }
     }
 
+    /// Every corner of a tyre's tread is one radius from its hub, and it stands on the ground.
+    #[test]
+    fn wheels_are_round_and_touch_the_ground() {
+        let registry = load_vehicle_grammar_registry();
+        let mut seen = 0;
+        for id in REQUIRED_FAMILIES {
+            let g = registry.get(id).expect(id);
+            let mesh = mesh_vehicle_state(g, VehicleMeshState::Empty);
+            for group in &mesh.groups {
+                let (MovingPart::Wheel { .. }, Some(w)) = (group.part, &g.wheels) else { continue };
+                seen += 1;
+                let points = || group.vertices.clone().map(|i| Vec3::from_array(mesh.positions[i]));
+                for p in points() {
+                    let r = (p - group.pivot).truncate().length();
+                    assert!((r - w.diameter_m * 0.5).abs() < 1e-3, "{id}: {r}");
+                }
+                let low = points().map(|p| p.y).fold(f32::MAX, f32::min);
+                assert!((low - g.ground_contact_y).abs() < 1e-3, "{id}: lowest at {low}");
+            }
+            // Faces point away from what they enclose, or they would vanish.
+            for group in &mesh.groups {
+                if matches!(group.part, MovingPart::Implement(_)) { continue; }
+                for q in group.vertices.clone().step_by(4) {
+                    let p = |k: usize| Vec3::from_array(mesh.positions[q + k]);
+                    let n = Vec3::from_array(mesh.normals[q]);
+                    assert!((p(1) - p(0)).cross(p(2) - p(0)).dot(n) > 0.0, "{id} {:?}", group.part);
+                }
+            }
+        }
+        assert!(seen > 20);
+    }
+
     fn look(parts: &[VehiclePart]) -> DamageLook {
         let mut lost = LostParts::default();
         for p in parts {
@@ -1082,7 +1178,7 @@ mod tests {
         let tank = mesh_vehicle_state(registry.get("mbt_01").expect("mbt_01"), VehicleMeshState::Empty);
         let belt = tank.group(MovingPart::Track { left: true }).expect("track").vertices.start;
         let broken = tank.damaged(look(&[VehiclePart::LeftSide]));
-        for i in belt..belt + 24 {
+        for i in belt..belt + BELT_VERTICES {
             assert!(broken.positions[i][1] <= tank.ground_contact_y + THROWN_TRACK_THICK_M + 1e-4);
         }
     }

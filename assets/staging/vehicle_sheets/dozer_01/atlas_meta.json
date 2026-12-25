@@ -12,14 +12,14 @@
       "load": "empty",
       "lighting": "midday",
       "file": "tile_map_dozer_01_empty_midday.png",
-      "sha256": "260d3226fc331340575640397e7ba0df4669cf26a6bb941ce694c5465c3b3a20"
+      "sha256": "1ebd726e3c7dfbbfcee73f6efde73153275ff6650b4e8640a25e621bca202463"
     },
     {
       "variant": "empty_night",
       "load": "empty",
       "lighting": "night",
       "file": "tile_map_dozer_01_empty_night.png",
-      "sha256": "973ca608fd78aeb15133d40db80f52e9e41b358451e1b314c217fbaadad54c84"
+      "sha256": "fecdba81bd86ad7072179bdf7973ebab6b8634c96943acc6f3053d1fb6be0d8d"
     }
   ],
   "grid": {

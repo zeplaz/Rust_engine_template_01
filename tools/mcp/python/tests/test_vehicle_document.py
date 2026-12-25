@@ -147,3 +147,19 @@ def test_lamps_show_at_night_and_follow_their_point(garage):
     doc.set_socket("headlights", 0, 4.0)
     assert max(q[0][:, 0].max() for q in lights("night")) == pytest.approx(4.0) and before < 4
     assert not [q for q in vd.mesh(vd.VehicleDocument.open("train_wagon_01").value, "night") if q[3] == "lights"]
+
+
+def test_a_wheel_seen_from_the_side_is_a_full_disc(garage):
+    """No gaps in the face and no lines across it."""
+    data = vd.VehicleDocument.open("ural_01").value
+    first = [q for q in vd.mesh(data, "empty") if q[3] == "wheels"][22:44]  # The right front of the first axle.
+    centre = np.concatenate([q[0] for q in first]).mean(0)
+    quads = [(q[0] - centre, *q[1:]) for q in first if q[1] == (0, 0, 1)]
+    assert len(quads) == 5
+    # Look straight at the face: right is +X, down is -Y.
+    faces = [(np.stack([p[:, 0], -p[:, 1], p[:, 2]], 1).astype(float), (100, 100, 100), part) for p, _n, _c, part in quads]
+    pixels, _ = vd.render(faces, (200, 200), (100, 100), 160)
+    y, x = np.mgrid[:200, :200] + .5
+    away = np.hypot(x - 100, y - 100) / 160
+    assert (pixels[..., 3][away < .47] == 255).all() and not pixels[..., 3][away > .51].any()
+    assert (pixels[..., 0][away < .45] == 100).all()

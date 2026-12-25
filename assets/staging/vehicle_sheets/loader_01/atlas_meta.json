@@ -12,14 +12,14 @@
       "load": "empty",
       "lighting": "midday",
       "file": "tile_map_loader_01_empty_midday.png",
-      "sha256": "05a8765925c6e7f04ea93b5a1b54b1d780a7b6d84bf493495c3f6ccf8b76ff34"
+      "sha256": "d518cce8a4e3dc84ce020cb8b70ef42b39d5c943548fe5002970e5612b6f66de"
     },
     {
       "variant": "empty_night",
       "load": "empty",
       "lighting": "night",
       "file": "tile_map_loader_01_empty_night.png",
-      "sha256": "0648704da77bab251434b79d860d6e77851dbadf130fedc5f52635ffaa78a5d5"
+      "sha256": "9eff6497f853232f3e919ebba34b0ba95f6bf513f4155bc003535b39f45097e8"
     }
   ],
   "grid": {
