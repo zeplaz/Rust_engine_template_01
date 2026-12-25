@@ -21,7 +21,9 @@ use crate::gui::WorldPresentationMode;
 use crate::presentation::formation_turrets::{bearing_of, turn_toward, wanted_bearing, TURN_RAD_PER_S};
 use crate::presentation::formation_view::{body_edge_tiles, body_family, living_member_set};
 use crate::presentation::vehicle_voxel_mesher::DamageLook;
-use crate::presentation::{MovingPart, VehicleMeshState, VehicleVoxelMesh, VehicleVoxelMeshCatalog, FORMATION_VEHICLE_PX_MIN};
+use crate::presentation::{
+    MovingPart, VehicleMeshState, VehicleRoleTable, VehicleVoxelMesh, VehicleVoxelMeshCatalog, FORMATION_VEHICLE_PX_MIN,
+};
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 const HULL_TURN_RAD_PER_S: f32 = 2.5;
@@ -93,6 +95,7 @@ pub(crate) struct MilitaryViewCtx<'w> {
     field: Res<'w, PixelWorldTerrainField>,
     road: Res<'w, PixelWorldRoadSurface>,
     catalog: Res<'w, VehicleVoxelMeshCatalog>,
+    roles: Res<'w, VehicleRoleTable>,
     clock: Option<Res<'w, CombatClock>>,
     time: Res<'w, Time>,
 }
@@ -115,6 +118,9 @@ fn split_body(mesh: &VehicleVoxelMesh, slot: u8) -> Vec<(BodyPart, MeshBuf)> {
             MovingPart::Turret => BodyPart::Turret,
             MovingPart::Gun => BodyPart::Gun,
             MovingPart::Track { .. } => BodyPart::Hull,
+            // Drawn at rest; those on the house still turn with it.
+            MovingPart::Implement(_) if g.joint.is_some_and(|j| j.on_house) => BodyPart::Turret,
+            MovingPart::Implement(_) => BodyPart::Hull,
         };
         owner[g.vertices.clone()].fill(part);
     }
@@ -164,10 +170,9 @@ fn body_look(
     kind: UnitKind,
     slot: u8,
     damage: DamageLook,
-    catalog: &VehicleVoxelMeshCatalog,
+    vehicle: Option<&VehicleVoxelMesh>,
     meshes: &mut Assets<Mesh>,
 ) -> BodyLook {
-    let vehicle = body_family(kind).and_then(|id| catalog.get(id, VehicleMeshState::Empty));
     let parts = vehicle.map_or_else(|| vec![(BodyPart::Hull, plain_body(kind, slot))], |m| split_body(m, slot));
     let length = |buf: &MeshBuf| {
         let xs = || buf.positions.iter().map(|p| p[0]);
@@ -266,11 +271,11 @@ pub(crate) fn sync_pixel_world_military(
         }
         let lost = damage.map_or(LostParts::default(), |d| d.lost);
         let shows = DamageLook::from(lost).mesh_key();
+        let mesh = body_family(f.kind, &ctx.roles).and_then(|id| ctx.catalog.get(id, VehicleMeshState::Empty));
         let look = state
             .looks
             .entry((f.kind, f.faction_slot, shows))
-            .or_insert_with(|| body_look(f.kind, f.faction_slot, shows, &ctx.catalog, &mut meshes));
-        let mesh = body_family(f.kind).and_then(|id| ctx.catalog.get(id, VehicleMeshState::Empty));
+            .or_insert_with(|| body_look(f.kind, f.faction_slot, shows, mesh, &mut meshes));
         let goal = member.tile.as_vec2() + Vec2::splat(0.5);
         let heading = bearing_of(member_heading(f, member, damage)).unwrap_or(0.0).rem_euclid(TAU);
         let firing = f.aim.is_some() && !lost.has(VehiclePart::Gun);
@@ -392,6 +397,7 @@ mod tests {
                 ..default()
             })
             .insert_resource(bake_vehicle_voxel_meshes(&load_vehicle_grammar_registry()))
+            .init_resource::<VehicleRoleTable>()
             .init_resource::<PixelWorldRoadSurface>()
             .init_resource::<CombatClock>()
             .init_resource::<Time>()
@@ -511,8 +517,9 @@ mod tests {
     #[test]
     fn cut_pieces_make_the_whole_vehicle_and_carry_the_faction() {
         let catalog = bake_vehicle_voxel_meshes(&load_vehicle_grammar_registry());
+        let roles = VehicleRoleTable::default();
         for kind in KINDS {
-            let Some(mesh) = body_family(kind).and_then(|id| catalog.get(id, VehicleMeshState::Empty)) else { continue };
+            let Some(mesh) = body_family(kind, &roles).and_then(|id| catalog.get(id, VehicleMeshState::Empty)) else { continue };
             let parts = split_body(mesh, 0);
             assert_eq!(parts[0].0, BodyPart::Hull, "{kind:?}");
             assert_eq!(parts.iter().map(|p| p.1.positions.len()).sum::<usize>(), mesh.positions.len());

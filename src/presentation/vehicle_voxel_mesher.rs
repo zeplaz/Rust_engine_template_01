@@ -14,7 +14,7 @@ use crate::combat::{LostParts, VehiclePart};
 use crate::economy::logistics::orders::TruckDamage;
 use crate::presentation::vehicle_grammar::{
     BoxPart, ColorSlot, PartId, SocketName, StatePalette, VehicleGrammar, VehicleGrammarRegistry,
-    VehicleGrammarRegistryRes, VehicleMeshState,
+    VehicleGrammarRegistryRes, VehicleMeshState, HOUSE_PARENT,
 };
 
 /// What a run of boxes in a vehicle mesh belongs to. Anything not listed is the fixed hull.
@@ -25,6 +25,19 @@ pub enum MovingPart {
     Track { left: bool },
     Turret,
     Gun,
+    /// Index into the vehicle file's `implements`.
+    Implement(u8),
+}
+
+/// How an implement turns about Z. `pivot` is given with every implement at angle 0; radians.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImplementJoint {
+    pub parent: Option<u8>,
+    /// It, or what it hangs on, sits on the turret part.
+    pub on_house: bool,
+    pub pivot: Vec3,
+    pub rest: f32,
+    pub range: [f32; 2],
 }
 
 /// One moving part: its vertices in the shared mesh and the point it turns about.
@@ -33,7 +46,10 @@ pub enum MovingPart {
 pub struct MovingGroup {
     pub part: MovingPart,
     pub vertices: std::ops::Range<usize>,
+    /// Where it turns in the mesh at rest.
     pub pivot: Vec3,
+    /// Set for implements only.
+    pub joint: Option<ImplementJoint>,
 }
 
 /// Tyre gone: what is left of the wheel, as a share of its size.
@@ -124,30 +140,70 @@ impl VehicleVoxelMesh {
 
     /// Where a point fixed to `part` goes with the turret turned `yaw` and the gun raised `pitch`
     /// (radians). Positive yaw turns the nose to the left, positive pitch lifts the muzzle.
-    /// The gun turns with the turret. Hull and running gear stay put.
+    /// The gun turns with the turret, as do implements on the house. Hull and running gear stay put.
     #[must_use]
     pub fn part_pose(&self, part: MovingPart, yaw: f32, pitch: f32) -> Transform {
-        let about = |pivot: Vec3, turn: Quat| {
-            Transform::from_translation(pivot - turn * pivot).with_rotation(turn)
-        };
+        self.pose_with(part, yaw, pitch, &[])
+    }
+
+    /// [`Self::part_pose`] with implement angles (radians, in vehicle file order), each held to its
+    /// range and measured against what it hangs on. A missing angle means rest.
+    #[must_use]
+    pub fn pose_with(&self, part: MovingPart, yaw: f32, pitch: f32, angles: &[f32]) -> Transform {
         let turret = self
             .group(MovingPart::Turret)
-            .map_or(Transform::IDENTITY, |g| about(g.pivot, Quat::from_rotation_y(yaw)));
+            .map_or(Transform::IDENTITY, |g| turn_about(g.pivot, Quat::from_rotation_y(yaw)));
         match part {
             MovingPart::Turret => turret,
             MovingPart::Gun => self.group(MovingPart::Gun).map_or(turret, |g| {
-                turret * about(g.pivot, Quat::from_rotation_z(pitch))
+                turret * turn_about(g.pivot, Quat::from_rotation_z(pitch))
             }),
+            MovingPart::Implement(index) => {
+                let Some(joint) = self.group(part).and_then(|g| g.joint) else {
+                    return Transform::IDENTITY;
+                };
+                let house = if joint.on_house { turret } else { Transform::IDENTITY };
+                let now = self.chain(index, |i, j| {
+                    angles.get(usize::from(i)).copied().map_or(j.rest, |a| a.clamp(j.range[0], j.range[1]))
+                });
+                let rest = self.chain(index, |_, j| j.rest);
+                if now == rest {
+                    return house;
+                }
+                // The mesh is already at rest: undo that, then turn to the angles asked for.
+                let back = rest.rotation.inverse();
+                house * now * Transform::from_translation(-(back * rest.translation)).with_rotation(back)
+            }
             MovingPart::Wheel { .. } | MovingPart::Track { .. } => Transform::IDENTITY,
         }
+    }
+
+    /// The turn of implement `index` and all it hangs on, from angle 0.
+    fn chain(&self, index: u8, angle: impl Fn(u8, ImplementJoint) -> f32) -> Transform {
+        let mut pose = Transform::IDENTITY;
+        let mut next = Some(index);
+        while let Some(i) = next {
+            let Some(joint) = self.group(MovingPart::Implement(i)).and_then(|g| g.joint) else {
+                break;
+            };
+            pose = turn_about(joint.pivot, Quat::from_rotation_z(angle(i, joint))) * pose;
+            next = joint.parent;
+        }
+        pose
     }
 
     /// Vertex positions and normals with the turret and gun posed.
     #[must_use]
     pub fn posed(&self, yaw: f32, pitch: f32) -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
+        self.posed_with(yaw, pitch, &[])
+    }
+
+    /// [`Self::posed`] with implement angles, as in [`Self::pose_with`].
+    #[must_use]
+    pub fn posed_with(&self, yaw: f32, pitch: f32, angles: &[f32]) -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
         let (mut positions, mut normals) = (self.positions.clone(), self.normals.clone());
         for g in &self.groups {
-            let pose = self.part_pose(g.part, yaw, pitch);
+            let pose = self.pose_with(g.part, yaw, pitch, angles);
             if pose == Transform::IDENTITY {
                 continue;
             }
@@ -164,6 +220,23 @@ impl VehicleVoxelMesh {
     pub fn muzzle(&self, yaw: f32, pitch: f32) -> Option<Vec3> {
         let (_, at) = self.sockets.iter().find(|(n, _)| *n == SocketName::Muzzle)?;
         Some(self.part_pose(MovingPart::Gun, yaw, pitch).transform_point(Vec3::from_array(*at)))
+    }
+
+    /// Where a working machine raises dust: the work tip, carried by the last implement.
+    #[must_use]
+    pub fn work_tip(&self, yaw: f32, angles: &[f32]) -> Option<Vec3> {
+        let (_, at) = self.sockets.iter().find(|(n, _)| *n == SocketName::WorkTip)?;
+        let pose = self.last_implement().map_or(Transform::IDENTITY, |i| {
+            self.pose_with(MovingPart::Implement(i), yaw, 0.0, angles)
+        });
+        Some(pose.transform_point(Vec3::from_array(*at)))
+    }
+
+    fn last_implement(&self) -> Option<u8> {
+        self.groups.iter().rev().find_map(|g| match g.part {
+            MovingPart::Implement(i) => Some(i),
+            _ => None,
+        })
     }
 
     /// This mesh with its lost parts shown: bare rims, a thrown track, a hanging gun.
@@ -303,7 +376,8 @@ struct MeshAccum {
 impl MeshAccum {
     /// Record everything added since vertex `from` as one moving part.
     fn moving(&mut self, part: MovingPart, from: usize, pivot: Vec3) {
-        self.groups.push(MovingGroup { part, vertices: from..self.positions.len(), pivot });
+        let vertices = from..self.positions.len();
+        self.groups.push(MovingGroup { part, vertices, pivot, joint: None });
     }
 
     fn solid_box(&mut self, center: Vec3, size: Vec3, color: [f32; 4], bend: f32) {
@@ -354,6 +428,10 @@ impl MeshAccum {
         self.indices
             .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
     }
+}
+
+fn turn_about(pivot: Vec3, turn: Quat) -> Transform {
+    Transform::from_translation(pivot - turn * pivot).with_rotation(turn)
 }
 
 fn snap(v: f32, res: f32) -> f32 {
@@ -537,6 +615,53 @@ fn emit_lamps(accum: &mut MeshAccum, grammar: &VehicleGrammar, res: f32, lit: &[
     }
 }
 
+/// Each implement as one moving group, built at angle 0 and turned to its rest pose. Those on the
+/// house are left out when the state has no turret part.
+fn emit_implements(
+    accum: &mut MeshAccum,
+    grammar: &VehicleGrammar,
+    res: f32,
+    bend: f32,
+    palette: StatePalette,
+) {
+    let house = accum.groups.iter().any(|g| g.part == MovingPart::Turret);
+    // Per implement: its turn at rest and whether it sits on the house.
+    let mut done: Vec<(Transform, bool)> = Vec::new();
+    for (i, imp) in grammar.implements.iter().enumerate() {
+        let name = imp.parent.as_deref();
+        let parent = grammar.implements[..i].iter().position(|p| Some(p.name.as_str()) == name);
+        let (above, on_house) =
+            parent.map_or((Transform::IDENTITY, name == Some(HOUSE_PARENT)), |p| done[p]);
+        let pivot = Vec3::from_array(imp.pivot_m);
+        let rest = imp.rest_deg.to_radians();
+        let turn = above * turn_about(pivot, Quat::from_rotation_z(rest));
+        done.push((turn, on_house));
+        if on_house && !house {
+            continue;
+        }
+        let from = accum.positions.len();
+        for part in &imp.parts {
+            emit_box_part(accum, grammar, part, res, bend * 0.3, palette);
+        }
+        for k in from..accum.positions.len() {
+            accum.positions[k] = turn.transform_point(Vec3::from_array(accum.positions[k])).to_array();
+            accum.normals[k] = (turn.rotation * Vec3::from_array(accum.normals[k])).to_array();
+        }
+        accum.groups.push(MovingGroup {
+            part: MovingPart::Implement(i as u8),
+            vertices: from..accum.positions.len(),
+            pivot: above.transform_point(pivot),
+            joint: Some(ImplementJoint {
+                parent: parent.map(|p| p as u8),
+                on_house,
+                pivot,
+                rest,
+                range: imp.range_deg.map(f32::to_radians),
+            }),
+        });
+    }
+}
+
 /// Mesh one family × state. Pure / deterministic for a fixed grammar + seed.
 #[must_use]
 pub fn mesh_vehicle_state(grammar: &VehicleGrammar, state: VehicleMeshState) -> VehicleVoxelMesh {
@@ -615,6 +740,11 @@ pub fn mesh_vehicle_state(grammar: &VehicleGrammar, state: VehicleMeshState) -> 
         }
     }
 
+    // A wreck has lost its implements.
+    if !matches!(state, VehicleMeshState::Wreck) {
+        emit_implements(&mut accum, grammar, res, bend, palette);
+    }
+
     emit_lamps(&mut accum, grammar, res, &rule.lit_sockets);
 
     // Wreck: shift body toward collapse socket.
@@ -657,7 +787,7 @@ pub fn mesh_vehicle_state(grammar: &VehicleGrammar, state: VehicleMeshState) -> 
         &accum.colors,
     );
 
-    VehicleVoxelMesh {
+    let mut mesh = VehicleVoxelMesh {
         family_id: grammar.family_id.clone(),
         state,
         seed: grammar.seed,
@@ -669,7 +799,17 @@ pub fn mesh_vehicle_state(grammar: &VehicleGrammar, state: VehicleMeshState) -> 
         groups: accum.groups,
         ground_contact_y: grammar.ground_contact_y,
         mesh_hash,
+    };
+    // The file gives the work tip at angle 0; the mesh shows it at rest.
+    if let Some(last) = mesh.last_implement() {
+        let turn = mesh.chain(last, |_, j| j.rest);
+        for (name, at) in &mut mesh.sockets {
+            if *name == SocketName::WorkTip {
+                *at = turn.transform_point(Vec3::from_array(*at)).to_array();
+            }
+        }
     }
+    mesh
 }
 
 fn hash_mesh(
@@ -744,7 +884,7 @@ pub fn mesh_min_y(mesh: &VehicleVoxelMesh) -> f32 {
 mod tests {
     use super::*;
     use crate::presentation::vehicle_grammar::{
-        load_vehicle_grammar_registry, REQUIRED_FAMILIES, SocketName,
+        load_vehicle_grammar_registry, validate_vehicle_grammar, REQUIRED_FAMILIES, SocketName,
     };
 
     #[test]
@@ -1053,5 +1193,134 @@ mod tests {
             .get("mbt_01", VehicleMeshState::Empty)
             .expect("mbt");
         assert!(mbt.sockets.iter().any(|(n, _)| *n == SocketName::Muzzle));
+    }
+
+    /// Excavator with house, boom, stick and bucket along +X at angle 0; the stick rests bent down.
+    const DIGGER: &str = r#"(
+        schema_version: 1,
+        family_id: "test_digger",
+        kind: excavator,
+        seed: 7,
+        proportions: (length_m: 6.0, width_m: 2.6, height_m: 3.0),
+        chassis: (size_m: (4.0, 0.6, 2.0), center_m: (0.0, 0.8, 0.0)),
+        turret: Some((size_m: (2.0, 1.0, 2.0), center_m: (0.0, 1.6, 0.0), pivot_m: (0.0, 1.0, 0.0))),
+        tracks: Some((run_length_m: 4.0, road_wheels: 4, height_m: 0.6, track_width_m: 1.0)),
+        implements: [
+            (name: "boom", parent: Some("house"), pivot_m: (1.0, 2.0, 0.0), rest_deg: 0.0, range_deg: (-30.0, 90.0),
+             parts: [(size_m: (2.0, 0.2, 0.2), center_m: (2.0, 2.0, 0.0))]),
+            (name: "stick", parent: Some("boom"), pivot_m: (3.0, 2.0, 0.0), rest_deg: -90.0, range_deg: (-120.0, 0.0),
+             parts: [(size_m: (1.0, 0.2, 0.2), center_m: (3.5, 2.0, 0.0))]),
+            (name: "bucket", parent: Some("stick"), pivot_m: (4.0, 2.0, 0.0), rest_deg: 0.0, range_deg: (-90.0, 90.0),
+             parts: [(size_m: (0.4, 0.4, 1.0), center_m: (4.2, 2.0, 0.0))]),
+        ],
+        ground_contact_y: 0.0,
+        voxel_resolution_m: 0.1,
+        sockets: [
+            (name: headlights, translation_m: (2.0, 0.8, 0.0)),
+            (name: taillights, translation_m: (-2.0, 0.8, 0.0)),
+            (name: fire_plume, translation_m: (0.0, 2.2, 0.0)),
+            (name: smoke_exhaust, translation_m: (-0.8, 2.2, 0.5)),
+            (name: wreck_pivot, translation_m: (0.0, 0.7, 0.0)),
+            (name: antenna, translation_m: (0.0, 2.3, -0.5)),
+            (name: hatch, translation_m: (0.0, 2.1, 0.0)),
+            (name: work_tip, translation_m: (4.4, 2.0, 0.0)),
+        ],
+        livery: (body: (0.8, 0.6, 0.1, 1.0), trim: (0.2, 0.2, 0.2, 1.0), glass: (0.2, 0.3, 0.3, 0.6)),
+        state_rules: (
+            empty: (parts: [chassis, tracks, turret]),
+            full: (parts: [chassis, tracks, turret]),
+            night: (parts: [chassis, tracks, turret], lit_sockets: [headlights, taillights]),
+            damaged: (parts: [chassis, tracks, turret], bend_factor: 0.18),
+            burning: (parts: [chassis, tracks, turret]),
+            wreck: (parts: [chassis, tracks]),
+        ),
+    )"#;
+
+    fn digger() -> VehicleGrammar {
+        let g: VehicleGrammar = ron::from_str(DIGGER).expect("loads");
+        validate_vehicle_grammar(&g).expect("valid");
+        g
+    }
+
+    fn centre(positions: &[[f32; 3]], group: &MovingGroup) -> Vec3 {
+        let sum: Vec3 = group.vertices.clone().map(|i| Vec3::from_array(positions[i])).sum();
+        sum / group.vertices.len() as f32
+    }
+
+    #[test]
+    fn a_chain_of_implements_turns_each_child_about_its_own_pivot() {
+        let mesh = mesh_vehicle_state(&digger(), VehicleMeshState::Empty);
+        let near = |got: Vec3, x: f32, y: f32, z: f32| {
+            assert!(got.distance(Vec3::new(x, y, z)) < 1e-3, "{got} is not ({x}, {y}, {z})");
+        };
+        let stick = mesh.group(MovingPart::Implement(1)).expect("stick");
+        let bucket = mesh.group(MovingPart::Implement(2)).expect("bucket");
+        near(stick.pivot, 3.0, 2.0, 0.0);
+        near(bucket.pivot, 3.0, 1.0, 0.0);
+        near(centre(&mesh.positions, stick), 3.0, 1.5, 0.0);
+        near(mesh.work_tip(0.0, &[]).expect("tip"), 3.0, 0.6, 0.0);
+        assert_eq!(mesh.posed(0.0, 0.0), (mesh.positions.clone(), mesh.normals.clone()));
+
+        // Boom up a quarter turn carries the bent stick with it.
+        let up = 90f32.to_radians();
+        let (positions, _) = mesh.posed_with(0.0, 0.0, &[up]);
+        near(centre(&positions, stick), 1.5, 4.0, 0.0);
+        near(mesh.work_tip(0.0, &[up]).expect("tip"), 2.4, 4.0, 0.0);
+        near(mesh.work_tip(0.0, &[up, -up, up]).expect("tip"), 2.0, 4.4, 0.0);
+        // The house turns the whole arm a quarter left.
+        near(mesh.work_tip(up, &[up, -up, up]).expect("tip"), 0.0, 4.4, -2.0);
+        // Angles past the range stop at it.
+        near(mesh.work_tip(0.0, &[9.0, -up]).expect("tip"), 2.4, 4.0, 0.0);
+    }
+
+    #[test]
+    fn implements_add_groups_without_changing_the_rest_of_the_mesh() {
+        let with = digger();
+        let mut without = with.clone();
+        without.implements.clear();
+        for state in VehicleMeshState::ALL {
+            let (a, b) = (mesh_vehicle_state(&with, state), mesh_vehicle_state(&without, state));
+            let arm = a.groups.iter().filter(|g| matches!(g.part, MovingPart::Implement(_))).count();
+            assert_eq!(arm, if state == VehicleMeshState::Wreck { 0 } else { 3 }, "{}", state.as_str());
+            assert_eq!(a.positions.len(), b.positions.len() + arm * 24, "{}", state.as_str());
+            if state == VehicleMeshState::Empty {
+                assert_eq!(a.positions[..b.positions.len()], b.positions[..]);
+                assert_eq!(a.groups[..b.groups.len()], b.groups[..]);
+            }
+        }
+        let registry = load_vehicle_grammar_registry();
+        for id in REQUIRED_FAMILIES {
+            let mesh = mesh_vehicle_state(registry.get(id).expect(id), VehicleMeshState::Empty);
+            assert!(mesh.groups.iter().all(|g| g.joint.is_none()), "{id}");
+        }
+    }
+
+    #[test]
+    fn broken_implement_lists_are_refused() {
+        let refused = |edit: &dyn Fn(&mut VehicleGrammar), why: &str| {
+            let mut g = digger();
+            edit(&mut g);
+            let err = validate_vehicle_grammar(&g).expect_err(why);
+            assert!(err.contains(why), "{err}");
+        };
+        refused(&|g| g.implements[1].parent = Some("mast".into()), "unknown parent");
+        refused(&|g| g.implements[0].parent = Some("bucket".into()), "order or loop");
+        refused(&|g| g.implements[0].parent = Some("boom".into()), "order or loop");
+        refused(&|g| g.turret = None, "unknown parent house");
+        refused(&|g| g.implements[2].name = "boom".into(), "duplicate name");
+        refused(&|g| g.implements[0].name = "house".into(), "reserved");
+        refused(&|g| g.implements[1].rest_deg = 45.0, "outside range");
+        refused(&|g| g.implements[1].parts.clear(), "parts");
+        refused(&|g| {
+            let part = g.implements[0].parts[0].clone();
+            g.implements[0].parts = vec![part; 13];
+        }, "parts");
+        refused(&|g| {
+            let mut extra = g.implements[0].clone();
+            for i in 0..6 {
+                extra.name = format!("extra{i}");
+                g.implements.push(extra.clone());
+            }
+        }, "at most 8");
     }
 }

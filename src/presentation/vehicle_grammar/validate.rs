@@ -5,7 +5,11 @@ use std::path::{Path, PathBuf};
 
 use super::types::{
     SocketName, VehicleGrammar, VehicleGrammarRegistry, VehicleKind, VehicleMeshState,
+    HOUSE_PARENT,
 };
+
+const MAX_IMPLEMENTS: usize = 8;
+const MAX_IMPLEMENT_PARTS: usize = 12;
 
 pub const GRAMMARS_DIR: &str = "assets/configs/vehicles/grammar";
 
@@ -110,8 +114,13 @@ pub fn validate_vehicle_grammar(grammar: &VehicleGrammar) -> Result<(), String> 
                 ));
             }
         }
-        VehicleKind::TrainEngine => {}
+        VehicleKind::TrainEngine
+        | VehicleKind::Dozer
+        | VehicleKind::Excavator
+        | VehicleKind::Loader
+        | VehicleKind::Grader => {}
     }
+    validate_implements(grammar)?;
 
     for state in VehicleMeshState::ALL {
         let rule = grammar.state_rules.for_state(state);
@@ -139,6 +148,46 @@ pub fn validate_vehicle_grammar(grammar: &VehicleGrammar) -> Result<(), String> 
     }
 
     let _ = grammar.ground_contact_y;
+    Ok(())
+}
+
+fn validate_implements(grammar: &VehicleGrammar) -> Result<(), String> {
+    let all = &grammar.implements;
+    if all.len() > MAX_IMPLEMENTS {
+        return Err(format!(
+            "{} has {} implements, at most {MAX_IMPLEMENTS}",
+            grammar.family_id,
+            all.len()
+        ));
+    }
+    for (i, imp) in all.iter().enumerate() {
+        let fail = |why: String| -> Result<(), String> {
+            Err(format!("{} implement {}: {why}", grammar.family_id, imp.name))
+        };
+        if imp.name == HOUSE_PARENT {
+            return fail("the name is reserved".into());
+        }
+        if all[..i].iter().any(|p| p.name == imp.name) {
+            return fail("duplicate name".into());
+        }
+        match imp.parent.as_deref() {
+            None => {}
+            Some(HOUSE_PARENT) if grammar.turret.is_some() => {}
+            Some(parent) if all[..i].iter().any(|p| p.name == parent) => {}
+            // Parents come first, so a later parent is a wrong order or a loop.
+            Some(parent) if all[i..].iter().any(|p| p.name == parent) => {
+                return fail(format!("parent {parent} is not listed before it (order or loop)"));
+            }
+            Some(parent) => return fail(format!("unknown parent {parent}")),
+        }
+        if imp.parts.is_empty() || imp.parts.len() > MAX_IMPLEMENT_PARTS {
+            return fail(format!("needs 1 to {MAX_IMPLEMENT_PARTS} parts, got {}", imp.parts.len()));
+        }
+        let [low, high] = imp.range_deg;
+        if !(low <= imp.rest_deg && imp.rest_deg <= high) {
+            return fail(format!("rest {} outside range {low}..{high}", imp.rest_deg));
+        }
+    }
     Ok(())
 }
 
@@ -237,7 +286,11 @@ mod tests {
                 | VehicleKind::Recon => {
                     assert!(g.socket(SocketName::Muzzle).is_some(), "{id} muzzle");
                 }
-                VehicleKind::TrainEngine => {}
+                VehicleKind::TrainEngine
+                | VehicleKind::Dozer
+                | VehicleKind::Excavator
+                | VehicleKind::Loader
+                | VehicleKind::Grader => {}
             }
         }
     }

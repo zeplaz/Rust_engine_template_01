@@ -17,6 +17,10 @@ pub enum VehicleKind {
     Recon,
     TrainEngine,
     TrainWagon,
+    Dozer,
+    Excavator,
+    Loader,
+    Grader,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
@@ -81,6 +85,8 @@ pub enum SocketName {
     WreckPivot,
     Antenna,
     Hatch,
+    /// Where dust starts on a working machine; moves with the last implement.
+    WorkTip,
 }
 
 impl SocketName {
@@ -96,6 +102,7 @@ impl SocketName {
             Self::WreckPivot => "wreck_pivot",
             Self::Antenna => "antenna",
             Self::Hatch => "hatch",
+            Self::WorkTip => "work_tip",
         }
     }
 }
@@ -162,6 +169,25 @@ pub struct BarrelPart {
     pub elevation_pivot_m: [f32; 3],
     #[serde(default = "default_body_slot")]
     pub color_slot: ColorSlot,
+}
+
+/// Parent name that hangs an implement on the turret part (an excavator's upper body).
+pub const HOUSE_PARENT: &str = "house";
+
+/// A working part (boom, stick, blade) that turns about the Z axis through its pivot. Positive
+/// angles raise the end forward of the pivot. All coordinates are with every implement at angle 0.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ImplementSpec {
+    pub name: String,
+    /// Another implement listed earlier, [`HOUSE_PARENT`], or none for the hull.
+    #[serde(default)]
+    pub parent: Option<String>,
+    pub pivot_m: [f32; 3],
+    #[serde(default)]
+    pub rest_deg: f32,
+    /// (lowest, highest) angle.
+    pub range_deg: [f32; 2],
+    pub parts: Vec<BoxPart>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -270,6 +296,9 @@ pub struct VehicleGrammar {
     pub wheels: Option<WheelsSpec>,
     #[serde(default)]
     pub tracks: Option<TracksSpec>,
+    /// Parents come before their children.
+    #[serde(default)]
+    pub implements: Vec<ImplementSpec>,
     pub ground_contact_y: f32,
     pub voxel_resolution_m: f32,
     pub sockets: Vec<SocketSpec>,
