@@ -2635,3 +2635,19 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib stuck_watchdog
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --charts logistics
 ```
+
+### [STU-ROLE-GAME] The game reads vehicle roles from one file
+- **Track:** B | **Wave:** 89 | **Status:** [DONE] | **Depends On:** None
+- **New file:** `vehicle_roles.rs` in `src/presentation`; `vehicle_roles.ron` in `assets/configs/vehicles`.
+- **Subsystem Scope:** `src/presentation/vehicle_atlas.rs` | **Edit Scope:** `src/presentation/vehicle_atlas.rs`, `src/presentation/formation_view.rs`, `src/presentation/truck_view.rs`
+- **Contract / Entry Points:** `src/presentation/vehicle_atlas.rs` → `pub fn family_for_unit_kind<'a>(`
+- **Hard Constraints (Bevy 0.20):** Looks only: no role changes speed, load or price. A bad file falls back to the built-in families. No picture changes with the first file.
+- **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), Roles. One lookup replaces the three fixed lists. Tests cover the default file, a swap, a wrong kind and a missing file.
+- **Progress (2026-12-24):** Written and reviewed on copies; not merged or built. The role file waits with the machine files.
+- **Evidence (2026-12-25):** Committed with the role file (bd5e920f). The run before it had 4 failures, all from the missing files. Left: the tests with the files in place.
+- **Done 2026-12-24:** `batch_1225a/vehicles.log`, committed vehicle code with the shipped files: presentation 90 passed, pixel_world 253 passed, 0 failed. Covers the default file, a swap, a wrong kind and a missing file; the shipped file draws every unit and truck as before (bd5e920f)
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_atlas
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --view voxel
+```
