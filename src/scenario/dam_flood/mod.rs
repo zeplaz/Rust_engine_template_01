@@ -10,7 +10,7 @@ mod scene_seed;
 
 pub use author_valley::{
     author_dam_flood_valley_catalog_look_system, author_dam_flood_valley_rearm_water_system,
-    author_dam_flood_valley_system, DamFloodValleyAuthorLatch,
+    author_dam_flood_valley_system, dry_dam_water_grid_system, DamFloodValleyAuthorLatch,
 };
 pub use fixture::{
     load_dam_valley_fixture, resolve_dam_flood_extended_sites, DamFloodExtendedSite,
@@ -267,6 +267,7 @@ impl Plugin for DamFloodPlugin {
                 (
                     // The valley replaces the generated ground before any water fills it: the start
                     // depot already stands there, and a frame of the old lake sweeps its fleet away.
+                    dry_dam_water_grid_system.before(author_dam_flood_valley_system),
                     author_dam_flood_valley_system
                         .after(crate::terrain::generation::hydrate_chunk_matrices_from_dense_terrain)
                         .before(crate::systems::water::seed_surface_water_system)

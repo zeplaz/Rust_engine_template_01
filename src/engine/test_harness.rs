@@ -551,6 +551,11 @@ fn world_gen_params_for_maneuver(
         }
         p.settlement_count = 0;
         p.recompute_symbolic_land_features();
+        // The valley replaces all generated water, so skip hydrology. The job start would derive
+        // the counts again unless automatic features are off.
+        p.auto_symbolic_land_features = false;
+        p.river_count = 0;
+        p.lake_count = 0;
     }
     // WS-0: bigmap 1248² (base ~400 km²) / hugemap 3424² (large ~3,000 km²) stress extents (chunk-aligned; multi-front residual).
     if let Some(n) = launch.test_scene.stress_map_tiles() {

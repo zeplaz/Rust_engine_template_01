@@ -11,7 +11,7 @@ use crate::terrain::generation::cell_matrix::ChunkCellMatrix;
 use crate::terrain::generation::chunk::Chunk;
 use crate::terrain::generation::water_class::{WaterClass, WorldWaterGrid};
 use crate::terrain::generation::{DenseTerrainHydrationGate, WorldGenDenseTerrainCache};
-use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
+use crate::terrain::generation::world_generator_enhanced::{WorldGenParams, WorldGenProgress};
 use crate::terrain::stamp::{apply_terrain_stamp, TerrainEdited, TerrainStampBuffers};
 
 use super::fixture::load_dam_valley_fixture;
@@ -158,6 +158,44 @@ impl ValleyProfile {
 #[derive(Resource, Debug, Default)]
 pub struct DamFloodValleyAuthorLatch {
     pub done: bool,
+}
+
+/// A dam world that asks for no rivers or lakes skips hydrology, so no water grid is made. The valley
+/// is stamped onto one: give it an all-dry grid of map size once the world job has finished.
+pub fn dry_dam_water_grid_system(
+    scene: Option<Res<ActiveTestScene>>,
+    launch: Option<Res<crate::engine::EngineLaunchArgs>>,
+    params: Res<WorldGenParams>,
+    progress: Option<Res<WorldGenProgress>>,
+    dense: Option<Res<WorldGenDenseTerrainCache>>,
+    grid: Option<Res<WorldWaterGrid>>,
+    mut commands: Commands,
+) {
+    if (!crate::scenario::dam_flood_session_active(launch.as_deref())
+        && !scene.is_some_and(|s| s.0.is_dam_flood()))
+        || params.river_count > 0
+        || params.lake_count > 0
+        || progress.is_some_and(|p| p.running)
+    {
+        return;
+    }
+    let (width, height) = (params.width, params.height);
+    let Some(dense) = dense else {
+        return;
+    };
+    if !dense.is_live_height_grid() || dense.width != width || dense.height != height {
+        return;
+    }
+    let n = (width as usize) * (height as usize);
+    if grid.is_some_and(|g| g.width == width && g.height == height && g.classes.len() == n) {
+        return;
+    }
+    commands.insert_resource(WorldWaterGrid {
+        width,
+        height,
+        classes: vec![WaterClass::Dry; n],
+        stamp: params.seed,
+    });
 }
 
 pub fn author_dam_flood_valley_system(
@@ -382,6 +420,43 @@ pub fn author_dam_flood_valley_catalog_look_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dam_world_without_rivers_or_lakes_gets_a_dry_water_grid_once_finished() {
+        let mut app = App::new();
+        let mut params = WorldGenParams::default();
+        (params.width, params.height) = (8, 4);
+        (params.river_count, params.lake_count) = (0, 0);
+        app.insert_resource(params)
+            .insert_resource(ActiveTestScene(crate::engine::TestScene::DamFlood))
+            .insert_resource(WorldGenProgress { running: true, ..default() })
+            .insert_resource(WorldGenDenseTerrainCache {
+                width: 8,
+                height: 4,
+                elevation: vec![0.5; 32],
+                moisture: vec![0.5; 32],
+                temperature: vec![0.5; 32],
+                family: vec![crate::terrain::family::DEFAULT_TERRAIN_FAMILY_ID; 32],
+                region_index: vec![0; 32],
+            })
+            .add_systems(Update, dry_dam_water_grid_system);
+        app.update();
+        assert!(app.world().get_resource::<WorldWaterGrid>().is_none(), "world job still running");
+
+        app.world_mut().resource_mut::<WorldGenProgress>().running = false;
+        app.update();
+        let grid = app.world().resource::<WorldWaterGrid>();
+        assert_eq!((grid.width, grid.height), (8, 4));
+        assert_eq!(grid.classes, vec![WaterClass::Dry; 32]);
+
+        // A grid left from a smaller world is replaced; a fitting one is kept.
+        app.insert_resource(WorldWaterGrid::default());
+        app.update();
+        assert_eq!(app.world().resource::<WorldWaterGrid>().classes.len(), 32);
+        app.world_mut().resource_mut::<WorldWaterGrid>().classes[0] = WaterClass::River;
+        app.update();
+        assert_eq!(app.world().resource::<WorldWaterGrid>().classes[0], WaterClass::River);
+    }
 
     /// 640² production narrows (fixture `dam_valley_v1`).
     fn profile() -> ValleyProfile {
