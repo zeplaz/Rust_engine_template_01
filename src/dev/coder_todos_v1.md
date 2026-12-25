@@ -318,6 +318,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Resume when:** Identify an operator single-step control and obtain post-change observations during fill. Only tests currently call `SimControlState::queue_steps` in `src/systems/sim_control.rs`.
 - **Evidence 2026-12-24 (second batch):** In code: key L steps a paused game once (Options, "Step while paused"). Left: the step is used up in `advance_sim_tick`, so systems that ask `should_tick()` later in the frame miss it; then the pause and step check in play.
 - **Check 2026-12-24 (read against the code):** `dbg06_single_step_advances_one_sim_second_then_refreezes` tests the clock alone; no test checks that a system reading `should_tick()` later in the frame sees the step.
+- **In review 2026-12-24 (patches read, not built):** A patch makes one step visible to the whole frame; a stepping frame is one sim step long at any speed.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib dbg06_
@@ -508,6 +509,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Evidence 2026-12-24 (repair batch, trucks and speed):** In code: territory control decides that a chunk is settled before it builds anything, and reuses the presence map until a control zone changes. Saving not measured yet; chunks that still change may be most of the cost.
 - **Evidence 2026-12-24 (full dam run):** `batch_1224q` (before the savings): average 41.8 ms, p95 77.9 ms.
 - **Check 2026-12-24 (read against the code):** `batch_1224k`, ms per frame: render schedule 7.7, `control_relaxation` 5.1, `deformation_apply_tick` 1.9 (walks and marks every chunk though nothing writes a delta), fire overlay 1.3, `emit_ember_spot_ignition` 1.2, frontline 1.1, surface water 1.0. Later rounds had no cost per system because they were built without `perf_spans`.
+- **In review 2026-12-24 (patches read, not built):** Patches: no walk over ground without a change, no ember scan of cold chunks, reservoir beds sorted only when they change. Savings not measured.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib frame_perf::
@@ -757,6 +759,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** AD-6/8 landed December 9. Verify picker cycle, clear selection and edge-pill pan with one input owner. Operator assesses feel. Event-row pan belongs to FEAT-13.
 - **Check 2026-12-24 (read against the code):** `selected_track_id` is set when a pill is clicked and never cleared, so a picked track sticks. The test covers opening the lenses only. Review together with AD-11.
+- **In review 2026-12-24 (patches read, not built):** A patch clears the picked track on a second click, when the tray closes, the lenses are off or the track is gone.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib pill_activates_lenses
@@ -1480,6 +1483,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** Astra owns the contract. Identify one writer and readers before editing. No worker implementation. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** Follow plan_power_grid_v2.md. Recheck transformer fire damage over time and show the affected district name in the knockout preview. Confirm preview leaves state unchanged.
 - **Check 2026-12-24 (read against the code):** The outage count is worked out in `cut_input.rs` at the moment of the cut, so the player gets no warning before the click.
+- **In review 2026-12-24 (patches read, not built):** A patch shows the loads that would newly lose power while the Demolish tool hovers a line or pad. Fire damage stays open.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib node_damage
@@ -2903,6 +2907,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Evidence 2026-12-24 (late batch):** No fault found by reading. Left: `road_lab::motion` with `--include-ignored` (city and 256 trucks), and a watched recovery in play.
 - **Evidence 2026-12-24 (repair batch):** `road_lab_scale_256_motion` failed on its time limit: 256 trucks leave 8 s apart and need about 2,230 ticks, the limit was 1,712. The limit now follows from the gate gap. Possible fault: the gate gap uses the speed of an empty first stretch, so trucks may leave 8 s apart instead of about 2 s.
 - **Evidence 2026-12-24 (`batch_1224r` tests):** All 8 road_lab::motion tests pass, with the 256-truck case inside its new window.
+- **In review 2026-12-24 (patches read, not built):** A patch stops an empty first stretch from slowing the depot gate (2 instead of 8 ticks between trucks).
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab
@@ -3775,6 +3780,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Run 2026-12-24 (`batch_1224h`, dam seed 77):** In code: halo, warning lamps and authored lamps hold still. Left: flames.
 - **Evidence 2026-12-24 (second batch):** In code: flames, embers and fire smoke hold still while size and density follow the fire; the option names what rests. Left: whether the fire light flickers, and a look in play.
 - **Evidence 2026-12-24 (repair batch):** In code: fire light holds steady. Still moving with the option on: burning trees (`layers.rs`, `world_map_vegetation_mesh.rs`), front line pulses (`world_map_front_mesh.rs`), cloud flicker (`cloud_sheets.rs`), heat shimmer, water twinkle. Doubt: with the option off fire lights may go dark on frames without an extract.
+- **In review 2026-12-24 (patches read, not built):** A patch holds burning trees, front pulses, cloud alpha and heat haze still. Water twinkle stays open.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib pixel_world
@@ -3808,6 +3814,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Evidence 2026-12-24 (night round):** Tests pass. In the pictures of `batch_1224n` the minimap follows the flood. Left: the count of missed blocks at the flood peak.
 - **Evidence 2026-12-24 (past the breach):** `batch_1224o`, dam seed 77, dam finished at stage tick 13,279, breach between ticks 22,158 and 22,218: wrong minimap cells fell from 2,560 to 1,920 on the calm river and from 1,966 to 1,434 while the flood drains; the drawn river is 14 tiles wide for 13 (was 17). Left: the same count at the flood peak; no chart was taken there.
 - **Evidence 2026-12-24 (repair batch):** In code: the minimap water is redrawn after a rebuild or a load; before, the old water stayed until a cell changed. Left: a count at the flood peak needs a new dump value.
+- **In review 2026-12-24 (patches read, not built):** A patch records the minimap errors at the flood peak (`minimap_water_peak`).
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib minimap
@@ -3878,6 +3885,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Evidence 2026-12-24 (repair batch):** A review by reading found six faults, all fixed in code with tests, not yet run: a hair of new damage could stall a repair for good; turbines stayed off after a dam repair; stopping without a depot blocked a new order; a save during the return of material lost it; a nearly lost building could "collapse" from its first new tile; the powerhouse was rebuilt while water would wreck it again.
 - **Evidence 2026-12-24 (full dam run):** `batch_1224q`: the repair opened, billed 6,027 concrete, 2,411 steel, 1,206 diesel, 603 machinery, and trucks brought 2,448, 560, 0 and 480. No tile came back: no diesel arrived (the last tanker stood across the river) and the depot ran out of concrete and steel. The map stock now covers a repair.
 - **Evidence 2026-12-24 (`batch_1224r` tests):** Build and tests pass; committed in 2505b7fb. Left: a finished repair seen in the game, and save and load during a repair.
+- **In review 2026-12-24 (patches read, not built):** A patch keeps the material of a called-off repair and the shoring of a half-repaired gap through a load, with a test on the real save path.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib site_repair
@@ -3940,6 +3948,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/combat/air_defense/placement_preview.rs` → `pub fn publish_ad_placement_preview_system(`
 - **Hard Constraints (Bevy 0.20):** Use the line-of-sight test in `terrain_los.rs`; no second one. View only, the tracks do not change. Work out sectors once per tile and height, not every frame.
 - **Acceptance & Verification Gate:** [Air defence plan](plan_air_defense_v1.md), left over from AD-7. While placing a radar, and in the coverage view, land and air it cannot see behind hills is shaded. The view agrees with what the radar tracks. Play check: place a radar behind a ridge, then on it.
+- **In review 2026-12-24 (patches read, not built):** A patch hatches and outlines ground hidden by hills, with the same sight rule as the tracks. Also fixed in it: the sight cache kept one answer per patch of ground whatever the height of the target, so a hidden low missile could hide a high aircraft; and the placement ring took the map position for mast height.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib air_defense
@@ -3953,6 +3962,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/gui/editor/map_editor/play.rs` → `fn open_generated_world_in_editor(`
 - **Hard Constraints (Bevy 0.20):** Roads reach the game through the corridor funnel only. Unchanged maps give back the same world.
 - **Acceptance & Verification Gate:** Road markers drawn in the map editor and not baked are in the game after "Play this map", or the player is told before starting that they will be left out. Play check: draw one road, play the map, find the road.
+- **In review 2026-12-24 (patches read, not built):** A patch lays the road markers of a loaded map when it is played, without a bill, and reports stretches that cannot be laid. Left: the editor has no way to place a marker (`place_road_marker` has no caller) or to bake, so the play check needs that tool first. All markers of a map join into one line.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib map_editor
