@@ -194,3 +194,36 @@ def test_the_bay_matches_the_game():
     text = (repo_root() / "src/construction/site_staging.rs").read_text(encoding="utf-8")
     tiles = {name: float(re.search(rf"YARD_BAY_{name}: f32 = ([\d.]+);", text)[1]) for name in "WL"}
     assert (vp.BAY_WIDTH_M, vp.BAY_LENGTH_M) == (tiles["W"] * 16, tiles["L"] * 16)
+
+
+@pytest.mark.parametrize("length,width,expected", [(2, 1, 5), (4, 8, 9.6), (20, 3, 16)])
+def test_sprite_preview_matches_game_limits(length, width, expected):
+    data = {"proportions": {"length_m": length, "width_m": width}}
+    assert vp.sprite_factor(data) * max(length, width) * 1.2 == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_role_panel_contrast(mode):
+    from art_pipeline_suite.studio_shell import contrast_ratio
+    colours = vp.panel_palette(mode)
+    for surface in (colours.BG, colours.CARD):
+        for ink in (colours.INK, colours.MUTED, colours.WARN, colours.ACCENT):
+            assert contrast_ratio(ink, surface) >= 4.5
+
+
+def test_sprite_toggle_preserves_role_draft_and_physical_warning(root, roles):
+    panel = open_panel(root, "truck_b")
+    longer = vd.VehicleDocument.open("truck_b")
+    longer.resize("length_m", 20)
+    panel.show("truck_b", longer.value)
+    root.update()
+    before = panel.warning.cget("text")
+    def relative_width():
+        mine, other = (panel.canvas.bbox(tag) for tag in ("mine", "other"))
+        return (mine[2] - mine[0]) / (other[2] - other[0])
+    original = relative_width()
+    panel.game_size.set(True)
+    panel.draw()
+    assert relative_width() < original
+    assert panel.warning.cget("text") == before and before
+    assert not panel.doc.dirty
