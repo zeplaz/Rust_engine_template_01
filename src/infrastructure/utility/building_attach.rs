@@ -14,7 +14,9 @@
 //! publishes the powered node set, which [`super::sync_utility_connection_power_system`]
 //! turns into `UtilityConnection::connected` and grid topology reads for islands.
 
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 
 use bevy::prelude::*;
 
@@ -211,6 +213,10 @@ pub struct PowerAttachBook {
     /// Lines and yards opened by overload protection ([`PowerTripBook`]).
     pub tripped_links: HashSet<u64>,
     pub tripped_yards: HashSet<Entity>,
+    /// Hash of the graph links this pass saw.
+    pub link_stamp: u64,
+    /// Bumped when links, attachment or conduction differ from the previous pass.
+    pub revision: u64,
 }
 
 impl PowerAttachBook {
@@ -220,6 +226,22 @@ impl PowerAttachBook {
             .get(&entity)
             .is_some_and(|ids| ids.iter().any(|id| self.powered.contains(id)))
     }
+
+    fn same_grid(&self, other: &Self) -> bool {
+        self.link_stamp == other.link_stamp
+            && self.blocked_links == other.blocked_links
+            && self.powered == other.powered
+            && self.attach == other.attach
+            && self.buses == other.buses
+    }
+}
+
+fn link_stamp(utility: &UtilityGraph) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for e in &utility.power_edges {
+        (e.link_id, e.from, e.to).hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 /// The bus a utility building forms over its attached nodes, if it is one.
@@ -268,16 +290,12 @@ pub fn publish_power_attach_book_system(
     )>,
     mut book: ResMut<PowerAttachBook>,
 ) {
-    book.attach.clear();
-    book.buses.clear();
-    book.powered.clear();
-    book.blocked_links.clear();
-    book.knocked_out_nodes.clear();
-    book.tripped_links.clear();
-    book.tripped_yards.clear();
+    let before = std::mem::take(&mut *book);
+    book.revision = before.revision;
     let Some(utility) = utility else {
         return;
     };
+    book.link_stamp = link_stamp(&utility);
     let index = NodeCellIndex::build(&utility);
     let destroyed: HashSet<u64> = node_damage
         .as_deref()
@@ -341,6 +359,9 @@ pub fn publish_power_attach_book_system(
     book.powered = powered;
     book.blocked_links = blocked;
     book.knocked_out_nodes = destroyed;
+    if !book.same_grid(&before) {
+        book.revision = before.revision.wrapping_add(1);
+    }
 }
 
 #[cfg(test)]
@@ -386,6 +407,27 @@ mod tests {
             lo: Vec2::new(x0 as f32, z0 as f32),
             hi: Vec2::new(x1 as f32 + 1.0, z1 as f32 + 1.0),
         }]
+    }
+
+    #[test]
+    fn revision_moves_only_when_the_grid_changes() {
+        let mut app = App::new();
+        app.init_resource::<PowerAttachBook>()
+            .insert_resource(graph(&[(1, "plant_0_0", "pwr_9_0", VoltageClass::Low)], &[]))
+            .add_systems(Update, publish_power_attach_book_system);
+        app.update();
+        let first = app.world().resource::<PowerAttachBook>().revision;
+        app.update();
+        assert_eq!(app.world().resource::<PowerAttachBook>().revision, first);
+        app.insert_resource(graph(
+            &[
+                (1, "plant_0_0", "pwr_9_0", VoltageClass::Low),
+                (2, "plant_0_0", "pwr_9_0", VoltageClass::Low),
+            ],
+            &[],
+        ));
+        app.update();
+        assert_ne!(app.world().resource::<PowerAttachBook>().revision, first);
     }
 
     #[test]
