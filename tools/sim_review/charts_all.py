@@ -14,6 +14,8 @@ Domains run only when their dump section is present (others are listed as skippe
   network       road edges by v/c, works lines, bridges, corridor link intents   -> charts/network/
   economy       produced by tag, plant states, AI orders per faction             -> charts/economy/
   chain         strike cascade and supply map (chain_charts.py)                -> charts/chain/
+  repair        dam cells over time, repair bill and tiles (chart_dam_recovery.py) -> charts/repair/
+  trucks_held   trucks held / lost and why they wait (chart_dam_recovery.py)   -> charts/trucks_held/
   rail          string-line graph, block occupancy, yard queue, mode share (chart_rail.py) -> charts/rail/
 
 Prints one JSON line per domain (`{"domain", "status", "charts": [...]}`) so agents and the MCP
@@ -37,6 +39,8 @@ import matplotlib.pyplot as plt  # noqa: E402
 from chart_out import REPO, charts_dir, run_stamp, save  # noqa: E402
 from chart_run import KINDS as RUN_KINDS  # noqa: E402
 from chart_rail import charts as rail_charts  # noqa: E402
+from chart_dam_recovery import breach_tick, chart_dam_repair, chart_trucks_held  # noqa: E402
+from chart_style import no_data  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 FRAME_BUDGET_MS = 1000.0 / 30.0
@@ -90,7 +94,7 @@ def chart_dam_flood(d: dict, label: str) -> list[Path]:
     if len(rows) < 2:
         raise LookupError("no dam_flood_history rows")
     t = [r.get("tick", i) for i, r in enumerate(rows)]
-    fig, ax = plt.subplots(4, 1, figsize=(12, 11), sharex=True)
+    fig, ax = plt.subplots(5, 1, figsize=(12, 13), sharex=True)
     ax[0].plot(t, [r.get("pool_stage_m") for r in rows], label="pool stage m")
     crest = [r.get("crest_m") or None for r in rows]
     if any(crest):
@@ -104,22 +108,54 @@ def chart_dam_flood(d: dict, label: str) -> list[Path]:
     ax[1].set_ylabel("volume Mm3")
     ax[1].legend(fontsize=8)
     ax[2].plot(t, [r.get("inundated") for r in rows], label="inundated cells")
-    ax[2].plot(t, [r.get("fp_wet") for r in rows], label="floodplain wet")
-    ax[2].plot(t, [r.get("breach_q", 0) for r in rows], label="breach m3/s")
-    ax[2].legend(fontsize=8)
-    ax[3].plot(t, [r.get("live") for r in rows], label="live stands")
+    ax[2].plot(t, [r.get("fp_wet") for r in rows], ls="--", label="floodplain wet cells")
+    ax[2].set_ylabel("cells (16 m)")
+    ax[3].plot(t, [r.get("live") for r in rows], color="tab:green", label="live stands (left)")
+    ax[3].set_ylabel("live stands")
     ax3b = ax[3].twinx()
-    ax3b.plot(t, [r.get("drowned", 0) for r in rows], color="tab:blue", label="drowned")
-    ax3b.plot(t, [r.get("dead", 0) for r in rows], color="tab:gray", label="dead")
-    ax[3].legend(loc="upper left", fontsize=8)
-    ax3b.legend(loc="upper right", fontsize=8)
-    ax[3].set_xlabel("sim tick")
+    ax3b.plot(t, [r.get("drowned") for r in rows], color="tab:purple", label="drowned (right)")
+    ax3b.plot(t, [r.get("dead") for r in rows], color="tab:gray", label="dead (right)")
+    ax3b.set_ylabel("drowned / dead stands")
+    h1, l1 = ax[3].get_legend_handles_labels()
+    h2, l2 = ax3b.get_legend_handles_labels()
+    ax[3].legend(h1 + h2, l1 + l2, loc="upper left", bbox_to_anchor=(1.07, 1), fontsize=8)
+    integrity = [r.get("dam_integrity") for r in rows]
+    if any(v is not None for v in integrity):
+        ax[4].plot(t, [float("nan") if v is None else v * 100 for v in integrity], label="dam integrity")
+        ax[4].set_ylim(0, 105)
+    else:
+        no_data(ax[4], "no data: dam integrity")
+    ax[4].set_ylabel("dam integrity %")
+    flow = [r.get("breach_q") for r in rows]
+    if not any(flow):
+        ax[4].text(0.01, 0.08, "flow through the gap: not recorded (only scripted breaches are)",
+                   transform=ax[4].transAxes, fontsize=8)
+    else:
+        q = ax[4].twinx()
+        q.plot(t, flow, color="tab:red", label="breach flow")
+        q.set_ylabel("breach m3/s")
+    for a in (ax[0], ax[1], ax[2], ax[4]):
+        if a.get_legend_handles_labels()[0]:
+            a.legend(loc="upper left", bbox_to_anchor=(1.07, 1), fontsize=8)
+    ax[4].set_xlabel("sim tick")
     stages = [(t[i], r.get("stage")) for i, r in enumerate(rows) if i == 0 or r.get("stage") != rows[i - 1].get("stage")]
-    for x, s in stages:
+    for x, _ in stages:
         for a in ax:
             a.axvline(x, color="k", lw=0.4, alpha=0.4)
-        ax[0].annotate(str(s), (x, 1.0), xycoords=("data", "axes fraction"), fontsize=7, rotation=90, va="top")
-    fig.suptitle("DamFlood timeline")
+    # Stages can be a few hundred ticks apart: number them on the plot, name them below the title.
+    for n, (x, _) in enumerate(stages):
+        ax[0].annotate(str(n + 1), (x, 1.02 + 0.09 * (n % 3)), xycoords=("data", "axes fraction"),
+                       fontsize=7, ha="center")
+    broken = breach_tick(rows)
+    repair = d.get("site_repairs")
+    if broken is not None:
+        for a in ax:
+            a.axvline(broken, color="tab:red", lw=1.2, ls=":")
+    names = "  ".join(f"{n + 1}={s} ({x})" for n, (x, s) in enumerate(stages))
+    state = "no data" if repair is None else f"{repair.get('under_way')} under way, {repair.get('finished')} finished"
+    ax[0].set_title(names, fontsize=8, pad=44)
+    fig.suptitle("DamFlood timeline: " + (f"breach (red dotted) at tick {broken}" if broken is not None
+                 else "no breach sampled") + f"; repair jobs {state} (repair start: no data)")
     fig.tight_layout()
     return [save(fig, "water", "dam_flood_timeline.png", label)]
 
@@ -178,6 +214,8 @@ def main() -> None:
         ("construction", ["construction_sites"], lambda: run_script("construction_chart.py", [dump, "--label", label])),
     ]
     plan.append(("rail", ["rail_track"], lambda: rail_charts(d, label)))
+    plan.append(("repair", ["site_repairs", "dam_flood_history"], lambda: chart_dam_repair(d, label)))
+    plan.append(("trucks_held", ["truck_activity", "truck_standing"], lambda: chart_trucks_held(d, label)))
     # Per-tile water layers (sim / 3D / GPU / minimap depth, speed, ground change): rasters live
     # beside the dump in debug_runs/water_layers/, written by the debug dump (FA plan).
     layers_dir = Path(dump).resolve().parent / "water_layers"

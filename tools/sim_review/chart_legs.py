@@ -158,7 +158,7 @@ def legend(ax) -> None:
         Line2D([], [], color=RED, lw=1.6, ls="--", label="unreachable leg (×failed plans [end-tile hint])"),
         Line2D([], [], marker="D", ls="", mfc=ORANGE, mec=INK, label="slowest tile on a slowest leg"),
         Line2D([], [], marker="s", ls="", mfc=YELLOW, mec=INK, label="order site"),
-    ], loc="upper left", fontsize=7, framealpha=.9)
+    ], loc="upper left", bbox_to_anchor=(1.01, 1), fontsize=7, framealpha=.9)
 
 
 def chart_maps(dump: dict, out: Path, tag: str) -> list[Path]:

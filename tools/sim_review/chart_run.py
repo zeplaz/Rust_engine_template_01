@@ -17,6 +17,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.collections import LineCollection  # noqa: E402
+from matplotlib.lines import Line2D  # noqa: E402
 
 from chart_out import REPO, save  # noqa: E402
 
@@ -106,11 +107,18 @@ def chart_network(d: dict, label: str) -> list[Path]:
     a1.autoscale()
     a1.set_aspect("equal")
     a1.invert_yaxis()
-    a1.set_title(f"Network: {len(edges)} edges (busiest coloured by v/c, max {vmax:.1f}), "
-                 f"{len(links)} link intents (green connected, orange open, red failed)", fontsize=9)
+    a1.set_xlabel("tile x (16 m)")
+    a1.set_ylabel("tile z (16 m)")
+    a1.legend(handles=[Line2D([], [], color=c, lw=w, ls=s, label=n) for c, w, s, n in (
+        ("0.6", 1.2, "-", "road"), ("saddlebrown", 1.2, "-", "other line"), ("red", 2.5, "-", "closed edge"),
+        ("teal", 1, ":", "works open"), ("royalblue", 4, "-", "bridge standing"), ("red", 4, "-", "bridge down / under water"),
+        ("green", 1, "-", "link connected"), ("orange", 1, "-", "link open"), ("red", 1, "-", "link failed"))],
+        loc="upper center", bbox_to_anchor=(0.5, -0.09), ncol=5, fontsize=8)
+    a1.set_title(f"Which links carry traffic? {len(edges)} edges, {len(links)} link intents "
+                 f"(colour scale: v/c of the busiest edges at dump time)", fontsize=9)
     if vc:
         sm = plt.cm.ScalarMappable(cmap=cmap, norm=plt.Normalize(0, vmax))
-        fig.colorbar(sm, ax=a1, fraction=0.03, label="v/c")
+        fig.colorbar(sm, ax=a1, fraction=0.03, label="v/c at dump time")
 
     phases = {}
     for r in links:
@@ -128,7 +136,13 @@ def chart_network(d: dict, label: str) -> list[Path]:
         "reverted to road": rail.get("reverted_to_road", 0),
     }
     a2.barh(list(bars), list(bars.values()), color="slategray")
-    a2.set_title(f"peak v/c {rf.get('peak_vc', 0)}, peak time x{float(rf.get('peak_time_mul', 0) or 0):.2f}", fontsize=9)
+    peak, mul = rf.get("peak_vc"), rf.get("peak_time_mul")
+    a2.set_title("run peak v/c " + ("no data" if peak is None else f"{float(peak):.2f}")
+                 + ", peak travel time " + ("no data" if mul is None else f"x{float(mul):.2f}"), fontsize=9)
+    for y, v in enumerate(bars.values()):
+        a2.text(v, y, f" {v}", va="center", fontsize=8)
+    a2.margins(x=0.1)
+    a2.set_xlabel("count")
     a2.tick_params(axis="y", labelsize=8)
     fig.tight_layout()
     return [save(fig, "network", "network_map.png", label)]
