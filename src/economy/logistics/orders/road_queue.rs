@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use super::model::{RoadTrip, Vehicle, VehicleId};
 
 /// Time a driver keeps to the truck ahead (s), on top of the standing gap.
-const HEADWAY_S: f64 = 1.5;
+pub(super) const HEADWAY_S: f64 = 1.5;
 /// Slowest a truck rolls behind another, as a share of its free speed (no queue ever locks up).
 const CREEP_SHARE: f64 = 0.15;
 /// No truck further ahead than this (m) matters.

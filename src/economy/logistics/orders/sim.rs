@@ -127,24 +127,79 @@ mod allocation_candidates_tests {
     }
 }
 
-/// Sim ticks between two trucks leaving a gate: the time to clear `gap_m` on the ground at the
-/// gate (the route's first stretch). Slow ground further on is handled where it is, by the trucks
-/// queueing behind each other.
-fn gate_gap_ticks(caps_mps: &[f32], speed_mps: f32, secs_per_tick: f32, gap_m: f32) -> u32 {
-    let at_gate = caps_mps.first().map_or(speed_mps, |c| c.min(speed_mps));
-    let metres = (at_gate * secs_per_tick).max(0.1);
-    ((gap_m / metres).ceil() as u32).min(ROAD_EXIT_WAIT_MAX_TICKS)
+/// Sim ticks between two trucks leaving a gate: the time the one leaving needs to drive `gap_m`
+/// along its own way, plus the time drivers keep to each other, so the next one need not slow down
+/// and bunch up the queue behind it. An empty first stretch (a yard on the road itself) costs nothing. Slow ground
+/// further on is handled where it is, by the trucks queueing behind each other.
+fn gate_gap_ticks(points_m: &[[f32; 2]], caps_mps: &[f32], speed_mps: f32, secs_per_tick: f32, gap_m: f32) -> u32 {
+    if gap_m <= 0.0 {
+        return 0;
+    }
+    // At least 0.1 m a tick, so the time stays finite.
+    let slowest = 0.1 / f64::from(secs_per_tick);
+    let mut at = f64::from(speed_mps).max(slowest);
+    let mut left = f64::from(gap_m);
+    let mut seconds = 0.0;
+    for (ends, cap) in points_m.windows(2).zip(caps_mps) {
+        let length = road_distance(ends[0], ends[1]).min(left);
+        if length <= 0.0 {
+            continue;
+        }
+        at = f64::from(cap.min(speed_mps)).max(slowest);
+        seconds += length / at;
+        left -= length;
+    }
+    // A way shorter than the gap: the rest at its last speed.
+    seconds += left.max(0.0) / at + super::road_queue::HEADWAY_S;
+    ((seconds / f64::from(secs_per_tick)).ceil() as u32).min(ROAD_EXIT_WAIT_MAX_TICKS)
+}
+
+/// The first stretch from `segment` on that has a length (the last one if none has). A truck on an
+/// empty stretch is in no lane, so it would not see the truck ahead on its first step.
+fn first_real_stretch(points_m: &[[f32; 2]], mut segment: usize) -> usize {
+    while segment + 2 < points_m.len() && road_distance(points_m[segment], points_m[segment + 1]) <= 1e-3 {
+        segment += 1;
+    }
+    segment
 }
 
 #[cfg(test)]
 mod gate_tests {
+    /// Gap for a way east from the gate: (length m, cap m/s) per stretch.
+    fn gap(way: &[(f32, f32)]) -> u32 {
+        let mut points = vec![[0.0f32, 0.0]];
+        let mut x = 0.0;
+        for (length, _) in way {
+            x += length;
+            points.push([x, 0.0]);
+        }
+        let caps: Vec<f32> = way.iter().map(|s| s.1).collect();
+        super::gate_gap_ticks(&points, &caps, 12.0, 1.0, 13.0)
+    }
+
     #[test]
     fn slow_ground_far_away_does_not_hold_trucks_at_the_gate() {
-        let gap = |caps: &[f32]| super::gate_gap_ticks(caps, 12.0, 1.0, 13.0);
-        assert_eq!(gap(&[12.0, 12.0, 2.2]), gap(&[12.0]), "off-road at the far end");
-        assert_eq!(gap(&[12.0]), 2);
-        assert_eq!(gap(&[2.2, 12.0]), 6, "a muddy gate");
-        assert_eq!(gap(&[]), 2);
+        assert_eq!(gap(&[(100.0, 12.0), (100.0, 12.0), (100.0, 2.2)]), gap(&[(100.0, 12.0)]), "off-road at the far end");
+        assert_eq!(gap(&[(100.0, 12.0)]), 3);
+        assert_eq!(gap(&[(100.0, 2.2), (100.0, 12.0)]), 8, "a muddy gate");
+        assert_eq!(gap(&[]), 3);
+    }
+
+    #[test]
+    fn an_empty_first_stretch_does_not_slow_the_gate() {
+        assert_eq!(gap(&[(0.0, 1.85), (100.0, 12.0)]), gap(&[(100.0, 12.0)]), "yard on the road");
+        // 13 m at 1.85 m/s, 1.5 s behind: 8.5 s, over the longest wait.
+        assert_eq!(gap(&[(100.0, 1.85), (100.0, 12.0)]), super::ROAD_EXIT_WAIT_MAX_TICKS, "a real ramp");
+        // 5 m at 1.85 m/s, then 8 m at 12 m/s, 1.5 s behind: 4.9 s.
+        assert_eq!(gap(&[(5.0, 1.85), (100.0, 12.0)]), 5, "a short ramp");
+    }
+
+    #[test]
+    fn a_truck_starts_on_the_first_stretch_with_a_length() {
+        let points = [[0.0, 0.0], [0.0, 0.0], [20.0, 0.0], [20.0, 0.0]];
+        assert_eq!(super::first_real_stretch(&points, 0), 1);
+        assert_eq!(super::first_real_stretch(&points, 1), 1);
+        assert_eq!(super::first_real_stretch(&points[..2], 0), 0, "nothing else to drive");
     }
 }
 
@@ -1715,6 +1770,10 @@ impl LogisticsOrderSim {
                     && trip.points_m.iter().zip(&plan.leg.route.points).all(|(a, b)| *a == point_m(b)))) => Some(plan),
             _ => None,
         };
+        let weather = if self.weather_haul_mul <= 0.0 { 1.0 } else { self.weather_haul_mul.clamp(0.25, 1.0) };
+        let worn = self.vehicle_flood_wear.get(&vid).map_or(1.0, |w| super::vehicle_flood::worn_speed_mul(*w));
+        let parts = self.truck_damage.get(&vid).map_or(1.0, TruckDamage::speed_mul);
+        let speed = v.speed_mps * weather * worn * parts;
         let seconds_per_tick = if let Some(plan) = pair_plan {
             let route = &plan.leg.route;
             if trip.points_m.is_empty() {
@@ -1722,7 +1781,7 @@ impl LogisticsOrderSim {
                 trip.pose_m = trip.points_m[0];
                 trip.length_m = trip.points_m.windows(2).map(|w| road_distance(w[0], w[1])).sum();
                 // One at a time out of the gate.
-                let gap = gate_gap_ticks(&route.caps_mps, v.speed_mps, plan.seconds_per_tick, self.config.road_exit_gap_m);
+                let gap = gate_gap_ticks(&trip.points_m, &route.caps_mps, speed, plan.seconds_per_tick, self.config.road_exit_gap_m);
                 let free = self.road_exit_free.entry(pair.0).or_insert(self.tick);
                 let leaves = (*free).max(self.tick);
                 trip.delay_ticks = trip.delay_ticks.saturating_add(u32::try_from(leaves - self.tick).unwrap_or(0));
@@ -1774,17 +1833,30 @@ impl LogisticsOrderSim {
             leg.remaining = leg.remaining.saturating_sub(1).max(1);
             return Some(false);
         }
-        let weather = if self.weather_haul_mul <= 0.0 { 1.0 } else { self.weather_haul_mul.clamp(0.25, 1.0) };
-        let worn = self.vehicle_flood_wear.get(&vid).map_or(1.0, |w| super::vehicle_flood::worn_speed_mul(*w));
-        let parts = self.truck_damage.get(&vid).map_or(1.0, TruckDamage::speed_mul);
-        let speed = f64::from(v.speed_mps * weather * worn * parts);
+        let speed = f64::from(speed);
         let mut seconds = f64::from(seconds_per_tick);
+        if trip.segment_offset_m == 0.0 {
+            trip.segment = first_real_stretch(&trip.points_m, trip.segment);
+        }
         let gap = self.road_queue.gap_ahead(vid, trip);
         let stand_m = f64::from(self.config.road_exit_gap_m);
+        // Not off yet and the truck ahead still stands right outside: wait at the gate.
+        if trip.driven_m == 0.0 && trip.prior_driven_m == 0.0 && gap.is_some_and(|g| g < stand_m) {
+            trip.delay_ticks = 1;
+            leg.remaining = leg.remaining.saturating_sub(1).max(1);
+            return Some(false);
+        }
         while trip.segment + 1 < trip.points_m.len() {
             let start = trip.points_m[trip.segment];
             let end = trip.points_m[trip.segment + 1];
             let length = road_distance(start, end);
+            if length <= 1e-3 {
+                // Nothing to drive, so nobody ahead can hold it up here.
+                trip.pose_m = end;
+                trip.segment += 1;
+                trip.segment_offset_m = 0.0;
+                continue;
+            }
             let left = (length - trip.segment_offset_m).max(0.0);
             let free = speed.min(f64::from(trip.caps_mps[trip.segment]));
             let velocity = super::road_queue::following_speed(free, gap, stand_m, f64::from(seconds_per_tick));

@@ -123,14 +123,8 @@ fn awaiting_delivery(app: &App) -> u32 {
 
 fn stable_motion(fleet: usize) {
     let (mut app, ids) = app(fleet, true);
-    // Trucks leave the depot one at a time: each waits until the one ahead has cleared the exit
-    // gap at the speed of the first stretch, the off-road ramp at the gate (1 s ticks).
-    let gate_mps = crate::infrastructure::road_tier_table().offroad_speed_mps()
-        / crate::economy::logistics::routes::OFFROAD_WINDING;
-    let gap_m = app.world().resource::<LogisticsOrderSimRes>().sim.config.road_exit_gap_m;
-    let gate_ticks = (gap_m / gate_mps).ceil() as u64;
-    // Plus room for the last truck to load, drive the bypass (about 200 s) and unload.
-    let window = 1200 + gate_ticks * fleet as u64;
+    // Trucks leave the depot one at a time, 3 ticks apart here: the depot stands on the road.
+    let window = 1200 + 3 * fleet as u64;
     let case = format!("stable_bypass_{fleet}");
     let replay = if fleet == 16 {
         "road_lab_scale_stable_motion -- --nocapture".to_string()
@@ -650,6 +644,43 @@ fn road_lab_exact_pose_suffix_recovery_distinct_fleet() {
         assert_eq!(accepted.len(), fleet, "all distinct vehicles require validated recovery");
         assert_eq!(awaiting_delivery(&app), fleet as u32 * 10);
         assert_eq!(app.world().resource::<LogisticsOrderSimRes>().sim.stock.get(SITE, &cement()).inbound, 0);
+    }
+}
+
+/// Dam run, 2026-12-24: 34 trucks stood in their own yard for good, "road held" on a way home of
+/// no length, after the road to their job was cut before they pulled out.
+#[test]
+fn a_truck_called_back_before_it_left_its_yard_is_free_again() {
+    let (mut app, ids) = app(8, false);
+    let sim = |app: &App| app.world().resource::<LogisticsOrderSimRes>().sim.clone();
+    while !sim(&app).vehicles.values().any(|v| v.road_trip.as_ref().is_some_and(|t| t.fraction() > 0.0)) {
+        frame(&mut app);
+        assert!(app.world().resource::<SimStepClock>().steps < 200, "a truck must leave");
+    }
+    let waiting: Vec<_> = ids
+        .iter()
+        .copied()
+        .filter(|id| sim(&app).vehicles[id].road_trip.as_ref().is_some_and(|t| t.fraction() == 0.0))
+        .collect();
+    assert!(!waiting.is_empty(), "the others wait at the gate");
+    let mut cut = directory();
+    for edge in [TransportEdgeId(1), PRIMARY, BYPASS] {
+        cut.by_edge.remove(&edge);
+    }
+    app.world_mut().insert_resource(cut);
+    for _ in 0..600 {
+        frame(&mut app);
+        // Loads called back are bound for the depot again, so only the total is fixed.
+        let now = sim(&app);
+        let carried: u32 = now.vehicles.values().filter(|v| v.phase.is_loaded())
+            .filter_map(|v| v.assignment.as_ref()).map(|a| a.load).sum();
+        let stored = now.stock.get(DEPOT, &cement()).on_hand + now.stock.get(SITE, &cement()).on_hand;
+        assert_eq!(stored + carried, 80, "no cargo lost or made");
+    }
+    let sim = sim(&app);
+    for id in waiting {
+        let v = &sim.vehicles[&id];
+        assert!(v.is_free() && v.road_trip.is_none(), "{id:?} still held: {:?}", v.road_trip);
     }
 }
 

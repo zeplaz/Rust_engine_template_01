@@ -263,6 +263,15 @@ fn build_candidate(
     if !geometry_matches(a, b, occupied, trip.is_suffix && key.segment == 0) {
         return Err(SuffixFailure::UnknownProvenance);
     }
+    // Called back before it left the yard it was called back to: it has arrived.
+    if origin == ep.unload[1] {
+        let here = origin.to_array();
+        return Ok(TruckRoute {
+            points: vec![origin; 2],
+            caps_mps: vec![crate::infrastructure::road_tier_table().offroad_speed_mps()],
+            provenance: vec![RoadSpan::Offroad { from: here, to: here }],
+        });
+    }
     // Prove where an authored connector is before judging whether it is open: a changed or
     // repeated path must not be reported to the player as a closed road.
     // A yard that is gone (a finished works yard while a truck pulls out) has no path to prove.
