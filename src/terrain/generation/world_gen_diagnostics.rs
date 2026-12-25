@@ -295,12 +295,14 @@ pub fn write_world_tensors(
     for &(x, y) in hydro.lakes.iter().flat_map(|l| &l.cells) {
         kept_lakes[(y * w + x) as usize] = 1.0;
     }
-    // The channels the game lays along the centrelines of `river_mask`.
+    // The channels the game lays.
     let mut water = WorldWaterGrid::from_hydrology_on_terrain(
         hydro, w, h, 0, elevation, hydro_params.water_line,
     );
     let range = params.elevation_range_m;
-    lay_river_channels(&mut water, hydro, elevation, range, hydro_params.water_line * range);
+    let _ = lay_river_channels(
+        &mut water, hydro, elevation, range, hydro_params.water_line * range, params.river_wish(),
+    );
     let channel: Vec<bool> = water.classes.iter().map(|c| *c == WaterClass::River).collect();
     let mut fields = vec![
         ("river_channel", mask(&channel)),
@@ -308,6 +310,7 @@ pub fn write_world_tensors(
         ("log_discharge", hydro.accumulation.iter().map(|a| a.max(0.0).ln_1p()).collect()),
         ("river_mask", mask(&hydro.river_mask)),
         ("lake_mask", kept_lakes),
+        ("standing_water", mask(&water.classes.iter().map(|c| c.is_standing()).collect::<Vec<_>>())),
     ];
     if let Some(ice) = ice {
         fields.extend([

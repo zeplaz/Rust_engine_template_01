@@ -30,6 +30,7 @@ pub mod vegetation_species;
 mod world_map_vegetation_mesh;
 pub use world_map_vegetation_mesh::{VegetationInstanceFrame, WorldMapVegetationMeshPlugin};
 pub mod pixel_world;
+pub(crate) mod water_ink;
 pub use pixel_world::PixelWorldViewPlugin;
 
 #[cfg(feature = "bevy_tilemap_adapter")]

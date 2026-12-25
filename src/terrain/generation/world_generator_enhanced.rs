@@ -201,6 +201,12 @@ impl WorldGenParams {
         self.recompute_symbolic_land_features();
     }
 
+    /// The rivers this world asks for.
+    #[must_use]
+    pub fn river_wish(&self) -> super::river_channels::RiverWish {
+        super::river_channels::RiverWish { seed: self.seed, rivers: self.river_count }
+    }
+
     /// Derive `num_regions`, `noise_scale`, `river_count`, `lake_count` from symbolic km rhythm.
     pub fn recompute_symbolic_land_features(&mut self) {
         let derived = derive_land_features(
@@ -872,7 +878,7 @@ fn world_gen_pipeline_tick(
                 return;
             };
             match rx.try_recv() {
-                Ok(hydro) => {
+                Ok(mut hydro) => {
                     let hydro_ms = job
                         .hydro_queued_at
                         .as_ref()
@@ -915,7 +921,9 @@ fn world_gen_pipeline_tick(
                         job.run_params.elevation_range_m,
                         job.run_params.biome_tuning.shallow_water_height_max
                             * job.run_params.elevation_range_m,
+                        job.run_params.river_wish(),
                     );
+                    hydro.rivers.clone_from(&channels.courses);
                     if marsh.radius_tiles > 0 {
                         water_grid.apply_marsh_belts(
                             &job.moisture_grid,
@@ -1759,14 +1767,6 @@ fn apply_generate_world_request(
     }
 }
 
-/// A generated world up to the carved ground, by the same steps as the world-gen job.
-#[cfg(test)]
-pub(crate) fn generated_world_for_tests(
-    seed: u64,
-    extent: TileExtentPreset,
-) -> (WorldGenParams, HydrologyResult, super::water_class::WorldWaterGrid, WorldGenDenseTerrainCache) {
-    edited_world_for_tests(seed, extent, None)
-}
 /// The ground step of world generation on its own.
 #[cfg(test)]
 pub(super) fn made_ground_for_tests(p: &WorldGenParams) -> PrecomputedTiling {
@@ -1775,6 +1775,14 @@ pub(super) fn made_ground_for_tests(p: &WorldGenParams) -> PrecomputedTiling {
     compute_tiling_parallel(p.clone(), regions, kernels, p.width as usize, p.height, None)
 }
 
+/// A generated world up to the carved ground, by the same steps as the world-gen job.
+#[cfg(test)]
+pub(crate) fn generated_world_for_tests(
+    seed: u64,
+    extent: TileExtentPreset,
+) -> (WorldGenParams, HydrologyResult, super::water_class::WorldWaterGrid, WorldGenDenseTerrainCache) {
+    edited_world_for_tests(seed, extent, None)
+}
 
 /// [`generated_world_for_tests`] on ground from the map editor.
 #[cfg(test)]
@@ -1790,7 +1798,7 @@ pub(crate) fn edited_world_for_tests(
     let regions = generate_regions(&p, &mut StdRng::seed_from_u64(seed));
     let kernels = build_world_noise_kernels(&p, &p.noise_sampling);
     let t = compute_tiling_parallel(p.clone(), regions, kernels, p.width as usize, p.height, edited);
-    let (_, hydro) = solve_world_hydrology(&p, &t.height_grid, &t.moisture_grid, t.ice.as_ref());
+    let (_, mut hydro) = solve_world_hydrology(&p, &t.height_grid, &t.moisture_grid, t.ice.as_ref());
     let mut grid = super::water_class::WorldWaterGrid::from_hydrology_on_terrain(
         &hydro,
         p.width,
@@ -1805,7 +1813,9 @@ pub(crate) fn edited_world_for_tests(
         &t.height_grid,
         p.elevation_range_m,
         p.biome_tuning.shallow_water_height_max * p.elevation_range_m,
+        p.river_wish(),
     );
+    hydro.rivers.clone_from(&channels.courses);
     let regions = vec![0; t.cells.len()];
     let mut cache = WorldGenDenseTerrainCache::from_world_gen_raster(
         p.width, p.height, t.height_grid, t.moisture_grid, &t.cells, regions,

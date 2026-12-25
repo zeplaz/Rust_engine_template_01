@@ -1,0 +1,8 @@
+// Drawn swatches that move with the water (src/render/water_ink.rs). IDs are Studio materials
+// (assets/materials/textures/<id>/albedo.png), so an edit in the Studio, GIMP or Blender shows at the next start.
+(
+    // Brush strokes on all water. Only its lights and darks are used; depth still sets the water's colour.
+    strokes: "texture_024_01",
+    // Broken water: the pale paper between the lines becomes foam where the current runs fast.
+    foam: "texture_024_02",
+)

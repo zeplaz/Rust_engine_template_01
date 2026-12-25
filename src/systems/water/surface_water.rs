@@ -846,6 +846,7 @@ impl SurfaceWaterField {
         if primary {
             self.adopt_primary_dam();
         }
+        self.place_springs();
     }
 
     /// The first dam drives the level pool, the outlets and the hydraulics mirror.
@@ -1312,6 +1313,7 @@ impl SurfaceWaterField {
                     self.touch_window();
                 }
             }
+            self.place_springs();
             if self.dams.is_empty() {
                 // No dam left to release anything: the river is no longer controlled.
                 self.outlet_flow_m3s = 0.0;

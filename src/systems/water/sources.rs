@@ -12,6 +12,9 @@
 //! where a river enters the map edge (its upstream lies off the map). Flat standing channels have
 //! none. Every other map edge stays an open outflow.
 //!
+//! A dam on the headwater of a spring lake would stand on its own supply. While such a dam stands, the water
+//! rises at the far end of the lake behind it ([`SurfaceWaterField::place_springs`]).
+//!
 //! A scene can pin the total (`SurfaceWaterBaseflow`): the pinned rate is shared over the derived
 //! sources in proportion to their columns. Flow accumulation from world generation is not kept at
 //! runtime; the channel mask and baseline depths it produced are, and they are all this needs.
@@ -25,20 +28,34 @@ pub const RIVER_MAX_SPEED_MPS: f32 = 1.5;
 pub const BASELINE_WATER_MIN_M: f32 = 0.05;
 /// Water surfaces closer than this are level (no drop between the two cells).
 const LEVEL_EPS_M: f32 = 1.0e-3;
+/// A lake drains into a river whose surface stands no more than this above its own.
+const LAKE_LEVEL_M: f32 = 0.1;
 
 /// One headwater cell and the discharge its channel carries.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RiverSource {
     /// Field-local cell index.
     pub cell: u32,
-    /// Discharge (m3/s) derived from the cell's baseline cross-section.
+    /// Discharge (m3/s) derived from the headwater's baseline cross-section.
     pub derived_m3s: f32,
+}
+
+/// Where the water of one headwater comes from.
+#[derive(Clone, Debug)]
+struct Spring {
+    headwater: u32,
+    /// Far end of the lake the river drains; the headwater itself without one.
+    lake_end: u32,
+    /// Cells between the two: the lake and the level river cells at its outlet.
+    reach: Vec<u32>,
 }
 
 /// Runtime source set of a field (not saved: re-derived from the world on load).
 #[derive(Clone, Debug, Default)]
 pub struct RiverSources {
     list: Vec<RiverSource>,
+    /// The spring of each source in `list`; empty for explicit sources.
+    springs: Vec<Spring>,
     /// Effective injection per cell (m3/s); empty = none.
     rate: Vec<f32>,
     pinned_m3s: Option<f32>,
@@ -52,8 +69,9 @@ const HEADWATER_REACH_CELLS: u32 = 8;
 
 impl SurfaceWaterField {
     /// Is there baseline water (river or standing) within `reach` cells of `i`, walking through
-    /// baseline water, whose surface stands above `s`?
-    fn fed_within(&self, i: usize, s: f32, reach: u32) -> bool {
+    /// baseline water, whose surface stands above `s`? A lake counts as one cell: a river that enters it
+    /// anywhere feeds the one that leaves it.
+    fn fed_within(&self, i: usize, s: f32, reach: u32, river: &[bool]) -> bool {
         let w = self.width as usize;
         let n = self.ref_depth_m.len();
         let wet = |j: usize| self.ref_depth_m[j] > BASELINE_WATER_MIN_M;
@@ -61,7 +79,7 @@ impl SurfaceWaterField {
         let mut frontier = vec![i];
         for _ in 0..reach {
             let mut next = Vec::new();
-            for c in frontier {
+            while let Some(c) = frontier.pop() {
                 let (x, z) = (c % w, c / w);
                 let nb = [
                     (x > 0).then(|| c - 1),
@@ -76,12 +94,64 @@ impl SurfaceWaterField {
                     if self.bed_m[j] + self.ref_depth_m[j] > s + LEVEL_EPS_M {
                         return true;
                     }
-                    next.push(j);
+                    if river[j] {
+                        next.push(j);
+                    } else {
+                        frontier.push(j);
+                    }
                 }
             }
             frontier = next;
         }
         false
+    }
+
+    /// The lake that headwater `i` drains. River cells level with the headwater may lie between the two.
+    fn spring_of(&self, i: usize, river: &[bool]) -> Spring {
+        let w = self.width as usize;
+        let head = self.bed_m[i] + self.ref_depth_m[i];
+        let level = |j: usize| {
+            let slack = if river[j] { LEVEL_EPS_M } else { LAKE_LEVEL_M };
+            self.ref_depth_m[j] > BASELINE_WATER_MIN_M && self.bed_m[j] + self.ref_depth_m[j] >= head - slack
+        };
+        let mut seen = std::collections::HashSet::from([i]);
+        let mut reach = vec![i as u32];
+        let mut lake_end = i;
+        let mut at = 0;
+        while let Some(&c) = reach.get(at) {
+            at += 1;
+            let c = c as usize;
+            if !river[c] {
+                lake_end = c;
+            }
+            let (x, z) = (c % w, c / w);
+            let nb = [
+                (x > 0).then(|| c - 1),
+                (x + 1 < w).then(|| c + 1),
+                (z > 0).then(|| c - w),
+                (c + w < river.len()).then(|| c + w),
+            ];
+            reach.extend(nb.into_iter().flatten().filter(|&j| level(j) && seen.insert(j)).map(|j| j as u32));
+        }
+        Spring { headwater: i as u32, lake_end: lake_end as u32, reach }
+    }
+
+    /// Let each river rise at its headwater, or at the far end of its lake while a dam stands in between.
+    pub(super) fn place_springs(&mut self) {
+        if self.river.springs.is_empty() {
+            return;
+        }
+        let dammed: std::collections::HashSet<u32> =
+            self.dams.iter().flat_map(|d| d.cells.iter().map(|&c| c as u32)).collect();
+        let mut moved = false;
+        for (src, spring) in self.river.list.iter_mut().zip(&self.river.springs) {
+            let under = !dammed.is_empty() && spring.reach.iter().any(|c| dammed.contains(c));
+            let cell = if under { spring.lake_end } else { spring.headwater };
+            moved |= std::mem::replace(&mut src.cell, cell) != cell;
+        }
+        if moved {
+            self.apply_river_rates();
+        }
     }
 
     /// The river neighbour of `i` with the lowest water surface (its downstream direction).
@@ -145,6 +215,7 @@ impl SurfaceWaterField {
         let n = w * h;
         self.river.stale = false;
         self.river.list.clear();
+        self.river.springs.clear();
         if n == 0 || river.len() != n || self.bed_m.len() != n || self.ref_depth_m.len() != n {
             self.apply_river_rates();
             return;
@@ -182,7 +253,7 @@ impl SurfaceWaterField {
                     drop_m = drop_m.max(s - sj);
                 }
             }
-            if !fed && drop_m > 0.0 && !self.fed_within(i, s, HEADWATER_REACH_CELLS) {
+            if !fed && drop_m > 0.0 && !self.fed_within(i, s, HEADWATER_REACH_CELLS, river) {
                 let h = self.ref_depth_m[i];
                 let uniform = channel_baseflow_m3s(self.dx_m, h, drop_m);
                 let section = h * self.dx_m * RIVER_MAX_SPEED_MPS;
@@ -204,14 +275,17 @@ impl SurfaceWaterField {
             let up = (uz as usize) * w + ux as usize;
             !(is_cand.contains(&(up as u32)) && surface(up) >= surface(i) - LEVEL_EPS_M)
         });
+        self.river.springs = list.iter().map(|s| self.spring_of(s.cell as usize, river)).collect();
         self.river.list = list;
         self.apply_river_rates();
+        self.place_springs();
     }
 
     /// Replace the sources with explicit `(cell, m3/s)` injections (tests, tools).
     pub fn set_river_sources(&mut self, sources: &[(u32, f32)]) {
         self.river.stale = false;
         self.river.pinned_m3s = None;
+        self.river.springs.clear();
         self.river.list = sources
             .iter()
             .filter(|(c, q)| (*c as usize) < self.cell_count() && *q > 0.0)
@@ -268,6 +342,8 @@ impl SurfaceWaterField {
 
 #[cfg(test)]
 mod tests {
+    use bevy::math::IVec2;
+
     use super::*;
 
     /// `w x h` map, bed falling toward z = 0 by `fall` m per row; a river `x0..x1` wide at `depth`.
@@ -313,6 +389,59 @@ mod tests {
 
     /// A gap in the channel mask (standing cells mid-river) does not start a new river below it,
     /// and two level rows at the top are one cross-section, not two.
+    #[test]
+    fn a_river_out_of_a_lake_has_a_source_only_when_no_river_feeds_the_lake() {
+        // One channel falls from row 59 to row 0 through a lake 30 rows long that stands at its outlet's level.
+        let feeds = |inflow: bool| {
+            let (mut f, mut river) = stream(3, 60, 1, 2, 1.0, 0.1);
+            let cell = |z: usize| z * 3 + 1;
+            let level = f.bed_m[cell(19)] + f.ref_depth_m[cell(19)];
+            for z in 20..60 {
+                if z < 50 {
+                    river[cell(z)] = false;
+                    f.bed_m[cell(z)] = level - 2.0;
+                    f.ref_depth_m[cell(z)] = 2.0;
+                } else if !inflow {
+                    river[cell(z)] = false;
+                    f.ref_depth_m[cell(z)] = 0.0;
+                }
+            }
+            f.derive_river_sources(&river);
+            f.river_sources().iter().map(|s| s.cell as usize / 3).collect::<Vec<_>>()
+        };
+        assert_eq!(feeds(true), [59], "the river above the lake is the only source");
+        assert_eq!(feeds(false), [19], "a spring lake feeds its own river");
+    }
+
+    /// A dam on the outlet of a spring lake, also where the river runs level at first, has the spring behind it.
+    #[test]
+    fn a_dam_on_a_spring_has_the_water_behind_it() {
+        for level_top in [false, true] {
+            let (mut f, mut river) = stream(3, 60, 1, 2, 1.0, 0.1);
+            let cell = |z: usize| z * 3 + 1;
+            let level = f.bed_m[cell(19)] + f.ref_depth_m[cell(19)];
+            for z in 20..60 {
+                river[cell(z)] = false;
+                f.bed_m[cell(z)] = level - 2.0;
+                f.ref_depth_m[cell(z)] = 2.0;
+            }
+            let head = if level_top { 18 } else { 19 };
+            f.bed_m[cell(head)] = f.bed_m[cell(19)];
+            f.wired = true;
+            f.derive_river_sources(&river);
+            let rows = |f: &SurfaceWaterField| f.river_sources().iter().map(|s| s.cell as usize / 3).collect::<Vec<_>>();
+            let inflow = f.inflow_m3s;
+            assert_eq!(rows(&f), [head]);
+            let dam = |z: i32| [IVec2::new(0, z), IVec2::new(1, z), IVec2::new(2, z)];
+            f.install_barrier_tiles(&dam(10), 5.0);
+            assert_eq!(rows(&f), [head], "a dam further down leaves the spring alone");
+            f.install_barrier_tiles(&dam(19), 5.0);
+            assert_eq!((rows(&f), f.inflow_m3s), (vec![59], inflow));
+            f.apply_barrier_breach(true, 0.0);
+            assert_eq!(rows(&f), [head], "without the dam the river rises where it did");
+        }
+    }
+
     #[test]
     fn gaps_and_level_top_rows_do_not_add_sources() {
         let (mut f, mut river) = stream(64, 64, 30, 34, 2.0, 0.05);

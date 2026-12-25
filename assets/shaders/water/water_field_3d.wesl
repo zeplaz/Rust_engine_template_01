@@ -32,6 +32,10 @@ var field_samp: sampler;
 var bed_tex: texture_2d<f32>;
 @group(3) @binding(4)
 var bed_samp: sampler;
+@group(3) @binding(5)
+var ink_tex: texture_2d<f32>;
+@group(3) @binding(6)
+var ink_samp: sampler;
 
 // ONE water look (flat + voxel share this block verbatim; test water_look_ramps_match).
 // Deep, slightly green-blue body. Blending is linear: a bed showing through 30 % reads as ~60 %
@@ -140,17 +144,38 @@ fn water_foam(depth01: f32, speed: f32) -> f32 {
     return clamp(smoothstep(0.8, 1.8, froude) + smoothstep(3.0, 6.0, v) * 0.5, 0.0, 1.0);
 }
 
+// Drawn ink (water_ink.rs): the artist's swatches ride the same flow. RGB = strokes around 0.5,
+// A = the foam swatch's paper gaps.
+const INK_PX: f32 = 256.0;
+// Tiles one swatch covers.
+const INK_TILES: f32 = 9.0;
+const INK_STROKE: f32 = 0.55;
+
+// Two-phase advected swatch at `p`. The mip comes from the pixel's size in tiles.
+fn ink_at(p: vec2<f32>, flow: vec2<f32>, t: f32) -> vec4<f32> {
+    let w = max(fwidth(p.x), fwidth(p.y)) * INK_PX / INK_TILES;
+    let lod = log2(max(w, 1.0));
+    let ph0 = fract(t / FLOW_CYCLE_S);
+    let ph1 = fract(t / FLOW_CYCLE_S + 0.5);
+    let travel = flow * (FLOW_TILES_PER_S * FLOW_CYCLE_S);
+    let a = textureSampleLevel(ink_tex, ink_samp, (p - travel * ph0) / INK_TILES, lod);
+    let b = textureSampleLevel(ink_tex, ink_samp, (p - travel * ph1) / INK_TILES + vec2<f32>(0.37, 0.61), lod);
+    return mix(b, a, 1.0 - abs(1.0 - 2.0 * ph0));
+}
+
 // Water colour from depth / flow / foam / shoreline (the flat view draws it as is).
-fn water_tint(depth01: f32, speed: f32, foam01: f32, shoreline: f32, rip: f32, slick: f32, aa: f32) -> vec4<f32> {
+fn water_tint(depth01: f32, speed: f32, foam01: f32, shoreline: f32, rip: f32, slick: f32, ink: vec4<f32>, aa: f32) -> vec4<f32> {
     var tint = mix(WATER_SHALLOW, WATER_MID, smoothstep(0.05, 0.35, depth01));
     // R is sqrt-encoded: 0.35 ~ 12 m, 0.6 ~ 35 m.
     tint = mix(tint, WATER_DEEP, smoothstep(0.35, 0.6, depth01));
     // Moving water shows its streaks; still water only faintly. Slicks vary the body slowly.
     let motion = clamp(speed * 2.5, 0.0, 1.0);
     tint = tint * (1.0 + (rip - 0.5) * aa * (0.10 + 0.30 * motion)) * (1.0 + (slick - 0.5) * 0.22);
+    // The drawn strokes shade the water; fast water shows them more.
+    tint = tint * (vec3<f32>(1.0) + (ink.rgb - vec3<f32>(0.5)) * 2.0 * INK_STROKE * (0.6 + 0.4 * motion));
     // Foam: flecks on the streaks, only where the water breaks.
     let foam_w = smoothstep(0.1, 0.8, foam01);
-    let fleck = smoothstep(0.56, 0.74, rip) * aa;
+    let fleck = max(smoothstep(0.56, 0.74, rip) * aa, smoothstep(0.35, 0.75, ink.a));
     tint = mix(tint, FOAM, clamp(foam_w * fleck * 0.75 + shoreline * 0.4, 0.0, 0.8));
     let alpha = WATER_ALPHA_BASE + smoothstep(0.02, 0.12, depth01) * WATER_ALPHA_DEPTH
         + foam_w * fleck * 0.25 + shoreline * 0.1;
@@ -279,7 +304,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     let aa = ripple_aa(world_xy);
     let rip = flow_ripple(world_xy, flow, t);
     let slick = flow_slick(world_xy, flow, t);
-    let look = water_tint(depth01, speed, water_foam(depth01, speed), shoreline, rip, slick, aa);
+    let ink = ink_at(world_xy, flow, t);
+    let look = water_tint(depth01, speed, water_foam(depth01, speed), shoreline, rip, slick, ink, aa);
 
     // Ripple slope -> normal, so the sun and sky catch the moving surface (one advected sample:
     // the streaked colour pattern is too costly to difference three times).

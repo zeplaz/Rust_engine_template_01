@@ -13,7 +13,7 @@ use bevy::render::{
     camera::ExtractedCamera,
     render_resource::{
         binding_types::{sampler, texture_2d, uniform_buffer},
-        BindGroup, BindGroupEntry, BindGroupLayoutDescriptor, BindGroupLayoutEntries,
+        BindGroup, BindGroupEntries, BindGroupEntry, BindGroupLayoutDescriptor, BindGroupLayoutEntries,
         BindingResource, CachedRenderPipelineId, ColorTargetState, ColorWrites, CompareFunction,
         DepthBiasState, DepthStencilState, FragmentState, FrontFace, LoadOp, MultisampleState,
         PipelineCache, PolygonMode, PrimitiveState, PrimitiveTopology, RenderPassDescriptor,
@@ -22,13 +22,14 @@ use bevy::render::{
     },
     renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery},
     view::{ExtractedView, Msaa, ViewDepthStencilTexture, ViewTarget},
-    Render, RenderApp, RenderStartup, RenderSystems,
+    GpuResourceAppExt, Render, RenderApp, RenderStartup, RenderSystems,
 };
 
 use crate::gui::{MainWorldCamera, TileDebugRenderHost};
 use crate::render::pipelines::core2d_overlay_order::{
     core2d_overlay_pipeline_hdr_index, Core2dOverlaySet, CORE2D_OVERLAY_SDR_FORMAT,
 };
+use crate::render::water_ink::{WaterInk, WaterInkPlugin};
 use crate::systems::water::{SurfaceWaterGpuField, SurfaceWaterGpuFieldMeta};
 
 pub const WATER_FIELD_WGSL: &str = "shaders/water/water_field.wgsl";
@@ -60,6 +61,7 @@ pub struct WaterFieldDrawGlobals {
 #[derive(Resource)]
 struct WaterFieldDrawPipeline {
     layout: BindGroupLayoutDescriptor,
+    ink_layout: BindGroupLayoutDescriptor,
     pipelines: [[CachedRenderPipelineId; 4]; 2],
 }
 
@@ -71,12 +73,17 @@ struct WaterFieldDrawBindGpu {
     revision: u64,
 }
 
+/// Bind group of the drawn swatches ([`WaterInk`]), made once per loaded texture.
+#[derive(Resource, Default)]
+struct WaterInkBindGpu(Option<(AssetId<Image>, BindGroup)>);
+
 pub fn register_water_field_draw(app: &mut App) {
     app.init_resource::<WaterFieldDrawGlobals>()
         .init_resource::<SurfaceWaterGpuField>()
         .init_resource::<SurfaceWaterGpuFieldMeta>()
         .add_plugins(ExtractResourcePlugin::<SurfaceWaterGpuFieldMeta>::default())
         .add_plugins(ExtractResourcePlugin::<WaterFieldDrawGlobals>::default())
+        .add_plugins(WaterInkPlugin)
         .add_systems(Update, sync_water_field_draw_globals);
 
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
@@ -84,11 +91,13 @@ pub fn register_water_field_draw(app: &mut App) {
     };
     render_app
         .init_resource::<WaterFieldDrawBindGpu>()
+        .init_gpu_resource::<WaterInkBindGpu>()
         .init_resource::<WaterFieldDrawGlobals>()
         .add_systems(RenderStartup, init_water_field_draw_pipeline)
         .add_systems(
             Render,
-            prepare_water_field_draw_bind_groups.in_set(RenderSystems::PrepareBindGroups),
+            (prepare_water_field_draw_bind_groups, prepare_water_ink_bind_group)
+                .in_set(RenderSystems::PrepareBindGroups),
         )
         .add_systems(
             Core2d,
@@ -151,6 +160,13 @@ fn init_water_field_draw_pipeline(
             ),
         ),
     );
+    let ink_layout = BindGroupLayoutDescriptor::new(
+        "water_ink_layout",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::FRAGMENT,
+            (texture_2d(TextureSampleType::Float { filterable: true }), sampler(SamplerBindingType::Filtering)),
+        ),
+    );
     let shader = asset_server.load(WATER_FIELD_WGSL);
     let pipelines = std::array::from_fn(|hdr| {
         let fmt = if hdr == 0 {
@@ -162,7 +178,7 @@ fn init_water_field_draw_pipeline(
             let samples = MSAA_SAMPLES[si];
             let desc = RenderPipelineDescriptor {
                 label: Some(Cow::Borrowed("water_field_surface")),
-                layout: vec![layout.clone()],
+                layout: vec![layout.clone(), ink_layout.clone()],
                 immediate_size: 0,
                 vertex: VertexState {
                     shader: shader.clone(),
@@ -213,7 +229,7 @@ fn init_water_field_draw_pipeline(
             pipeline_cache.queue_render_pipeline(desc)
         })
     });
-    commands.insert_resource(WaterFieldDrawPipeline { layout, pipelines });
+    commands.insert_resource(WaterFieldDrawPipeline { layout, ink_layout, pipelines });
 }
 
 fn prepare_water_field_draw_bind_groups(
@@ -271,6 +287,31 @@ fn prepare_water_field_draw_bind_groups(
     bind_gpu.revision = meta.revision;
 }
 
+fn prepare_water_ink_bind_group(
+    pipeline: Option<Res<WaterFieldDrawPipeline>>,
+    ink: Option<Res<WaterInk>>,
+    gpu_images: Res<RenderAssets<GpuImage>>,
+    render_device: Res<RenderDevice>,
+    pipeline_cache: Res<PipelineCache>,
+    mut bind: ResMut<WaterInkBindGpu>,
+) {
+    let (Some(pipeline), Some(ink)) = (pipeline, ink) else {
+        return;
+    };
+    let id = ink.image.id();
+    if bind.0.as_ref().is_some_and(|(made, _)| *made == id) {
+        return;
+    }
+    if let Some(gpu) = gpu_images.get(id) {
+        let group = render_device.create_bind_group(
+            "water_ink_bind_group",
+            &pipeline_cache.get_bind_group_layout(&pipeline.ink_layout),
+            &BindGroupEntries::sequential((&gpu.texture_view, &gpu.sampler)),
+        );
+        bind.0 = Some((id, group));
+    }
+}
+
 fn water_field_draw_pass(
     world: &World,
     view: ViewQuery<(
@@ -302,6 +343,9 @@ fn water_field_draw_pass(
     let Some(bg) = bind_gpu.bind_group.as_ref() else {
         return;
     };
+    let Some((_, ink)) = world.get_resource::<WaterInkBindGpu>().and_then(|b| b.0.as_ref()) else {
+        return;
+    };
     let pipeline_cache = world.resource::<PipelineCache>();
     let hdr = core2d_overlay_pipeline_hdr_index(extracted_view.target_format);
     let pid = pipeline.pipelines[hdr][msaa_index(msaa.samples())];
@@ -322,6 +366,7 @@ fn water_field_draw_pass(
     });
     pass.set_render_pipeline(p);
     pass.set_bind_group(0, bg, &[]);
+    pass.set_bind_group(1, ink, &[]);
     pass.draw(0..6, 0..1);
 }
 

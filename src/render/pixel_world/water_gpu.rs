@@ -60,6 +60,10 @@ pub struct WaterFieldMaterial3d {
     #[texture(3)]
     #[sampler(4)]
     pub bed: Handle<Image>,
+    /// Drawn swatches ([`crate::render::water_ink`]).
+    #[texture(5)]
+    #[sampler(6)]
+    pub ink: Option<Handle<Image>>,
     pub alpha_mode: AlphaMode,
 }
 
@@ -416,6 +420,7 @@ pub(crate) fn sync_pixel_world_gpu_water(
                 uniform: WaterField3dUniform::default(),
                 field: gpu.image.clone(),
                 bed: bed_image.clone(),
+                ink: None,
                 alpha_mode: AlphaMode::Blend,
             })
         })
@@ -496,6 +501,7 @@ pub(crate) fn update_pixel_world_water_material(
     gpu: Option<Res<SurfaceWaterGpuField>>,
     bed: Res<PixelWorldWaterBed>,
     sheet: Res<PixelWorldWaterSheet>,
+    ink: Option<Res<crate::render::water_ink::WaterInk>>,
     mut materials: ResMut<Assets<WaterFieldMaterial3d>>,
 ) {
     let (Some(gpu), Some(h), Some(bed_image)) = (gpu, sheet.material.as_ref(), bed.image.as_ref())
@@ -527,6 +533,9 @@ pub(crate) fn update_pixel_world_water_material(
     }
     if &m.bed != bed_image {
         m.bed = bed_image.clone();
+    }
+    if let Some(ink) = ink.filter(|i| m.ink.as_ref() != Some(&i.image)) {
+        m.ink = Some(ink.image.clone());
     }
 }
 
