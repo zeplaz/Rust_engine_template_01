@@ -1,6 +1,6 @@
 //! `WorldSubstrateRegistry` + paging/persist stubs (WSS-PLAN-002).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use bevy::math::DVec2;
 use bevy::prelude::*;
@@ -41,6 +41,8 @@ pub struct WorldSubstrateRegistry {
     pub chunks: ChunkSlab<WorldChunkState>,
     pub paging: ChunkPagingState,
     pub persist: SubstratePersistBook,
+    /// Chunks with a height delta waiting for the deformation tick.
+    pub(super) pending_deformation: HashSet<ChunkKey>,
 }
 
 impl Default for WorldSubstrateRegistry {
@@ -49,6 +51,7 @@ impl Default for WorldSubstrateRegistry {
             chunks: ChunkSlab::default(),
             paging: ChunkPagingState::default(),
             persist: SubstratePersistBook::default(),
+            pending_deformation: HashSet::new(),
         }
     }
 }
@@ -75,5 +78,22 @@ impl WorldSubstrateRegistry {
     #[must_use]
     pub fn len(&self) -> usize {
         self.chunks.len()
+    }
+
+    /// Queue a height change (metres) for one cell; applied once the chunk is resident.
+    /// False when the chunk or cell does not exist.
+    pub fn add_height_delta(&mut self, key: ChunkKey, cell: usize, delta_m: f32) -> bool {
+        let cells = self.chunks.get(key).map_or(0, |c| {
+            c.deformation.height_delta.len().min(c.terrain.height.len())
+        });
+        if cell >= cells {
+            return false;
+        }
+        let Some(chunk) = self.chunks.get_mut(key) else {
+            return false;
+        };
+        chunk.deformation.height_delta[cell] += delta_m;
+        self.pending_deformation.insert(key);
+        true
     }
 }

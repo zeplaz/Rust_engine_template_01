@@ -99,7 +99,8 @@ pub struct AtmosphereCoupling {
 
 #[derive(Clone, Debug, Default)]
 pub struct DeformationState {
-    pub height_delta: Vec<f32>,
+    /// Written through `WorldSubstrateRegistry::add_height_delta`, which marks the chunk pending.
+    pub(super) height_delta: Vec<f32>,
     pub compaction: Vec<f32>,
     pub landslide_risk: Vec<f32>,
     pub last_mutation_tick: u64,

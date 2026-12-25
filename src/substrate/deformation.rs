@@ -70,8 +70,15 @@ pub fn deformation_apply_tick_system(
     tick.height_delta_applied_max = 0.0;
     tick.compaction_delta_max = 0.0;
     let sim_tick = sim_tick.map(|t| t.0).unwrap_or(0);
-    let keys: Vec<ChunkKey> = registry.chunks.resident.iter().copied().collect();
+    // Read-only until there is work, so idle chunks and the registry stay unmarked.
+    let keys: Vec<ChunkKey> = registry
+        .pending_deformation
+        .iter()
+        .copied()
+        .filter(|key| registry.chunks.is_resident(*key))
+        .collect();
     for key in keys {
+        registry.pending_deformation.remove(&key);
         let Some(chunk) = registry.chunks.get_mut(key) else {
             continue;
         };
@@ -83,7 +90,64 @@ pub fn deformation_apply_tick_system(
 mod tests {
     use super::*;
     use crate::substrate::types::WorldChunkState;
+    use bevy::ecs::system::RunSystemOnce;
     use bevy::math::IVec2;
+
+    fn world_with_chunks(keys: &[ChunkKey]) -> World {
+        let mut registry = WorldSubstrateRegistry::default();
+        for &key in keys {
+            registry.chunks.insert(key, WorldChunkState::new_empty(key, 4));
+            registry.chunks.set_resident(key, true);
+        }
+        registry.chunks.dirty.clear();
+        let mut world = World::new();
+        world.insert_resource(State::new(BaseState::Simulation));
+        world.init_resource::<DeformationTickState>();
+        world.insert_resource(registry);
+        world
+    }
+
+    #[test]
+    fn untouched_chunk_is_not_marked_changed() {
+        let key = ChunkKey::new(0, 0);
+        let mut world = world_with_chunks(&[key]);
+
+        world.run_system_once(deformation_apply_tick_system).unwrap();
+
+        let registry = world.resource::<WorldSubstrateRegistry>();
+        assert!(!registry.chunks.dirty.contains(&key));
+    }
+
+    #[test]
+    fn added_delta_is_applied_once_and_only_to_its_chunk() {
+        let hit = ChunkKey::new(0, 0);
+        let idle = ChunkKey::new(1, 0);
+        let mut world = world_with_chunks(&[hit, idle]);
+        {
+            let mut registry = world.resource_mut::<WorldSubstrateRegistry>();
+            registry.chunks.clear_resident(hit);
+            assert!(registry.add_height_delta(hit, 1, 0.25));
+            assert!(!registry.add_height_delta(hit, 4, 0.25));
+        }
+
+        // A chunk that is paged out keeps its delta until it is resident again.
+        world.run_system_once(deformation_apply_tick_system).unwrap();
+        world
+            .resource_mut::<WorldSubstrateRegistry>()
+            .chunks
+            .set_resident(hit, true);
+        world.run_system_once(deformation_apply_tick_system).unwrap();
+        world.run_system_once(deformation_apply_tick_system).unwrap();
+
+        let registry = world.resource::<WorldSubstrateRegistry>();
+        let chunk = registry.chunks.get(hit).unwrap();
+        assert!((chunk.terrain.height[1] - 0.25).abs() < 1e-5);
+        assert!((chunk.deformation.compaction[1] - 0.025).abs() < 1e-5);
+        assert_eq!(chunk.deformation.height_delta[1], 0.0);
+        assert_eq!(chunk.version, 2);
+        assert_eq!(world.resource::<DeformationTickState>().cells_applied, 1);
+        assert!(!registry.chunks.dirty.contains(&idle));
+    }
 
     #[test]
     fn deformation_apply_moves_height_and_clears_delta() {
