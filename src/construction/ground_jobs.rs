@@ -1502,6 +1502,7 @@ mod tests {
             tiles: area(20, 0.5),
         });
         app.update();
+        app.insert_resource(LogisticsOrdersSnapshotRes(yard(vec![machine(1, false)])));
         let mut book = app.world_mut().resource_mut::<GroundJobBook>();
         book.dispatch(&yard(vec![machine(1, false)]), &MachineWorkRates::default(), 1.0);
         book.outbox.clear();
