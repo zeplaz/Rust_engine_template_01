@@ -3995,6 +3995,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/presentation/vehicle_grammar/validate.rs` → `pub fn validate_vehicle_grammar(`
 - **Hard Constraints (Bevy 0.20):** Every edit can be undone. Keyboard reach and readable contrast in both themes. The Studio writes no simulation numbers.
 - **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), The artist's path. Implements can be added, edited, nested and posed. Copy a vehicle makes a new family. Role and check panels sit on the page. Player check: copy a truck, reshape it, give it a role and see it in the game.
+- **Progress (2026-12-25):** In the repo with tests, not on the page yet: copying a vehicle, the parts tree (vehicle_tree.py), drag handles (vehicle_handles.py) and the pose strip (vehicle_pose_strip.py). Being assembled now: the page itself, with the role and checks panels and one Publish. Left after that: the operator tries it in the Studio.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_grammar
