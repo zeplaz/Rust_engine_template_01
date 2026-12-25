@@ -13,7 +13,9 @@ import hashlib
 import json
 import math
 import os
+import re
 import tempfile
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -61,7 +63,39 @@ def drafts_root() -> Path:
 
 
 def families() -> list[str]:
-    return sorted(p.stem for p in grammar_dir().glob("*.ron"))
+    """The game's vehicles and the drafts of new ones."""
+    return sorted({p.stem for p in grammar_dir().glob("*.ron")} | {p.stem for p in drafts_root().glob("*.json")})
+
+
+_ID_LENGTH = 32
+_DEVICES = {"con", "prn", "aux", "nul", *(f"{port}{n}" for port in ("com", "lpt") for n in range(1, 10))}
+
+
+def proposed_name(family: str) -> str:
+    """The name offered for a copy of ``family``: ``civ_truck_01`` gives ``Civ truck``."""
+    return label(re.sub(r"_\d+$", "", family))
+
+
+def copy_id(name: str) -> str:
+    """The file name a new vehicle called ``name`` gets. ``ValueError`` says why a name is refused."""
+    plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
+    slug = re.sub(r"[^a-z0-9]+", "_", plain).strip("_").lstrip("0123456789_")[:_ID_LENGTH].rstrip("_")
+    if not slug:
+        raise ValueError("Type a name with at least one letter.")
+    numbered = re.search(r"_\d\d$", slug)
+    base = slug[:-3] if numbered else slug
+    if base in _DEVICES:
+        raise ValueError(f"Windows keeps the name {base} for a device. Pick another.")
+    taken = {family.lower() for family in families()}
+    if slug in taken:
+        raise ValueError(f"There is already a vehicle or draft called {slug}.")
+    if numbered:
+        return slug
+    base = base[:_ID_LENGTH - 3].rstrip("_")
+    number = 1
+    while f"{base}_{number:02d}" in taken:
+        number += 1
+    return f"{base}_{number:02d}"
 
 
 # ---- RON -----------------------------------------------------------------------------------
@@ -371,7 +405,7 @@ class VehicleDocument(UndoDocument):
     def __init__(self, data: dict, *, source: str, draft: bool = False):
         super().__init__(data)
         self.family = data["family_id"]
-        self.source = source  # sha256 of the published file this work started from.
+        self.source = source  # sha256 of the published file this work started from; "" for a new copy.
         self.published = parse(self.path.read_text(encoding="utf-8")) if self.path.is_file() else {}
         self._saved = json.dumps(self.value)
         self.from_draft = draft
@@ -398,12 +432,26 @@ class VehicleDocument(UndoDocument):
         return cls(parse(text.decode("utf-8")), source=_sha(text))
 
     @property
+    def new_file(self) -> bool:
+        """A copy that was never published."""
+        return not self.source
+
+    def copy(self, name: str) -> "VehicleDocument":
+        """This vehicle as shown, unsaved edits included, saved as the draft of a new one."""
+        data = {**self.value, "family_id": copy_id(name)}
+        other = type(self)(data, source="")
+        other.save_draft()
+        return other
+
+    @property
     def dirty(self) -> bool:
         return json.dumps(self.value) != self._saved
 
     @property
     def changed_elsewhere(self) -> bool:
         """The game's file is no longer the one this work started from."""
+        if self.new_file:
+            return self.path.is_file()
         return not self.path.is_file() or _sha(self.path.read_bytes()) != self.source
 
     # ---- edits ---------------------------------------------------------------------------
@@ -538,6 +586,8 @@ class VehicleDocument(UndoDocument):
 
     def changes(self) -> list[str]:
         """What publishing would alter, in reading order."""
+        if not self.published:
+            return [f"New vehicle: {self.family}"]
         out = []
 
         def walk(old, new, path):
@@ -565,9 +615,11 @@ class VehicleDocument(UndoDocument):
         self.from_draft = True
         return self.draft_path
 
-    def discard_draft(self) -> "VehicleDocument":
-        """Forget the draft and return the game's own version."""
+    def discard_draft(self) -> "VehicleDocument | None":
+        """Forget the draft and return the game's own version; ``None`` when that deletes a new copy."""
         self.draft_path.unlink(missing_ok=True)
+        if self.new_file and not self.path.is_file():
+            return None
         return type(self).open(self.family)
 
     def publish(self, *, replace_newer: bool = False) -> Path:
