@@ -308,6 +308,26 @@ pub fn debris_blocks_route_edge(
     debris.blocks_key(&meta.head_key) || debris.blocks_key(&meta.tail_key)
 }
 
+/// A road node this close (tiles) to a deck line stands on the deck, not on the bank.
+const DECK_NODE_TILES: f32 = 0.25;
+
+/// Whether every rubble or crater tile at this edge's ends lies under a bridge deck: it is in the
+/// river bed, not on the road. What a strike does to the deck itself is in its sections.
+fn debris_is_under_deck(
+    debris: Option<&super::debris_block::DebrisRouteBlockBook>,
+    bridges: Option<&crate::construction::bridges::BridgeBook>,
+    directory: Option<&TransportEdgeDirectory>,
+    id: TransportEdgeId,
+) -> bool {
+    let (Some(debris), Some(book), Some(meta)) = (debris, bridges, directory.and_then(|d| d.by_edge.get(&id))) else {
+        return false;
+    };
+    [&meta.head_key, &meta.tail_key].into_iter().filter(|key| debris.blocks_key(key)).all(|key| {
+        parse_tile_xy(key)
+            .is_some_and(|n| book.bridges.iter().any(|b| b.distance_to(tile_centre(n)) < DECK_NODE_TILES))
+    })
+}
+
 /// Hard block when head or tail tile is in the flood book (DF-9).
 #[must_use]
 pub fn flood_blocks_route_edge(
@@ -342,7 +362,8 @@ pub fn route_edge_cost_with_nav(
     let bridge = bridge_edge_state(bridges, directory, id);
     if bridge == Some(crate::construction::bridges::BridgeEdgeState::Closed)
         || (bridge.is_none() && flood_blocks_route_edge(flood, directory, id))
-        || debris_blocks_route_edge(debris, directory, id)
+        || (debris_blocks_route_edge(debris, directory, id)
+            && !(bridge.is_some() && debris_is_under_deck(debris, bridges, directory, id)))
     {
         return f32::INFINITY;
     }
@@ -657,11 +678,15 @@ impl TruckRoadNetwork<'_> {
         (cap.is_finite() && cap > 0.0).then_some(cap)
     }
 
+    /// Closed by flood water.
+    pub fn tile_flooded(&self, tile: IVec2) -> bool {
+        self.blocks.flood.as_deref().is_some_and(|b| b.blocks_key(&format!("t{}_{}", tile.x, tile.y)))
+    }
+
     /// Additional hard blockers for off-road/access spans (the off-road field handles walls).
     pub fn tile_hard_blocked(&self, tile: IVec2) -> bool {
         let key = format!("t{}_{}", tile.x, tile.y);
-        self.blocks.flood.as_deref().is_some_and(|b| b.blocks_key(&key))
-            || self.blocks.debris.as_deref().is_some_and(|b| b.blocks_key(&key))
+        self.tile_flooded(tile) || self.blocks.debris.as_deref().is_some_and(|b| b.blocks_key(&key))
     }
 
     /// Directory write generation detects equal-count topology replacements; closed IDs avoid
@@ -2033,6 +2058,37 @@ mod nav10_tests {
         assert!(cost.is_infinite(), "rubble edge must hard-block");
         debris.blocked.clear();
         assert!(!debris_blocks_route_edge(Some(&debris), Some(&directory), e));
+    }
+
+    #[test]
+    fn a_crater_in_the_river_bed_does_not_close_the_deck_above_it() {
+        use super::super::debris_block::DebrisRouteBlockBook;
+        use crate::construction::bridges::{BridgeBook, BridgeRecord};
+        let mut directory = TransportEdgeDirectory::default();
+        let e = TransportEdgeId(9);
+        directory.by_edge.insert(e, road("t1_0", "t2_0"));
+        let mut bridges = BridgeBook::default();
+        bridges.bridges.push(BridgeRecord {
+            segment_id: 0,
+            a: Vec2::new(2.0, 0.5),
+            b: Vec2::new(5.0, 0.5),
+            bridge_type: crate::infrastructure::bridge_types::BridgeType::Bailey,
+            deck_m: 0.0,
+            sections: Vec::new(),
+            overtopped: false,
+            peak_load: 0.0,
+            rail: false,
+            is_overpass: false,
+        });
+        let cost = |tile: &str, bridges: &BridgeBook| {
+            let mut debris = DebrisRouteBlockBook::default();
+            debris.blocked.insert(tile.into());
+            route_edge_cost_with_nav(None, None, None, Some(&directory), None, Some(&debris), Some(bridges), None, 0, e)
+        };
+        assert!(cost("t2_0", &bridges).is_finite(), "node on the deck");
+        assert!(cost("t1_0", &bridges).is_infinite(), "node on the bank");
+        bridges.bridges[0].overtopped = true;
+        assert!(cost("t2_0", &bridges).is_infinite(), "closed bridge");
     }
 }
 

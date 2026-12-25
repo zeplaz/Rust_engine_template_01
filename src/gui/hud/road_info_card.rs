@@ -31,7 +31,7 @@ use crate::gui::style::widgets::{
 };
 use crate::strategic::BuildSiteTile;
 use crate::systems::transport::TransportEdgeDirectory;
-use crate::economy::logistics::debris_block::DebrisRouteBlockBook;
+use crate::construction::road_look::RoadLookReads;
 use crate::entities::components::Waypoints;
 use crate::gui::front_controls::{build_tool_blocks_front_orders, FrontMapCursor, SelectedFormation};
 use crate::gui::hud::simulation_pointer_gate::{simulation_tool_pointer, SimulationMapPointerGate, SimulationToolPointer};
@@ -40,7 +40,6 @@ use crate::gui::style::{CmdUiMonoFont, UiPalette};
 use crate::gui::WorldPresentationMode;
 use crate::presentation::TruckPresentation;
 use crate::render::pixel_world::PixelWorldRoadSurface;
-use crate::systems::water::FloodRouteBlockBook;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 /// Half the drawn ribbon width (tiles) added to the click radius.
@@ -106,8 +105,7 @@ pub fn sync_road_report_system(
     roads: Res<CorridorNetwork>,
     mode: Option<Res<WorldPresentationMode>>,
     surface: Option<Res<PixelWorldRoadSurface>>,
-    flood: Option<Res<FloodRouteBlockBook>>,
-    debris: Option<Res<DebrisRouteBlockBook>>,
+    state: RoadLookReads,
     trucks: Query<&Waypoints, With<TruckPresentation>>,
     mut report: ResMut<HudRoadReport>,
 ) {
@@ -135,11 +133,9 @@ pub fn sync_road_report_system(
                         s.0.iter().any(|g| g.deck.is_some() && on_span(g.a) && on_span(g.b))
                     }
                 });
-            let key = |t: IVec2| format!("t{}_{}", t.x, t.y);
-            let (ka, kb) = (key(a), key(b));
-            let flooded = flood.as_deref().is_some_and(|f| f.blocks_key(&ka) || f.blocks_key(&kb));
-            let rubble = debris.as_deref().is_some_and(|d| d.blocks_key(&ka) || d.blocks_key(&kb));
-            let condition = match (flooded, rubble) {
+            // Same reading as the drawn road: debris under an open bridge deck does not close it.
+            let now = state.state(tile_of(a), tile_of(b), tier);
+            let condition = match (now.flooded, now.blocked) {
                 (true, true) => "BLOCKED: flooded + debris",
                 (true, false) => "BLOCKED: flooded",
                 (false, true) => "BLOCKED: debris / crater",

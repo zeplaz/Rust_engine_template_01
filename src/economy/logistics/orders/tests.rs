@@ -2689,6 +2689,21 @@ fn managed_road_truck_drives_off_ground_that_closes_under_it() {
     deliver_without_jumping(&mut app, vehicle, order, &[]);
 }
 
+/// The dam run of 2026-12-24: a loaded truck stood 12,000 ticks on the one tile rubble had closed.
+#[test]
+fn managed_road_truck_drives_off_the_rubble_it_stands_on() {
+    use crate::economy::logistics::debris_block::DebrisRouteBlockBook;
+    use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY as M;
+    use bevy::math::Vec2;
+    let (mut app, vehicle, order, trip) = loaded_offroad_truck(5.0);
+    let at = (Vec2::from_array(trip.confirmed_pose_m()) / M).floor().as_ivec2();
+    let mut debris = DebrisRouteBlockBook::default();
+    debris.revision = 1;
+    debris.blocked.insert(format!("t{}_{}", at.x, at.y));
+    app.insert_resource(debris);
+    deliver_without_jumping(&mut app, vehicle, order, &[]);
+}
+
 /// The road lab run of 2026-12-22: finished road works vanish as sites, their trucks were booked
 /// back to the depot and jumped there (up to 1.5 km). They drive back from where they stopped.
 #[test]

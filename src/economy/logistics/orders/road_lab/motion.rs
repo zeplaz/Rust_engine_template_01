@@ -123,8 +123,14 @@ fn awaiting_delivery(app: &App) -> u32 {
 
 fn stable_motion(fleet: usize) {
     let (mut app, ids) = app(fleet, true);
-    // Trucks leave the depot one at a time, so a bigger fleet needs a longer window.
-    let window = 1200 + 2 * fleet as u64;
+    // Trucks leave the depot one at a time: each waits until the one ahead has cleared the exit
+    // gap at the speed of the first stretch, the off-road ramp at the gate (1 s ticks).
+    let gate_mps = crate::infrastructure::road_tier_table().offroad_speed_mps()
+        / crate::economy::logistics::routes::OFFROAD_WINDING;
+    let gap_m = app.world().resource::<LogisticsOrderSimRes>().sim.config.road_exit_gap_m;
+    let gate_ticks = (gap_m / gate_mps).ceil() as u64;
+    // Plus room for the last truck to load, drive the bypass (about 200 s) and unload.
+    let window = 1200 + gate_ticks * fleet as u64;
     let case = format!("stable_bypass_{fleet}");
     let replay = if fleet == 16 {
         "road_lab_scale_stable_motion -- --nocapture".to_string()

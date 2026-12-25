@@ -349,6 +349,7 @@ pub(crate) fn publish_street_lamp_corridors(
     condition: Option<Res<RoadConditionBook>>,
     flood: Option<Res<crate::systems::water::FloodRouteBlockBook>>,
     debris: Option<Res<crate::economy::logistics::debris_block::DebrisRouteBlockBook>>,
+    bridges: Option<Res<crate::construction::bridges::BridgeBook>>,
     mut out: ResMut<StreetLampCorridorBook>,
 ) {
     let mut rows = Vec::new();
@@ -367,8 +368,9 @@ pub(crate) fn publish_street_lamp_corridors(
             )
         });
         let blocked = id.is_some_and(|e| {
-            crate::economy::logistics::routes::debris_blocks_route_edge(
+            crate::construction::road_look::debris_closes_road(
                 debris.as_deref(),
+                bridges.as_deref(),
                 directory.as_deref(),
                 e,
             )
@@ -587,6 +589,51 @@ mod tests {
         let dry = corridor(0.0, false, false, false);
         assert!(lamp_forced_dark(&dry, StreetLampFixture::Standing, 0, 1.0, 10, 0.25, Some((18, 6))));
         assert!(!lamp_forced_dark(&dry, StreetLampFixture::Standing, 0, 1.0, 22, 0.25, Some((18, 6))));
+    }
+
+    #[test]
+    fn a_crater_darkens_lamps_only_where_trucks_cannot_pass() {
+        use crate::construction::bridges::{BridgeBook, BridgeRecord};
+        use crate::economy::logistics::debris_block::DebrisRouteBlockBook;
+        use crate::systems::transport::{TransportEdgeId, TransportEdgeMeta};
+        use bevy::ecs::system::RunSystemOnce;
+
+        fn blocked(world: &mut World) -> bool {
+            world.run_system_once(publish_street_lamp_corridors).unwrap();
+            world.resource::<StreetLampCorridorBook>().rows[0].blocked
+        }
+        let mut world = World::new();
+        let mut seg = corridor(0.0, false, false, false).seg;
+        seg.tile_a = IVec2::new(1, 0);
+        seg.tile_b = IVec2::new(2, 0);
+        world.insert_resource(PixelWorldRoadSurface(vec![seg]));
+        world.init_resource::<StreetLampCorridorBook>();
+        let mut directory = TransportEdgeDirectory::default();
+        let meta = TransportEdgeMeta { head_key: "t1_0".into(), tail_key: "t2_0".into(), ..default() };
+        directory.by_edge.insert(TransportEdgeId(9), meta);
+        world.insert_resource(directory);
+        let mut debris = DebrisRouteBlockBook::default();
+        debris.blocked.insert("t2_0".into());
+        world.insert_resource(debris);
+        assert!(blocked(&mut world), "ordinary road");
+
+        let mut bridges = BridgeBook::default();
+        bridges.bridges.push(BridgeRecord {
+            segment_id: 0,
+            a: Vec2::new(2.0, 0.5),
+            b: Vec2::new(5.0, 0.5),
+            bridge_type: crate::infrastructure::bridge_types::BridgeType::Bailey,
+            deck_m: 0.0,
+            sections: Vec::new(),
+            overtopped: false,
+            peak_load: 0.0,
+            rail: false,
+            is_overpass: false,
+        });
+        world.insert_resource(bridges);
+        assert!(!blocked(&mut world), "crater under an open deck");
+        world.resource_mut::<BridgeBook>().bridges[0].overtopped = true;
+        assert!(blocked(&mut world), "closed deck");
     }
 
     #[test]

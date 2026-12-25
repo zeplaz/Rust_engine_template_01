@@ -152,7 +152,7 @@ const ESCAPE_MUL: f32 = 0.2;
 
 /// Speed off-road from where the truck stands to `b`. Only the ground ahead counts: a wall on the
 /// part already driven cannot hold it. Ground that closed under the truck may be left (slowly) but
-/// not entered again. Flood water and rubble still hold it.
+/// not entered again, and so may the one tile of rubble it stands on. Flood water still holds it.
 fn forward_offroad_cap(planner: &TruckLegPlanner, origin: Vec2, b: Vec2) -> Option<f32> {
     // Backing off a broken bridge: the deck carries it to the bank, whatever is below.
     if planner.roads.bridge_way_off(origin) == Some(b) {
@@ -161,9 +161,11 @@ fn forward_offroad_cap(planner: &TruckLegPlanner, origin: Vec2, b: Vec2) -> Opti
     let field = planner.offroad.as_deref().filter(|f| !f.is_empty())?;
     let start = origin.floor().as_ivec2();
     let on_wall = field.mul_at(start) <= 0.0;
+    // Rubble that fell where the truck stands: every way off starts on it.
+    let on_rubble = planner.roads.tile_hard_blocked(start) && !planner.roads.tile_flooded(start);
     let mut left_wall = !on_wall;
     let open = cells_open(origin, b, |p| {
-        if planner.roads.tile_hard_blocked(p) { return false; }
+        if planner.roads.tile_hard_blocked(p) && !(on_rubble && p == start) { return false; }
         let clear = field.mul_at(p) > 0.0;
         // Walls next to the start are the patch the truck is leaving.
         let near_start = (p - start).abs().max_element() <= ESCAPE_RADIUS_TILES;
@@ -171,7 +173,7 @@ fn forward_offroad_cap(planner: &TruckLegPlanner, origin: Vec2, b: Vec2) -> Opti
         clear || (on_wall && near_start && !left_wall)
     });
     if !open || (on_wall && field.mul_at(b.floor().as_ivec2()) <= 0.0) { return None; }
-    let mul = if on_wall { ESCAPE_MUL } else {
+    let mul = if on_wall || on_rubble { ESCAPE_MUL } else {
         field.line_mul(origin, b).max(crate::systems::navigation::offroad_speed::MIN_PASSABLE_MUL)
     };
     let cap = crate::infrastructure::road_tier_table().offroad_speed_mps() * mul;

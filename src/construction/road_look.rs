@@ -325,12 +325,27 @@ pub fn wear_tiles(wear: &std::collections::HashMap<IVec2, f32>, passes_to_form: 
         .collect()
 }
 
+/// Debris closes this stretch to trucks, by the routes' own rule: rubble or a crater under an open
+/// bridge deck does not. Only stretches with debris at an end pay for the route check.
+#[must_use]
+pub(crate) fn debris_closes_road(
+    debris: Option<&crate::economy::logistics::debris_block::DebrisRouteBlockBook>,
+    bridges: Option<&crate::construction::bridges::BridgeBook>,
+    directory: Option<&crate::systems::transport::TransportEdgeDirectory>,
+    id: crate::systems::transport::TransportEdgeId,
+) -> bool {
+    use crate::economy::logistics::routes::{debris_blocks_route_edge, route_edge_cost_with_nav};
+    debris_blocks_route_edge(debris, directory, id)
+        && route_edge_cost_with_nav(None, None, None, directory, None, debris, bridges, None, 0, id).is_infinite()
+}
+
 /// Road condition inputs (read only; each owner publishes its own).
 #[derive(SystemParam)]
 pub struct RoadLookReads<'w, 's> {
     directory: Option<Res<'w, crate::systems::transport::TransportEdgeDirectory>>,
     flood: Option<Res<'w, crate::systems::water::FloodRouteBlockBook>>,
     debris: Option<Res<'w, crate::economy::logistics::debris_block::DebrisRouteBlockBook>>,
+    bridges: Option<Res<'w, crate::construction::bridges::BridgeBook>>,
     flow: Option<Res<'w, crate::economy::logistics::road_flow::RoadFlowBook>>,
     wear: Option<Res<'w, crate::economy::logistics::track_wear::TrackWearBook>>,
     condition: Option<Res<'w, crate::economy::logistics::road_condition::RoadConditionBook>>,
@@ -344,7 +359,7 @@ impl RoadLookReads<'_, '_> {
         let dir = self.directory.as_deref();
         let id = dir.and_then(|d| super::find_edge_id_for_segment(d, a, b));
         let flooded = id.is_some_and(|id| crate::economy::logistics::routes::flood_blocks_route_edge(self.flood.as_deref(), dir, id));
-        let blocked = id.is_some_and(|id| crate::economy::logistics::routes::debris_blocks_route_edge(self.debris.as_deref(), dir, id));
+        let blocked = id.is_some_and(|id| debris_closes_road(self.debris.as_deref(), self.bridges.as_deref(), dir, id));
         let congested = id.is_some_and(|id| self.flow.as_deref().and_then(|f| f.by_edge.get(&id)).is_some_and(|f| f.vc() > 0.8));
         let unpaved = matches!(tier, RoadTier::Track | RoadTier::Dirt | RoadTier::Gravel);
         let muddy = unpaved && {
@@ -405,6 +420,45 @@ mod tests {
         assert_eq!(rails, 2);
         assert!(sleepers >= 8, "a sleeper every half tile: {sleepers}");
         assert!(!lines[0].look.overlay, "the ballast bed is the base line (bridges hang off it)");
+    }
+
+    #[test]
+    fn a_crater_blocks_the_drawn_road_only_where_trucks_cannot_pass() {
+        use crate::construction::bridges::{BridgeBook, BridgeRecord};
+        use crate::economy::logistics::debris_block::DebrisRouteBlockBook;
+        use crate::systems::transport::{TransportEdgeDirectory, TransportEdgeId, TransportEdgeMeta};
+        use bevy::ecs::system::RunSystemOnce;
+
+        fn drawn(look: RoadLookReads) -> bool {
+            look.state(BuildSiteTile { x: 1, z: 0 }, BuildSiteTile { x: 2, z: 0 }, RoadTier::Paved).blocked
+        }
+        let mut world = World::new();
+        let mut directory = TransportEdgeDirectory::default();
+        let meta = TransportEdgeMeta { head_key: "t1_0".into(), tail_key: "t2_0".into(), ..default() };
+        directory.by_edge.insert(TransportEdgeId(9), meta);
+        world.insert_resource(directory);
+        let mut debris = DebrisRouteBlockBook::default();
+        debris.blocked.insert("t2_0".into());
+        world.insert_resource(debris);
+        assert!(world.run_system_once(drawn).unwrap(), "ordinary road");
+
+        let mut bridges = BridgeBook::default();
+        bridges.bridges.push(BridgeRecord {
+            segment_id: 0,
+            a: Vec2::new(2.0, 0.5),
+            b: Vec2::new(5.0, 0.5),
+            bridge_type: crate::infrastructure::bridge_types::BridgeType::Bailey,
+            deck_m: 0.0,
+            sections: Vec::new(),
+            overtopped: false,
+            peak_load: 0.0,
+            rail: false,
+            is_overpass: false,
+        });
+        world.insert_resource(bridges);
+        assert!(!world.run_system_once(drawn).unwrap(), "crater under an open deck");
+        world.resource_mut::<BridgeBook>().bridges[0].overtopped = true;
+        assert!(world.run_system_once(drawn).unwrap(), "closed deck");
     }
 
     #[test]

@@ -507,6 +507,17 @@ pub struct LogisticsOrderSim {
     /// Flood wear per truck (0..1, 1 = ruined); a missing row is a sound truck.
     #[serde(default)]
     pub vehicle_flood_wear: BTreeMap<VehicleId, f32>,
+    /// Driving trucks that wait short of water, published by
+    /// [`super::vehicle_flood::apply_order_sim_vehicle_flood_system`]. Not persisted.
+    #[serde(skip)]
+    pub vehicle_water_wait: BTreeSet<VehicleId>,
+    /// Orders whose free trucks are all cut off from the pickup, as of the last allocation; fleet
+    /// growth reads it from the snapshot. Not persisted.
+    #[serde(skip)]
+    pub pickup_cut: BTreeSet<OrderId>,
+    /// Trucks whose job ended out on the road: they go home from where they stand, however near.
+    #[serde(default)]
+    left_on_road: BTreeSet<VehicleId>,
     /// Lost parts per truck; a missing row is a sound truck.
     #[serde(default)]
     pub truck_damage: BTreeMap<VehicleId, TruckDamage>,
@@ -1261,6 +1272,7 @@ impl LogisticsOrderSim {
     /// Release a vehicle whose cargo is not yet on board; undo reservations. A train already out
     /// on the line runs back along it to the yard it left.
     fn abort_unloaded_trip(&mut self, vid: VehicleId) {
+        self.note_left_on_road(vid);
         let Some(v) = self.vehicles.get_mut(&vid) else {
             return;
         };
@@ -1289,6 +1301,17 @@ impl LogisticsOrderSim {
         if let Some(o) = self.orders.get_mut(&a.order) {
             o.stats.in_flight = o.stats.in_flight.saturating_sub(a.load);
             o.stats.trips_in_flight = o.stats.trips_in_flight.saturating_sub(1);
+        }
+    }
+
+    /// Call before a job's trip is dropped: a truck that has driven some of it is out on the road,
+    /// not parked at the site it was booked from.
+    fn note_left_on_road(&mut self, vid: VehicleId) {
+        let out = self.vehicles.get(&vid).is_some_and(|v| {
+            !v.mode.is_rail() && v.road_trip.as_ref().is_some_and(|t| t.prior_driven_m + t.driven_m > 0.0)
+        });
+        if out {
+            self.left_on_road.insert(vid);
         }
     }
 
@@ -1390,6 +1413,7 @@ impl LogisticsOrderSim {
                 let loaded = self.vehicles[&vid].phase.is_loaded();
                 if loaded {
                     // Cargo on board with nowhere to go: written off.
+                    self.note_left_on_road(vid);
                     let v = self.vehicles.get_mut(&vid).expect("listed");
                     let a = v.assignment.take().expect("filtered");
                     v.phase = VehiclePhase::Idle;
@@ -1470,6 +1494,8 @@ impl LogisticsOrderSim {
         let after = self.config.idle_return_ticks;
         let vehicles = &self.vehicles;
         self.idle_ticks.retain(|id, _| vehicles.get(id).is_some_and(|v| matches!(v.phase, VehiclePhase::Idle)));
+        // A new job takes it from where it stands.
+        self.left_on_road.retain(|id| vehicles.get(id).is_some_and(|v| matches!(v.phase, VehiclePhase::Idle)));
         if after == 0 {
             return;
         }
@@ -1479,14 +1505,16 @@ impl LogisticsOrderSim {
                 continue;
             }
             // At home, unless its job site vanished and left it standing out on the road.
-            let at_home = v.at == v.home && !match travel.road_plan(v.home, v.home) {
+            // One left out on the road does not wait for a job there.
+            let left_out = self.left_on_road.contains(&v.id);
+            let at_home = !left_out && v.at == v.home && !match travel.road_plan(v.home, v.home) {
                 RoadPlan::Pending { origin_m: Some(m) } | RoadPlan::Cut { origin_m: Some(m) } => v.stands_away_from(m).is_some(),
                 _ => false,
             };
             if at_home || !self.sites.contains_key(&v.home) {
                 continue;
             }
-            let idle = self.idle_ticks.entry(v.id).or_insert(0);
+            let idle = self.idle_ticks.entry(v.id).or_insert(if left_out { after - 1 } else { 0 });
             *idle += 1;
             if *idle >= after {
                 *idle = 0; // no way home right now: ask again after another wait
@@ -1498,6 +1526,7 @@ impl LogisticsOrderSim {
         for (vid, ticks) in leaving {
             self.vehicles.get_mut(&vid).expect("listed").phase = VehiclePhase::Returning(Leg::new(ticks));
             let _ = self.advance_road_vehicle(vid, travel, false);
+            self.left_on_road.remove(&vid);
         }
     }
 
@@ -1601,6 +1630,7 @@ impl LogisticsOrderSim {
     /// `Some` denotes managed road motion; `true` permits arrival this tick.
     fn advance_road_vehicle(&mut self, vid: VehicleId, travel: &dyn TravelModel, step: bool) -> Option<bool> {
         use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+        let left_out = self.left_on_road.contains(&vid);
         let v = self.vehicles.get_mut(&vid)?;
         if v.unknown_legacy_held { return Some(false); }
         if v.mode.is_rail() {
@@ -1618,7 +1648,13 @@ impl LogisticsOrderSim {
                 RoadPlan::Pending { origin_m } | RoadPlan::Cut { origin_m } => *origin_m,
                 _ => None,
             };
-            site_m.and_then(|m| super::model::stands_away(v.stands_m, m))?;
+            site_m.and_then(|m| {
+                if left_out {
+                    v.stands_m.filter(|s| (s[0] - m[0]).hypot(s[1] - m[1]) > LEG_START_SNAP_M)
+                } else {
+                    super::model::stands_away(v.stands_m, m)
+                }
+            })?;
         }
         if matches!(plan, RoadPlan::Unmanaged) && v.road_trip.is_none() {
             return None;
@@ -1725,6 +1761,11 @@ impl LogisticsOrderSim {
         }
         trip.held = false;
         trip.hold_reason = None;
+        if self.vehicle_water_wait.contains(&vid) {
+            trip.held = true;
+            trip.hold_reason = Some(super::suffix::SuffixFailure::BlockedSuffix);
+            return Some(false);
+        }
         if !step {
             return Some(false);
         }
@@ -2348,6 +2389,7 @@ impl LogisticsOrderSim {
     }
 
     fn allocate(&mut self, travel: &dyn TravelModel) {
+        self.pickup_cut.clear();
         // Deterministic service order: weight desc, then id asc.
         let mut ranked: Vec<(u32, OrderId)> = self
             .orders
@@ -2420,9 +2462,14 @@ impl LogisticsOrderSim {
                 let Some((at, vid, deadhead)) =
                     self.pick_from_pool(&pool, owner, class, (source, sink), travel)
                 else {
+                    let cut = self.has_free_truck(&pool, owner, class);
+                    // A trip only rail can make is no case for a new truck.
+                    if cut && travel.travel_ticks(source, sink, 1.0).is_some() {
+                        self.pickup_cut.insert(id);
+                    }
                     reason.insert(
                         id,
-                        Some(if self.has_free_truck(&pool, owner, class) {
+                        Some(if cut {
                             // Trucks are free, but the road to the pickup is cut for all of them.
                             WaitReason::Unreachable
                         } else if compatible.contains(&(owner, class)) {

@@ -263,6 +263,8 @@ pub struct LogisticsOrdersSnapshot {
     pub cancel_refused: BTreeMap<OrderId, &'static str>,
     /// Orders auto supply made; all others were made by hand.
     pub auto_made: std::collections::BTreeSet<OrderId>,
+    /// Orders no free truck can reach the pickup of ([`LogisticsOrderSim::pickup_cut`]).
+    pub pickup_cut: std::collections::BTreeSet<OrderId>,
 }
 
 /// Player wording for [`LogisticsOrderSim::uncancellable_orders`].
@@ -384,6 +386,7 @@ pub fn build_snapshot_with_forecast(
         tick: sim.tick,
         cancel_refused: sim.uncancellable_orders().map(|id| (id, CANCEL_HELD_REASON)).collect(),
         auto_made: sim.orders.values().filter(|o| o.auto_made).map(|o| o.id).collect(),
+        pickup_cut: sim.pickup_cut.clone(),
         ..Default::default()
     };
 
