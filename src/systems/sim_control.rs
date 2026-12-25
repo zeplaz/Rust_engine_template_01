@@ -23,6 +23,10 @@
 //! Pause hotkey: [`crate::gui::InputBindings::toggle_simulation_pause`] (Options → key bindings).
 //! Single-step hotkey while paused: [`crate::gui::InputBindings::step_simulation_paused`].
 //!
+//! **Single step:** a queued step is latched in `First` ([`latch_sim_step`]), so every system in
+//! that frame sees a running sim, whatever its schedule or order, and the next frame is paused
+//! again.
+//!
 //! **Schedule:** [`SimControlSystemSet`] — transport and other gameplay should run **after**
 //! [`SimControlSystemSet::AdvanceSimTick`] (see `TransportSimulationPlugin`).
 
@@ -39,6 +43,8 @@ use crate::systems::sim_frame_delta::clamp_sim_frame_delta_secs;
 /// Ordering hooks for cross-plugin dependencies on `Update`.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SimControlSystemSet {
+    /// `First`, after Bevy time: decide whether this whole frame is a single step.
+    LatchStep,
     /// Pause / step input before tick advances the same frame.
     ApplyOperatorInput,
     /// `SimTick` + `steps_remaining`; systems that read `SimControlState` for gameplay dt should run after this.
@@ -49,8 +55,11 @@ pub enum SimControlSystemSet {
 #[derive(Resource, Debug, Clone)]
 pub struct SimControlState {
     pub paused: bool,
-    /// One-shot ticks consumed even while `paused`.
+    /// Single steps queued and not yet started; one starts per paused frame.
     pub steps_remaining: u32,
+    /// Set while the current frame is a single step: the factor that turns this frame's delta
+    /// into one sim step. Sole writer [`Self::begin_frame`].
+    pub(crate) step_dt_scale: Option<f32>,
     /// 1.0 = real-time. Read by sim systems that want to scale `Time::delta_secs()`.
     pub speed: f32,
     /// Sim seconds in one day on the game clock (HUD, sun, sky, lamps). Operator option and
@@ -60,7 +69,13 @@ pub struct SimControlState {
 
 impl Default for SimControlState {
     fn default() -> Self {
-        Self { paused: false, steps_remaining: 0, speed: 1.0, day_length_secs: SIM_DAY_LENGTH_DEFAULT_SECS }
+        Self {
+            paused: false,
+            steps_remaining: 0,
+            step_dt_scale: None,
+            speed: 1.0,
+            day_length_secs: SIM_DAY_LENGTH_DEFAULT_SECS,
+        }
     }
 }
 
@@ -87,13 +102,29 @@ impl SimControlState {
     /// continues (DBG-06).
     #[inline]
     pub fn should_tick(&self) -> bool {
-        !self.paused || self.steps_remaining > 0
+        !self.paused || self.step_dt_scale.is_some()
     }
 
-    /// Effective dt scaler for **gameplay** systems only. Returns 0.0 when fully paused.
+    /// Effective dt scaler for **gameplay** systems only. Returns 0.0 when fully paused. In a
+    /// single-step frame, frame delta times this is one sim step, whatever the speed.
     #[inline]
     pub fn dt_scale(&self) -> f32 {
-        if self.should_tick() { self.speed.max(0.0) } else { 0.0 }
+        match (self.paused, self.step_dt_scale) {
+            (false, _) => self.speed.max(0.0),
+            (true, Some(step)) => step,
+            (true, None) => 0.0,
+        }
+    }
+
+    /// Start a frame of `frame_secs`: take one queued step if paused. Steps still queued when the
+    /// sim runs again are dropped.
+    pub fn begin_frame(&mut self, frame_secs: f32) {
+        let step = self.paused && self.steps_remaining > 0;
+        self.steps_remaining = if step { self.steps_remaining - 1 } else if self.paused { self.steps_remaining } else { 0 };
+        self.step_dt_scale = step.then(|| {
+            let step_secs = SIM_STEP_MICROS as f32 / 1_000_000.0;
+            if frame_secs > 0.0 { step_secs / frame_secs } else { 1.0 }
+        });
     }
 
     /// Queue single-step ticks consumed while paused (scenario `SimAdvance`, diagnostics step).
@@ -644,6 +675,8 @@ impl Plugin for SimControlPlugin {
             .add_plugins(crate::systems::sim_frame_delta::SimFrameDeltaPlugin);
         ensure_sim_step_clock(app);
         app
+            .configure_sets(First, SimControlSystemSet::LatchStep.after(bevy::time::TimeSystems))
+            .add_systems(First, latch_sim_step.in_set(SimControlSystemSet::LatchStep))
             .configure_sets(
                 Update,
                 (
@@ -720,11 +753,19 @@ fn keyboard_toggle_pause(
     }
 }
 
+/// Latch this frame's single step before any schedule that reads the pause state.
+pub(crate) fn latch_sim_step(time: Res<Time>, mut ctrl: ResMut<SimControlState>) {
+    // Leave change detection alone on ordinary frames.
+    if ctrl.steps_remaining > 0 || ctrl.step_dt_scale.is_some() {
+        ctrl.begin_frame(time.delta_secs());
+    }
+}
+
 pub(crate) fn advance_sim_tick(
     time: Res<Time>,
     mut tick: ResMut<SimTick>,
     mut sim_time: ResMut<SimTimeMicros>,
-    mut ctrl: ResMut<SimControlState>,
+    ctrl: Res<SimControlState>,
 ) {
     if !ctrl.should_tick() {
         return;
@@ -738,9 +779,6 @@ pub(crate) fn advance_sim_tick(
         sim_delta_micros_from_frame(time.delta_secs(), ctrl.speed)
     };
     sim_time.0 = sim_time.0.wrapping_add(delta_micros);
-    if ctrl.steps_remaining > 0 {
-        ctrl.steps_remaining -= 1;
-    }
 }
 
 #[cfg(test)]
@@ -826,8 +864,82 @@ mod tests {
             ..Default::default()
         };
         ctrl.queue_steps(1);
+        assert!(!ctrl.should_tick(), "queued: starts with the next frame");
+        ctrl.begin_frame(0.02);
         assert!(ctrl.should_tick());
-        assert_eq!(ctrl.dt_scale(), 1.0);
+        assert!((ctrl.dt_scale() * 0.02 - 1.0).abs() < 1e-5, "one sim step");
+        ctrl.begin_frame(0.02);
+        assert!(!ctrl.should_tick());
+        assert_eq!(ctrl.dt_scale(), 0.0);
+    }
+
+    #[derive(Resource, Default)]
+    struct StepReads {
+        early: u32,
+        before: u32,
+        after: u32,
+        late: u32,
+        dt: f32,
+    }
+
+    fn read_early(ctrl: Res<SimControlState>, mut reads: ResMut<StepReads>) {
+        reads.early += u32::from(ctrl.should_tick());
+    }
+    fn read_before(ctrl: Res<SimControlState>, mut reads: ResMut<StepReads>) {
+        reads.before += u32::from(ctrl.should_tick());
+    }
+    fn read_after(time: Res<Time>, ctrl: Res<SimControlState>, mut reads: ResMut<StepReads>) {
+        reads.after += u32::from(ctrl.should_tick());
+        reads.dt += time.delta_secs() * ctrl.dt_scale();
+    }
+    fn read_late(ctrl: Res<SimControlState>, mut reads: ResMut<StepReads>) {
+        reads.late += u32::from(ctrl.should_tick());
+    }
+
+    fn step_reader_app() -> App {
+        let mut app = App::new();
+        app.insert_resource(SimControlState { paused: true, speed: 50.0, ..Default::default() })
+            .init_resource::<Time>()
+            .init_resource::<SimTick>()
+            .init_resource::<SimTimeMicros>()
+            .init_resource::<StepReads>()
+            .add_systems(First, latch_sim_step)
+            .add_systems(PreUpdate, read_early)
+            .add_systems(Update, (read_before, advance_sim_tick, read_after).chain())
+            .add_systems(PostUpdate, read_late);
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(16));
+        app
+    }
+
+    fn read_counts(app: &App) -> [u32; 4] {
+        let r = app.world().resource::<StepReads>();
+        [r.early, r.before, r.after, r.late]
+    }
+
+    #[test]
+    fn one_step_is_seen_once_by_every_reader_then_the_game_stays_frozen() {
+        let mut app = step_reader_app();
+        app.world_mut().resource_mut::<SimControlState>().queue_steps(1);
+        app.update();
+        assert_eq!(read_counts(&app), [1; 4]);
+        let dt = app.world().resource::<StepReads>().dt;
+        assert!((dt - 1.0).abs() < 1e-4, "one sim step even at x50: {dt}");
+        app.update();
+        app.update();
+        assert_eq!(read_counts(&app), [1; 4]);
+        assert_eq!(app.world().resource::<SimTick>().0, 1);
+    }
+
+    #[test]
+    fn two_queued_steps_give_two_frames() {
+        let mut app = step_reader_app();
+        app.world_mut().resource_mut::<SimControlState>().queue_steps(2);
+        for frame in [1, 2, 2] {
+            app.update();
+            assert_eq!(read_counts(&app), [frame; 4]);
+        }
+        assert_eq!(app.world().resource::<SimTick>().0, 2);
+        assert_eq!(app.world().resource::<SimTimeMicros>().0, 2 * SIM_STEP_MICROS);
     }
 
     #[test]
@@ -839,14 +951,17 @@ mod tests {
             .init_resource::<SimTick>()
             .init_resource::<SimTimeMicros>()
             .insert_resource(SimControlState { paused: true, ..Default::default() })
+            .add_systems(First, latch_sim_step)
             .add_systems(Update, (keyboard_toggle_pause, advance_sim_tick).chain());
         let key = app.world().resource::<InputBindings>().step_simulation_paused;
 
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(key);
         app.update();
-        assert_eq!(app.world().resource::<SimTick>().0, 1);
-        // Still held on the next frame: no second step.
+        assert_eq!(app.world().resource::<SimTick>().0, 0);
+        // The step runs on the next frame; a held key queues no second one.
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        app.update();
+        assert_eq!(app.world().resource::<SimTick>().0, 1);
         app.update();
         assert_eq!(app.world().resource::<SimTick>().0, 1);
         assert_eq!(app.world().resource::<SimTimeMicros>().0, SIM_STEP_MICROS);
@@ -957,16 +1072,16 @@ mod tests {
         });
         app.insert_resource(SimTick::default());
         app.insert_resource(SimTimeMicros::default());
-        app.add_systems(Update, advance_sim_tick);
+        app.add_systems(First, latch_sim_step).add_systems(Update, advance_sim_tick);
 
         app.world_mut().resource_mut::<SimControlState>().queue_steps(1);
         app.update();
         assert_eq!(app.world().resource::<SimTick>().0, 1);
         assert_eq!(app.world().resource::<SimTimeMicros>().0, SIM_STEP_MICROS);
         assert_eq!(app.world().resource::<SimControlState>().steps_remaining, 0);
-        assert!(!app.world().resource::<SimControlState>().should_tick());
 
         app.update();
+        assert!(!app.world().resource::<SimControlState>().should_tick());
         assert_eq!(app.world().resource::<SimTick>().0, 1);
         assert_eq!(app.world().resource::<SimTimeMicros>().0, SIM_STEP_MICROS);
     }
@@ -1058,6 +1173,7 @@ mod tests {
             .init_resource::<SimStepClock>()
             .init_resource::<SimSubStepClock>()
             .init_resource::<LastClockFrame>()
+            .add_systems(First, latch_sim_step)
             .add_systems(
                 Update,
                 (advance_sim_tick, advance_sim_step_clock, advance_sim_substep_clock, record_clock_frame)
