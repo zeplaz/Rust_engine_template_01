@@ -148,10 +148,10 @@ pub use disaster_proxy::{
     apply_structural_collapse_demolish, flood_foundation_integrity_proxy_system,
     StructuralCollapseQueue, FLOOD_FOUNDATION_DEPTH_M,
 };
-mod site_repair;
+pub mod site_repair;
 pub use site_repair::{
-    apply_clear_rubble_system, apply_site_repairs_system, clear_rubble_grade_cells,
-    enqueue_repair_and_clear_rubble, repair_site_columns, ClearRubbleQueue, SiteRepairQueue,
+    apply_clear_rubble_system, clear_rubble_grade_cells, clear_site_repairs_on_play_load, lost_tiles, repair_rate,
+    repair_site_columns, ClearRubbleQueue, SavedSiteRepair, SiteRepair, SiteRepairBook, SiteRepairQueue,
 };
 mod site_upgrade;
 pub use site_upgrade::{
@@ -847,8 +847,17 @@ impl Plugin for BuildPlanningPlugin {
                         .after(ruin::spawn_ruins_from_destroyed_sites_system)
                         .after(ruin::drive_ruin_clearing_system),
                     // VD-5: repair standing damage + clear rubble heaps for rebuild.
-                    apply_site_repairs_system,
+                    (
+                        site_repair::order_site_repairs_system,
+                        site_repair::sync_site_repair_works_sites_system,
+                        site_repair::supply_site_repairs_system,
+                        site_repair::advance_site_repairs_system,
+                        site_repair::log_finished_site_repairs_system,
+                    )
+                        .chain()
+                        .after(dam_integrity_progress_system),
                     apply_clear_rubble_system
+                        .after(site_repair::advance_site_repairs_system)
                         .before(crate::terrain::ground_deform::GroundDeformSet::Drain),
                 )
                     .run_if(in_simulation_or_editor),
@@ -856,6 +865,7 @@ impl Plugin for BuildPlanningPlugin {
             .init_resource::<StructuralCollapseQueue>()
             .init_resource::<StructuralCascadeDump>()
             .init_resource::<SiteRepairQueue>()
+            .init_resource::<SiteRepairBook>()
             .init_resource::<ClearRubbleQueue>()
             .init_resource::<ruin::RuinBook>()
             .init_resource::<land_clearing::ClearAreaGhost>()

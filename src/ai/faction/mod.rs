@@ -25,6 +25,7 @@ pub mod military;
 pub mod orders;
 pub mod perception;
 pub mod research;
+pub mod site_repair;
 pub mod engineering;
 pub mod rng;
 pub mod start;
@@ -754,6 +755,7 @@ impl Plugin for FactionAiPlugin {
                     infrastructure::ai_infrastructure_system,
                     power::ai_power_grid_system,
                     powerhouse_upgrade::ai_queue_powerhouse_upgrades_system,
+                    site_repair::ai_order_site_repairs_system,
                     research::ai_research_pick_system,
                     engineering::ai_engineering_flow_system,
                     // Before the yard owner drains the queue, so one faction never has two asks in it.

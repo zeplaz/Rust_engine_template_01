@@ -30,11 +30,13 @@
             // Concrete also pays the HQ-side road works: from (280,280) the haul road crosses the
             // river on a 248 m bridge (1984 concrete) plus a 672-concrete segment. 11000 left the
             // dam 856 short at 91% (12-04); 9200 + 2656 + houses + ~15% headroom = 14000.
+            // The scene ends with the repair of the breach: 6100 concrete, 2450 steel, 1250 diesel
+            // and 620 machinery more for a gap of 40 tiles and the powerhouse.
             stockpile: [
-                (cargo: "Concrete", amount: 14000),
-                (cargo: "Steel", amount: 5000),
-                (cargo: "Diesel", amount: 2800),
-                (cargo: "Machinery", amount: 1400),
+                (cargo: "Concrete", amount: 20500),
+                (cargo: "Steel", amount: 7600),
+                (cargo: "Diesel", amount: 4100),
+                (cargo: "Machinery", amount: 2100),
                 (cargo: "Cement", amount: 500),
                 // Roads and the railway built in the scene draw on these (works bills).
                 (cargo: "Gravel", amount: 3000),

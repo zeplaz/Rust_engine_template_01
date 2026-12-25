@@ -332,8 +332,6 @@ pub enum DamAction {
     SelectTurbine(u8),
     /// Trip / restore the selected turbine unit.
     ToggleTurbine,
-    /// VD-5: restore dam column integrity / damage stage and clear rubble under the footprint.
-    RepairStructure,
     /// Retrofit a powerhouse onto a storage / flood-control dam (construction funnel).
     AddPowerhouse,
 }
@@ -416,7 +414,6 @@ pub fn apply_dam_action(ctrl: &mut DamControl, focus_turbine: &mut u8, action: D
             let ti = (*focus_turbine as usize).min(DAM_TURBINE_UNIT_COUNT - 1);
             ctrl.turbines[ti].available01 = if ctrl.turbines[ti].available01 > 0.5 { 0.0 } else { 1.0 };
         }
-        DamAction::RepairStructure => {}
         DamAction::AddPowerhouse => {}
     }
     sync_ctrl_aggregate(ctrl);
@@ -477,11 +474,8 @@ pub fn apply_dam_actions_system(
         &ConstructionSite,
         &DamBody,
         &mut DamControl,
-        Option<&crate::strategic::SiteFootprint>,
     )>,
     field: Option<Res<SurfaceWaterField>>,
-    mut repair: ResMut<crate::construction::SiteRepairQueue>,
-    mut clear: ResMut<crate::construction::ClearRubbleQueue>,
     mut upgrades: Option<ResMut<crate::construction::SiteUpgradeQueue>>,
 ) {
     if actions.is_empty() {
@@ -491,7 +485,7 @@ pub fn apply_dam_actions_system(
         actions.clear();
         return;
     };
-    let Ok((entity, site, _body, mut ctrl, fp)) = dams.get_mut(e) else {
+    let Ok((entity, site, _body, mut ctrl)) = dams.get_mut(e) else {
         actions.clear();
         return;
     };
@@ -512,12 +506,6 @@ pub fn apply_dam_actions_system(
         .unwrap_or(2.0);
     let mut focus_turbine = state.focus_turbine;
     for a in actions.read() {
-        if matches!(a, DamAction::RepairStructure) {
-            if let Some(fp) = fp {
-                crate::construction::enqueue_repair_and_clear_rubble(&mut repair, &mut clear, entity, fp);
-            }
-            continue;
-        }
         if matches!(a, DamAction::AddPowerhouse) {
             if let Some(queue) = upgrades.as_mut() {
                 queue.requests.push(crate::construction::SiteUpgradeRequest {
@@ -562,10 +550,6 @@ pub struct DamTurbineButton(pub u8);
 
 #[derive(Component)]
 pub struct DamTurbineOnlineToggle;
-
-/// VD-5: repair dam structure / clear rubble under footprint.
-#[derive(Component)]
-pub struct DamRepairStructureButton;
 
 /// Order a powerhouse retrofit on a storage dam.
 #[derive(Component)]
@@ -636,16 +620,6 @@ pub fn sync_dam_card_section_system(
                         spawn_button(row, &kit, label, UiButton::new(UiButtonVariant::Normal), (DamPresetButton(n), UiTooltip(preset_tip(n).into())));
                     }
                 });
-            spawn_button(
-                sec,
-                &kit,
-                "Repair structure",
-                UiButton::new(UiButtonVariant::Normal),
-                (
-                    DamRepairStructureButton,
-                    UiTooltip("Restore column integrity and clear rubble under the dam footprint.".into()),
-                ),
-            );
             if can_add_powerhouse {
                 spawn_button(
                     sec,
@@ -716,7 +690,6 @@ pub fn dam_card_widgets_to_actions_system(
     steps: Query<(&DeprecatedInteraction, &DamChannelStep), Changed<DeprecatedInteraction>>,
     turbines: Query<(&DeprecatedInteraction, &DamTurbineButton), Changed<DeprecatedInteraction>>,
     online: Query<&DeprecatedInteraction, (Changed<DeprecatedInteraction>, With<DamTurbineOnlineToggle>)>,
-    repair: Query<&DeprecatedInteraction, (Changed<DeprecatedInteraction>, With<DamRepairStructureButton>)>,
     add_ph: Query<&DeprecatedInteraction, (Changed<DeprecatedInteraction>, With<DamAddPowerhouseButton>)>,
     sliders: Query<(&DamChannelSlider, &DeprecatedInteraction, &RelativeCursorPosition)>,
     mut out: MessageWriter<DamAction>,
@@ -739,11 +712,6 @@ pub fn dam_card_widgets_to_actions_system(
     for i in &online {
         if *i == DeprecatedInteraction::Pressed {
             out.write(DamAction::ToggleTurbine);
-        }
-    }
-    for i in &repair {
-        if *i == DeprecatedInteraction::Pressed {
-            out.write(DamAction::RepairStructure);
         }
     }
     for i in &add_ph {

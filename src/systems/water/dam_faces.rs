@@ -1020,6 +1020,7 @@ mod tests {
             &tiles,
             IVec2::NEG_X,
             crate::construction::DamKind::Embankment,
+            40.0,
             20.0,
         );
         let chipped: Vec<IVec2> =

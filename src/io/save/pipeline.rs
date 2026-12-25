@@ -596,7 +596,10 @@ impl Plugin for WorldSaveSpinePlugin {
             // The old world's works yards go before the order sim hands its saved sites out by name.
             .add_systems(
                 Update,
-                crate::construction::corridor_works::clear_corridor_works_sites_on_play_load
+                (
+                    crate::construction::corridor_works::clear_corridor_works_sites_on_play_load,
+                    crate::construction::clear_site_repairs_on_play_load,
+                )
                     .after(crate::io::save::drain_play_load_pending_system)
                     .before(crate::io::save::restore_corridor_books_on_play_load)
                     .before(crate::economy::logistics::orders::plugin::try_hydrate_logistics_orders_overlay_on_bundle_dir),

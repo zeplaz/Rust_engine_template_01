@@ -357,6 +357,7 @@ pub fn drain_script_steps(
                 | ScenarioStep::ScaleLoadDemand { .. }
                 | ScenarioStep::DamageEquipment { .. }
                 | ScenarioStep::RepairEquipment { .. }
+                | ScenarioStep::RepairSite { .. }
         )
     ) {
         return;
@@ -390,6 +391,7 @@ pub fn drain_script_steps(
         | ScenarioStep::ScaleLoadDemand { .. }
         | ScenarioStep::DamageEquipment { .. }
         | ScenarioStep::RepairEquipment { .. }
+        | ScenarioStep::RepairSite { .. }
         | ScenarioStep::HookupGrid { .. } => {}
         ScenarioStep::SetSimSpeed { speed } => {
             sim_control.speed = speed.clamp(0.0, 1000.0);

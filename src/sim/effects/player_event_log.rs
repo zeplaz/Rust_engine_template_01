@@ -291,12 +291,14 @@ pub fn push_player_event_row(log: &mut PlayerEventLog, row: PlayerEventRow) {
 }
 
 pub const DAM_REPAIRED_LABEL: &str = "Dam repaired";
+pub const BUILDING_REPAIRED_LABEL: &str = "Building repaired";
 pub const OFFSITE_RESTORED_LABEL: &str = "Nuclear · offsite power restored · plant still shut down";
 
 /// Whether a row says its subject recovered (the notice list shows when).
 #[must_use]
 pub fn is_recovery_label(label: &str) -> bool {
-    label.contains(" rallied · ") || label == DAM_REPAIRED_LABEL || label == OFFSITE_RESTORED_LABEL
+    label.contains(" rallied · ") 
+        || [DAM_REPAIRED_LABEL, BUILDING_REPAIRED_LABEL, OFFSITE_RESTORED_LABEL].contains(&label)
 }
 
 /// Push the Info row for a recovery. `target_ref` must match the trouble's row so they group.
@@ -367,34 +369,29 @@ pub fn project_player_event_log_from_drain(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::construction::{apply_site_repairs_system, DamBody, DestructibleDamageStage, SiteRepairQueue};
+    use crate::construction::site_repair::log_finished_site_repairs_system;
+    use crate::construction::SiteRepairBook;
     use crate::gui::hud::event_log_panel::group_player_event_notices;
 
     #[test]
     fn a_repaired_dam_records_recovery_on_its_own_notices() {
         let mut app = App::new();
         app.init_resource::<PlayerEventLog>()
-            .init_resource::<SiteRepairQueue>()
-            .add_systems(Update, apply_site_repairs_system);
+            .init_resource::<SiteRepairBook>()
+            .add_systems(Update, log_finished_site_repairs_system);
         let footprint = SiteFootprint {
             tiles: vec![IVec2::new(8, 3), IVec2::new(10, 3)],
             layer: crate::strategic::LayerType::Surface,
         };
         let at = player_event_site_ref("dam", Some(&footprint)).unwrap();
-        let body = DamBody {
-            integrity_01: 0.4,
-            damage_stage: DestructibleDamageStage::Compromised,
-            ..Default::default()
-        };
-        let dam = app.world_mut().spawn((body, footprint)).id();
         push_recovery_row(
             &mut app.world_mut().resource_mut::<PlayerEventLog>(),
             1,
             PlayerEventCategory::Build,
-            at,
+            at.clone(),
             "Breached — 40% integrity",
         );
-        app.world_mut().resource_mut::<SiteRepairQueue>().enqueue(dam);
+        app.world_mut().resource_mut::<SiteRepairBook>().note_finished(at, true);
         app.update();
         let groups = group_player_event_notices(app.world().resource::<PlayerEventLog>());
         assert_eq!(groups.len(), 1);

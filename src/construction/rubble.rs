@@ -343,7 +343,8 @@ pub fn rubble_from_failed_dam_columns_system(
                 // the reservoir back, so the stump and toe stay a fifth each.
                 // Downstream from the whole footprint (one column cannot tell the dam's axis).
                 let downstream = dam_downstream_dir(&fp.tiles, |t| ground.height_m(t));
-                for op in failed_dam_column_rubble_ops(*t, body.crest_m, SiteMaterial::Earth, downstream) {
+                let material = if super::dam_barrier::dam_is_earth(body.kind) { SiteMaterial::Earth } else { SiteMaterial::Concrete };
+                for op in failed_dam_column_rubble_ops(*t, body.crest_m, material, downstream) {
                     queue.push(op);
                 }
             }

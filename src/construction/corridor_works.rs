@@ -899,8 +899,9 @@ fn nearest_free_stock(
     snap.sites
         .iter()
         .filter(|s| s.owner == owner && !works_sites.contains(&s.id))
-        // Felled wood is already ordered to the depot; works draw it from there.
-        .filter(|s| s.role != SiteRole::Clearing)
+        // Felled wood is already ordered to the depot; works draw it from there. What lies at another
+        // building site or repair is for that one.
+        .filter(|s| !matches!(s.role, SiteRole::Clearing | SiteRole::Construction))
         .filter_map(|s| {
             let row = s.stock.iter().find(|r| r.cargo == cargo)?;
             let a = asked.get(&(s.id, cargo.to_owned())).copied().unwrap_or(0);
@@ -1098,7 +1099,7 @@ fn no_way_to_yard(site: SiteId, snap: &LogisticsOrdersSnapshot) -> bool {
 /// Empty a called-off works site: its runs are cancelled (loaded trucks still unload there) and what
 /// it holds goes to the owner's nearest depot. True once nothing is left there or on its way. With
 /// no depot standing the material waits where it is.
-fn send_material_back(owner: OwnerId, site: SiteId, pass: &mut WorksSupplyPass<'_, '_>) -> bool {
+pub(crate) fn send_material_back(owner: OwnerId, site: SiteId, pass: &mut WorksSupplyPass<'_, '_>) -> bool {
     let snap = pass.snap;
     let Some(row) = snap.site(site) else {
         return false;
@@ -1377,6 +1378,16 @@ mod tests {
         app.world_mut().resource_mut::<LotPlanQueue>().waiting.clear();
         app.update();
         assert!(app.world().resource::<CorridorWorksBook>().works.is_empty());
+    }
+
+    /// Works draw from the depot, not from the pile of a nearer building site or repair.
+    #[test]
+    fn works_leave_the_material_of_other_building_sites_alone() {
+        let mut other = site(2, 4.0, 500);
+        other.role = SiteRole::Construction;
+        let snap = LogisticsOrdersSnapshot { sites: vec![site(1, 40.0, 500), other], ..Default::default() };
+        let from = nearest_free_stock(OwnerId::PLAYER, Vec2::ZERO, "Gravel", &snap, &[], &HashMap::new());
+        assert_eq!(from.map(|f| f.0), Some(SiteId(1)));
     }
 
     /// A lot loaded with 40 of 60 Gravel asks for 20 more, whether or not its pile came back.

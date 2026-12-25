@@ -183,6 +183,11 @@
         // S9 (flood-killed forest burns faster than live) is a water x fire interaction: it moves
         // to a third test zone (planned). Its old ignition (168,140) now sits in flood water.
         SimAdvance(ticks: 60),
+        // The valley has drained: the player orders the broken dam repaired. Trucks bring the bill, the
+        // columns come back one after another and the reservoir can fill again.
+        SimAdvance(ticks: 600),
+        Log(message: "REPAIR: the broken dam"),
+        RepairSite(catalog_id: "dam_embankment_hydro_v1"),
         Log(message: "DF-1 harness timeline complete"),
     ],
 )

@@ -335,8 +335,22 @@ pub fn erode_dam_columns_by_flow(
     columns.iter().copied().sum::<f32>() / columns.len() as f32
 }
 
+/// Whether a dam is a bank of loose earth, which running water carries off, or solid concrete.
+#[must_use]
+pub const fn dam_is_earth(kind: DamKind) -> bool {
+    matches!(kind, DamKind::Embankment | DamKind::Coffer)
+}
+
+/// A gap in an earth dam washes sound earth from its sides until it is this many dam heights wide
+/// (recorded breaches of earth dams average two to five).
+pub const EARTH_BREACH_WIDTH_PER_HEIGHT: f32 = 4.0;
+
 /// VD-D3: lateral undercutting — flow through an open notch also chips the taller neighbours,
 /// so the breach widens instead of only deepening the same slot.
+///
+/// How far depends on their damage. A column already cracked through to its core
+/// ([`DAM_CREST_HOLDS_ABOVE_INTEGRITY`]) crumbles beside any gap. A sound one holds in a concrete
+/// dam, and in an earth dam once the gap is [`EARTH_BREACH_WIDTH_PER_HEIGHT`] heights (`height_m`) wide.
 ///
 /// The columns a notch undercuts are its neighbours along the dam's span (across the river
 /// `downstream`), found by tile position, so the breach widens along the crest whatever the
@@ -350,11 +364,20 @@ pub fn widen_breach_notch_along_span(
     tiles: &[IVec2],
     downstream: IVec2,
     kind: DamKind,
+    height_m: f32,
     dt_s: f32,
 ) -> f32 {
     let span = IVec2::new(downstream.y.abs(), downstream.x.abs());
     let at: std::collections::HashMap<IVec2, usize> = tiles.iter().enumerate().map(|(i, t)| (*t, i)).collect();
-    widen_notch_kernel(columns, speeds, kind, dt_s, |i| {
+    let open: Vec<bool> = columns.iter().map(|c| *c <= NOTCH_OPEN_INTEGRITY).collect();
+    let gap_m = |i: usize| -> f32 {
+        let run = |step: IVec2| {
+            (1..).take_while(|k| at.get(&(tiles[i] + step * *k)).is_some_and(|j| open.get(*j) == Some(&true))).count()
+        };
+        (1 + run(span) + run(-span)) as f32 * crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY
+    };
+    let eats_sound = |i: usize| dam_is_earth(kind) && i < tiles.len() && gap_m(i) < height_m * EARTH_BREACH_WIDTH_PER_HEIGHT;
+    widen_notch_kernel(columns, speeds, kind, dt_s, eats_sound, |i| {
         let Some(t) = tiles.get(i) else {
             return [None, None];
         };
@@ -362,11 +385,15 @@ pub fn widen_breach_notch_along_span(
     })
 }
 
+/// A column at or below this is an open notch: water runs through it and undercuts its neighbours.
+const NOTCH_OPEN_INTEGRITY: f32 = 0.55;
+
 fn widen_notch_kernel(
     columns: &mut [f32],
     speeds: &[f32],
     kind: DamKind,
     dt_s: f32,
+    eats_sound: impl Fn(usize) -> bool,
     neighbours: impl Fn(usize) -> [Option<usize>; 2],
 ) -> f32 {
     let n = columns.len().min(speeds.len());
@@ -378,12 +405,16 @@ fn widen_notch_kernel(
     let mut edge_loss = vec![0.0f32; n];
     for i in 0..n {
         let excess = (speeds[i] - v_crit).max(0.0);
-        if excess <= 0.0 || columns[i] > 0.55 {
+        if excess <= 0.0 || columns[i] > NOTCH_OPEN_INTEGRITY {
             // Only an already-opened notch (low column) undercuts its neighbours.
             continue;
         }
         let chip = (excess * rate * 0.55 * dt_s).clamp(0.0, 0.12);
+        let eats_sound = eats_sound(i);
         for j in neighbours(i).into_iter().flatten().filter(|j| *j < n) {
+            if !eats_sound && columns[j] >= DAM_CREST_HOLDS_ABOVE_INTEGRITY {
+                continue;
+            }
             edge_loss[j] = edge_loss[j].max(chip);
         }
     }
@@ -616,6 +647,7 @@ pub fn dam_integrity_progress_system(
         &SiteFootprint,
         Option<&mut super::SiteStructuralRoles>,
         Option<&mut DestructibleDamage>,
+        Has<super::site_repair::DamGapHeld>,
     )>,
     field: Option<Res<crate::systems::water::SurfaceWaterField>>,
     clock: Res<crate::systems::sim_control::SimStepClock>,
@@ -640,7 +672,7 @@ pub fn dam_integrity_progress_system(
     // DF-8 erosion input: the real velocity of water passing each dam column (overtopping
     // sheet or an open breach), from the water field. Controlled outlet / spillway releases go
     // through the outlet works and never touch the body.
-    for (entity, mut body, footprint, roles, damage) in &mut dams {
+    for (entity, mut body, footprint, roles, damage, gap_held) in &mut dams {
         // A collapsed dam keeps eroding: columns still standing hold water until they fail.
         let was_terminal = body.damage_stage.is_terminal();
         body.ensure_columns(footprint.tiles.len());
@@ -663,14 +695,17 @@ pub fn dam_integrity_progress_system(
             }
             // VD-D3: flow through the notch undercuts adjacent columns → breach widens.
             let downstream = field.as_deref().map_or(IVec2::NEG_Y, |f| f.dam_downstream_of_tiles(&footprint.tiles));
-            let _widened = widen_breach_notch_along_span(
-                &mut next,
-                &speeds,
-                &footprint.tiles,
-                downstream,
-                kind,
-                dt,
-            );
+            if !gap_held {
+                let _widened = widen_breach_notch_along_span(
+                    &mut next,
+                    &speeds,
+                    &footprint.tiles,
+                    downstream,
+                    kind,
+                    body.crest_m,
+                    dt,
+                );
+            }
             // Book what the water wore off, so the card and dump can say why.
             let mut lost = DamageRecord::default();
             for (i, to) in next.into_iter().enumerate() {
@@ -1402,9 +1437,38 @@ mod tests {
         let speeds = vec![0.0, 0.0, 3.5, 0.0, 0.0];
         let tiles: Vec<IVec2> = (0..5).map(|x| IVec2::new(x, 0)).collect();
         let lost =
-            widen_breach_notch_along_span(&mut cols, &speeds, &tiles, IVec2::NEG_Y, DamKind::Embankment, 20.0);
+            widen_breach_notch_along_span(&mut cols, &speeds, &tiles, IVec2::NEG_Y, DamKind::Embankment, 40.0, 20.0);
         assert!(lost > 0.0, "edge chip should remove integrity");
         assert!(cols[1] < 1.0 && cols[3] < 1.0, "neighbours of the notch must erode: {cols:?}");
         assert!((cols[0] - 1.0).abs() < 1e-4, "far abutment stays until the notch reaches it");
+    }
+
+    /// Fast water runs through every open column of a 20-column dam until nothing changes.
+    fn after_a_long_flood(kind: DamKind, height_m: f32, mut cols: Vec<f32>) -> Vec<f32> {
+        let tiles: Vec<IVec2> = (0..cols.len() as i32).map(|x| IVec2::new(x, 0)).collect();
+        for _ in 0..2_000 {
+            let speeds: Vec<f32> = cols.iter().map(|c| if *c <= 0.55 { 8.0 } else { 0.0 }).collect();
+            let _ = widen_breach_notch_along_span(&mut cols, &speeds, &tiles, IVec2::NEG_Y, kind, height_m, 1.0);
+        }
+        cols
+    }
+
+    #[test]
+    fn a_gap_takes_cracked_columns_and_leaves_sound_ends() {
+        let mut dam = vec![1.0; 20];
+        dam[10] = 0.0;
+        dam[11] = 0.5;
+        dam[12] = 0.59;
+        let concrete = after_a_long_flood(DamKind::Gravity, 40.0, dam.clone());
+        assert!(concrete[10..=12].iter().all(|c| *c <= 0.0), "cracked blocks crumble: {concrete:?}");
+        assert!(concrete[..10].iter().chain(&concrete[13..]).all(|c| *c == 1.0), "sound blocks stand: {concrete:?}");
+
+        // 40 m high: the gap grows to about 160 m, ten tiles.
+        let earth = after_a_long_flood(DamKind::Embankment, 40.0, dam.clone());
+        let gap = earth.iter().filter(|c| **c <= 0.55).count();
+        assert!((10..=12).contains(&gap), "{gap}: {earth:?}");
+        assert!(earth[0] == 1.0 && earth[19] == 1.0, "ends stand: {earth:?}");
+        let low = after_a_long_flood(DamKind::Embankment, 12.0, dam);
+        assert!(low.iter().filter(|c| **c <= 0.55).count() < gap, "a lower dam breaks narrower");
     }
 }

@@ -51,6 +51,7 @@ impl Plugin for ScenarioRunnerPlugin {
                 super::equipment_step::run_equipment_step_system
                     .before(crate::construction::studio_equipment_state::StudioEquipmentSet::Apply),
                 super::hookup_grid::run_hookup_grid_step_system,
+                super::repair_site::run_repair_site_step_system,
                 drain_script_steps,
             )
                 .chain()

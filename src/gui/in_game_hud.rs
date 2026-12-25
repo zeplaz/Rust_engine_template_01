@@ -229,6 +229,9 @@ impl Plugin for InGameHudPlugin {
                         crate::gui::hud::yard_card_section::yard_offer_button_system,
                         crate::gui::hud::yard_card_section::yard_extend_button_system,
                         crate::gui::hud::yard_card_section::ask_yard_extensions_system,
+                        crate::gui::hud::repair_card_section::sync_repair_card_section_system
+                            .after(crate::gui::hud::plant_info_card::sync_facility_info_card_system),
+                        crate::gui::hud::repair_card_section::repair_card_button_system,
                     ),
                     // Delivery priority 1..=15 of the focused site (bar + steps).
                     crate::gui::hud::site_priority_card_section::sync_site_priority_section_system

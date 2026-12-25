@@ -273,6 +273,10 @@ pub enum ScenarioStep {
         instance_id: String,
         amount: u16,
     },
+    /// Order the repair of the damaged building or dam placed from `catalog_id`. Handler: `repair_site`.
+    RepairSite {
+        catalog_id: String,
+    },
 }
 
 fn default_tie_stand_built() -> bool {

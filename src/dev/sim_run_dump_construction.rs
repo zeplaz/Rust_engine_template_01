@@ -218,6 +218,34 @@ pub fn dump_construction_sites_section(
     );
 }
 
+/// Writes the `site_repairs` section: repairs under way, their bills and how far they are.
+pub fn dump_site_repairs_section(
+    arm: Res<SimDumpArm>,
+    book: Option<Res<crate::construction::SiteRepairBook>>,
+    mut dump: ResMut<SimRunDump>,
+) {
+    let Some(book) = book.filter(|_| arm.due) else {
+        return;
+    };
+    dump.put_value(
+        "site_repairs",
+        json!({
+            "under_way": book.jobs.len(),
+            "finished": book.finished_total,
+            "rows": book.jobs.iter().take(16).map(|(id, j)| json!({
+                "site_id": id,
+                "owner": j.owner.0,
+                "state": j.state.label(),
+                "closing": j.closing,
+                "planned_tiles": j.planned,
+                "restored_tiles": j.restored,
+                "delivered_ratio": j.delivered_ratio(),
+                "bill": j.bill.iter().map(|m| json!({"cargo": m.cargo, "needed": m.needed, "delivered": m.delivered})).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>(),
+        }),
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

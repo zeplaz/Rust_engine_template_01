@@ -132,6 +132,9 @@ pub struct SavedSiteDestruction {
     pub dam: Option<SavedDamBody>,
     #[serde(default)]
     pub causes: DamageRecord,
+    /// Repair under way; its material is in the saved order book.
+    #[serde(default)]
+    pub repair: Option<crate::construction::SavedSiteRepair>,
 }
 
 /// One ruin (RUIN-1): footprint, what it was, rubble left, and who was clearing it.
@@ -320,6 +323,7 @@ pub fn capture_site_destruction(
         Option<&SiteColumnIntegrity>,
         Option<&DamBody>,
     )>,
+    repairs: Option<&crate::construction::SiteRepairBook>,
 ) -> Vec<SavedSiteDestruction> {
     let mut rows: Vec<SavedSiteDestruction> = Vec::new();
     for (site, damage, columns, dam) in sites.iter() {
@@ -359,6 +363,7 @@ pub fn capture_site_destruction(
             columns,
             dam,
             causes,
+            repair: repairs.and_then(|b| b.to_save(site.site_id)),
         });
     }
     rows.sort_by_key(|r| r.site_id);
@@ -442,6 +447,7 @@ pub fn write_destruction_overlay_on_save_flush(
     )>,
     ruins: Query<(&Ruin, Option<&RuinClearing>)>,
     clearings: Query<&LandClearing>,
+    repairs: Option<Res<crate::construction::SiteRepairBook>>,
 ) {
     if !flush.0 {
         return;
@@ -451,7 +457,7 @@ pub fn write_destruction_overlay_on_save_flush(
         craters: craters.map(|b| capture_blast_craters(&b)).unwrap_or_default(),
         ground: ground.map(|b| capture_ground_delta(&b)).unwrap_or_default(),
         mask: mask.map(|b| capture_destruction_mask(&b)).unwrap_or_default(),
-        sites: capture_site_destruction(&sites),
+        sites: capture_site_destruction(&sites, repairs.as_deref()),
         ruins: capture_ruins(ruins.iter()),
         clearings: capture_clearings(clearings.iter()),
     };
@@ -659,6 +665,7 @@ pub fn hydrate_site_destruction_from_destruction_overlay(
     sites_state: Res<ConstructionSitesHydrateState>,
     mut commands: Commands,
     mut sites: Query<(Entity, &ConstructionSite, Option<&mut DamBody>)>,
+    mut repairs: Option<ResMut<crate::construction::SiteRepairQueue>>,
 ) {
     if state.sites.is_none() || state.sites_resolved_tick.is_some() {
         return;
@@ -702,6 +709,9 @@ pub fn hydrate_site_destruction_from_destruction_overlay(
             });
             restored.causes = row.causes;
             commands.entity(entity).try_insert(restored);
+        }
+        if let (Some(repairs), Some(saved)) = (repairs.as_deref_mut(), row.repair) {
+            repairs.restore.push((entity, saved));
         }
         pending.swap_remove(pos);
     }
@@ -950,6 +960,7 @@ mod tests {
                 columns: Some(vec![1.0, 0.25]),
                 dam: None,
                 causes: DamageRecord::default(),
+                repair: Some(crate::construction::SavedSiteRepair { owner_slot: 0, planned: 3.0, restored: 1.5, closing: false }),
             }],
             ruins: Vec::new(),
             clearings: Vec::new(),
