@@ -4146,6 +4146,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/presentation/vehicle_atlas.rs` → `pub fn family_for_unit_kind(`
 - **Hard Constraints (Bevy 0.20):** Looks only: no role changes speed, load or price. A bad file falls back to the built-in families. No picture changes with the first file.
 - **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), Roles. One lookup replaces the three fixed lists. Tests cover the default file, a swap, a wrong kind and a missing file.
+- **Progress (2026-12-24):** Written and reviewed on copies; not merged or built. The role file waits with the machine files.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_atlas
@@ -4159,6 +4160,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/presentation/vehicle_grammar/validate.rs` → `pub fn validate_vehicle_grammar(`
 - **Hard Constraints (Bevy 0.20):** Every edit can be undone. Keyboard reach and readable contrast in both themes. The Studio writes no simulation numbers.
 - **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), Roles. The panel lists fitting roles, who holds each now, both outlines at one scale and a size warning against a parking bay. It saves with undo.
+- **Progress (2026-12-24):** Written and reviewed on copies; 15 tests pass. Not merged or placed on the page. Missing: outlines at game size, light theme.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_grammar
@@ -4200,6 +4202,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/presentation/vehicle_grammar/validate.rs` → `pub fn validate_vehicle_grammar(`
 - **Hard Constraints (Bevy 0.20):** Every edit can be undone. Keyboard reach and readable contrast in both themes. The Studio writes no simulation numbers. The old tab stays until the operator retires it.
 - **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), step 6. One panel shows the ten promotion checks, tags and history in plain words, with the fix for each. It finishes the open parts of APS-S1 and APS-S2.
+- **Progress (2026-12-24):** Written and reviewed on copies; its tests pass. Not merged. A vehicle without sheets is no longer blocked.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_grammar
@@ -4286,6 +4289,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs` → `pub(crate) fn box_finish<`
 - **Hard Constraints (Bevy 0.20):** Keyboard reach and readable contrast in both themes. No old page is removed without the operator's approval.
 - **Acceptance & Verification Gate:** [Main Studio and old catalogue](plan_studio_editors_v1.md#main-studio-and-old-catalogue). A test opens every link and comes back to the same item. Search finds one of each kind and opens its page.
+- **Progress (2026-12-24):** Traced: [link map](handoff/studio_links_v1.md). Pieces L1 to L8. L1 to L5 come first; they do not wait for the vehicle page.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
@@ -4301,6 +4305,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs` → `pub(crate) fn box_finish<`
 - **Hard Constraints (Bevy 0.20):** Keyboard reach and readable contrast in both themes. No old page is removed without the operator's approval.
 - **Acceptance & Verification Gate:** [Main Studio and old catalogue](plan_studio_editors_v1.md#main-studio-and-old-catalogue). Every old page has its place, title, purpose, current look and way back. Buttons that call programs which no longer exist are gone.
+- **Progress (2026-12-24):** Traced: [link map](handoff/studio_links_v1.md). All 15 old pages open and return. Found: Ctrl+1 to 3 stop working after an old page, Cancel stays open, five "Use" buttons change nothing, Run lod0 batch calls a removed program. Pieces C1 to C5; page removals R1 to R8 wait for the operator.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits

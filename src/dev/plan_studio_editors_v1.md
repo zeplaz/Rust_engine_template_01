@@ -87,6 +87,7 @@ The file lists every role once: `(id: "cargo_light", family: "civ_truck_01", kin
 - **Similar features sit together.** Finishes, wall sections and texture checks belong to Materials; parts, sheets, checks and roles to Vehicles; parts, ports and starters to Equipment kits; variants, revisions and menu placement to Designs.
 - **The old catalogue follows.** Each old page is either brought into its new tab, or restyled and linked from there with its name, purpose and way back. No page is a dead end, and no page offers a step that no longer works.
 - **Search finds all.** One search over designs, kits, materials, vehicles and lamps opens the right page.
+- Every page, link, doubled feature and build step is in the [link map](handoff/studio_links_v1.md).
 - Old pages are taken out only after the operator approves the [old tab review](#old-tab-review).
 
 ### Flow on every tab
