@@ -56,6 +56,7 @@ impl Plugin for AirDefenseHudPlugin {
         app.init_resource::<AirLensState>().add_systems(
             Update,
             (
+                clear_air_track_selection_system.before(sync_air_tray_body_system),
                 sync_ops_strip_air_line_system,
                 sync_ops_strip_air_pulse_system,
                 sync_air_tray_body_system,
@@ -70,6 +71,28 @@ pub fn open_air_tray(tray: &mut ContextTrayState, lenses: &mut AirLensState) {
     tray.panel_state = HudPanelState::Expanded;
     tray.active_tab = ContextTrayTab::Air;
     lenses.activate_from_pill();
+}
+
+/// Drop the picked track when the Air tray closes, the air lenses are off or the track is gone.
+/// A pill click with the tray shut keeps its pick: only an open tray closing counts.
+fn clear_air_track_selection_system(
+    tray: Res<ContextTrayState>,
+    snap: Option<Res<AirPictureSnapshot>>,
+    mut lenses: ResMut<AirLensState>,
+    mut tray_was_open: Local<bool>,
+) {
+    let tray_open =
+        tray.active_tab == ContextTrayTab::Air && tray.panel_state != HudPanelState::Collapsed;
+    let tray_closed = *tray_was_open && !tray_open;
+    *tray_was_open = tray_open;
+    let Some(id) = lenses.selected_track_id else {
+        return;
+    };
+    let lenses_off = !lenses.coverage && !lenses.arcs && !lenses.minimap_air;
+    let track_gone = !snap.is_some_and(|s| s.tracks.iter().any(|t| t.id == id));
+    if tray_closed || lenses_off || track_gone {
+        lenses.selected_track_id = None;
+    }
 }
 
 fn sync_ops_strip_air_line_system(
@@ -152,5 +175,82 @@ mod tests {
         l.activate_from_pill();
         assert!(l.coverage && l.minimap_air);
         assert!(!l.arcs);
+    }
+
+    fn row(id: u64) -> crate::combat::air_defense::AirPictureTrackRow {
+        crate::combat::air_defense::AirPictureTrackRow {
+            id,
+            flight_id: id,
+            faction_slot: 1,
+            class_guess: crate::combat::FlightClass::CruiseSubsonic,
+            alt_m: 50.0,
+            speed_mps: 200.0,
+            tile: Vec2::ZERO,
+            quality: crate::combat::air_defense::TrackQuality::Coarse,
+            from_ew: true,
+            from_fc: false,
+            lifecycle: crate::combat::AirTrackLifecycle::Tracked,
+            assigned_site: None,
+            interceptors_in_flight: 0,
+        }
+    }
+
+    /// Track 7 picked, Air tray open, one update done.
+    fn selection_app() -> App {
+        let mut app = App::new();
+        let mut tray = ContextTrayState::default();
+        let mut lenses = AirLensState::default();
+        open_air_tray(&mut tray, &mut lenses);
+        lenses.selected_track_id = Some(7);
+        app.insert_resource(tray)
+            .insert_resource(lenses)
+            .insert_resource(AirPictureSnapshot { tracks: vec![row(7)], ..Default::default() })
+            .add_systems(Update, clear_air_track_selection_system);
+        app.update();
+        app
+    }
+
+    fn picked(app: &App) -> Option<u64> {
+        app.world().resource::<AirLensState>().selected_track_id
+    }
+
+    #[test]
+    fn closing_the_air_tray_clears_the_picked_track() {
+        let mut app = selection_app();
+        assert_eq!(picked(&app), Some(7));
+        app.world_mut().resource_mut::<ContextTrayState>().panel_state = HudPanelState::Collapsed;
+        app.update();
+        assert_eq!(picked(&app), None);
+        // A pick made with the tray shut stays.
+        app.world_mut().resource_mut::<AirLensState>().selected_track_id = Some(7);
+        app.update();
+        assert_eq!(picked(&app), Some(7));
+    }
+
+    #[test]
+    fn leaving_the_air_tab_clears_the_picked_track() {
+        let mut app = selection_app();
+        app.world_mut().resource_mut::<ContextTrayState>().active_tab = ContextTrayTab::Alerts;
+        app.update();
+        assert_eq!(picked(&app), None);
+    }
+
+    #[test]
+    fn switching_the_air_lenses_off_clears_the_picked_track() {
+        let mut app = selection_app();
+        let mut lenses = app.world_mut().resource_mut::<AirLensState>();
+        lenses.coverage = false;
+        lenses.arcs = false;
+        lenses.minimap_air = false;
+        app.update();
+        assert_eq!(picked(&app), None);
+    }
+
+    #[test]
+    fn a_track_that_no_longer_exists_is_dropped() {
+        let mut app = selection_app();
+        app.world_mut().resource_mut::<AirPictureSnapshot>().tracks = vec![row(8)];
+        app.update();
+        assert_eq!(picked(&app), None);
     }
 }

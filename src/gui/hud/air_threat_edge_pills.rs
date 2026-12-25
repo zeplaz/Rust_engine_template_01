@@ -243,7 +243,9 @@ fn air_threat_edge_pill_click_system(
             continue;
         }
         shell.pending_camera_focus_world = Some(pill.tile);
-        lenses.selected_track_id = Some(pill.track_id);
+        // Same pill again drops the pick.
+        lenses.selected_track_id =
+            (lenses.selected_track_id != Some(pill.track_id)).then_some(pill.track_id);
         lenses.minimap_air = true;
     }
 }
@@ -284,6 +286,26 @@ mod tests {
             classify_offscreen_edge(Vec2::new(100.0, 0.0), Vec2::ZERO, Vec2::splat(20.0)),
             Some(ScreenEdge::E)
         );
+    }
+
+    #[test]
+    fn clicking_the_same_pill_again_clears_the_picked_track() {
+        let mut app = App::new();
+        app.init_resource::<MinimapShellState>()
+            .init_resource::<super::super::air_defense_hud::AirLensState>()
+            .add_systems(Update, air_threat_edge_pill_click_system);
+        let pill = app
+            .world_mut()
+            .spawn((AirThreatEdgePill { track_id: 7, tile: Vec2::ZERO }, DeprecatedInteraction::Pressed))
+            .id();
+        let click = |app: &mut App| {
+            app.world_mut().entity_mut(pill).insert(DeprecatedInteraction::Pressed);
+            app.update();
+            app.world().resource::<super::super::air_defense_hud::AirLensState>().selected_track_id
+        };
+        assert_eq!(click(&mut app), Some(7));
+        assert_eq!(click(&mut app), None);
+        assert_eq!(click(&mut app), Some(7));
     }
 
     #[test]
