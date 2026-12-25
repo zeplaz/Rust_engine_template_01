@@ -22,8 +22,9 @@
 use bevy::prelude::*;
 use smallvec::SmallVec;
 
-use crate::gui::MainWorldCamera;
+use crate::gui::{MainWorldCamera, ReducedMotionSettings};
 use crate::render::extraction::FireVisualFramePlugin;
+use crate::render::pixel_world::motion_still;
 
 /// Cap on simultaneous CPU-driven local lights (matches slot entities).
 pub const MAX_ACTIVE_LOCAL_LIGHTS: usize = 16;
@@ -198,15 +199,18 @@ fn collect_active_lights(
 fn sync_active_lights_to_point_lights(
     active: Res<ActiveLights>,
     time: Res<Time>,
+    motion: Option<Res<ReducedMotionSettings>>,
     mut q: Query<(&LocalLightSlot, &mut PointLight, &mut Transform)>,
 ) {
     let t = time.elapsed_secs();
+    let still = motion_still(motion.as_deref());
     for (slot, mut pl, mut xf) in &mut q {
         let idx = slot.0 as usize;
         if let Some(ld) = active.visible.get(idx) {
             xf.translation = ld.position;
             pl.color = ld.color;
-            let flicker = (t * 7.0 + ld.flicker_phase).sin() * ld.flicker_strength;
+            // Reduced motion holds the light at the middle of its flicker.
+            let flicker = if still { 0.0 } else { (t * 7.0 + ld.flicker_phase).sin() * ld.flicker_strength };
             pl.intensity = (ld.intensity * (1.0 + flicker)).max(0.0);
             pl.range = ld.range.max(0.001);
         } else {
@@ -223,6 +227,40 @@ mod tests {
     fn slot_indices_cover_max() {
         assert_eq!(MAX_ACTIVE_LOCAL_LIGHTS, 16);
         assert!(LocalLightSlot(15).0 < MAX_ACTIVE_LOCAL_LIGHTS as u8);
+    }
+
+    #[test]
+    fn reduced_motion_holds_fire_light_at_its_strength() {
+        for (enabled, expected) in [(false, [110.0, 220.0]), (true, [100.0, 200.0])] {
+            let mut app = App::new();
+            // At time zero this phase is the top of the flicker.
+            let light = |intensity| LightData {
+                position: Vec3::ZERO,
+                color: Color::WHITE,
+                intensity,
+                range: 10.0,
+                flicker_phase: std::f32::consts::FRAC_PI_2,
+                flicker_strength: 0.1,
+                category: LightCategory::Fire,
+            };
+            let mut active = ActiveLights::default();
+            active.visible.push(light(100.0));
+            active.visible.push(light(200.0));
+            app.insert_resource(active)
+                .insert_resource(Time::<()>::default())
+                .insert_resource(ReducedMotionSettings { enabled })
+                .add_systems(Update, sync_active_lights_to_point_lights);
+            let slots = [0u8, 1].map(|i| {
+                app.world_mut()
+                    .spawn((LocalLightSlot(i), PointLight::default(), Transform::default()))
+                    .id()
+            });
+            app.update();
+            for (slot, want) in slots.into_iter().zip(expected) {
+                let got = app.world().get::<PointLight>(slot).unwrap().intensity;
+                assert!((got - want).abs() < 0.01, "still {enabled}: {got} != {want}");
+            }
+        }
     }
 
     #[test]

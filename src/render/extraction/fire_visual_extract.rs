@@ -37,6 +37,8 @@ use crate::render::extraction::sim_visual_extract::{
     ChunkFireHeat, FireVisualGpuInstance, SimFireEmitterVisualExtract,
     FIRE_VISUAL_ACTIVE_HEAT_EPS,
 };
+use crate::gui::ReducedMotionSettings;
+use crate::render::pixel_world::motion_still;
 use crate::render::SharedOverlayFieldBuffers;
 use crate::render::pipelines::light::{LightCategory, RequestLocalLight};
 use crate::render::lighting::{
@@ -469,6 +471,17 @@ fn cell_flame_stage(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// The chunk's light as the view shows it: with reduced motion at its unflickered strength.
+fn shown_emission(em: Option<&SimFireLightEmission>, still: bool) -> Option<SimFireLightEmission> {
+    em.map(|em| {
+        let mut shown = *em;
+        if still {
+            shown.current_intensity = shown.base_intensity;
+        }
+        shown
+    })
+}
+
 fn ingest_fire_chunk_row(
     chunk: &Chunk,
     matrix: &ChunkCellMatrix,
@@ -762,6 +775,7 @@ pub fn extract_fire_simulation_snapshot(
     state: FireExtractState,
     overlay_inputs: FireExtractOverlayInputs,
     presence: FireExtractPresence,
+    motion: Option<Res<ReducedMotionSettings>>,
     q: Query<(
         &Chunk,
         &ChunkCellMatrix,
@@ -935,6 +949,7 @@ pub fn extract_fire_simulation_snapshot(
         scan_set.len().min(u32::MAX as usize) as u32
     };
 
+    let still = motion_still(motion.as_deref());
     let tick_u32 = tick.0.min(u64::from(u32::MAX)) as u32;
     let residency_table = residency.as_ref();
     let scope_residency = cadence.residency_scoped
@@ -970,7 +985,7 @@ pub fn extract_fire_simulation_snapshot(
                 overlay,
                 stand,
                 fire,
-                em,
+                shown_emission(em, still).as_ref(),
                 smoke,
                 prof,
                 eco,
@@ -1021,7 +1036,7 @@ pub fn extract_fire_simulation_snapshot(
                 overlay,
                 stand,
                 fire,
-                em,
+                shown_emission(em, still).as_ref(),
                 smoke,
                 prof,
                 eco,
@@ -1122,8 +1137,10 @@ fn emit_fire_light_requests_from_cluster_scratch(
     mut extract_diag: ResMut<crate::render::FireExtractDiagnostics>,
     scratch: Res<FireClusterScratch>,
     mut writer: MessageWriter<RequestLocalLight>,
+    motion: Option<Res<ReducedMotionSettings>>,
 ) {
-    if extract_diag.snapshot_unchanged {
+    // The light pool holds only this frame's requests, so a steady light is asked for every frame.
+    if extract_diag.snapshot_unchanged && !motion_still(motion.as_deref()) {
         return;
     }
     let cluster_count = scratch.clusters.len() as u32;
@@ -1271,6 +1288,79 @@ mod vt1_full_world_fire_extract_tests {
         );
         *world.resource_mut::<RepresentationResult>() =
             build_representation_result(&frame, &inputs);
+    }
+
+    #[test]
+    fn reduced_motion_lights_a_fire_at_its_unflickered_strength() {
+        let luminosity = |enabled: bool, base: f32| {
+            let mut app = fire_visual_test_app();
+            app.insert_resource(crate::gui::ReducedMotionSettings { enabled });
+            insert_operational_view_manager(app.world_mut());
+            let entity = spawn_burning_chunk(&mut app);
+            app.world_mut().entity_mut(entity).insert(FireLightEmission {
+                base_intensity: base,
+                // A flicker crest on top of the fire's own strength.
+                current_intensity: base * 1.4,
+                ..sample_emitter()
+            });
+            sync_representation_policy(app.world_mut());
+            app.update();
+            let by_view = app.world().resource::<FireVisualFramesByView>();
+            let shown = tactical_fire_visual(by_view).instances[0].luminosity();
+            shown
+        };
+        let steady = luminosity(true, 1.0);
+        assert!((luminosity(false, 1.0) - steady * 1.4).abs() < 1e-4, "it flickers with the option off");
+        assert!((luminosity(true, 2.0) - steady * 2.0).abs() < 1e-4, "a bigger fire still shines brighter");
+    }
+
+    fn spawn_burning_chunk(app: &mut App) -> Entity {
+        let cell = UVec2::new(4, 4);
+        let n = (cell.x * cell.y) as usize;
+        app.world_mut()
+            .spawn((
+                Chunk { coord: IVec2::ZERO },
+                ChunkCellMatrix::new(cell),
+                ChunkSurfaceFire { heat: 0.85, fuel: 0.8 },
+                ChunkFireOverlay {
+                    heat: vec![0.85; n],
+                    fuel: vec![0.8; n],
+                    smoke: vec![0.0; n],
+                    toxic: vec![0.0; n],
+                    burn_hold: vec![0; n],
+                },
+            ))
+            .id()
+    }
+
+    #[test]
+    fn reduced_motion_keeps_the_fire_light_between_extracts() {
+        for (enabled, expected) in [(false, 0), (true, 1)] {
+            let mut app = App::new();
+            app.add_message::<RequestLocalLight>()
+                .insert_resource(crate::gui::ReducedMotionSettings { enabled })
+                .insert_resource(crate::render::FireExtractDiagnostics {
+                    snapshot_unchanged: true,
+                    ..Default::default()
+                })
+                .insert_resource(super::FireClusterScratch {
+                    clusters: vec![crate::render::lighting::FireLightCluster {
+                        centroid: Vec3::ZERO,
+                        radius: 120.0,
+                        total_heat: 0.8,
+                        total_luminosity: 1.0,
+                        smoke_density: 0.0,
+                        dominant_type: crate::render::lighting::FireLightType::Forest,
+                        member_count: 1,
+                    }],
+                    ..Default::default()
+                })
+                .add_systems(Update, super::emit_fire_light_requests_from_cluster_scratch);
+            app.update();
+            let requests = app.world().resource::<Messages<RequestLocalLight>>();
+            let sent = requests.get_cursor().read(requests).count();
+            assert_eq!(sent, expected, "reduced motion {enabled}");
+        }
     }
 
     #[test]
