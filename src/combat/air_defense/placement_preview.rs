@@ -7,7 +7,8 @@ use crate::combat::ballistics::InterceptorKind;
 use crate::construction::{ActiveBuildTool, BuildGhostState};
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
-use super::sites::RadarKind;
+use super::coverage::RadarEye;
+use super::sites::{RadarKind, RadarSite};
 use super::tracks::radar_horizon_m;
 
 /// Ghost coverage rings for the map (sole writer: [`publish_ad_placement_preview_system`]).
@@ -18,6 +19,8 @@ pub struct AirDefensePlacementPreview {
     pub range_m: f32,
     pub horizon_m: f32,
     pub catalog_id: Option<String>,
+    /// The radar as it would be built here, for the shading of what hills hide from it.
+    pub radar: Option<RadarEye>,
 }
 
 fn catalog_preview(id: &str) -> Option<(RadarKind, Option<InterceptorKind>, f32, f32)> {
@@ -88,13 +91,11 @@ pub fn publish_ad_placement_preview_system(
         (origin.x as f32 + 0.5) * tm,
         (origin.z as f32 + 0.5) * tm,
     );
-    // Ridge proxy: higher tile Z index → slightly taller "mast" for horizon (placement matters).
-    let site_alt = (origin.z as f32 * 0.15).clamp(0.0, 80.0) + mast_m;
     let target_alt = match kind {
         RadarKind::EarlyWarning => 5_000.0,
         RadarKind::FireControl => 500.0,
     };
-    let horizon = radar_horizon_m(site_alt, target_alt);
+    let horizon = radar_horizon_m(mast_m, target_alt);
     let envelope = ix.map(|k| k.max_range_m()).unwrap_or(range_m);
     let drawn = range_m.min(horizon).min(envelope);
 
@@ -114,6 +115,16 @@ pub fn publish_ad_placement_preview_system(
     preview.range_m = envelope;
     preview.horizon_m = horizon;
     preview.catalog_id = Some(cid.to_string());
+    // Range and mast of the site the tracks will use, not the ring's weapon envelope.
+    let site = match ix {
+        Some(k) => RadarSite::fire_control(0, k),
+        None => RadarSite::early_warning(0),
+    };
+    preview.radar = Some(RadarEye {
+        pos_m: center_m,
+        mast_m: site.mast_height_m,
+        range_m: site.range_m,
+    });
 }
 
 #[cfg(test)]

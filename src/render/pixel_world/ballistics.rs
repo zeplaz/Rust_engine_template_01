@@ -2,7 +2,8 @@
 //!
 //! Reads [`BallisticPresentFrame`] (+ UI [`AirLensState`] for the coverage lens) — never sim
 //! books. Bodies sit at `ground + alt_m * units_per_metre` so cruise / ballistic arcs read in 3D.
-//! Coverage rings drape at the selected altitude band when the air coverage lens is on.
+//! Coverage rings drape at the selected altitude band when the air coverage lens is on; so does
+//! the hatching of what hills hide from a radar (also while one is being placed).
 
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
@@ -12,6 +13,7 @@ use super::camera::PixelWorldCameraFrame;
 use super::field::PixelWorldTerrainField;
 use super::terrain::MeshBuf;
 use super::{tile_to_world3, PIXEL_WORLD_RENDER_LAYER};
+use crate::combat::air_defense::hidden_area_strokes;
 use crate::combat::ballistic_present::{BallisticPresentFrame, BallisticTrailRole};
 use crate::gui::hud::AirLensState;
 use crate::gui::WorldPresentationMode;
@@ -22,10 +24,104 @@ pub struct PixelWorldBallisticLayer;
 
 #[derive(Default)]
 pub(crate) struct BallisticLayerState {
-    key: Option<u64>,
     material: Option<Handle<StandardMaterial>>,
+    moving: LayerMesh,
+    /// Radar shading changes rarely, so it is not rebuilt with the projectiles.
+    hidden: LayerMesh,
+}
+
+#[derive(Default)]
+struct LayerMesh {
+    key: Option<u64>,
     mesh: Option<Handle<Mesh>>,
     entity: Option<Entity>,
+}
+
+/// Rebuild one mesh of the layer when `key` changes; `None` hides it.
+fn sync_layer_mesh(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    material: &Handle<StandardMaterial>,
+    layer: &mut LayerMesh,
+    key: Option<u64>,
+    build: impl FnOnce() -> MeshBuf,
+) {
+    let Some(key) = key else {
+        if let Some(e) = layer.entity {
+            commands.entity(e).try_insert(Visibility::Hidden);
+        }
+        layer.key = None;
+        return;
+    };
+    if layer.key == Some(key) {
+        return;
+    }
+    layer.key = Some(key);
+    let buf = build();
+    let before = layer.mesh.as_ref().map(Handle::id);
+    let drawable = !buf.positions.is_empty()
+        && crate::render::upload_layer_mesh(meshes, &mut layer.mesh, buf.into_mesh());
+    let vis = if drawable {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    let Some(mesh) = layer.mesh.clone() else {
+        return;
+    };
+    match layer.entity {
+        Some(e) => {
+            if before != Some(mesh.id()) {
+                commands.entity(e).try_insert((Mesh3d(mesh), vis));
+            } else {
+                commands.entity(e).try_insert(vis);
+            }
+        }
+        None => {
+            layer.entity = Some(
+                commands
+                    .spawn((
+                        PixelWorldBallisticLayer,
+                        Mesh3d(mesh),
+                        MeshMaterial3d(material.clone()),
+                        Transform::IDENTITY,
+                        vis,
+                        RenderLayers::layer(PIXEL_WORLD_RENDER_LAYER),
+                        Pickable::IGNORE,
+                    ))
+                    .id(),
+            );
+        }
+    }
+}
+
+/// Hatching and outline over hidden cells, at the height of the coverage rings.
+fn build_hidden_mesh(cells: &[IVec2], field: &PixelWorldTerrainField, band_alt_m: f32) -> MeshBuf {
+    let mut buf = MeshBuf::default();
+    let lift = band_alt_m.max(0.0) * field.units_per_metre.max(1e-4) + 0.05;
+    for (a, b, outline) in hidden_area_strokes(cells) {
+        let (half, alpha) = if outline { (0.16, 0.90) } else { (0.09, 0.60) };
+        let col = [0.06, 0.05, 0.10, alpha];
+        let side = (b - a).perp().normalize_or_zero() * half;
+        // One piece per tile, so the strokes follow the ground.
+        let pieces = (b - a).abs().max_element().ceil().max(1.0) as u32;
+        for i in 0..pieces {
+            let p = a.lerp(b, i as f32 / pieces as f32);
+            let q = a.lerp(b, (i + 1) as f32 / pieces as f32);
+            let ground = field.surface_max_around((p + q) * 0.5);
+            if !ground.is_finite() {
+                continue;
+            }
+            let h = ground + lift;
+            buf.quad(
+                [p - side, q - side, q + side, p + side].map(|t| tile_to_world3(t, h)),
+                Vec3::Y,
+                [Vec2::ZERO; 4],
+                col,
+            );
+        }
+    }
+    buf
 }
 
 fn role_color(role: BallisticTrailRole) -> [f32; 4] {
@@ -176,43 +272,6 @@ pub(crate) fn sync_pixel_world_ballistics(
     mut state: Local<BallisticLayerState>,
 ) {
     let on = mode.as_deref().is_some_and(|m| m.is_pixel_world()) && cam.active && field.is_ready();
-    let Some(frame) = frame.as_deref() else {
-        if let Some(e) = state.entity {
-            commands.entity(e).try_insert(Visibility::Hidden);
-        }
-        state.key = None;
-        return;
-    };
-    let coverage_on = lenses.as_deref().is_some_and(|l| l.coverage);
-    let band_alt = lenses
-        .as_deref()
-        .map(|l| l.altitude_band.metres())
-        .unwrap_or(50.0);
-    let paint_coverage = coverage_on && !frame.coverage_rings.is_empty();
-    let has_flight = !frame.bodies.is_empty() || !frame.trails.is_empty();
-    if !on || (!has_flight && !paint_coverage) {
-        if let Some(e) = state.entity {
-            commands.entity(e).try_insert(Visibility::Hidden);
-        }
-        state.key = None;
-        return;
-    }
-    let band_bits = band_alt.to_bits() as u64;
-    let key = frame
-        .revision
-        .wrapping_mul(0x9E37_79B9)
-        ^ (frame.bodies.len() as u64)
-        ^ ((frame.trails.len() as u64) << 8)
-        ^ ((frame.coverage_rings.len() as u64) << 16)
-        ^ ((paint_coverage as u64) << 24)
-        ^ band_bits.wrapping_mul(0x85EB_CA6B)
-        ^ field.revision.wrapping_mul(0xC2B2_AE3D);
-    if state.key == Some(key) {
-        return;
-    }
-    state.key = Some(key);
-    let coverage_band = paint_coverage.then_some(band_alt);
-    let buf = build_ballistic_mesh(frame, field.as_ref(), coverage_band);
     let material = state
         .material
         .get_or_insert_with(|| {
@@ -228,41 +287,40 @@ pub(crate) fn sync_pixel_world_ballistics(
             })
         })
         .clone();
-    let before = state.mesh.as_ref().map(Handle::id);
-    let drawable =
-        !buf.positions.is_empty() && crate::render::upload_layer_mesh(&mut meshes, &mut state.mesh, buf.into_mesh());
-    let vis = if drawable {
-        Visibility::Inherited
-    } else {
-        Visibility::Hidden
-    };
-    let Some(mesh) = state.mesh.clone() else {
+    let state = &mut *state;
+    let Some(frame) = frame.as_deref() else {
+        for layer in [&mut state.moving, &mut state.hidden] {
+            sync_layer_mesh(&mut commands, &mut meshes, &material, layer, None, MeshBuf::default);
+        }
         return;
     };
-    match state.entity {
-        Some(e) => {
-            if before != Some(mesh.id()) {
-                commands.entity(e).try_insert((Mesh3d(mesh), vis));
-            } else {
-                commands.entity(e).try_insert(vis);
-            }
-        }
-        None => {
-            state.entity = Some(
-                commands
-                    .spawn((
-                        PixelWorldBallisticLayer,
-                        Mesh3d(mesh),
-                        MeshMaterial3d(material),
-                        Transform::IDENTITY,
-                        vis,
-                        RenderLayers::layer(PIXEL_WORLD_RENDER_LAYER),
-                        Pickable::IGNORE,
-                    ))
-                    .id(),
-            );
-        }
-    }
+    let coverage_on = lenses.as_deref().is_some_and(|l| l.coverage);
+    let band_alt = lenses
+        .as_deref()
+        .map(|l| l.altitude_band.metres())
+        .unwrap_or(50.0);
+    let paint_coverage = coverage_on && !frame.coverage_rings.is_empty();
+    let has_flight = !frame.bodies.is_empty() || !frame.trails.is_empty();
+    let band_bits = band_alt.to_bits() as u64;
+    let ground_key = band_bits.wrapping_mul(0x85EB_CA6B) ^ field.revision.wrapping_mul(0xC2B2_AE3D);
+
+    let hidden_key = (on && !frame.radar_hidden.is_empty())
+        .then(|| frame.radar_hidden_revision.wrapping_mul(0x9E37_79B9) ^ ground_key);
+    sync_layer_mesh(&mut commands, &mut meshes, &material, &mut state.hidden, hidden_key, || {
+        build_hidden_mesh(&frame.radar_hidden, field.as_ref(), band_alt)
+    });
+
+    let key = (on && (has_flight || paint_coverage)).then(|| {
+        frame.revision.wrapping_mul(0x9E37_79B9)
+            ^ (frame.bodies.len() as u64)
+            ^ ((frame.trails.len() as u64) << 8)
+            ^ ((frame.coverage_rings.len() as u64) << 16)
+            ^ ((paint_coverage as u64) << 24)
+            ^ ground_key
+    });
+    sync_layer_mesh(&mut commands, &mut meshes, &material, &mut state.moving, key, || {
+        build_ballistic_mesh(frame, field.as_ref(), paint_coverage.then_some(band_alt))
+    });
 }
 
 #[cfg(test)]
@@ -320,6 +378,13 @@ mod tests {
         };
         let buf = build_ballistic_mesh(&frame, &field, None);
         assert!(!buf.positions.is_empty());
+    }
+
+    #[test]
+    fn hidden_cells_are_drawn_at_the_band_height() {
+        let buf = build_hidden_mesh(&[IVec2::new(1, 1)], &flat_field(), 50.0);
+        assert!(!buf.positions.is_empty());
+        assert!(buf.positions.iter().all(|p| p[1] > 5.0));
     }
 
     #[test]

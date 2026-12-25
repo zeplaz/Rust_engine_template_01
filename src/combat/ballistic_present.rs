@@ -3,7 +3,7 @@
 
 use bevy::prelude::*;
 
-use super::air_defense::{AirDefensePlacementPreview, AirPictureSnapshot};
+use super::air_defense::{AirDefensePlacementPreview, AirPictureSnapshot, RadarMaskView};
 use super::ballistics::BallisticFlightBook;
 use super::flight_kinematics::FlightPhase;
 use crate::sim::effects::{
@@ -74,6 +74,9 @@ pub struct BallisticPresentFrame {
     pub flashes: Vec<BallisticFlash>,
     /// Coverage / envelope rings (AD-6 / AD-11 lens feed).
     pub coverage_rings: Vec<CoverageRingPresent>,
+    /// Coarse cells hills hide from the shown radars (see [`RadarMaskView`]).
+    pub radar_hidden: std::sync::Arc<Vec<IVec2>>,
+    pub radar_hidden_revision: u64,
     pub in_flight: u32,
     pub interceptors_in_flight: u32,
 }
@@ -89,6 +92,7 @@ pub(crate) fn publish_ballistic_present_system(
     clock: Res<crate::systems::sim_control::SimStepClock>,
     picture: Option<Res<AirPictureSnapshot>>,
     ghost_preview: Option<Res<AirDefensePlacementPreview>>,
+    mask: Option<Res<RadarMaskView>>,
     mut ring: ResMut<BallisticImpactRing>,
     mut frame: ResMut<BallisticPresentFrame>,
 ) {
@@ -157,6 +161,10 @@ pub(crate) fn publish_ballistic_present_system(
     // AD-7 ghost rings last so they paint on top of live site rings.
     if let Some(g) = ghost_preview.as_deref() {
         frame.coverage_rings.extend(g.rings.iter().copied());
+    }
+    if let Some(m) = mask.as_deref() {
+        frame.radar_hidden = m.hidden.clone();
+        frame.radar_hidden_revision = m.revision;
     }
     frame.revision = frame.revision.wrapping_add(1);
 }

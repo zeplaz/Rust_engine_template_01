@@ -26,6 +26,13 @@ struct LosKey {
     radar_bits: u64,
     cell_x: i32,
     cell_z: i32,
+    /// Target height step ([`alt_step`]): a low target must not answer for a high one.
+    alt_step: u16,
+}
+
+/// Height steps for the cache: narrow near the ground, wider with height.
+fn alt_step(alt_agl_m: f32) -> u16 {
+    (alt_agl_m.max(0.0).sqrt() * 2.0) as u16
 }
 
 /// Sole writer: [`invalidate_radar_los_cache_system`] + [`terrain_los_clear`] (detect path).
@@ -37,6 +44,8 @@ pub struct RadarLosCache {
     cells: HashMap<LosKey, bool>,
     /// Per-tile |height change| (m) since the cache was last cleared.
     drift_m: HashMap<IVec2, f32>,
+    /// Bumped on every clear, so views built on the same ground know to trace again.
+    revision: u64,
 }
 
 /// Accumulated height change on one tile (m) that re-traces sight lines: the ray clearance.
@@ -45,6 +54,12 @@ pub const LOS_SIGNIFICANT_M: f32 = LOS_CLEARANCE_M;
 impl RadarLosCache {
     pub fn clear_all(&mut self) {
         self.cells.clear();
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     #[must_use]
@@ -101,6 +116,26 @@ pub fn terrain_los_clear_raw(
     true
 }
 
+/// One sight line from a mast to a point `target_alt_agl_m` above the ground: the rule the
+/// tracks and the radar shading share.
+#[must_use]
+pub fn terrain_sight_clear(
+    radar_m: Vec2,
+    mast_m: f32,
+    target_m: Vec2,
+    target_alt_agl_m: f32,
+    params: &WorldGenParams,
+    heights: Option<&WorldGenDenseTerrainCache>,
+) -> bool {
+    let tm = TILE_METRES_GAMEPLAY.max(1e-3);
+    let radar_t = radar_m / tm;
+    let target_t = target_m / tm;
+    let radar_eye = ground_m(radar_t.x, radar_t.y, params, heights) + mast_m.max(0.0);
+    let target_eye =
+        ground_m(target_t.x, target_t.y, params, heights) + target_alt_agl_m.max(0.0);
+    terrain_los_clear_raw(radar_m, radar_eye, target_m, target_eye, params, heights)
+}
+
 /// Cached LOS lookup for detect; fills [`RadarLosCache`] on miss.
 #[must_use]
 pub fn terrain_los_clear(
@@ -124,20 +159,16 @@ pub fn terrain_los_clear(
         radar_bits: radar.to_bits(),
         cell_x: cx,
         cell_z: cz,
+        alt_step: alt_step(target_alt_agl_m),
     };
     if let Some(v) = cache.cells.get(&key) {
         return *v;
     }
-    let radar_t = radar_m / tm;
-    let radar_ground = ground_m(radar_t.x, radar_t.y, params, heights);
-    let target_ground = ground_m(target_t.x, target_t.y, params, heights);
-    let radar_eye = radar_ground + mast_m.max(0.0);
-    let target_eye = target_ground + target_alt_agl_m.max(0.0);
-    let clear = terrain_los_clear_raw(
+    let clear = terrain_sight_clear(
         radar_m,
-        radar_eye,
+        mast_m,
         target_m,
-        target_eye,
+        target_alt_agl_m,
         params,
         heights,
     );
@@ -252,6 +283,26 @@ mod tests {
     }
 
     #[test]
+    fn a_hidden_low_target_does_not_hide_a_high_one_over_the_same_ground() {
+        let p = flat_params();
+        let mut heights = flat_cache(&p, 0.1);
+        for z in 0..p.height {
+            for x in 28..36 {
+                heights.elevation[(z * p.width + x) as usize] = 0.95;
+            }
+        }
+        let radar_m = Vec2::new(10.5, 32.5) * TILE_METRES_GAMEPLAY;
+        let target_m = Vec2::new(50.5, 32.5) * TILE_METRES_GAMEPLAY;
+        let mut cache = RadarLosCache::default();
+        let mut sees = |alt_m: f32| {
+            terrain_los_clear(&mut cache, Entity::from_bits(1), radar_m, 5.0, target_m, alt_m, Some(&p), Some(&heights))
+        };
+        assert!(!sees(10.0), "low, behind the ridge");
+        assert!(sees(400.0), "high, over the same ground");
+        assert!(!sees(10.0));
+    }
+
+    #[test]
     fn cache_returns_same_answer() {
         let p = flat_params();
         let heights = flat_cache(&p, 0.1);
@@ -292,7 +343,7 @@ mod tests {
             .init_resource::<GroundDeltaJournal>()
             .add_systems(Update, invalidate_radar_los_cache_system);
         app.update();
-        let key = LosKey { radar_bits: 1, cell_x: 0, cell_z: 0 };
+        let key = LosKey { radar_bits: 1, cell_x: 0, cell_z: 0, alt_step: 0 };
         app.world_mut().resource_mut::<RadarLosCache>().cells.insert(key, true);
         let push = |app: &mut App, tile: IVec2, delta_m: f32| {
             let mut j = app.world_mut().resource_mut::<GroundDeltaJournal>();

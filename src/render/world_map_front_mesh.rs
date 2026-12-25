@@ -623,6 +623,15 @@ pub(crate) fn build_theater_outlines(geo: &mut Geo, book: &TheaterBook, px_per_t
     }
 }
 
+/// Hatched and outlined ground that hills hide from the shown radars.
+pub(crate) fn build_radar_hidden(geo: &mut Geo, cells: &[IVec2], px_per_tile: f32) {
+    let w = px_to_tiles(1.5, px_per_tile).clamp(0.08, 0.6);
+    for (a, b, outline) in crate::combat::air_defense::hidden_area_strokes(cells) {
+        let (width, alpha) = if outline { (w * 1.6, 0.85) } else { (w, 0.55) };
+        geo.line(a, b, width, BALLISTIC_Z, [0.06, 0.05, 0.10, alpha]);
+    }
+}
+
 /// D7 — player drone AO rectangles (+ in-progress draw preview).
 /// DF-7 / AD-6: projectile trails + impact / intercept flashes + coverage rings
 /// from [`BallisticPresentFrame`] (metres → tiles).
@@ -1090,6 +1099,7 @@ pub(crate) struct FrontControlsView<'w> {
     drag: Option<Res<'w, FrontDragBox>>,
     feedback: Option<Res<'w, FrontOrderFeedback>>,
     settings: Option<Res<'w, FrontOverlaySettings>>,
+    motion: Option<Res<'w, crate::gui::ReducedMotionSettings>>,
 }
 
 /// Everything the front overlay draws, read once per frame. Shared by this top-down layer and the
@@ -1116,6 +1126,10 @@ pub(crate) struct FrontOverlaySources<'w, 's> {
 impl FrontOverlaySources<'_, '_> {
     pub(crate) fn settings(&self) -> FrontOverlaySettings {
         self.ctl.settings.as_deref().copied().unwrap_or_default()
+    }
+
+    fn still(&self) -> bool {
+        crate::render::pixel_world::motion_still(self.ctl.motion.as_deref())
     }
 
     fn selected(&self) -> Vec<Entity> {
@@ -1152,7 +1166,8 @@ impl FrontOverlaySources<'_, '_> {
                     | u64::from(settings.formations) << 3
                     | u64::from(settings.labels) << 4
                     | u64::from(settings.territory) << 5
-                    | u64::from(settings.zoc) << 6)
+                    | u64::from(settings.zoc) << 6
+                    | u64::from(self.still()) << 7)
                     << 40,
         );
         // Contested dash / engaged halo animate ~5 Hz — only while something actually pulses: with
@@ -1161,7 +1176,7 @@ impl FrontOverlaySources<'_, '_> {
         let needs_pulse = (settings.fronts && self.front.as_deref().is_some_and(|f| front_has_contested_stretch(f, contest_band)))
             || self.sorted_formations().iter().any(|(_, f)| f.engaged)
             || self.contacts.as_deref().is_some_and(|c| !c.flashes.is_empty());
-        if needs_pulse {
+        if needs_pulse && !self.still() {
             key = mix64(key ^ ((pulse_t * 5.0).floor() as i64 as u64));
         }
         if let Some(f) = self.front.as_deref() {
@@ -1247,6 +1262,7 @@ impl FrontOverlaySources<'_, '_> {
         if let Some(b) = self.ballistic.as_deref() {
             // The frame is rebuilt (revision bumped) every tick; only moving content needs that.
             // With nothing in flight or flashing, key on the static coverage rings instead.
+            key = mix64(key ^ b.radar_hidden_revision.rotate_left(41));
             let live = b.in_flight > 0 || !b.trail_segments.is_empty() || !b.impacts.is_empty() || !b.flashes.is_empty();
             if live {
                 key = mix64(
@@ -1299,6 +1315,8 @@ impl FrontOverlaySources<'_, '_> {
     pub(crate) fn build_geometry(&self, px: f32, pulse_t: f32) -> Geo {
         let settings = self.settings();
         let contest_band = self.balance.as_deref().map_or(0.3, |b| b.front.contest_band);
+        // Reduced motion: every pulse and dash rests at its mid point, still marking the contact.
+        let pulse_t = if self.still() { 0.0 } else { pulse_t };
         let selected = self.selected();
         let mut geo = Geo::default();
         if settings.territory {
@@ -1358,6 +1376,7 @@ impl FrontOverlaySources<'_, '_> {
             if !b.trail_segments.is_empty() || !b.impacts.is_empty() {
                 build_ballistic_present(&mut geo, b, px);
             }
+            build_radar_hidden(&mut geo, &b.radar_hidden, px);
         }
         if let Some(c) = self.contacts.as_deref() {
             build_contact_flashes(&mut geo, c, px, pulse_t);
@@ -1832,5 +1851,29 @@ mod tests {
             (y_max - center_y) > (center_y - y_min) * 1.15,
             "attack lobe should reach farther forward than back"
         );
+    }
+
+    #[test]
+    fn reduced_motion_holds_a_contested_front_still_and_marked() {
+        fn draw(In(t): In<f32>, src: FrontOverlaySources) -> (u64, Vec<[f32; 3]>, Vec<[f32; 4]>) {
+            let geo = src.build_geometry(20.0, t);
+            (src.content_key(20.0, t), geo.positions, geo.colors)
+        }
+        let two = |enabled: bool| {
+            let mut world = World::new();
+            world.insert_resource(front_with_margin(0.02));
+            world.insert_resource(crate::gui::ReducedMotionSettings { enabled });
+            let id = world.register_system(draw);
+            let a = world.run_system_with(id, 0.25).unwrap();
+            let b = world.run_system_with(id, 0.6).unwrap();
+            (a, b)
+        };
+        let (a, b) = two(false);
+        assert!(a.0 != b.0 && a.2 != b.2, "off: the front pulses");
+        let (c, d) = two(true);
+        assert!(c == d, "on: the front holds");
+        assert!(c.0 != a.0, "toggling rebuilds");
+        // The hot centreline dash is still drawn.
+        assert!(c.2.iter().any(|col| col[0] == 1.0 && col[1] == 0.32));
     }
 }

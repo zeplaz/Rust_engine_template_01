@@ -21,7 +21,8 @@ mod tracks;
 mod tests_integration;
 
 pub use coverage::{
-    format_coverage_line, publish_air_coverage_system, AirCoverageBandRow, AirCoverageSnapshot,
+    format_coverage_line, hidden_area_strokes, publish_air_coverage_system,
+    publish_radar_mask_system, AirCoverageBandRow, AirCoverageSnapshot, RadarEye, RadarMaskView,
 };
 pub use elevation_profile::{
     build_elevation_profile, format_elevation_profile_block, publish_air_elevation_profiles_system,
@@ -59,7 +60,8 @@ pub use sites::{
     SiteMagazine,
 };
 pub use terrain_los::{
-    invalidate_radar_los_cache_system, terrain_los_clear, terrain_los_clear_raw, RadarLosCache,
+    invalidate_radar_los_cache_system, terrain_los_clear, terrain_los_clear_raw,
+    terrain_sight_clear, RadarLosCache,
 };
 pub use tracks::{
     detect_tracks_system, radar_horizon_m, AirTrack, AirTrackBook, TrackQuality, RCS_REF_M2,
@@ -83,6 +85,7 @@ impl Plugin for AirDefensePlugin {
             .init_resource::<AirDefensePlacementPreview>()
             .init_resource::<RadarLosCache>()
             .init_resource::<AirCoverageSnapshot>()
+            .init_resource::<RadarMaskView>()
             .init_resource::<AirElevationProfileBook>()
             // The AI planner queues its waves here (the salvo domain drains them); apps without
             // the scenario runner still need the queue.
@@ -118,6 +121,13 @@ impl Plugin for AirDefensePlugin {
                     // Push launch/guide/kill before ballistics sole-writer drains queues.
                     .before(apply_flight_queues_system),
             )
-            .add_systems(Update, publish_ad_placement_preview_system);
+            .add_systems(
+                Update,
+                (
+                    publish_ad_placement_preview_system,
+                    publish_radar_mask_system.after(invalidate_radar_los_cache_system),
+                )
+                    .chain(),
+            );
     }
 }
