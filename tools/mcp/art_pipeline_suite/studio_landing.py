@@ -31,6 +31,20 @@ GROUPS = {
     "Pack a building atlas": DELIVERY, "Review jobs & handoffs": DELIVERY,
 }
 ACTIONS = ("apply", "cancel", "back")
+# Destinations that hand nothing back to the design: no Apply button, and where the result goes instead.
+NOTHING_BACK = {
+    "Edit effects": "The effect stays with the scenario marker you assign it to",
+    "Edit parameter frames": "Save frame JSON keeps the hints in their own file",
+    "Edit massing": "Export writes the grid to its own file",
+    "Build landscapes": "The chosen preset is used by the landscape rules, states and tiles pages",
+    "Landscape rules": "Rules are only checked here; change them in the preset file",
+    "Landscape states": "Checked states go on to the landscape tile bake",
+    "Pack landscape atlas": "The tile sheet is written to staging until it is promoted",
+    "Browse vehicle families": "Vehicles are edited and published on the Vehicles tab",
+    "Inspect vehicle sheets": "Vehicles are edited and published on the Vehicles tab",
+    "Pack a building atlas": "The tile sheet is written to staging until it is promoted",
+    "Review jobs & handoffs": "Reports and Blender handoffs stay outside the design",
+}
 BAY_M = 4  # Studio plan bay edge in metres
 STAGING = "assets/staging"
 # Asset-name words too generic to filter a library by.
@@ -268,10 +282,13 @@ class LandingBar(tk.Frame):
         self.cancel = ttk.Button(buttons, text="Cancel", command=lambda: on_action("cancel"))
         self.apply = ttk.Button(buttons, text="Apply", command=lambda: on_action("apply"))
         self.retry = ttk.Button(buttons, text="Retry job", command=on_retry or (lambda: None))
-        for item in (self.apply, self.cancel, self.back):
+        # Back lives in the page header above; this strip only decides what happens to the draft.
+        for item in (self.apply, self.cancel):
             item.pack(side="left", padx=(SPACE[1], 0))
-        tk.Label(self, textvariable=self.reason, bg=bg, fg=colours["warn"], anchor="w", padx=0, pady=0,
-                 font=("Segoe UI", 9)).pack(side="bottom", fill="x")
+        self.colours = colours
+        self.reason_label = tk.Label(self, textvariable=self.reason, bg=bg, fg=colours["warn"], anchor="w",
+                                     padx=0, pady=0, font=("Segoe UI", 9))
+        self.reason_label.pack(side="bottom", fill="x")
         explain_disabled(self.apply, lambda: self.landing.apply_reason if self.landing else "", self.reason.set)
         self.landing: Landing | None = None
 
@@ -280,9 +297,15 @@ class LandingBar(tk.Frame):
         self.text.set("\n".join([ctx.origin(), *landing.lines()]))
         self.apply.configure(text=landing.apply_label,
                              state="disabled" if landing.apply_reason else "normal")
-        self.reason.set(landing.apply_reason)
+        where = NOTHING_BACK.get(ctx.title)
+        if where:
+            self.apply.pack_forget()
+        elif not self.apply.winfo_manager():
+            self.apply.pack(side="left", padx=(4, 0), before=self.cancel)
+        self.reason_label.configure(fg=self.colours["text" if where else "warn"])
+        self.reason.set(where or landing.apply_reason)
         if can_retry:
-            self.retry.pack(side="left", padx=(4, 0), before=self.apply)
+            self.retry.pack(side="left", padx=(4, 0), before=self.cancel)
         else:
             self.retry.pack_forget()
 

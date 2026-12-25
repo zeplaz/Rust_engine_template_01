@@ -126,36 +126,38 @@ _LIGHT_TOKENS: dict[str, str] = {
     "COLOR_TREE_SELECT_FG": "#000000",
 }
 
+# Dark is the Studio's own look. The values are design_lab's (INK, MUTED, BG, CARD, ACTIVE, ACCENT,
+# CARD_PRESSED, DISABLED_INK, STAGE_BG, WARN); design_lab imports this module's users, so they are
+# written out here and a test holds them equal.
 _DARK_TOKENS: dict[str, str] = {
     "COLOR_PASS": "#6ecf6e",
-    "COLOR_FAIL": "#f07070",
-    "COLOR_WARN": "#e0b050",
-    "COLOR_MUTED": "#9aa0ad",
-    "COLOR_ACCENT": "#7eb8ff",
+    "COLOR_FAIL": "#ff8a8a",
+    "COLOR_WARN": "#f2b866",
+    "COLOR_MUTED": "#aab9cc",
+    "COLOR_ACCENT": "#70e0c3",
     "COLOR_PASS_BG": "#1e3324",
     "COLOR_WARN_BG": "#3a3020",
     "COLOR_FAIL_BG": "#3a2020",
-    "COLOR_PANEL_BG": "#1c1c22",
-    "COLOR_INPUT_BG": "#282830",
-    "COLOR_SELECT_BG": "#364458",
-    "COLOR_SELECT_ACTIVE": "#4a6080",
-    "COLOR_OUTLINE": "#454550",
-    "COLOR_LANE_LANDSCAPE": "#4cc9a0",
-    "COLOR_LANE_VEHICLE": "#d4a84b",
-    "COLOR_TEXT_SUBTLE": "#b4b8c4",
-    "COLOR_TEXT_HINT": "#9098a8",
-    "COLOR_TEXT_BODY": "#e8eaf0",
-    "COLOR_PREVIEW_PLACEHOLDER": "#32323a",
-    "COLOR_CARD_BG": "#2e2e36",
-    "COLOR_GRID_MUTED": "#707880",
-    "COLOR_EXPLAINER_BG": "#24242c",
-    "COLOR_PANE_BG": "#222228",
-    "COLOR_SASH": "#5a6478",
-    "COLOR_SASH_LIGHT": "#7888a0",
-    "COLOR_SASH_DARK": "#3a4250",
-    "COLOR_TREE_SELECT_FG": "#e8eaf0",
+    "COLOR_PANEL_BG": "#111722",
+    "COLOR_INPUT_BG": "#1c2635",
+    "COLOR_SELECT_BG": "#263c50",
+    "COLOR_SELECT_ACTIVE": "#32485f",
+    "COLOR_OUTLINE": "#69798b",
+    "COLOR_LANE_LANDSCAPE": "#8fd694",
+    "COLOR_LANE_VEHICLE": "#f2b866",
+    "COLOR_TEXT_SUBTLE": "#aab9cc",
+    "COLOR_TEXT_HINT": "#9aa9bd",
+    "COLOR_TEXT_BODY": "#edf3fc",
+    "COLOR_PREVIEW_PLACEHOLDER": "#202c3c",
+    "COLOR_CARD_BG": "#1c2635",
+    "COLOR_GRID_MUTED": "#69798b",
+    "COLOR_EXPLAINER_BG": "#1c2635",
+    "COLOR_PANE_BG": "#202c3c",
+    "COLOR_SASH": "#69798b",
+    "COLOR_SASH_LIGHT": "#aab9cc",
+    "COLOR_SASH_DARK": "#32485f",
+    "COLOR_TREE_SELECT_FG": "#edf3fc",
 }
-
 
 def load_theme_mode() -> ThemeMode:
     """Artist default: dark. Override with APS_THEME=light|dark or aps_ui_prefs.json theme."""
@@ -294,6 +296,9 @@ def init_aps_ttk(root: tk.Misc) -> ttk.Style:
         background=[("active", COLOR_SELECT_BG), ("disabled", COLOR_CARD_BG)],
         foreground=[("disabled", COLOR_TEXT_HINT)],
     )
+    style.configure("TMenubutton", background=COLOR_INPUT_BG, foreground=COLOR_TEXT_BODY,
+                    arrowcolor=COLOR_TEXT_BODY, bordercolor=COLOR_OUTLINE)
+    style.map("TMenubutton", background=[("active", COLOR_SELECT_BG)])
     style.configure(
         "TCombobox",
         padding=GAP_XS,

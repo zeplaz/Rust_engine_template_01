@@ -19,7 +19,6 @@ from module_viewer.pipeline_runner import (
     open_light_blend,
     open_keyframe_render_addon,
     pack_tile_folder,
-    run_lod0_batch,
     run_tile_batch,
 )
 
@@ -30,18 +29,10 @@ from . import aps_theme
 from .aps_theme import FONT_UI
 from .aps_tk import themed_text
 from .aps_tooltips import bind_aps_tooltip
-from .aps_workflow_layout import workflow_intro, workflow_primary_row, workflow_status_label
+from .aps_workflow_layout import workflow_primary_row, workflow_status_label
 from .atlas_preview_panel import AtlasPreviewPanel
 from .job_controller import JobRecord, JobResult, JobState
 from .state import ArtDomain, SuiteState
-
-_LANE_LOD_PHASE_TO_STEP = {
-    "schema only": "g0g1",
-    "geometry": "geometry",
-    "promote": "promote",
-    "full": "full",
-}
-
 
 class AtlasPanel(ttk.Frame):
     def __init__(
@@ -83,15 +74,11 @@ class AtlasPanel(ttk.Frame):
                 missing.append("pilot")
             if not body.get("expanded_registered"):
                 missing.append("expanded")
-            detail = f"missing: {', '.join(missing) or 'check witness'}"
+            detail = f"missing: {', '.join(missing) or 'check the atlas list'}"
             apply_status_atom(self._register_status_lbl, self._register_status_var, "fail", detail=detail)
         return body
 
     def _build(self) -> None:
-        workflow_intro(
-            self,
-            "Run tile batch, pack PNGs into an atlas sheet, validate, then register — preview is the main work area.",
-        )
         self._domain_banner = ttk.Label(
             self,
             text="Registers to: Buildings tile index",
@@ -110,7 +97,7 @@ class AtlasPanel(ttk.Frame):
         refresh_btn = ttk.Button(primary, text="Refresh preview", command=self._refresh_preview)
         refresh_btn.pack(side=tk.LEFT, padx=2)
         bind_aps_tooltip(refresh_btn, "atl_preview")
-        val_btn = ttk.Button(primary, text="Validate atlas meta", command=self.on_validate_atlas_meta)
+        val_btn = ttk.Button(primary, text="Check atlas", command=self.on_validate_atlas_meta)
         val_btn.pack(side=tk.LEFT, padx=(12, 4))
         bind_aps_tooltip(val_btn, "atl_validate")
         open_folder_btn = ttk.Button(primary, text="Open PNG folder", command=self.on_open_png_folder)
@@ -118,7 +105,7 @@ class AtlasPanel(ttk.Frame):
         bind_aps_tooltip(open_folder_btn, "atl_open_folder")
 
         self._inline_status_lbl, self._inline_status_var = workflow_status_label(self)
-        self._atlas_qc_var = tk.StringVar(value="Run Validate atlas meta for plain-language QC before register.")
+        self._atlas_qc_var = tk.StringVar(value="Run Check atlas for a plain-language check before register.")
         self._atlas_qc_lbl = ttk.Label(
             self,
             textvariable=self._atlas_qc_var,
@@ -177,33 +164,9 @@ class AtlasPanel(ttk.Frame):
         self.keyframe_rename_cb.pack(side=tk.LEFT, padx=(8, 0))
         bind_aps_tooltip(self.keyframe_rename_cb, "atl_keyframe_rename")
 
-        advanced = CollapsibleSection(self, "Advanced (smoke & debug)", expanded=False, padding=4)
+        advanced = CollapsibleSection(self, "Advanced", expanded=False, padding=4)
         advanced.pack(fill=tk.X, pady=(0, 4))
         adv_body = advanced.body
-
-        lod_row = ttk.Frame(adv_body)
-        lod_row.pack(fill=tk.X, pady=4)
-        lod_lbl = ttk.Label(lod_row, text="Smoke-test batch")
-        lod_lbl.pack(side=tk.LEFT)
-        bind_aps_tooltip(lod_lbl, "atl_lod0")
-        self.lod_batch_var = tk.StringVar(value="kit_lod0_003")
-        self.lod_batch_combo = ttk.Combobox(
-            lod_row,
-            textvariable=self.lod_batch_var,
-            width=16,
-            values=[f"kit_lod0_{i:03d}" for i in range(3, 11)],
-        )
-        self.lod_batch_combo.pack(side=tk.LEFT, padx=4)
-        bind_aps_tooltip(self.lod_batch_combo, "atl_batch")
-        self.lod_phase_var = tk.StringVar(value="schema only")
-        ttk.Combobox(
-            lod_row,
-            textvariable=self.lod_phase_var,
-            width=12,
-            state="readonly",
-            values=["schema only", "geometry", "promote", "full"],
-        ).pack(side=tk.LEFT, padx=4)
-        ttk.Button(lod_row, text="Run lod0 batch", command=self.on_lod0).pack(side=tk.LEFT, padx=4)
 
         if art_debug_gui_enabled():
             dbg = ttk.Frame(adv_body)
@@ -244,7 +207,6 @@ class AtlasPanel(ttk.Frame):
             landing = landscape_landing(ctx, self.state, "atlas pack", output=folder)
         else:
             landing = delivery_landing(ctx, "Building atlas", folder)
-        landing.apply_label = "Use atlas output"
         if not folder:
             landing.unavailable.append("No PNG folder yet · run the tile batch or Browse to a folder of baked frames")
             landing.apply_reason = "Set or bake a PNG folder first"
@@ -443,17 +405,6 @@ class AtlasPanel(ttk.Frame):
         atlas = find_latest_atlas_in(Path(folder))
         self._refresh_preview()
         self._inline_hint(f"Atlas OK — {atlas.name if atlas else 'see log'}", ok=True)
-    def on_lod0(self) -> None:
-        code, log = run_lod0_batch(
-            self.lod_batch_var.get(),
-            step=_LANE_LOD_PHASE_TO_STEP.get(self.lod_phase_var.get(), self.lod_phase_var.get()),
-        )
-        self._log(log)
-        if code != 0:
-            self._inline_hint("lod0 batch failed — see status log.", ok=False)
-            return
-        self._inline_hint("lod0 batch finished — see status log.", ok=True)
-
     def on_light_blend(self) -> None:
         code, log = open_light_blend()
         self._log(log)

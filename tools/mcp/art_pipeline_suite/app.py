@@ -21,23 +21,19 @@ from .variants_panel import VariantsPanel
 from .aps_tooltips import bind_aps_tooltip, hide_all_tooltips
 from .aps_inline_feedback import flow_prerequisite_message
 from .aps_theme import (
-    COLOR_INPUT_BG,
     COLOR_LANE_BUILDING,
     COLOR_LANE_LANDSCAPE,
     COLOR_LANE_VEHICLE,
-    COLOR_MUTED,
-    COLOR_PANEL_BG,
     COLOR_TEXT_BODY,
-    FONT_HINT,
     FONT_UI_BOLD,
     GAP_MD,
     DEFAULT_WINDOW_SIZE,
     MIN_WINDOW_SIZE,
     init_aps_ttk,
-    wrap_for_widget,
 )
 from .domain_router import (
-    authority_for,
+    EXTRA_STEP_KEYS,
+    PAGES,
     clear_cross_lane_selection,
     load_active_lane,
     normalize_lane,
@@ -53,6 +49,7 @@ from .aps_headless import apply_headless_root, headless_tests_enabled
 from .aps_scroll import init_aps_scroll
 from .pipeline_status_bar import PipelineStatusBar
 from .status_log_panel import StatusLogPanel
+from .old_page_header import PageHeader
 from .dashboard_panel import DashboardPanel
 from .voxel_massing_panel import VoxelMassingPanel
 from .param_frame_panel import ParamFramePanel
@@ -116,7 +113,6 @@ class ArtPipelineSuiteApp(tk.Tk):
             **self._vehicles_flow_handlers(),
         }
         self._chrome_row2 = ttk.Frame(self._tools, padding=(GAP_MD, 0, GAP_MD, 2))
-        self._build_authority_strip(self._chrome_row2)
         self.pipeline_status = PipelineStatusBar(
             self._chrome_row2,
             self.state,
@@ -161,9 +157,9 @@ class ArtPipelineSuiteApp(tk.Tk):
         self._notebook_buildings.bind("<<NotebookTabChanged>>", self._on_tab_changed)
         self._notebook_landscape.bind("<<NotebookTabChanged>>", self._on_tab_changed)
         self._notebook_vehicles.bind("<<NotebookTabChanged>>", self._on_tab_changed)
-        self.bind("<Control-Key-1>", lambda _e: self._apply_lane(ArtDomain.BUILDINGS.value))
-        self.bind("<Control-Key-2>", lambda _e: self._apply_lane(ArtDomain.LANDSCAPE.value))
-        self.bind("<Control-Key-3>", lambda _e: self._apply_lane(ArtDomain.VEHICLES.value))
+        # Added beside the Studio's own Ctrl+digit keys; each acts only on what is on screen.
+        for number, lane in enumerate((ArtDomain.BUILDINGS, ArtDomain.LANDSCAPE, ArtDomain.VEHICLES), 1):
+            self.bind(f"<Control-Key-{number}>", lambda _e, l=lane.value: self._lane_shortcut(l), add="+")
         self._onboarding_panel = None
         self._maybe_onboarding()
     def _maybe_onboarding(self) -> None:
@@ -233,12 +229,21 @@ class ArtPipelineSuiteApp(tk.Tk):
         self._draft_back = ttk.Button(bar, text="Create", command=self._return_to_draft)
         self._draft_back.pack(side=tk.RIGHT, padx=4)
         self.bind("<Alt-Left>", self._back_from_tools, add="+")
-        ttk.Button(bar, text="Toolboxes", command=lambda:self._show_section("toolboxes")).pack(side=tk.RIGHT)
-        ttk.Button(bar, text="Designs", command=lambda:self._show_section("library")).pack(side=tk.RIGHT)
+        ttk.Button(bar, text="Toolboxes", command=lambda:self._show_section("Toolboxes")).pack(side=tk.RIGHT)
+        ttk.Button(bar, text="Designs", command=lambda:self._show_section("Library")).pack(side=tk.RIGHT)
 
-    def _show_section(self, page):
+    def _show_section(self, section):
+        """Leave the tools for a Studio page. An open landing is closed, keeping the tool's changes."""
+        self._finish_landing("back")
+        self._draft_origin = None
         self._open_design_lab()
-        getattr(self._lab,page)()
+        if hasattr(self, "_lab"):
+            self._lab.nav_commands[section]()
+
+    def _lane_shortcut(self, lane):
+        if self._tools.winfo_ismapped():
+            self._apply_lane(lane)
+            return "break"
 
     def _open_design_lab(self):
         try:
@@ -429,9 +434,7 @@ class ArtPipelineSuiteApp(tk.Tk):
         else:
             self._notebook_buildings.pack(fill=tk.BOTH, expand=True)
             self.notebook = self._notebook_buildings
-        self._authority_var.set(authority_for(lane))
-        fg = self._lane_accent(lane)
-        self._lane_underline.configure(bg=fg)
+        self._lane_underline.configure(bg=self._lane_accent(lane))
         self._lane_buildings_btn.configure(
             text="▣ Buildings" if lane == ArtDomain.BUILDINGS.value else "Buildings"
         )
@@ -441,9 +444,6 @@ class ArtPipelineSuiteApp(tk.Tk):
         self._lane_vehicles_btn.configure(
             text="▣ Vehicles" if lane == ArtDomain.VEHICLES.value else "Vehicles"
         )
-        if hasattr(self, "_authority_border"):
-            self._authority_border.configure(bg=fg)
-        self._authority_lbl.configure(foreground=fg)
         # set_domain rebuilds the correct pills so the spine shows the right steps
         # immediately; the lighter atlas set_domain + spine refresh stay inline too.
         self.pipeline_status.set_domain(lane)
@@ -458,13 +458,15 @@ class ArtPipelineSuiteApp(tk.Tk):
         self.after_idle(lambda lane=lane: save_active_lane(lane))
         if log:
             self._log(f"lane → {lane} · tab set swapped")
-    def _add_scrollable_tab(self, notebook: ttk.Notebook, panel_cls, text: str, **panel_kw):
+    def _add_scrollable_tab(self, notebook: ttk.Notebook, panel_cls, page: str, **panel_kw):
         tab_root = ttk.Frame(notebook)
         scroll = ScrollableFrame(tab_root, enable_horizontal=False)
         scroll.pack(fill=tk.BOTH, expand=True)
         panel = panel_cls(scroll.interior, **panel_kw)
         panel.pack(fill=tk.BOTH, expand=True)
-        notebook.add(tab_root, text=text)
+        header = PageHeader(tab_root, PAGES[page], on_part=self._show_section, on_back=self._return_to_draft)
+        header.pack(side=tk.TOP, fill=tk.X, before=scroll)
+        notebook.add(tab_root, text=PAGES[page].title)
         panel._aps_tab_root = tab_root
         return panel
     def _on_spine_advance(self, verb: str) -> None:
@@ -506,34 +508,17 @@ class ArtPipelineSuiteApp(tk.Tk):
             self._log(msg)
             return False
         return True
-    def _build_authority_strip(self, parent: tk.Misc) -> None:
-        row = ttk.Frame(parent)
-        row.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        self._authority_border = tk.Frame(row, width=4, bg=COLOR_LANE_BUILDING)
-        self._authority_border.pack(side=tk.LEFT, fill=tk.Y)
-        self._authority_var = tk.StringVar(value=authority_for(self.state.art_domain))
-        self._authority_lbl = ttk.Label(
-            row,
-            textvariable=self._authority_var,
-            font=FONT_HINT,
-            foreground=COLOR_LANE_BUILDING,
-            wraplength=420,
-        )
-        self._authority_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(6, 0))
-        def _wrap(_event=None) -> None:
-            self._authority_lbl.configure(wraplength=min(300, wrap_for_widget(row, minimum=150)))
-        row.bind("<Configure>", _wrap)
     def _build_buildings_tabs(self) -> None:
         job_kw = {"start_job": self._start_job}
         nb = self._notebook_buildings
         self.catalog = self._add_scrollable_tab(
-            nb, CatalogPanel, "Parts", state=self.state, on_select=self._on_catalog_select
+            nb, CatalogPanel, "catalog", state=self.state, on_select=self._on_catalog_select
         )
         bind_aps_tooltip(self.catalog, "tab_catalog")
         self.materials = self._add_scrollable_tab(
             nb,
             MaterialsPanel,
-            "Materials",
+            "materials",
             state=self.state,
             on_log=self._log,
             on_open_in_assembly=self._open_material_in_assembly,
@@ -543,7 +528,7 @@ class ArtPipelineSuiteApp(tk.Tk):
         self.effects = self._add_scrollable_tab(
             nb,
             EffectsPanel,
-            "Effects",
+            "effects",
             state=self.state,
             on_log=self._log,
         )
@@ -551,7 +536,7 @@ class ArtPipelineSuiteApp(tk.Tk):
         self.assembly = self._add_scrollable_tab(
             nb,
             AssemblyPanel,
-            "Assembly",
+            "assembly",
             state=self.state,
             on_log=self._log,
             on_open_in_materials=self._open_material_in_materials_tab,
@@ -562,7 +547,7 @@ class ArtPipelineSuiteApp(tk.Tk):
         self.variants = self._add_scrollable_tab(
             nb,
             VariantsPanel,
-            "Variants",
+            "variants",
             state=self.state,
             on_log=self._log,
             on_go_assembly=self._focus_assembly_tab,
@@ -571,18 +556,18 @@ class ArtPipelineSuiteApp(tk.Tk):
         )
         bind_aps_tooltip(self.variants, "tab_variants")
         self.atlas = self._add_scrollable_tab(
-            nb, AtlasPanel, "Atlas", state=self.state, on_log=self._log, atlas_service=self.atlas_service, **job_kw
+            nb, AtlasPanel, "atlas", state=self.state, on_log=self._log, atlas_service=self.atlas_service, **job_kw
         )
         bind_aps_tooltip(self.atlas, "tab_atlas")
         self.atlas.set_domain(ArtDomain.BUILDINGS.value)
         self.param_frame = self._add_scrollable_tab(
-            nb, ParamFramePanel, "Param frame", state=self.state, on_log=self._log
+            nb, ParamFramePanel, "param_frame", state=self.state, on_log=self._log
         )
         self.voxel_massing = self._add_scrollable_tab(
-            nb, VoxelMassingPanel, "Massing", state=self.state, on_log=self._log
+            nb, VoxelMassingPanel, "voxel_massing", state=self.state, on_log=self._log
         )
         self.dashboard = self._add_scrollable_tab(
-            nb, DashboardPanel, "Dashboard", state=self.state, on_log=self._log
+            nb, DashboardPanel, "dashboard", state=self.state, on_log=self._log
         )
     def _build_landscape_tabs(self) -> None:
         job_kw = {"start_job": self._start_job, "atlas_service": self.atlas_service}
@@ -590,7 +575,7 @@ class ArtPipelineSuiteApp(tk.Tk):
         self.landscape_presets = self._add_scrollable_tab(
             nb,
             LandscapePresetsPanel,
-            "Presets",
+            "landscape_presets",
             state=self.state,
             on_select=self._on_landscape_preset_select,
             on_log=self._log,
@@ -598,19 +583,19 @@ class ArtPipelineSuiteApp(tk.Tk):
         self.landscape_grammar = self._add_scrollable_tab(
             nb,
             LandscapeGrammarPanel,
-            "Grammar",
+            "landscape_grammar",
             state=self.state,
             on_log=self._log,
         )
         self.landscape_states = self._add_scrollable_tab(
             nb,
             LandscapeStatesPanel,
-            "States",
+            "landscape_states",
             state=self.state,
             on_log=self._log,
         )
         self.landscape_atlas = self._add_scrollable_tab(
-            nb, AtlasPanel, "Atlas", state=self.state, on_log=self._log, **job_kw
+            nb, AtlasPanel, "landscape_atlas", state=self.state, on_log=self._log, **job_kw
         )
         self.landscape_atlas.set_domain(ArtDomain.LANDSCAPE.value)
     def _build_vehicles_tabs(self) -> None:
@@ -618,7 +603,7 @@ class ArtPipelineSuiteApp(tk.Tk):
         self.vehicle_families = self._add_scrollable_tab(
             nb,
             VehicleFamiliesPanel,
-            "Families",
+            "vehicle_families",
             state=self.state,
             on_select=self._on_vehicle_family_select,
             on_log=self._log,
@@ -626,7 +611,7 @@ class ArtPipelineSuiteApp(tk.Tk):
         self.vehicle_workspace = self._add_scrollable_tab(
             nb,
             VehicleWorkspacePanel,
-            "Workspace",
+            "vehicle_workspace",
             state=self.state,
             on_log=self._log,
         )
@@ -714,7 +699,8 @@ class ArtPipelineSuiteApp(tk.Tk):
         if 0 <= idx < len(steps):
             key = steps[idx][0]
         else:
-            key = self.notebook.tab(idx, "text").lower().replace(" ", "_")
+            title = self.notebook.tab(idx, "text")
+            key = EXTRA_STEP_KEYS.get(title, title.lower().replace(" ", "_"))
         self.pipeline_status.set_current(key)
         self.pipeline_status.refresh()
     def _on_pipeline_step(self, key: str) -> None:
@@ -726,7 +712,8 @@ class ArtPipelineSuiteApp(tk.Tk):
                 except tk.TclError:
                     current = -1
                 if current == i:
-                    hint = next_action_for(self.state, key)
+                    hint = next_action_for(self.state.art_domain, key,
+                                           grammar_tier=self.state.grammar_set_tier)[0]
                     self._log(f"Pipeline: already on {key} — {hint}")
                 else:
                     self.notebook.select(i)

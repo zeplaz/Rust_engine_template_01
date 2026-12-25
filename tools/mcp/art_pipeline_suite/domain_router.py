@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from rust_engine_mcp.paths import repo_root
 
@@ -14,9 +14,40 @@ PREFS_REL = "debug_runs/aps_ui_prefs.json"
 
 FLOW_CAVEAT = "Every button here runs the same tools the build pipeline uses."
 
-BUILDINGS_TAB_LABELS = ("Parts", "Materials", "Effects", "Assembly", "Variants", "Atlas")
-LANDSCAPE_TAB_LABELS = ("Presets", "Grammar", "States", "Atlas")
-VEHICLES_TAB_LABELS = ("Families", "Workspace")
+BUILDINGS_TAB_LABELS = ("Building parts", "Material profiles", "Scenario effects", "Building assembly",
+                        "Building variants", "Building tiles")
+LANDSCAPE_TAB_LABELS = ("Landscape presets", "Landscape rules", "Landscape states", "Landscape tiles")
+VEHICLES_TAB_LABELS = ("Vehicle families", "Vehicle sheets")
+
+
+class Page(NamedTuple):
+    """One old page: artist title, one line of purpose and the Studio page it belongs to."""
+
+    title: str
+    purpose: str
+    part_of: str  # a DesignLab.nav_commands key
+
+
+PAGES: dict[str, Page] = {
+    "catalog": Page("Building parts", "Find a wall, roof or prop part and edit its details.", "Equipment kits"),
+    "materials": Page("Material profiles", "Browse the older material library and make previews.", "Materials"),
+    "effects": Page("Scenario effects", "Look at effects and assign one to a scenario marker.", "Toolboxes"),
+    "assembly": Page("Building assembly", "Put a building together from parts and check it.", "Library"),
+    "variants": Page("Building variants", "Make alternative looks of one assembly.", "Library"),
+    "atlas": Page("Building tiles", "Bake a building's pictures and pack them into one sheet.", "Library"),
+    "param_frame": Page("Layout hints", "Edit ordinal hints that guide a building layout.", "Toolboxes"),
+    "voxel_massing": Page("3D grid", "Try rough building volumes on a small grid.", "Toolboxes"),
+    "dashboard": Page("Jobs & reports", "Read reports and pass work to Blender.", "Toolboxes"),
+    "landscape_presets": Page("Landscape presets", "Choose a landscape and inspect its layout.", "Toolboxes"),
+    "landscape_grammar": Page("Landscape rules", "Read and check the rules of a landscape.", "Toolboxes"),
+    "landscape_states": Page("Landscape states", "Compare intact and damaged landscape states.", "Toolboxes"),
+    "landscape_atlas": Page("Landscape tiles", "Bake landscape pictures and pack them into one sheet.", "Toolboxes"),
+    "vehicle_families": Page("Vehicle families", "See which vehicle families exist and their status.", "Vehicles"),
+    "vehicle_workspace": Page("Vehicle sheets", "Inspect a vehicle's picture sheets and tags.", "Vehicles"),
+}
+# Pages with no pipeline step: tab title to step key.
+EXTRA_STEP_KEYS = {PAGES[k].title: v for k, v in
+                   (("param_frame", "param_frame"), ("voxel_massing", "massing"), ("dashboard", "dashboard"))}
 
 AUTHORITY_BY_LANE: dict[str, str] = {
     ArtDomain.BUILDINGS.value: (
@@ -35,22 +66,22 @@ AUTHORITY_BY_LANE: dict[str, str] = {
 
 PIPELINE_STEPS_BY_LANE: dict[str, tuple[tuple[str, str], ...]] = {
     ArtDomain.BUILDINGS.value: (
-        ("catalog", "Parts"),
+        ("catalog", "Building parts"),
         ("materials", "Materials"),
         ("effects", "Effects"),
         ("assembly", "Assembly"),
         ("variants", "Variants"),
-        ("atlas", "Atlas"),
+        ("atlas", "Tiles"),
     ),
     ArtDomain.LANDSCAPE.value: (
         ("presets", "Presets"),
-        ("grammar", "Grammar"),
+        ("grammar", "Rules"),
         ("states", "States"),
-        ("atlas", "Atlas"),
+        ("atlas", "Tiles"),
     ),
     ArtDomain.VEHICLES.value: (
         ("families", "Families"),
-        ("workspace", "Workspace"),
+        ("workspace", "Sheets"),
     ),
 }
 
@@ -77,7 +108,7 @@ FLOW_VERBS_BY_LANE: dict[str, tuple[tuple[str, str], ...]] = {
 # is dropped. Terminal steps (atlas) have no further advance verb.
 NEXT_ACTION_BY_LANE: dict[str, dict[str, tuple[str, str | None]]] = {
     ArtDomain.BUILDINGS.value: {
-        "param_frame": ("Edit and export the frame before opening Massing.", None),
+        "param_frame": ("Edit and export the frame before opening the 3D grid.", None),
         "massing": ("Export a frame, pilot or custom grid to inspect the volume.", None),
         "dashboard": ("Review the report for your latest export.", None),
         "catalog": ("Send your selected module to the Assembly step.", "send_to_assembly"),

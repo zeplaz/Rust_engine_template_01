@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 from rust_engine_mcp.paths import blender_exe, repo_root
-from rust_engine_mcp.tile_pipeline import light_setup_blend_path, lod0_batch_run, tile_atlas_pack, tile_batch_run
+from rust_engine_mcp.tile_pipeline import light_setup_blend_path, tile_atlas_pack, tile_batch_run
 
 
 def light_setup_blend() -> Path:
@@ -19,13 +19,6 @@ def pack_tile_folder(folder: Path, *, keyframe_rename: bool = False) -> tuple[in
     log = result.get("log") or result.get("error") or ""
     if result.get("atlas_path"):
         log += f"\nAtlas: {result['atlas_path']}"
-    code = 0 if result.get("ok") else int(result.get("exit_code") or 1)
-    return code, log.strip() or f"exit {code}"
-
-
-def run_lod0_batch(batch_id: str, *, step: str = "g0g1") -> tuple[int, str]:
-    result = lod0_batch_run(batch_id, phase=step)
-    log = result.get("log") or result.get("error") or ""
     code = 0 if result.get("ok") else int(result.get("exit_code") or 1)
     return code, log.strip() or f"exit {code}"
 
@@ -52,7 +45,7 @@ def open_light_blend() -> tuple[int, str]:
     if not blend.is_file():
         return 1, (
             f"Light setup blend not found: {blend}\n"
-            "Expected utils/Light_keysshotsetup.blend (legacy Keyshot-style rig)."
+            "Expected utils/Tile_iso_rig_v1.blend (the tile lighting rig)."
         )
     exe = blender_exe()
     subprocess.Popen([exe, str(blend)], cwd=str(blend.parent))
