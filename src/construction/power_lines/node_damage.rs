@@ -196,10 +196,16 @@ pub fn knockout_preview_message(kind: PowerNodeKind, offline: u32) -> String {
         PowerNodeKind::Substation => "substation",
         PowerNodeKind::Other => "node",
     };
-    if offline == 0 {
-        format!("Knockout {noun} → no consumers lost")
-    } else {
-        format!("Knockout {noun} → darkens district · {offline} offline")
+    format!("Knockout {noun} → {}", outage_preview_tail(offline))
+}
+
+/// Shared ending of the cut-tool hover warning; `loads` counts newly dark loads only.
+#[must_use]
+pub(super) fn outage_preview_tail(loads: u32) -> String {
+    match loads {
+        0 => "no more loads would lose power".into(),
+        1 => "1 load would lose power".into(),
+        n => format!("{n} loads would lose power"),
     }
 }
 

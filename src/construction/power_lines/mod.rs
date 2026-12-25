@@ -22,7 +22,8 @@ mod snap;
 mod works;
 
 pub use cut_input::{
-    power_line_cut_input_wired, power_line_demolish_cut_system, PowerLineCutToast,
+    power_line_cut_input_wired, power_line_demolish_cut_system,
+    preview_power_cut_hover_system, PowerCutPreview, PowerLineCutToast,
 };
 pub use damage::{
     cut_power_line_segment, damage_power_line_segment, power_line_conduct_fraction,

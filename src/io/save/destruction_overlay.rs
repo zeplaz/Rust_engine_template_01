@@ -960,7 +960,7 @@ mod tests {
                 columns: Some(vec![1.0, 0.25]),
                 dam: None,
                 causes: DamageRecord::default(),
-                repair: Some(crate::construction::SavedSiteRepair { owner_slot: 0, planned: 3.0, restored: 1.5, closing: false }),
+                repair: Some(crate::construction::SavedSiteRepair { owner_slot: 0, planned: 3.0, restored: 1.5, closing: false, at: None }),
             }],
             ruins: Vec::new(),
             clearings: Vec::new(),

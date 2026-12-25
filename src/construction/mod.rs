@@ -125,6 +125,7 @@ pub use checked_site_commit::{
     PlacementCheckedCommitRequest,
 };
 pub mod site_staging;
+pub mod way_in;
 pub mod water_obstacles;
 pub mod rubble;
 pub mod ruin;
@@ -268,7 +269,7 @@ pub use corridor_link::{
 pub use construction_pipeline::{
     execute_construction_plans_system, sync_junction_books_from_corridor_system,
     validate_construction_plans_system, ConstructionIntent, ConstructionPlanQueue,
-    ConstructionType, ConstructionWorldRevision,
+    ConstructionStatus, ConstructionType, ConstructionWorldRevision,
 };
 pub use construction_queue_intent::{
     apply_construction_queue_intents, sync_construction_queue_panel_view,
@@ -311,7 +312,7 @@ pub use power_lines::{
 pub use power_lines::{
     building_node_key, commit_power_line_to_utility_graph, cut_power_line_segment,
     damage_power_line_segment, node_key_for_world, power_line_cut_input_wired,
-    power_line_demolish_cut_system, power_line_load_fraction,
+    power_line_demolish_cut_system, power_line_load_fraction, preview_power_cut_hover_system, PowerCutPreview,
     power_line_path_input_system, power_line_routing_mode_hotkey_system,
     register_utility_building_on_graph, register_utility_buildings_on_graph_system,
     preview_island_offline_from_cut,
@@ -344,7 +345,7 @@ pub use roads::{
     corridor_tool_kind, cursor_world_on_map, finish_corridor_path, finish_pending_corridor_path,
     register_road_tool_popup_bevy_systems,
     road_path_input_system, sync_road_path_build_preview, sync_road_placement_width_from_tool,
-    update_road_path_preview_system, ActiveRoadPlacement, RoadSegmentPreview,
+    update_road_path_preview_system, ActiveRoadPlacement, IntersectionRegistry, RoadSegmentPreview,
     RoadToolPopupBevyRoot, RoadToolPopupState,
 };
 pub use sessions::ActiveToolSession;
@@ -422,6 +423,7 @@ impl Plugin for BuildPlanningPlugin {
     fn build(&self, app: &mut App) {
         let owner = app.world_mut().spawn_empty().id();
 
+        way_in::add_way_in(app);
         app.insert_resource(BuildCommandActor(owner))
             .add_plugins(SiteStageTickPlugin)
             .add_plugins(ConstructionBlastPlugin)
@@ -443,6 +445,13 @@ impl Plugin for BuildPlanningPlugin {
             .add_message::<PowerLineRequest>()
             .init_resource::<crate::construction::PowerRepairQueue>()
             .init_resource::<crate::construction::PowerLineCutToast>()
+            .init_resource::<PowerCutPreview>()
+            .add_systems(
+                Update,
+                preview_power_cut_hover_system
+                    .after(power_lines::power_line_demolish_cut_system)
+                    .run_if(in_simulation_or_editor),
+            )
             .init_resource::<ActiveZonePaint>()
             .init_resource::<history::ConstructionHistory>()
             .init_resource::<roads::RoadToolPopupState>()
@@ -850,7 +859,9 @@ impl Plugin for BuildPlanningPlugin {
                     (
                         site_repair::order_site_repairs_system,
                         site_repair::sync_site_repair_works_sites_system,
-                        site_repair::supply_site_repairs_system,
+                        // The step takes the used material in the same frame, before a save can miss it.
+                        site_repair::supply_site_repairs_system
+                            .before(crate::economy::logistics::orders::LogisticsOrdersSet::Step),
                         site_repair::advance_site_repairs_system,
                         site_repair::log_finished_site_repairs_system,
                     )

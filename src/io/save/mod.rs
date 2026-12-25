@@ -229,6 +229,8 @@ pub use snapshot_builder::{
 };
 
 #[cfg(test)]
+mod repair_save_tests;
+#[cfg(test)]
 mod wave_s_governance {
     use super::*;
 

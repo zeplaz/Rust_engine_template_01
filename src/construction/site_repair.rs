@@ -24,6 +24,7 @@ use super::demolish::{
     DESTRUCTIBLE_COLLAPSE_INTEGRITY,
 };
 use super::disaster_proxy::{flood_at_footprint_tile, flood_effective_depth_m, FLOOD_FOUNDATION_DEPTH_M};
+use super::site_staging::{choose_staging_area, SiteStagingArea};
 use super::structural_role::{SiteStructuralRoles, StructuralRole};
 use crate::economy::activation::BuildingDefinitionRef;
 use crate::economy::logistics::orders::construction_demand::{manifest_material, CONSTRUCTION_MATERIALS};
@@ -148,7 +149,8 @@ pub struct SiteRepair {
     /// Works site name; the same after a load, so its saved stock and orders come back to it.
     pub name: String,
     pub owner: OwnerId,
-    /// Where the material is unloaded (tile units).
+    /// Where the material is unloaded (tile units): beside the building, never in the gap that is
+    /// being closed.
     pub at: Vec2,
     pub rate: RepairRate,
     /// Tiles the bill covers, and how many of them are back.
@@ -212,6 +214,9 @@ pub struct SavedSiteRepair {
     /// Called off: the unused material is on its way back.
     #[serde(default)]
     pub closing: bool,
+    /// Where the material is unloaded; older saves pick it anew.
+    #[serde(default)]
+    pub at: Option<[f32; 2]>,
 }
 
 /// Orders for this module's one writer: repair a damaged site, or call its repair off.
@@ -258,7 +263,7 @@ impl SiteRepairBook {
         let j = self.jobs.get(&site_id)?;
         // Once settled, the used material is gone from the works site: a load must not take it twice.
         let restored = if j.settled { 0.0 } else { j.restored };
-        Some(SavedSiteRepair { owner_slot: j.owner.0, planned: j.planned, restored, closing: j.closing })
+        Some(SavedSiteRepair { owner_slot: j.owner.0, planned: j.planned, restored, closing: j.closing, at: Some(j.at.to_array()) })
     }
 }
 
@@ -266,6 +271,17 @@ impl SiteRepairBook {
 /// also while the crew waits for more material.
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct DamGapHeld;
+
+/// Where a repair of `tiles` takes its material: the building's own yard, else ground beside it.
+fn drop_off(tiles: &[IVec2], yard: Option<&SiteStagingArea>) -> Vec2 {
+    if let Some(yard) = yard {
+        return yard.centre;
+    }
+    choose_staging_area(tiles, None, |t| t.x < 0 || t.y < 0).map_or_else(
+        || tiles.iter().map(|t| t.as_vec2() + Vec2::splat(0.5)).sum::<Vec2>() / tiles.len().max(1) as f32,
+        |pad| pad.centre,
+    )
+}
 
 /// Works site of the repair of this `site_id`.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -382,6 +398,7 @@ pub fn order_site_repairs_system(
         Option<&BuildingDefinitionRef>,
         Option<&SiteColumnIntegrity>,
         Option<&DamBody>,
+        Option<&SiteStagingArea>,
     )>,
     slots: Query<&FactionSlot>,
     mut loaded: Local<Vec<(Entity, SavedSiteRepair)>>,
@@ -399,7 +416,7 @@ pub fn order_site_repairs_system(
     }
     let asked = entities.into_iter().map(|e| (e, None)).chain(restore.into_iter().map(|(e, s)| (e, Some(s))));
     for (e, saved) in asked {
-        let Ok((site, fp, def, cols, dam)) = sites.get(e) else {
+        let Ok((site, fp, def, cols, dam, yard)) = sites.get(e) else {
             continue;
         };
         if !site.phase.is_built() || fp.tiles.is_empty() {
@@ -418,12 +435,11 @@ pub fn order_site_repairs_system(
             }
             continue;
         }
-        let mid = fp.tiles.iter().map(|t| t.as_vec2() + Vec2::splat(0.5)).sum::<Vec2>() / fp.tiles.len() as f32;
         let mut job = SiteRepair {
             target: e,
             name: format!("Repair works {}", site.site_id),
             owner: saved.map_or_else(|| slots.get(site.owner).map_or(OwnerId::PLAYER, |s| OwnerId(s.0)), |s| OwnerId(s.owner_slot)),
-            at: mid,
+            at: saved.and_then(|s| s.at).map_or_else(|| drop_off(&fp.tiles, yard), Vec2::from_array),
             rate,
             planned: 0.0,
             restored: saved.map_or(0.0, |s| s.restored),
@@ -489,8 +505,9 @@ pub fn supply_site_repairs_system(
     let works_sites: Vec<SiteId> = site_of.values().copied().collect();
     let mut pass = WorksSupplyPass { snap: &snapshot.0, works_sites: &works_sites, asked: &mut asked, requests: &mut requests };
     book.jobs.retain(|id, job| {
-        let Some(&site) = site_of.get(id) else {
-            return !job.closing;
+        // A works site just opened or loaded may not be registered yet: wait, so its stock is not dropped.
+        let Some(site) = site_of.get(id).copied().filter(|s| pass.snap.site(*s).is_some()) else {
+            return true;
         };
         if job.closing {
             if !std::mem::replace(&mut job.settled, true) {
@@ -628,6 +645,10 @@ pub fn advance_site_repairs_system(
         if job.restored + lost > job.planned + PAID_SLACK_TILES * 0.5 {
             let tiles = job.restored + lost;
             job.plan_for(tiles);
+        }
+        // The shoring is not saved: a gap with tiles already back is held again, also while waiting.
+        if dam.is_some() && job.restored > 0.0 {
+            commands.entity(job.target).insert(DamGapHeld);
         }
         if fire.is_some_and(|f| f.heat_mean > TOO_HOT_TO_WORK) {
             job.state = SiteRepairState::Burning;
@@ -966,6 +987,16 @@ mod tests {
         app.world_mut().despawn(e);
         app.update();
         assert!(app.world().resource::<SiteRepairBook>().jobs[&1].closing);
+    }
+
+    /// Dam run, 2026-12-24: material went to the middle of the dam, in the breach. The first tiles
+    /// put back closed the way there and the repair stood still at 6 of 104 tiles.
+    #[test]
+    fn material_is_unloaded_beside_the_building_and_not_in_the_gap() {
+        let dam: Vec<IVec2> = (0..4).flat_map(|z| (0..24).map(move |x| IVec2::new(308 + x, 318 + z))).collect();
+        let yard = SiteStagingArea { tiles: vec![IVec2::new(305, 318)], centre: Vec2::new(306.0, 319.0) };
+        assert_eq!(drop_off(&dam, Some(&yard)), yard.centre);
+        assert!(!dam.contains(&drop_off(&dam, None).floor().as_ivec2()));
     }
 
     #[test]

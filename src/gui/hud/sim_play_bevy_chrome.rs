@@ -169,11 +169,13 @@ pub(crate) fn sync_sim_play_power_hover(
     mut root: Query<(&mut Visibility, &mut Node), With<SimPlayPowerHover>>,
     mut text: Query<&mut Text, With<SimPlayPowerHoverText>>,
     node_damage: Option<Res<PowerNodeDamageBook>>,
+    cut: Option<Res<crate::construction::PowerCutPreview>>,
 ) {
     presence.power_hover_root = !root.is_empty();
+    let warning = cut.as_deref().and_then(|c| c.line.as_deref());
+    let card = hover.card.as_ref().filter(|_| hover.card_visible);
     let show = matches!(base.get(), BaseState::Simulation)
-        && hover.card_visible
-        && hover.card.is_some()
+        && (card.is_some() || warning.is_some())
         && !(gate.chrome_blocks_pre_egui && !gate.in_play_area);
     for (mut vis, mut node) in &mut root {
         *vis = if show { Visibility::Visible } else { Visibility::Hidden };
@@ -182,25 +184,34 @@ pub(crate) fn sync_sim_play_power_hover(
             node.top = Val::Px(gate.cursor.y + 18.0);
         }
     }
-    let Some(card) = hover.card.as_ref().filter(|_| show) else {
+    if !show {
         return;
+    }
+    let body = card.map(|card| {
+        let links = card.links_line.as_deref().unwrap_or("—");
+        let yard = card.yard_line.as_deref().unwrap_or("");
+        let cause = card
+            .node_id
+            .and_then(|id| node_damage.as_deref()?.damage_cause_line(id))
+            .map(|c| format!("\n{c}"))
+            .unwrap_or_default();
+        format!(
+            "{}  {}\n{}{cause}\nLoad {:.0}%\n{}\n{}\n{links}\n{yard}",
+            card.title,
+            card.voltage_label,
+            card.status.label(),
+            card.load_pct,
+            card.capacity_line,
+            card.feeds_line,
+        )
+    });
+    // The cut warning leads so the card's height limit never clips it.
+    let line = match (warning, body) {
+        (Some(w), Some(b)) => format!("{w}\n{b}"),
+        (Some(w), None) => w.to_string(),
+        (None, Some(b)) => b,
+        (None, None) => return,
     };
-    let links = card.links_line.as_deref().unwrap_or("—");
-    let yard = card.yard_line.as_deref().unwrap_or("");
-    let cause = card
-        .node_id
-        .and_then(|id| node_damage.as_deref()?.damage_cause_line(id))
-        .map(|c| format!("\n{c}"))
-        .unwrap_or_default();
-    let line = format!(
-        "{}  {}\n{}{cause}\nLoad {:.0}%\n{}\n{}\n{links}\n{yard}",
-        card.title,
-        card.voltage_label,
-        card.status.label(),
-        card.load_pct,
-        card.capacity_line,
-        card.feeds_line,
-    );
     for mut t in &mut text {
         crate::gui::style::widgets::set_text_if_changed(&mut t, line.clone());
     }
