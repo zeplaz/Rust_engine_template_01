@@ -540,6 +540,7 @@ impl Plugin for SimRunDumpPlugin {
                             super::sim_run_dump_water_layers::dump_water_layers_ground_system,
                             super::sim_run_dump_water_layers::dump_water_layers_view_system,
                             super::sim_run_dump_water_layers::dump_dam_line_section,
+                            super::sim_run_dump_water_layers::dump_minimap_water_peak_section,
                         ),
                         r::dump_water_render_section,
                         r::dump_water_rivers_section,

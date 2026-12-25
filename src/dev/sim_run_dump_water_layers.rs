@@ -10,7 +10,9 @@
 //! - [`dump_water_layers_ground_system`] — terrain: ground delta (cut < 0, fill > 0);
 //! - [`dump_water_layers_view_system`] — presentation: 3D drawn depth, GPU texel depth, minimap;
 //! - [`dump_dam_line_section`] — per dam tile: column integrity, the sim's barrier there, water
-//!   on it and just upstream / downstream (dump section `dam_line` + `dam_line.json`).
+//!   on it and just upstream / downstream (dump section `dam_line` + `dam_line.json`);
+//! - [`dump_minimap_water_peak_section`] — minimap: texture against the sim's wet cells at the
+//!   sample with the most of them (dump section `minimap_water_peak`, every dump sample).
 //!
 //! Dry cells are NaN in depth rasters. Reads only; never writes gameplay.
 
@@ -22,6 +24,7 @@ use serde_json::json;
 
 use super::sim_run_dump::{SimDumpArm, SimRunDump};
 use crate::construction::DamBody;
+use crate::render::minimap_compositor::{paint_water_rgba, MinimapWaterTexture};
 use crate::strategic::SiteFootprint;
 use crate::systems::water::{SurfaceWaterField, DEPTH_SCALE_M, WET_DEPTH_M};
 
@@ -228,6 +231,81 @@ pub fn dump_dam_line_section(
     dump.put_value("dam_line", v);
 }
 
+/// The dump sample with the most sim-wet cells, and the minimap blocks wrong in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MinimapWaterPeak {
+    pub tick: u64,
+    pub wet_cells: usize,
+    /// Blocks the painter's rule calls wet that the texture draws dry.
+    pub blocks_missed: usize,
+    /// Blocks the rule calls dry that the texture draws wet.
+    pub blocks_drawn_wet_dry: usize,
+}
+
+/// Replace `peak` when this sample has more wet cells. `shown` is the minimap water texture
+/// (RGBA8, `extent` blocks, a = 255 wet); the expected blocks come from the painter itself.
+fn keep_minimap_peak(
+    peak: &mut Option<MinimapWaterPeak>,
+    tick: u64,
+    size: UVec2,
+    depth_m: &[f32],
+    shown: &[u8],
+    extent: UVec2,
+) {
+    let cells = (size.x * size.y) as usize;
+    if depth_m.len() != cells || shown.len() != (extent.x * extent.y * 4) as usize {
+        return;
+    }
+    let wet_cells = depth_m.iter().filter(|d| **d >= WET_DEPTH_M).count();
+    if peak.is_some_and(|p| wet_cells <= p.wet_cells) {
+        return;
+    }
+    // Sim water as the painter reads it: depth over flat ground, not finite when dry.
+    let water: Vec<f32> = depth_m.iter().map(|d| if *d >= WET_DEPTH_M { *d } else { f32::NEG_INFINITY }).collect();
+    let expected = paint_water_rgba(size.x, size.y, &water, &vec![0.0; cells], 1.0, extent.x, extent.y);
+    let (mut blocks_missed, mut blocks_drawn_wet_dry) = (0, 0);
+    for (e, s) in expected.chunks_exact(4).zip(shown.chunks_exact(4)) {
+        match (e[3] == 255, s[3] == 255) {
+            (true, false) => blocks_missed += 1,
+            (false, true) => blocks_drawn_wet_dry += 1,
+            _ => {}
+        }
+    }
+    *peak = Some(MinimapWaterPeak { tick, wet_cells, blocks_missed, blocks_drawn_wet_dry });
+}
+
+/// Minimap water at the flood peak. Sampled for the whole run, so a peak that comes after the
+/// breach flow stops still counts; the kept sample is written into every later dump.
+pub fn dump_minimap_water_peak_section(
+    arm: Res<SimDumpArm>,
+    field: Option<Res<SurfaceWaterField>>,
+    minimap: Option<Res<MinimapWaterTexture>>,
+    images: Res<Assets<Image>>,
+    mut peak: Local<Option<MinimapWaterPeak>>,
+    mut dump: ResMut<SimRunDump>,
+) {
+    if !arm.due {
+        return;
+    }
+    let field = field.filter(|f| f.wired && f.origin_x == 0 && f.origin_z == 0);
+    if let (Some(f), Some(m)) = (field, minimap) {
+        if let Some(shown) = images.get(&m.image).and_then(|i| i.data.as_deref()) {
+            keep_minimap_peak(&mut peak, arm.tick, UVec2::new(f.width, f.height), &f.depth_m, shown, m.extent);
+        }
+    }
+    if let Some(p) = *peak {
+        dump.put_value(
+            "minimap_water_peak",
+            json!({
+                "tick": p.tick,
+                "wet_cells": p.wet_cells,
+                "blocks_missed": p.blocks_missed,
+                "blocks_drawn_wet_dry": p.blocks_drawn_wet_dry,
+            }),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,5 +326,34 @@ mod tests {
         let v0 = f32::from_le_bytes(b[10 + hl..14 + hl].try_into().unwrap());
         assert_eq!(v0, 1.0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 8 x 4 cells, two 4 x 4 blocks; the first `wet_columns` columns are 2 m deep.
+    fn depths(wet_columns: usize) -> Vec<f32> {
+        (0..32).map(|i| if i % 8 < wet_columns { 2.0 } else { 0.1 }).collect()
+    }
+
+    /// Minimap texture of those two blocks.
+    fn texture(wet: [bool; 2]) -> Vec<u8> {
+        wet.iter().flat_map(|w| [0, 0, 0, if *w { 255 } else { 0 }]).collect()
+    }
+
+    #[test]
+    fn minimap_peak_counts_missed_and_wrongly_wet_blocks() {
+        let mut peak = None;
+        keep_minimap_peak(&mut peak, 90, UVec2::new(8, 4), &depths(4), &texture([false, true]), UVec2::new(2, 1));
+        let want = MinimapWaterPeak { tick: 90, wet_cells: 16, blocks_missed: 1, blocks_drawn_wet_dry: 1 };
+        assert_eq!(peak, Some(want));
+    }
+
+    #[test]
+    fn minimap_peak_keeps_the_sample_with_the_most_wet_cells() {
+        let (size, extent) = (UVec2::new(8, 4), UVec2::new(2, 1));
+        let mut peak = None;
+        keep_minimap_peak(&mut peak, 30, size, &depths(4), &texture([true, false]), extent);
+        keep_minimap_peak(&mut peak, 60, size, &depths(8), &texture([true, false]), extent);
+        keep_minimap_peak(&mut peak, 90, size, &depths(2), &texture([false, false]), extent);
+        let want = MinimapWaterPeak { tick: 60, wet_cells: 32, blocks_missed: 1, blocks_drawn_wet_dry: 0 };
+        assert_eq!(peak, Some(want));
     }
 }

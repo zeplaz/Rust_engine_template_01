@@ -111,6 +111,13 @@ class DashboardHtmlTests(unittest.TestCase):
         for text in ("Yards unavailable", "Standing trucks unavailable", "AI yard requests unavailable"):
             self.assertIn(text, old)
 
+    def test_minimap_flood_peak_is_listed_and_old_dumps_still_render(self):
+        page = self.page(minimap_water_peak={"tick": 22500, "wet_cells": 4321, "blocks_missed": 17,
+                                             "blocks_drawn_wet_dry": 5})
+        for text in ("Minimap water at the flood peak", "blocks_missed", "4321"):
+            self.assertIn(text, page)
+        self.assertIn("Minimap water at the flood peak", self.page())
+
     def test_older_window_snapshot_without_counters_still_renders(self):
         frame = {"frame": 7, "wall_ms": 1200.0}
         html = _perf_section({"samples": 5, "performance_windows": {

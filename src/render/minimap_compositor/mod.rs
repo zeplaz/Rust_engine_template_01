@@ -9,7 +9,7 @@ mod render_target;
 mod state;
 mod water;
 
-pub use water::{paint_minimap_water_system, MinimapWaterTexture};
+pub use water::{paint_minimap_water_system, paint_water_rgba, MinimapWaterTexture};
 
 #[cfg(test)]
 mod tests;

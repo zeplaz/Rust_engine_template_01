@@ -604,6 +604,10 @@ def _sections(dump: dict | None) -> str:
             "occupation",
             "Voxel occupation (PCG-06 · ECS-15; `voxel_*` counts only, no *_green)",
         ),
+        (
+            "minimap_water_peak",
+            "Minimap water at the flood peak (sample with the most wet cells; errors in minimap blocks)",
+        ),
     ):
         out.append(_kv(title, dump.get(key), key))
     ai = dump.get("ai") or {}
