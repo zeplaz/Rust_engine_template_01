@@ -10,6 +10,8 @@
 |:--|:--|:--|
 | 1 | Repair and flood: broken dams, buildings, bridges and roads come back; trucks survive | REPAIR-BILL, DAM-REPAIR, ROAD-REPAIR, TRUCK-FLOOD, TRUCK-STRANDED |
 | 1b | Work sites that trucks cannot reach: say why, then machines open the way | MACH-WAY, MACH-ART, MACH-MESH, MACH-FLEET, MACH-JOB, MACH-LOOK, MACH-CARD |
+| 1c | Studio: vehicle roles, parts, paint, tabs and layers in one workflow | STU-ROLE-GAME, STU-ROLE-EDIT, STU-LAYERS, STU-NAV, STU-VEH-CHECKS, STU-VEH-PARTS, STU-PLAN-LAYERS, STU-PAINT, STU-EXPORT, STU-FLOW |
+| 1d | Studio: one shared look in the game closes several | STUDIO-LOOK, STU-KIT-WORKSPACE, STU-VEH-EDITOR, ART-AUTHOR, APS-S1, APS-S2, APS-V1 |
 | 2 | Clicks and the first minute of a game | CLICK-OFFSET, FIRST-YARD, BASE-TIDY |
 | 3 | Frame rate | PERF-DAM, PERF-WINDOWS |
 | 4 | Small faults a player meets | FA-PAUSE, AD-6-8, PG-6, MINIMAP-FLOOD, MOTION-REST, WATER-FRAMES |
@@ -23,7 +25,7 @@
 | 12 | Trains carry nothing (the test map's rail link must build first) | RL-10, RL-2 |
 | 13 | Same result at every game speed (schedule patch still needs the operator's approval) | PH-1 |
 | 14 | Large maps and the building library | WS-1, LIB-2 |
-| 15 | Studio leftovers | STUDIO-LOOK, STUDIO-GAPS |
+| 15 | Studio leftovers | STUDIO-GAPS, U-6, PK-6, PK-8, FB-8 |
 | 16 | Towns that grow by need, once the operator approves steps 3 to 9 | GROW-COUNT, GROW-NEED, GROW-PLACE, GROW-WAR, GROW-CONTROL, GROW-CATALOG, GROW-STREETS |
 
 **The live-run hold is lifted.** Where an older card says *OPS-WATCH clears*, that condition is met.
@@ -164,6 +166,9 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 86](#wave-86) - Machines: buy, park and send: MACH-FLEET
 - [Wave 87](#wave-87) - Machines: ground jobs: MACH-JOB
 - [Wave 88](#wave-88) - Machines: look and cards: MACH-LOOK, MACH-CARD
+- [Wave 89](#wave-89) - Studio: roles, layers, tabs and checks: STU-ROLE-GAME, STU-ROLE-EDIT, STU-LAYERS, STU-NAV, STU-VEH-CHECKS, STU-EXPORT
+- [Wave 90](#wave-90) - Studio: vehicle parts and plan layers: STU-VEH-PARTS, STU-PLAN-LAYERS, STU-FLOW
+- [Wave 91](#wave-91) - Studio: paint from materials: STU-PAINT
 
 ## Wave 1
 
@@ -1459,6 +1464,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/presentation/truck_view.rs`, `tools/mcp/art_pipeline_suite/vehicle_families_panel.py`, `tools/mcp/art_pipeline_suite/vehicle_workspace_panel.py` → `fn point_on_route(route: &[Vec2], along_m: f32) -> Option<(Vec2, Vec2)>`
 - **Hard Constraints (Bevy 0.20):** Use the existing owner and interface. Escalate cross-domain writes to A. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** The Families and Workspace shell exists. Refine job status, massing QC and the dashboard vehicle row in `tools/mcp/art_pipeline_suite/vehicle_families_panel.py` and `tools/mcp/art_pipeline_suite/vehicle_workspace_panel.py` (both `def refresh(self) -> None`). Obtain designer sign-off. Check downstream truck placement in `src/presentation/truck_view.rs`. 2026-12-16: headless helpers cover family stage, job status, massing QC against grammar metres and a dashboard row. The Families tree shows kind, engine status and authored states. Open: designer sign-off on copy and layout.
+- **Order (2026-12-24):** The checks move to the Vehicles page with STU-VEH-CHECKS. This card closes with that one.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib truck_view
@@ -1543,6 +1549,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/presentation/vehicle_grammar/validate.rs`, `tools/mcp/art_pipeline_suite/vehicle_workspace_panel.py` → `fn validate_vehicle_grammar(grammar: &VehicleGrammar) -> Result<(), String>`
 - **Hard Constraints (Bevy 0.20):** Use the existing owner and interface. Escalate cross-domain writes to A. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** Expose tag vocabulary, generation history and promotion checks in `tools/mcp/art_pipeline_suite/vehicle_workspace_panel.py` (`VehicleWorkspacePanel`). Walk one rejected and one valid family through the UX rubric. Verify the consumer in `src/presentation/vehicle_grammar/validate.rs` sees only promoted content. 2026-12-16: the workspace shows artist tag vocabulary, generation history, ten promotion checks (Blocked, Promoted with gaps, Promoted) and game-read notes. Tests walk `civ_truck_01` to Promoted and `mbt_01` to Blocked. Open: operator rubric walk. Blocked stand-ins remain in the engine catalog by design.
+- **Order (2026-12-24):** The checks move to the Vehicles page with STU-VEH-CHECKS. This card closes with that one.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_grammar
@@ -4125,4 +4132,145 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib yard_card
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --view voxel
+```
+
+## Wave 89
+
+### [STU-ROLE-GAME] The game reads vehicle roles from one file
+- **Track:** B | **Wave:** 89 | **Status:** [OPEN] | **Depends On:** None
+- **New file:** `vehicle_roles.rs` in `src/presentation`; `vehicle_roles.ron` in `assets/configs/vehicles`.
+- **Subsystem Scope:** `src/presentation/vehicle_atlas.rs` | **Edit Scope:** `src/presentation/vehicle_atlas.rs`, `src/presentation/formation_view.rs`, `src/presentation/truck_view.rs`
+- **Contract / Entry Points:** `src/presentation/vehicle_atlas.rs` → `pub fn family_for_unit_kind(`
+- **Hard Constraints (Bevy 0.20):** Looks only: no role changes speed, load or price. A bad file falls back to the built-in families. No picture changes with the first file.
+- **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), Roles. One lookup replaces the three fixed lists. Tests cover the default file, a swap, a wrong kind and a missing file.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_atlas
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --view voxel
+```
+
+### [STU-ROLE-EDIT] Give a vehicle its role in the Studio
+- **Track:** B | **Wave:** 89 | **Status:** [OPEN] | **Depends On:** None
+- **New file:** `vehicle_roles.py` in `tools/mcp/python/rust_engine_mcp`, `vehicle_role_panel.py` in `tools/mcp/art_pipeline_suite`.
+- **Subsystem Scope:** `src/presentation/vehicle_grammar/validate.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/scrollable.py`
+- **Contract / Entry Points:** `src/presentation/vehicle_grammar/validate.rs` → `pub fn validate_vehicle_grammar(`
+- **Hard Constraints (Bevy 0.20):** Every edit can be undone. Keyboard reach and readable contrast in both themes. The Studio writes no simulation numbers.
+- **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), Roles. The panel lists fitting roles, who holds each now, both outlines at one scale and a size warning against a parking bay. It saves with undo.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_grammar
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_vehicle_editor.py
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
+```
+
+### [STU-LAYERS] One layer list, first used in Equipment kits
+- **Track:** B | **Wave:** 89 | **Status:** [OPEN] | **Depends On:** None
+- **New file:** `layer_list.py` in `tools/mcp/art_pipeline_suite`.
+- **Subsystem Scope:** `src/render/pixel_world/equipment_kits.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/kit_workspace.py`
+- **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs` → `pub(crate) fn box_finish<`
+- **Hard Constraints (Bevy 0.20):** Every edit can be undone. Keyboard reach and readable contrast in both themes. The Studio writes no simulation numbers. Hidden is never saved or published.
+- **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), One workspace. Show, lock and show alone work by mouse and keyboard. A locked part cannot be moved by accident; a hidden part is still published.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_kit_workspace.py
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
+```
+
+### [STU-NAV] Header tabs, unsaved marks and pop-up rules
+- **Track:** B | **Wave:** 89 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/render/pixel_world/equipment_kits.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/design_lab.py`, `tools/mcp/art_pipeline_suite/studio_shell.py`
+- **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs` → `pub(crate) fn box_finish<`
+- **Hard Constraints (Bevy 0.20):** Every edit can be undone. Keyboard reach and readable contrast in both themes. The Studio writes no simulation numbers.
+- **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), One workspace. Tabs in the order of the plan; a dot for unsaved work; Back returns to the same place. At 1280 x 720 and 150 percent every tab can be reached. Esc closes a pop-up and gives the keyboard back.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_studio_navigation.py
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
+```
+
+### [STU-VEH-CHECKS] Move vehicle checks and tags to the Vehicles page
+- **Track:** B | **Wave:** 89 | **Status:** [OPEN] | **Depends On:** None
+- **New file:** `vehicle_checks_panel.py` in `tools/mcp/art_pipeline_suite`.
+- **Subsystem Scope:** `src/presentation/vehicle_grammar/validate.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/vehicle_workspace_panel.py`
+- **Contract / Entry Points:** `src/presentation/vehicle_grammar/validate.rs` → `pub fn validate_vehicle_grammar(`
+- **Hard Constraints (Bevy 0.20):** Every edit can be undone. Keyboard reach and readable contrast in both themes. The Studio writes no simulation numbers. The old tab stays until the operator retires it.
+- **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), step 6. One panel shows the ten promotion checks, tags and history in plain words, with the fix for each. It finishes the open parts of APS-S1 and APS-S2.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_grammar
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_vehicle_studio_panels.py
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
+```
+
+### [STU-EXPORT] Check and time the way from Studio export to game load
+- **Track:** B | **Wave:** 89 | **Status:** [OPEN] | **Depends On:** None
+- **New file:** `test_studio_export_load.py` in `tools/mcp/python/tests`.
+- **Subsystem Scope:** `src/render/pixel_world/equipment_kits.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp/studio_promote.py`
+- **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs` → `pub(crate) fn box_finish<`
+- **Hard Constraints (Bevy 0.20):** Published files stay as they are. A test writes only to its own temporary folder.
+- **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), From Studio to game. A table names each published file, its writer, both checks, its reader, size and time. One test per kind sends a good and a bad file through both sides. Each difference or unread file gets a fix or a ticket.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_studio_publish.py
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
+```
+
+## Wave 90
+
+### [STU-VEH-PARTS] Vehicle parts tree with arms and blades
+- **Track:** B | **Wave:** 90 | **Status:** [OPEN] | **Depends On:** MACH-ART, STU-ROLE-GAME, STU-ROLE-EDIT, STU-LAYERS, STU-VEH-CHECKS
+- **Subsystem Scope:** `src/presentation/vehicle_grammar/validate.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/vehicle_editor.py`
+- **Contract / Entry Points:** `src/presentation/vehicle_grammar/validate.rs` → `pub fn validate_vehicle_grammar(`
+- **Hard Constraints (Bevy 0.20):** Every edit can be undone. Keyboard reach and readable contrast in both themes. The Studio writes no simulation numbers.
+- **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), The artist's path. Implements can be added, edited, nested and posed. Copy a vehicle makes a new family. Role and check panels sit on the page. Player check: copy a truck, reshape it, give it a role and see it in the game.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_grammar
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_vehicle_editor.py
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
+```
+
+### [STU-PLAN-LAYERS] Layers on the building plan
+- **Track:** B | **Wave:** 90 | **Status:** [OPEN] | **Depends On:** STU-LAYERS, STU-NAV
+- **Subsystem Scope:** `src/render/pixel_world/equipment_kits.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/plan_canvas.py`
+- **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs` → `pub(crate) fn box_finish<`
+- **Hard Constraints (Bevy 0.20):** Every edit can be undone. Keyboard reach and readable contrast in both themes. The Studio writes no simulation numbers. Hidden is never saved or published.
+- **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), One workspace. Rooms, doors, equipment, lights, yard marks and height can be hidden, locked or shown alone. Brushes skip locked layers and say so.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_studio_shell.py
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
+```
+
+### [STU-FLOW] Few steps and quick answers on every Studio tab
+- **Track:** B | **Wave:** 90 | **Status:** [OPEN] | **Depends On:** STU-NAV
+- **New file:** `test_studio_flow.py` in `tools/mcp/python/tests`.
+- **Subsystem Scope:** `src/render/pixel_world/equipment_kits.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/studio_shell.py`, `tools/mcp/art_pipeline_suite/design_lab.py`
+- **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs` → `pub(crate) fn box_finish<`
+- **Hard Constraints (Bevy 0.20):** Keyboard reach and readable contrast in both themes. Nothing is published by a test.
+- **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), Flow on every tab. A test walks each tab through its real controls, counts steps and measures times against the table. What misses the goal is fixed or gets a ticket. Player check: the operator does one full pass per tab.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_studio_navigation.py
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
+```
+
+## Wave 91
+
+### [STU-PAINT] Paint a vehicle or kit from a material
+- **Track:** B | **Wave:** 91 | **Status:** [OPEN] | **Depends On:** STU-VEH-PARTS
+- **Subsystem Scope:** `src/presentation/vehicle_grammar/validate.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/material_workspace.py`, `tools/mcp/art_pipeline_suite/vehicle_editor.py`
+- **Contract / Entry Points:** `src/presentation/vehicle_grammar/validate.rs` → `pub fn validate_vehicle_grammar(`
+- **Hard Constraints (Bevy 0.20):** Every edit can be undone. Keyboard reach and readable contrast in both themes. The Studio writes no simulation numbers. The page says that vehicles use the colour, not the texture.
+- **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), One workspace. A part takes its colour from a material; a material lists the walls, kits and vehicles that use it, with links both ways.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_grammar
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_material_workspace.py
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
 ```

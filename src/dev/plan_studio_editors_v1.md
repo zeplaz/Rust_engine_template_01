@@ -18,7 +18,7 @@ The old tools are a second application. `app.py` hides the Studio and swaps in t
 
 Defects found and fixed on the way: every vehicle file had its front at -X, so 3D trucks drove cab last. Loaded trucks lost their load at night. The registry refresh dropped custom profiles. Hand-made pictures could be overwritten. A failed publish blocked its own retry.
 
-Known gaps: cargo bed, wreck pivot, headlights and taillights change the picture. Fire and smoke points wait for damage per vehicle (U-4). A new vehicle family needs a game mapping, so the Studio edits the ten that exist. The Create page's **Vehicle** is still a side-view sketch that no game code reads.
+Known gaps: cargo bed, wreck pivot, headlights and taillights change the picture. Fire and smoke points wait for damage per vehicle (U-4). A new vehicle family needs a game mapping, which the [vehicle workflow](#vehicle-workflow) adds. The Create page's **Vehicle** is still a side-view sketch that no game code reads.
 
 ## Direction
 
@@ -36,6 +36,96 @@ Layout: parts list on the left, plan and 3D preview in the center, inspector on 
 - **Kit fields:** height, body and trim finish, families, mount, damage type, workers, power, output, install cost and labour. Simulation fields are grouped apart from looks.
 - **Checks:** one live list from `process_kits.validate`, each problem linked to its part. A clearance below a recipe rule needs explicit confirmation.
 - **Start from:** an existing kit, a draft or a blank piece.
+
+## Vehicle workflow
+
+Operator, 2026-12-24: assign vehicle roles easily, bring vehicles, materials and components into one design workflow with clear tabs, pop-ups and layers, and describe how the new vehicle systems fit in.
+
+### How a vehicle works
+
+| Piece | File or owner | What it decides |
+|---|---|---|
+| Shape | `assets/configs/vehicles/grammar/<family>.ron` | Size, parts, colours, attach points, states. One file per vehicle family |
+| Moving parts | `turret`, `barrel` and `implements` in the same file | An implement is a named arm, blade or bucket with a pivot, a rest angle, a range and a parent. A child moves with its parent: boom, stick, bucket. `house` as parent means the turning upper body |
+| Role | `assets/configs/vehicles/vehicle_roles.ron` | Which family does which job. Today this is fixed in code in three places |
+| Pictures | `vehicle_atlas_catalog.ron` | Optional sprite sheets. Without its own sheets a vehicle is drawn from its shape |
+| Work and price | Order simulation, machine data ([machines plan](plan_construction_machines_v1.md)) | Speed, load, rate, cost. The Studio shows these and never edits them |
+
+### Roles
+
+The file lists every role once: `(id: "cargo_light", family: "civ_truck_01", kinds: [truck])`. The game owns the list of roles and the kinds each accepts; the artist changes only `family`.
+
+| Group | Roles |
+|---|---|
+| Freight | `cargo_light`, `cargo_heavy`, `passenger`, `rail_engine`, `rail_wagon` |
+| Army | `unit_armor`, `unit_mechanized`, `unit_artillery`, `unit_air_defense`, `unit_recon`, `unit_engineer` |
+| Construction | `machine_dozer`, `machine_excavator`, `machine_loader`, `machine_grader` |
+
+- A role changes looks only. Speed, load and price stay with the simulation, so a swap never changes balance.
+- A wrong or missing entry falls back to the built-in family with one warning. The game always starts.
+- One family may hold several roles. A family without a role is marked *Not used in the game*.
+
+### The artist's path
+
+1. **Pick or copy** a vehicle on the Vehicles page. A copy gets its own name and file.
+2. **Shape** it in the parts list. Hull, turret, gun, wheels and implements are rows; children sit under their parents. Each row can be hidden, locked or shown alone.
+3. **Paint** it: pick a colour or take it from a material. The game reads vehicle colours, not vehicle textures, and the page says so.
+4. **Pose** it: sliders for turret, gun and each implement, held to its range. Poses are for looking only.
+5. **Give it a role.** The page shows which roles fit, who holds each now and the two side by side.
+6. **Check and publish.** One list of checks for shape, sheets and role. Publishing the vehicle and the role is one step, with undo until then.
+
+### One workspace
+
+- **Tabs.** The header has one tab each for Designs, Equipment kits, Materials, Vehicles and Street lamps, in that order. A tab with unsaved work has a dot. Less used pages stay under *More*.
+- **Pop-ups.** Short choices open next to the control that asked, close with Esc and give the keyboard back. Anything longer is a page or a side panel, never a window on a window.
+- **Layers.** Kits, vehicles and the building plan use the same layer list with show, lock and show alone. Hidden is a view setting: it is never saved into the work and never published.
+- **Links.** A material shows which walls, kits and vehicles use it. A kit or vehicle part opens its material, and Back returns to the same part.
+
+### Flow on every tab
+
+Each tab follows the same five steps, so an artist learns it once: **pick → edit → check → publish → see it in the game**.
+
+| Tab | Main job | Goal from an open tab |
+|---|---|---|
+| Designs | Change a building and publish it | Reopen the last design in 1 step |
+| Equipment kits | Update a kit and swap it on the open plan | Publish and swap in 4 steps |
+| Materials | Change a finish and use it on a wall, kit or vehicle | Edit and use in 3 steps |
+| Vehicles | Reshape a vehicle and give it a role | Copy, role and publish in 5 steps, plus the edits |
+| Street lamps | Paint or publish a lamp | Publish in 2 steps |
+
+- A step is one click or one key press on a named control. Tests count them through the real page.
+- The next useful action is the one highlighted button. A disabled button says why.
+- A tab opens within 0.3 s and an edit shows within 0.1 s on this machine. Slower work runs in the background with a visible state.
+
+### From Studio to game
+
+1. **One check, two sides.** The Studio checks before it writes; the game's own loader checks the same file. A test runs every published kind of file through both and compares the verdict: building, kit, material, vehicle, role, lamp.
+2. **Safe write.** Files go to a temporary place, are read back and are then moved in one step. A failed publish leaves the old version working.
+3. **No waste.** Publishing writes only what changed. The game loads each file once and does not redo work for unchanged ones.
+4. **Quick look.** *Test in game* opens the test plot with the published piece. Today a vehicle or material needs a restart; live loading waits for CSP-LIVE.
+5. **Measured.** The check reports, for each kind: files written, bytes, publish time, load time and the first reader in the game. A file nobody reads is listed as a fault.
+
+### Design review of this step
+
+- **Player agency.** More distinct vehicles at no balance cost. Trade-off: artists cannot tune speed here, so a request for that goes to the simulation.
+- **Room in the world.** True size in metres beside a truck and a parking bay is shown before a role is given, because a vehicle that is too large blocks yards. Trade-off: large vehicles get a warning, not a refusal.
+- **Simulation readability.** A player must still tell a loader from a tank at normal zoom, so the role step compares outlines at game size.
+- **Play check.** Copy the civilian truck, make it longer, repaint it from a material, give it `cargo_light` and restart. New trucks use it, and old saves load.
+
+### Pieces
+
+| Id | Piece | Needs |
+|---|---|---|
+| STU-ROLE-GAME | The game reads the role file | — |
+| STU-ROLE-EDIT | Role document and role panel | — |
+| STU-LAYERS | Shared layer list, first used in Equipment kits | — |
+| STU-NAV | Header tabs, unsaved dots, pop-up rules | — |
+| STU-VEH-CHECKS | Promotion checks and tags move to the Vehicles page | — |
+| STU-VEH-PARTS | Parts tree with implements, pose sliders, role and check panels, copy a vehicle | MACH-ART and the pieces above |
+| STU-PAINT | Take a colour from a material; show where a material is used | STU-VEH-PARTS |
+| STU-PLAN-LAYERS | The layer list on the building plan | STU-LAYERS, STU-NAV |
+| STU-EXPORT | Trace and time every published file into the game; test both checks together | — |
+| STU-FLOW | Count steps and times on every tab, then remove the slow ones | STU-NAV |
 
 ## Old tab review
 

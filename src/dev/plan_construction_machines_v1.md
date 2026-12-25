@@ -53,6 +53,7 @@ The same rule holds for repairs, new buildings and road works, and for every sid
 
 - The vehicle format gets **implements**: named parts with a pivot, a rest angle, a range and an optional parent, so a stick hangs on a boom and a bucket on a stick.
 - Four families: `dozer_01`, `excavator_01`, `loader_01`, `grader_01`, true to size in metres. Same input, same shape.
+- Artists edit implements and give a machine its role in the Studio: [vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow).
 - Review before use: every family in eight directions, at rest and working, beside a truck. The operator accepts the look.
 
 ## Design review
