@@ -414,6 +414,7 @@ fn building_logistics_construction_production_logistics_loop_closes() {
         Some(node),
         Some(state),
         app.world().get::<FacilityInputs>(terminal),
+        None,
     )
     .join("
 ");

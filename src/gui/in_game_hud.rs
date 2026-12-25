@@ -212,6 +212,8 @@ impl Plugin for InGameHudPlugin {
             )
             .init_resource::<crate::gui::hud::panel_drag::HudCardPlacements>()
             .init_resource::<crate::gui::hud::plant_info_card::HudSiteShortage>()
+            .init_resource::<crate::gui::hud::plant_info_card::HudGridFeed>()
+            .init_resource::<crate::gui::hud::repair_window::RepairWindow>()
             // MACH-CARD: the yard card's Machines section.
             .init_resource::<crate::gui::hud::yard_card_section::MachineCardUi>()
             // MACH-CARD: the site card's way-in section.
@@ -231,6 +233,7 @@ impl Plugin for InGameHudPlugin {
                 // Before `Update`, so the map never sees a click or key the section has taken.
                 PreUpdate,
                 (
+                    crate::gui::hud::repair_window::repair_window_escape_system,
                     crate::gui::hud::yard_card_section::machine_send_pick_system,
                     crate::gui::hud::yard_card_section::machine_pick_keys_system,
                     crate::gui::hud::yard_card_section::machine_card_keyboard_system,
@@ -256,6 +259,7 @@ impl Plugin for InGameHudPlugin {
                 (
                     (
                         crate::gui::hud::plant_info_card::sync_site_shortage_system,
+                        crate::gui::hud::plant_info_card::sync_grid_feed_system,
                         crate::gui::hud::plant_info_card::sync_facility_info_card_system,
                     )
                         .chain(),
@@ -271,7 +275,9 @@ impl Plugin for InGameHudPlugin {
                         crate::gui::hud::yard_card_section::ask_yard_extensions_system,
                         crate::gui::hud::repair_card_section::sync_repair_card_section_system
                             .after(crate::gui::hud::plant_info_card::sync_facility_info_card_system),
-                        crate::gui::hud::repair_card_section::repair_card_button_system,
+                        crate::gui::hud::repair_window::repair_window_buttons_system
+                            .before(crate::gui::hud::repair_window::sync_repair_window_system),
+                        crate::gui::hud::repair_window::sync_repair_window_system,
                     ),
                     // Delivery priority 1..=15 of the focused site (bar + steps).
                     crate::gui::hud::site_priority_card_section::sync_site_priority_section_system

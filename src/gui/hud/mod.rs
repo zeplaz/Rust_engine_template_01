@@ -16,6 +16,7 @@ pub mod shell_framework;
 pub mod plant_info_card;
 pub mod site_map_pick;
 pub mod repair_card_section;
+pub mod repair_window;
 pub mod road_info_card;
 pub mod power_line_card;
 pub mod ruin_card;

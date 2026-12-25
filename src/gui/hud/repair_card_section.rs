@@ -1,6 +1,7 @@
-//! Repair section of the site card, for every building and dam that can be repaired: what is lost and
-//! what putting it back costs, a button to order it, then how far the repair is and what it still
-//! needs. Presentation only: the button asks `construction::site_repair`.
+//! Repair line of the site card, for every building and dam that can be repaired: what is lost or how
+//! far the repair is, and a button that opens the repair window. It sits right under the card's text,
+//! above long sections such as the dam controls. Also reads what each damaged building needs, for
+//! [`crate::gui::hud::repair_window`]. Presentation only.
 
 use bevy::prelude::*;
 
@@ -9,25 +10,27 @@ use crate::construction::corridor_works::WorksMaterial;
 use crate::construction::dam_works::DamWorks;
 use crate::construction::site_repair::{RepairRate, SiteRepair};
 use crate::construction::site_staging::bill_text;
-use crate::construction::{lost_tiles, repair_rate, DamBody, SiteColumnIntegrity, SiteRepairBook, SiteRepairQueue};
+use crate::construction::{lost_tiles, repair_rate, DamBody, SiteColumnIntegrity, SiteRepairBook};
 use crate::economy::activation::BuildingDefinitionRef;
 use crate::economy::logistics::orders::model::OwnerId;
 use crate::economy::logistics::orders::plugin::{FactionSlot, LogisticsOrdersSnapshotRes};
 use crate::economy::shortage_hint::shortage_lines;
 use crate::gui::logistics_focus::HudLogisticsFocus;
+use crate::gui::hud::repair_window::RepairWindowButton;
+use crate::gui::hud::validation_feedback::site_archetype_operational_name;
 use crate::gui::style::widgets::{spawn_button, spawn_section_header, UiButton, UiButtonVariant, UiKit, FONT_SMALL, GAP};
-use crate::gui::DeprecatedInteraction;
 use crate::strategic::{ConstructionSite, SiteFootprint};
 
 /// The section, for this site, with a repair under way or not (built again when either changes).
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub struct RepairCardSection {
     site: Entity,
-    kind: SectionKind,
+    kind: RepairKind,
 }
 
+/// Where a damaged building stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SectionKind {
+pub enum RepairKind {
     /// The banks of a new dam are still being raised: nothing to repair yet, so no button.
     Earthworks,
     Offer,
@@ -37,10 +40,17 @@ enum SectionKind {
 #[derive(Component)]
 pub struct RepairCardText;
 
-#[derive(Component, Clone, Copy)]
-pub struct RepairCardButton {
-    site: Entity,
-    cancel: bool,
+/// A damaged building of the player.
+#[derive(Clone, Debug)]
+pub struct RepairView {
+    pub site: Entity,
+    pub site_id: u64,
+    pub kind: RepairKind,
+    pub name: String,
+    /// One line: the loss, or how far the repair is.
+    pub brief: String,
+    /// What is lost, the price and the time, or what the repair still waits for.
+    pub detail: String,
 }
 
 /// Loss below this share of the structure gets no section.
@@ -54,12 +64,32 @@ fn minutes(secs: f32) -> String {
     if secs < 90.0 { format!("{secs:.0} s") } else { format!("{:.0} min", secs / 60.0) }
 }
 
-/// What a repair of `lost` of `tiles` tiles would take.
-fn offer_lines(lost: f32, tiles: usize, rate: &RepairRate) -> String {
-    let whole = tiles as f32 + rate.powerhouse_tiles;
+/// `lost` of `whole` tiles as a percentage, never rounded down to nothing.
+fn loss_pct(lost: f32, whole: f32) -> f32 {
+    (lost / whole.max(1.0) * 100.0).clamp(1.0, 100.0)
+}
+
+/// The damaged parts, e.g. `Structure 12% lost, powerhouse 100% lost`. `house` is the powerhouse's share
+/// of the loss in tiles.
+fn loss_line(lost: f32, house: f32, tiles: usize, rate: &RepairRate) -> String {
+    let mut parts = Vec::new();
+    if lost - house > WORTH_SHOWING_TILES {
+        parts.push(format!("structure {:.0}% lost", loss_pct(lost - house, tiles as f32)));
+    }
+    if house > WORTH_SHOWING_TILES {
+        parts.push(format!("powerhouse {:.0}% lost", loss_pct(house, rate.powerhouse_tiles)));
+    }
+    let mut line = parts.join(", ");
+    if let Some(first) = line.get_mut(0..1) {
+        first.make_ascii_uppercase();
+    }
+    line
+}
+
+/// What a repair of `lost` tiles would take.
+fn offer_lines(lost: f32, rate: &RepairRate) -> String {
     format!(
-        "Lost: {:.0}% of the structure\nRepair costs {}\nTrucks bring it, then about {} of work",
-        (lost / whole.max(1.0) * 100.0).max(1.0),
+        "Repair costs {}\nTrucks bring it, then about {} of work",
         price(&rate.bill(lost)),
         minutes(lost * rate.secs_per_tile),
     )
@@ -74,7 +104,7 @@ fn earthworks_lines(works: &DamWorks) -> String {
     )
 }
 
-/// How far a repair is, what is still to come and what the owner has none of.
+/// What is still to come for a repair and what the owner has none of.
 fn progress_lines(job: &SiteRepair, none_left: &[String]) -> String {
     let short: Vec<String> = job
         .bill
@@ -83,25 +113,21 @@ fn progress_lines(job: &SiteRepair, none_left: &[String]) -> String {
         .map(|m| format!("{} {:.0} of {:.0}", m.cargo, m.delivered, m.needed))
         .collect();
     let here = if short.is_empty() { "All material is here".to_owned() } else { format!("Delivered: {}", short.join(", ")) };
-    let mut text = format!("Repair: {:.0}% done, {}\n{here}", (job.progress() * 100.0).floor(), job.state.label());
-    for l in none_left {
-        text.push('\n');
-        text.push_str(l);
-    }
-    text
+    std::iter::once(here).chain(none_left.iter().cloned()).collect::<Vec<_>>().join("\n")
 }
 
-/// The player's focused site: its loss and rate.
+/// The player's damaged buildings.
 #[allow(clippy::type_complexity)]
 #[derive(bevy::ecs::system::SystemParam)]
-pub struct RepairFocus<'w, 's> {
-    focus: Res<'w, HudLogisticsFocus>,
+pub struct RepairSites<'w, 's> {
     book: Res<'w, SiteRepairBook>,
     registry: Option<Res<'w, BuildingDefinitionRegistry>>,
+    stock: Option<Res<'w, LogisticsOrdersSnapshotRes>>,
     sites: Query<
         'w,
         's,
         (
+            Entity,
             &'static ConstructionSite,
             &'static SiteFootprint,
             Option<&'static BuildingDefinitionRef>,
@@ -113,53 +139,80 @@ pub struct RepairFocus<'w, 's> {
     slots: Query<'w, 's, &'static FactionSlot>,
 }
 
-impl RepairFocus<'_, '_> {
-    /// The section's key and text; `None` for a whole building or another side's.
-    fn section(&self, stock: Option<&LogisticsOrdersSnapshotRes>) -> Option<(RepairCardSection, String)> {
-        let e = self.focus.tracked_entity?;
-        let (site, fp, def, cols, dam, works) = self.sites.get(e).ok()?;
-        let owner = self.slots.get(site.owner).map_or(OwnerId::PLAYER, |s| OwnerId(s.0));
-        if owner != OwnerId::PLAYER || !site.phase.is_built() {
+impl RepairSites<'_, '_> {
+    /// `None` for a whole building or another side's.
+    #[must_use]
+    pub fn view(&self, e: Entity) -> Option<RepairView> {
+        let (site, row, fp, def, cols, dam, works) = self.sites.get(e).ok()?;
+        let owner = self.slots.get(row.owner).map_or(OwnerId::PLAYER, |s| OwnerId(s.0));
+        if owner != OwnerId::PLAYER || !row.phase.is_built() {
             return None;
         }
+        let registry = self.registry.as_deref();
+        let catalog_id = def.map(|d| d.catalog_id.as_str());
+        let name = catalog_id
+            .and_then(|id| registry?.get(id))
+            .map_or_else(|| site_archetype_operational_name(row.archetype).to_owned(), |d| d.display_name.clone());
+        let view = |kind, brief: String, detail: String| {
+            Some(RepairView { site, site_id: row.site_id, kind, name: name.clone(), brief, detail })
+        };
         if let Some(works) = works.filter(|w| !w.done()) {
-            return Some((RepairCardSection { site: e, kind: SectionKind::Earthworks }, earthworks_lines(works)));
+            return view(RepairKind::Earthworks, earthworks_lines(works), String::new());
         }
         if let Some(job) = self.book.for_site(e) {
             let missing: Vec<(String, f32)> = job.bill.iter().map(|m| (m.cargo.clone(), m.needed - m.delivered)).collect();
-            let none_left = stock.map(|s| shortage_lines(&s.0, self.registry.as_deref(), owner, &missing)).unwrap_or_default();
-            return Some((RepairCardSection { site: e, kind: SectionKind::UnderWay }, progress_lines(job, &none_left)));
+            let none_left =
+                self.stock.as_ref().map(|s| shortage_lines(&s.0, registry, owner, &missing)).unwrap_or_default();
+            let brief = format!("Repair {:.0}% done, {}", (job.progress() * 100.0).floor(), job.state.label());
+            return view(RepairKind::UnderWay, brief, progress_lines(job, &none_left));
         }
-        let rate = repair_rate(def.map(|d| d.catalog_id.as_str()), fp.tiles.len(), self.registry.as_deref());
+        let rate = repair_rate(catalog_id, fp.tiles.len(), registry);
         let lost = lost_tiles(cols, dam, &rate);
-        (lost > WORTH_SHOWING_TILES)
-            .then(|| (RepairCardSection { site: e, kind: SectionKind::Offer }, offer_lines(lost, fp.tiles.len(), &rate)))
+        if lost <= WORTH_SHOWING_TILES {
+            return None;
+        }
+        let house = dam.map_or(0.0, |d| (1.0 - d.powerhouse_integrity_01.clamp(0.0, 1.0)) * rate.powerhouse_tiles);
+        view(RepairKind::Offer, loss_line(lost, house, fp.tiles.len(), &rate), offer_lines(lost, &rate))
+    }
+
+    /// Every building with a loss or a repair, in a fixed order.
+    #[must_use]
+    pub fn all(&self) -> Vec<RepairView> {
+        let mut rows: Vec<RepairView> = self
+            .sites
+            .iter()
+            .filter_map(|row| self.view(row.0))
+            .filter(|v| v.kind != RepairKind::Earthworks)
+            .collect();
+        rows.sort_by_key(|v| v.site_id);
+        rows
     }
 }
 
-/// Spawn / remove / refresh the repair section inside the site card.
+/// Spawn / remove / refresh the repair line inside the site card.
 pub fn sync_repair_card_section_system(
     mut commands: Commands,
-    focus: RepairFocus,
-    stock: Option<Res<LogisticsOrdersSnapshotRes>>,
+    focus: Res<HudLogisticsFocus>,
+    damaged: RepairSites,
     card: Query<Entity, With<crate::gui::hud::plant_info_card::FacilityInfoCardRoot>>,
     sections: Query<(Entity, &RepairCardSection)>,
     mut texts: Query<&mut Text, With<RepairCardText>>,
     style: (Option<Res<crate::gui::style::UiPalette>>, Option<Res<crate::gui::style::CmdUiMonoFont>>),
 ) {
-    let want = focus.section(stock.as_deref());
+    let view = focus.tracked_entity.and_then(|e| damaged.view(e));
+    let want = view.as_ref().map(|v| RepairCardSection { site: v.site, kind: v.kind });
     for (e, s) in &sections {
-        if Some(*s) != want.as_ref().map(|w| w.0) {
+        if Some(*s) != want {
             commands.entity(e).despawn();
         }
     }
-    let Some((section, body)) = want else {
+    let (Some(view), Some(section)) = (view, want) else {
         return;
     };
     if sections.iter().any(|(_, s)| *s == section) {
         for mut t in &mut texts {
-            if t.0 != body {
-                t.0.clone_from(&body);
+            if t.0 != view.brief {
+                t.0.clone_from(&view.brief);
             }
         }
         return;
@@ -168,46 +221,28 @@ pub fn sync_repair_card_section_system(
         return;
     };
     let kit = UiKit::new(&palette, mono.0.clone());
-    commands.entity(card).with_children(|root| {
-        root.spawn((
-            section,
-            Node {
-                width: Val::Percent(100.0),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(GAP),
-                margin: UiRect::top(Val::Px(6.0)),
-                ..default()
-            },
-        ))
+    let node = Node {
+        width: Val::Percent(100.0),
+        flex_direction: FlexDirection::Column,
+        row_gap: Val::Px(GAP),
+        margin: UiRect::top(Val::Px(6.0)),
+        ..default()
+    };
+    let id = commands
+        .spawn((section, node))
         .with_children(|sec| {
-            let title = if section.kind == SectionKind::Earthworks { "EARTHWORKS" } else { "REPAIR" };
-            spawn_section_header(sec, &kit, title);
-            sec.spawn((RepairCardText, Text::new(body), kit.text_font(FONT_SMALL), TextColor(palette.bevy_primary_text())));
-            let (label, cancel) = match section.kind {
-                SectionKind::Earthworks => return,
-                SectionKind::Offer => ("Repair", false),
-                SectionKind::UnderWay => ("Stop repair", true),
+            spawn_section_header(sec, &kit, if section.kind == RepairKind::Earthworks { "EARTHWORKS" } else { "REPAIR" });
+            sec.spawn((RepairCardText, Text::new(view.brief), kit.text_font(FONT_SMALL), TextColor(palette.bevy_primary_text())));
+            let (label, variant) = match section.kind {
+                RepairKind::Earthworks => return,
+                RepairKind::Offer => ("Repair...", UiButtonVariant::Primary),
+                RepairKind::UnderWay => ("Show repair...", UiButtonVariant::Normal),
             };
-            let button = RepairCardButton { site: section.site, cancel };
-            spawn_button(sec, &kit, label, UiButton::new(UiButtonVariant::Normal), button);
-        });
-    });
-}
-
-/// "Repair" / "Stop repair": asks the repair owner.
-pub fn repair_card_button_system(
-    buttons: Query<(&DeprecatedInteraction, &RepairCardButton), Changed<DeprecatedInteraction>>,
-    queue: Option<ResMut<SiteRepairQueue>>,
-) {
-    let Some(mut queue) = queue else { return };
-    let pressed = buttons.iter().find(|(i, _)| **i == DeprecatedInteraction::Pressed);
-    if let Some((_, b)) = pressed {
-        if b.cancel {
-            queue.cancel.push(b.site);
-        } else {
-            queue.enqueue(b.site);
-        }
-    }
+            spawn_button(sec, &kit, label, UiButton::new(variant), RepairWindowButton::Open(section.site));
+        })
+        .id();
+    // Right under the card's text.
+    commands.entity(card).insert_children(1, &[id]);
 }
 
 #[cfg(test)]
@@ -215,51 +250,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn factory_offer_matches_the_bill_only_after_the_player_orders_repair() {
-        use crate::construction::site_repair::order_site_repairs_system;
-        use crate::strategic::{LayerType, SiteArchetype, SiteConstructionPhase};
-        use bevy::ecs::system::RunSystemOnce;
-
-        let mut world = World::new();
-        world.init_resource::<SiteRepairBook>();
-        world.init_resource::<SiteRepairQueue>();
-        let site = world
-            .spawn((
-                ConstructionSite {
-                    site_id: 7,
-                    owner: Entity::PLACEHOLDER,
-                    archetype: SiteArchetype::Factory,
-                    phase: SiteConstructionPhase::Operational,
-                    operational_readiness: 1.0,
-                },
-                SiteFootprint { tiles: vec![IVec2::ZERO, IVec2::X], layer: LayerType::Surface },
-                SiteColumnIntegrity { columns: vec![1.0, 0.5] },
-            ))
-            .id();
-        world.insert_resource(HudLogisticsFocus { tracked_entity: Some(site) });
-        let card = |focus: RepairFocus| focus.section(None).expect("focused damaged factory");
-        let (section, offer) = world.run_system_once(card).unwrap();
-        assert_eq!(section.kind, SectionKind::Offer);
-        assert!(offer.contains("Lost: 25%"), "{offer}");
-        world.run_system_once(order_site_repairs_system).unwrap();
-        assert!(world.resource::<SiteRepairBook>().for_site(site).is_none());
-
-        world.spawn((DeprecatedInteraction::Pressed, RepairCardButton { site: section.site, cancel: false }));
-        world.run_system_once(repair_card_button_system).unwrap();
-        assert!(world.resource::<SiteRepairBook>().for_site(site).is_none());
-        world.run_system_once(order_site_repairs_system).unwrap();
-        let job = world.resource::<SiteRepairBook>().for_site(site).unwrap();
-        assert_eq!(job.planned, 0.5);
-        assert!(!job.bill.is_empty());
-        assert!(offer.contains(&format!("Repair costs {}\n", price(&job.bill))), "{offer}");
-        assert_eq!(world.run_system_once(card).unwrap().0.kind, SectionKind::UnderWay);
-    }
-
-    #[test]
-    fn the_offer_names_the_loss_the_price_and_the_time() {
-        let rate = RepairRate { per_tile: [200.0, 80.0, 40.0, 20.0], secs_per_tile: 60.0, powerhouse_tiles: 0.0 };
-        let text = offer_lines(2.0, 8, &rate);
-        assert!(text.contains("Lost: 25%"), "{text}");
+    fn the_offer_names_each_loss_the_price_and_the_time() {
+        let rate = RepairRate { per_tile: [200.0, 80.0, 40.0, 20.0], secs_per_tile: 60.0, powerhouse_tiles: 4.0 };
+        assert_eq!(loss_line(2.0, 0.0, 8, &rate), "Structure 25% lost");
+        assert_eq!(loss_line(4.0, 4.0, 8, &rate), "Powerhouse 100% lost");
+        assert_eq!(loss_line(4.0, 2.0, 8, &rate), "Structure 25% lost, powerhouse 50% lost");
+        let text = offer_lines(2.0, &rate);
         assert!(text.contains("400") && text.contains("Concrete"), "{text}");
         assert!(text.contains("2 min"), "{text}");
     }

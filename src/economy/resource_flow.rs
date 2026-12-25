@@ -61,6 +61,19 @@ pub struct ResourceFlowNode {
     pub output_buffer_cap: f32,
 }
 
+impl ResourceFlowNode {
+    /// A power plant. What it makes goes out over the grid the moment it is made
+    /// ([`PowerFlowBook`](crate::entities::production::power::PowerFlowBook)), so nothing is stored
+    /// or hauled.
+    #[must_use]
+    pub fn feeds_grid(&self) -> bool {
+        !self.production.is_empty()
+            && self.production.iter().all(|r| {
+                matches!(r.resource, Some(ResourceType::Electricity | ResourceType::Energy))
+            })
+    }
+}
+
 /// Directed transfer between two operational facilities.
 #[derive(Debug, Clone)]
 pub struct ResourceFlowEdge {
@@ -560,6 +573,11 @@ fn propagate_resource_flow_step(
 ) {
     // Freight moves via [`InTransitLedger`](crate::economy::logistics::InTransitLedger) — no teleport.
     for (entity, mut node, mut state, inputs, refinery) in nodes.iter_mut() {
+        if node.feeds_grid() {
+            // Its output is the grid's megawatts, not stock. Fuel cover is `thermal_fuel_cover`.
+            *state = FacilityFlowState { starved: false, output_scale: 1.0, output_full: false };
+            continue;
+        }
         let mut produced = std::collections::BTreeMap::new();
         // Workforce and power cap output; material starvation decays `output_scale` on top.
         let supply = inputs.map_or(1.0, crate::economy::facility_inputs::FacilityInputs::factor);
@@ -1057,6 +1075,29 @@ mod tests {
             consumption: vec![],
             output_buffer_cap: cap,
         }
+    }
+
+    #[test]
+    fn power_plants_store_no_electricity_and_a_dam_orders_no_water() {
+        let reg = load_building_definitions_from_dir(default_buildings_dir());
+        let mut app = App::new();
+        app.init_resource::<ResourceFlowSimStats>()
+            .insert_resource(SimStepClock { due: 5, steps: 5, ..SimStepClock::default() })
+            .add_systems(Update, propagate_resource_flow_system);
+        for id in ["dam_embankment_hydro_v1", "dam_gravity_hydro_v1", "utilities_coal_plant", "wind_turbine_class_iii"] {
+            let node = flow_node_from_definition(reg.get(id).expect(id));
+            assert!(node.feeds_grid(), "{id}");
+            if id.starts_with("dam_") {
+                assert!(node.consumption.iter().all(|r| crate::economy::facility_inputs::is_supply_input_tag(&r.tag)), "{id}");
+            }
+            let e = app.world_mut().spawn((node, FacilityFlowState { output_scale: 1.0, ..Default::default() })).id();
+            app.update();
+            let state = app.world().get::<FacilityFlowState>(e).unwrap();
+            assert!(!state.output_full && !state.starved, "{id}");
+            assert!(app.world().get::<ResourceFlowNode>(e).unwrap().inventory.is_empty(), "{id}");
+        }
+        let mill = flow_node_from_definition(reg.get("industrial_steel_mill").unwrap());
+        assert!(!mill.feeds_grid(), "goods are still stored and hauled");
     }
 
     #[test]

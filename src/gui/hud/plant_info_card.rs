@@ -17,13 +17,14 @@ use crate::gui::hud::panel_drag::HudCardPlacements;
 
 use crate::economy::activation::BuildingDefinitionRef;
 use crate::economy::facility_inputs::FacilityInputs;
-use crate::economy::facility_report::facility_report_lines;
+use crate::economy::facility_report::{facility_report_lines, GridFeed};
 use crate::economy::logistics::orders::construction_demand::{
     manifest_material, site_accepts_materials, CONSTRUCTION_MATERIALS,
 };
 use crate::economy::logistics::orders::plugin::{LogisticsOrderSiteId, LogisticsOrdersSnapshotRes};
 use crate::economy::shortage_hint::shortage_lines;
 use crate::economy::resource_flow::{FacilityFlowState, ResourceFlowNode};
+use crate::entities::production::power::{PowerFlowBook, PowerPlant};
 use crate::gui::logistics_focus::HudLogisticsFocus;
 use crate::gui::style::{CmdUiMonoFont, UiPalette};
 use crate::construction::{
@@ -96,13 +97,39 @@ pub fn sync_site_shortage_system(
     }
 }
 
+/// What the focused power plant sends to the grid.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
+pub struct HudGridFeed(pub Option<GridFeed>);
+
+/// Sole writer of [`HudGridFeed`].
+pub fn sync_grid_feed_system(
+    focus: Res<HudLogisticsFocus>,
+    flow: Option<Res<PowerFlowBook>>,
+    plants: Query<&PowerPlant>,
+    mut feed: ResMut<HudGridFeed>,
+) {
+    let next = focus.tracked_entity.and_then(|e| {
+        let plant = plants.get(e).ok()?;
+        let on_grid = flow.as_deref().and_then(|f| f.building(e)).filter(|b| b.island.is_some());
+        Some(GridFeed {
+            connected: on_grid.is_some(),
+            sent_mw: on_grid.map_or(0.0, |b| b.dispatched_mw),
+            available_mw: plant.current_output,
+            rated_mw: plant.max_output,
+        })
+    });
+    if feed.0 != next {
+        feed.0 = next;
+    }
+}
+
 /// Default distance of the card from the window's top-right corner (logical px).
 const CARD_ANCHOR_RIGHT_TOP: Vec2 = Vec2::new(12.0, 120.0);
 
 #[allow(clippy::type_complexity)]
 pub fn sync_facility_info_card_system(
     mut commands: Commands,
-    focus: (Res<HudLogisticsFocus>, Option<Res<HudSiteShortage>>),
+    focus: (Res<HudLogisticsFocus>, Option<Res<HudSiteShortage>>, Option<Res<HudGridFeed>>),
     sites: (
         Query<(
         &ConstructionSite,
@@ -135,7 +162,8 @@ pub fn sync_facility_info_card_system(
     style: (Option<Res<UiPalette>>, Option<Res<CmdUiMonoFont>>, Res<HudCardPlacements>),
 ) {
     let (palette, mono, placements) = style;
-    let (focus, shortage) = focus;
+    let (focus, shortage, grid) = focus;
+    let grid = grid.and_then(|g| g.0);
     let (field, flooding) = water;
     let (sites, other_sites) = sites;
     let (registry, upgrades) = refits;
@@ -154,7 +182,7 @@ pub fn sync_facility_info_card_system(
                 |d| d.catalog_id.as_str(),
             );
             let mut lines =
-                facility_report_lines(id, site, stage, manifest, starved, node, state, inputs);
+                facility_report_lines(id, site, stage, manifest, starved, node, state, inputs, grid.as_ref());
             // A standing site with no production line: say what it gives its zone.
             if node.is_none() && site.phase == crate::strategic::SiteConstructionPhase::Operational {
                 if let Some(line) = zone_role_line(crate::strategic::zone_emitter_for_archetype(site.archetype)) {

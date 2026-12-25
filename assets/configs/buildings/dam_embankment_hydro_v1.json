@@ -15,7 +15,7 @@
     "power_consumption": 4,
     "power_generation": 210,
     "produces_resources": ["Electricity"],
-    "consumes_resources": ["Water", "Labour"],
+    "consumes_resources": ["Labour"],
     "crest_m": 40.0,
     "spillway_length_m": 40.0,
     "outlet_area_m2": 4.0,
