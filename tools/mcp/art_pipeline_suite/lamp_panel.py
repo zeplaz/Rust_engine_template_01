@@ -169,12 +169,14 @@ def _shortcut(lab, event):
 
 def attach(lab):
     """Put the panel on the Street lamps page. Safe to call twice."""
+    from . import design_lab
+
     if panel := current(lab):
         return panel
     try:
         lab.lamp_doc = getattr(lab, "lamp_doc", None) or sd.LampDocument.open()
     except (OSError, ValueError) as err:
-        tk.Label(lab.page, text=f"The lamp looks cannot be edited: {err}", fg="#f2b866", bg=lab.page.cget("bg"),
+        tk.Label(lab.page, text=f"The lamp looks cannot be edited: {err}", fg=design_lab.WARN, bg=lab.page.cget("bg"),
                  wraplength=400, justify="left").pack(anchor="w")
         return None
     if not getattr(lab, "lamp_keys", False):

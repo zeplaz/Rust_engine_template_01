@@ -48,7 +48,7 @@ def open_capture_review(parent: tk.Misc, shots: Iterable[dict[str, Any]]) -> tk.
             try:
                 with Image.open(path) as image:
                     image.thumbnail((360, 240))
-                    photo = ImageTk.PhotoImage(image.copy())
+                    photo = ImageTk.PhotoImage(image.copy(), master=image_label)
                 photos.append(photo)
                 image_label.configure(image=photo, width=0, height=0, text="", cursor="hand2", takefocus=True,
                                       highlightthickness=2, highlightbackground=aps_theme.COLOR_INPUT_BG,
@@ -75,7 +75,7 @@ def _enlarge(parent: tk.Toplevel, path: str, title: str) -> None:
     try:
         with Image.open(path) as image:
             image.thumbnail((1100, 760))
-            photo = ImageTk.PhotoImage(image.copy())
+            photo = ImageTk.PhotoImage(image.copy(), master=detail)
     except (OSError, ValueError):
         tk.Label(detail, text="Capture unavailable", bg=aps_theme.COLOR_PANEL_BG,
                  fg=aps_theme.COLOR_TEXT_HINT).pack(padx=24, pady=24)

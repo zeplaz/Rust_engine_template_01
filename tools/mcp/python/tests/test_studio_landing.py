@@ -144,6 +144,8 @@ def test_every_destination_lands_with_draft_context_and_returns(studio):
             bar.apply.event_generate("<FocusIn>")
             assert bar.reason.get() == landing.apply_reason, title
         action = actions[i % 3]
+        if action == "apply" and not landing.apply_reason:
+            action = "back"  # Something is still selected there, so Apply would rightly change the draft.
         app._return_to_draft(action)
         result = app.landing_result
         assert result.title == title and result.action in ("apply", "back", "cancel"), title
