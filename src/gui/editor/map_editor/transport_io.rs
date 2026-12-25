@@ -1,6 +1,5 @@
 //! Save / load / bake transport + hybrid world + map snapshot IO (M5, G4, R8).
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -242,6 +241,15 @@ pub(crate) fn map_editor_dev_load_hybrid_world(
     }
 }
 
+/// Consecutive markers make a road, so a saved map lists them as they were placed.
+fn road_tiles_in_click_order<'a>(
+    markers: impl Iterator<Item = &'a MapEditorRoadMarkerV1>,
+) -> Vec<[u32; 2]> {
+    let mut placed: Vec<_> = markers.collect();
+    placed.sort_by_key(|m| m.placement_seq);
+    placed.iter().map(|m| [m.tile_x, m.tile_z]).collect()
+}
+
 pub(crate) fn map_editor_map_snapshot_io(
     mut events: MessageReader<MapEditorMapSnapshotIoRequest>,
     mut commands: Commands,
@@ -285,10 +293,6 @@ pub(crate) fn map_editor_map_snapshot_io(
                     let i = (z * w + x) as usize;
                     grid[i] = Some((he.0, terr.0));
                 }
-                let mut road_tiles = HashSet::new();
-                for m in &roads {
-                    road_tiles.insert((m.tile_x, m.tile_z));
-                }
                 let mut cells = Vec::with_capacity((w * h) as usize);
                 for z in 0..h {
                     for x in 0..w {
@@ -304,10 +308,7 @@ pub(crate) fn map_editor_map_snapshot_io(
                         });
                     }
                 }
-                let road_marker_tiles: Vec<[u32; 2]> = road_tiles
-                    .iter()
-                    .map(|(x, z)| [*x, *z])
-                    .collect();
+                let road_marker_tiles = road_tiles_in_click_order(roads.iter());
                 let snap_v2 = MapSnapshotV2 {
                     schema_version: MAP_SNAPSHOT_SCHEMA_VERSION_V2,
                     width: w,
@@ -417,7 +418,7 @@ pub(crate) fn map_editor_map_snapshot_io(
                 }
 
                 for (x, z) in bundle.road_marker_tiles {
-                    let i = (z * h + x) as usize;
+                    let i = (z * w + x) as usize;
                     let height = snap.cells.get(i).map(|c| c.height).unwrap_or(0.0);
                     let seq = road_placement.next;
                     road_placement.next = road_placement.next.saturating_add(1);
@@ -443,5 +444,17 @@ pub(crate) fn map_editor_map_snapshot_io(
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_map_lists_road_markers_as_they_were_placed() {
+        let marker = |tile_x, placement_seq| MapEditorRoadMarkerV1 { tile_x, tile_z: 0, placement_seq };
+        let markers = [marker(3, 2), marker(9, 0), marker(1, 1)];
+        assert_eq!(road_tiles_in_click_order(markers.iter()), [[9, 0], [1, 0], [3, 0]]);
     }
 }
