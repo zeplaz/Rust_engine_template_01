@@ -29,7 +29,7 @@ def test_every_vehicle_draws_every_state_and_angle(page):
     for family in page.families:
         page.open(family)
         assert page.message.cget("text") == "" and page.sheet_error == "", family
-        assert bool(page.rows) is not family.startswith("train_"), family
+        assert bool(page.rows) is not family.startswith(("train_", "dozer_", "excavator_", "loader_", "grader_")), family  # no sheets yet
         quads = {}
         for shown, state in ve.STATES.items():
             page.state.set(shown)

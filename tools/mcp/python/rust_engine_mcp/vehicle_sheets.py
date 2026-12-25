@@ -65,11 +65,15 @@ def sheet(data: dict, state: str, layer: str = "whole") -> Image.Image:
     A turret cell has the turret's pivot in its middle, so the game can lay any aim over any hull.
     """
     size, quads, grid = data["proportions"], shaded(data, state), dict(columns=COLUMNS, rows=ROWS, tile_px=TILE, facings=FACINGS)
+    def aims(part: str) -> bool:
+        """The turret, its gun and the implements the upper body carries."""
+        return part in TURRET or part.startswith(vd.IMPLEMENT) and vd.on_house(data, part[len(vd.IMPLEMENT):])
+
     if layer == "hull":
-        quads = [q for q in quads if q[3] not in TURRET]
+        quads = [q for q in quads if not aims(q[3])]
     elif layer == "turret":
         pivot = data["turret"]["pivot_m"]
-        quads = [(p - np.array([pivot[0], 0, pivot[2]], p.dtype), n, c, part) for p, n, c, part in quads if part in TURRET]
+        quads = [(p - np.array([pivot[0], 0, pivot[2]], p.dtype), n, c, part) for p, n, c, part in quads if aims(part)]
         grid = AIMS
     tile, columns = grid["tile_px"], grid["columns"]
     scale = tile / (max(size["length_m"], size["width_m"]) * PAD) * fit(data)

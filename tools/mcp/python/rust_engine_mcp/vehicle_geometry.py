@@ -24,6 +24,9 @@ _COMMON_SOCKETS = (
 )
 _CARGO_KINDS = ("truck", "bus", "train_wagon")
 _GUN_KINDS = ("armor", "ifv", "spg", "aa", "recon")
+MACHINE_KINDS = ("dozer", "excavator", "loader", "grader")
+HOUSE = "house"  # an implement parent: the turret part, a machine's turning upper body.
+WORK_TIP = "work_tip"
 
 
 def load_grammar(params: dict[str, Any], repo: Path) -> dict[str, Any]:
@@ -33,6 +36,83 @@ def load_grammar(params: dict[str, Any], repo: Path) -> dict[str, Any]:
     if path.parent != (Path(repo) / GRAMMAR_DIR).resolve() or path.suffix != ".ron":
         raise ValueError(f"params.grammar must be a .ron file in {GRAMMAR_DIR}: {rel!r}")
     return ron_lite.load_path(path)
+
+
+# ---- implements ----------------------------------------------------------------------------
+
+
+def implement_errors(data: dict[str, Any]) -> list[str]:
+    """What the shape of the schema cannot say: names, parents, order, loops and rest angles."""
+    rows = data.get("implements") or []
+    by_name = {row["name"]: row for row in rows}
+    out, seen = [], set()
+    for row in rows:
+        name, parent = row["name"], row.get("parent")
+        low, high = row["range_deg"]
+        if name in seen or name == HOUSE:
+            out.append(f"implement {name}: the name is used twice or reserved")
+        if not row["parts"]:
+            out.append(f"implement {name}: the part list is empty")
+        if not low <= row["rest_deg"] <= high:
+            out.append(f"implement {name}: rest {row['rest_deg']:g} is outside its range {low:g} to {high:g}")
+        if parent == HOUSE:
+            if not data.get("turret"):
+                out.append(f"implement {name}: parent house needs a turret part")
+        elif parent is not None and parent not in by_name:
+            out.append(f"implement {name}: unknown parent {parent}")
+        elif parent is not None and parent not in seen:
+            walked, at = set(), parent
+            while at in by_name and at not in walked:
+                walked.add(at)
+                at = by_name[at].get("parent")
+            out.append(f"implement {name}: parent loop" if at in walked
+                       else f"implement {name}: parent {parent} must come first")
+        seen.add(name)
+    return out
+
+
+def implement_chain(data: dict[str, Any], name: str) -> list[dict]:
+    """The implement and then each implement that carries it. Needs a list without errors."""
+    by_name = {row["name"]: row for row in data.get("implements") or []}
+    out = []
+    while name in by_name:
+        out.append(by_name[name])
+        name = by_name[name].get("parent")
+    return out
+
+
+def on_house(data: dict[str, Any], name: str) -> bool:
+    chain = implement_chain(data, name)
+    return bool(chain) and chain[-1].get("parent") == HOUSE
+
+
+def turn_z(point, pivot, deg: float) -> list[float]:
+    """Positive raises the end that lies forward of the pivot."""
+    cos, sin = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    x, y = point[0] - pivot[0], point[1] - pivot[1]
+    return [pivot[0] + x * cos - y * sin, pivot[1] + x * sin + y * cos, float(point[2])]
+
+
+def _at_rest(data: dict[str, Any], name: str, point) -> list[float]:
+    for row in implement_chain(data, name):
+        point = turn_z(point, row["pivot_m"], row["rest_deg"])
+    return [float(v) for v in point]
+
+
+def _implement_parts(g: dict[str, Any]) -> list[dict]:
+    """One baked box per implement part, its node at the implement's posed pivot."""
+    out = []
+    for row in g.get("implements") or []:
+        if row.get("parent") == HOUSE or on_house(g, row["name"]):
+            if "turret" not in g["state_rules"]["empty"]["parts"]:
+                continue
+        origin = _at_rest(g, row["name"], row["pivot_m"])
+        for i, spec in enumerate(row["parts"]):
+            verts, faces = _box(spec["center_m"], spec["size_m"])
+            posed = [_at_rest(g, row["name"], [spec["center_m"][k] + v[k] for k in range(3)]) for v in verts]
+            out.append(_part(f"implement_{row['name']}_{i}", spec.get("color_slot", "body"), origin,
+                             ([[p[k] - origin[k] for k in range(3)] for p in posed], faces)))
+    return out
 
 
 def _box(center: list[float], size: list[float]) -> tuple[list, list]:
@@ -146,6 +226,14 @@ def plan_vehicle(params: dict[str, Any], repo: Path) -> dict[str, Any]:
         required.append("cargo_bed")
     if g["kind"] in _GUN_KINDS:
         required.append("muzzle")
+    if g["kind"] in MACHINE_KINDS:
+        required.append(WORK_TIP)
+    if errors := implement_errors(g):
+        raise ValueError(f"{family} {errors[0]}")
+    if rows := g.get("implements"):
+        for s in sockets:
+            if s["name"] == WORK_TIP:
+                s["translation"] = _at_rest(g, rows[-1]["name"], s["translation"])
     names = [s["name"] for s in sockets]
     missing = [n for n in required if n not in names]
     if missing:
@@ -172,6 +260,7 @@ def plan_vehicle(params: dict[str, Any], repo: Path) -> dict[str, Any]:
             parts += _wheel_parts(spec, ground)
         elif name == "tracks":
             parts += _track_parts(spec, ground, max(float(g["voxel_resolution_m"]), 0.2))
+    parts += _implement_parts(g)
     if not any(p["name"].startswith(("wheel_", "track_")) for p in parts):
         raise ValueError(f"{family} has no wheels or tracks to stand on")
 

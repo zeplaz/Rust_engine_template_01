@@ -22,6 +22,7 @@ import numpy as np
 from . import ron_lite, schemas
 from .paths import repo_root
 from .undo_document import UndoDocument
+from .vehicle_geometry import HOUSE, MACHINE_KINDS, WORK_TIP, implement_chain, implement_errors, on_house
 
 SCHEMA = "artist_vehicle_v1"
 BOXES = ("chassis", "cab", "bed_or_hull", "turret", "barrel")
@@ -30,7 +31,8 @@ RULES = ("empty", "full", "night", "damaged", "burning", "wreck")
 STATES = ("empty", "full", "night", "night_full", "damaged", "burning", "wreck")
 COLOURS = ("body", "trim", "glass", "cargo", "charred")
 SLOTS = ("body", "trim", "glass", "cargo", "charred")
-_ORDER = ("schema_version", "family_id", "kind", "seed", "proportions", *PARTS, "ground_contact_y",
+_ORDER = ("schema_version", "family_id", "kind", "seed", "proportions", *PARTS, "implements",
+          "ground_contact_y",
           "voxel_resolution_m", "sockets", "livery", "state_rules")
 _QUOTED = {"family_id", "length_class", "width_class", "height_class", "camo_pattern_id"}
 _OPTIONAL = {"cab", "bed_or_hull", "turret", "barrel", "wheels", "tracks", "collapse_socket", "palette",
@@ -39,7 +41,8 @@ _SHORT = {"ground_contact_y", "voxel_resolution_m", "faction_tint_mask"}
 _BLOCKS = {"proportions", "livery", "state_rules"}
 _COMMON_SOCKETS = ("headlights", "taillights", "fire_plume", "smoke_exhaust", "wreck_pivot", "antenna", "hatch")
 _KIND_SOCKET = dict(truck="cargo_bed", bus="cargo_bed", train_wagon="cargo_bed", armor="muzzle", ifv="muzzle",
-                    spg="muzzle", aa="muzzle", recon="muzzle")
+                    spg="muzzle", aa="muzzle", recon="muzzle", **dict.fromkeys(MACHINE_KINDS, WORK_TIP))
+IMPLEMENT = "implement:"  # prefix of a mesh quad's part name, so no implement name can shadow a part.
 
 
 @dataclass(frozen=True)
@@ -80,6 +83,18 @@ def _ron(value, key="") -> str:
     return f"Some({text})" if key in _OPTIONAL else text
 
 
+def _implements_ron(rows: list[dict]) -> list[str]:
+    lines = ["    implements: ["]
+    for row in rows:
+        head = [f"name: {json.dumps(row['name'])}"]
+        if row.get("parent") is not None:
+            head.append(f"parent: Some({json.dumps(row['parent'])})")
+        head += [f"{k}: {_ron(row[k], k)}" for k in ("pivot_m", "rest_deg", "range_deg")]
+        lines += [f"        ({', '.join(head)}, parts: [",
+                  *(f"            {_ron(part)}," for part in row["parts"]), "        ]),"]
+    return [*lines, "    ],"]
+
+
 def to_ron(data: dict) -> str:
     """The shipped file layout: one line per part, socket, colour and state."""
     lines = ["("]
@@ -87,7 +102,9 @@ def to_ron(data: dict) -> str:
         value = data.get(key)
         if value is None:
             continue
-        if key == "sockets":
+        if key == "implements":
+            lines += _implements_ron(value) if value else []
+        elif key == "sockets":
             lines += ["    sockets: [", *(f"        {_ron(row)}," for row in value), "    ],"]
         elif key in _BLOCKS:
             lines += [f"    {key}: (", *(f"        {k}: {_ron(v, k)}," for k, v in value.items()), "    ),"]
@@ -168,8 +185,60 @@ def _lamps(out, data, res, lit):
         out[first:] = [(*quad, "lights") for quad in out[first:]]
 
 
-def mesh(data: dict, state: str) -> list[tuple]:
-    """Quads ``(corners, normal, rgba, part)`` in the engine's order for one state."""
+def _angles(data: dict, angles: dict | None) -> dict[str, float]:
+    """Degrees of every implement: its rest angle unless ``angles`` names it."""
+    rows = {row["name"]: row for row in data.get("implements") or []}
+    out = {name: row["rest_deg"] for name, row in rows.items()}
+    for name, deg in (angles or {}).items():
+        if name not in rows:
+            raise ValueError(f"No implement is called {name}.")
+        low, high = rows[name]["range_deg"]
+        if not low <= deg <= high:
+            raise ValueError(f"{name}: {deg:g} degrees is outside {low:g} to {high:g}.")
+        out[name] = deg
+    return out
+
+
+def _carried(data: dict, name: str, angles: dict, points, normal):
+    """Turn a box of implement ``name`` about its own pivot, then about each carrier's."""
+    for row in implement_chain(data, name):
+        if angle := math.radians(angles[row["name"]]):
+            points = _about(points, row["pivot_m"], 2, angle)
+            normal = _about(normal, 0, 2, angle)
+    return points, normal
+
+
+def _implements(out, data, res, palette, angles, bend):
+    """Implement boxes, snapped and bent like hull boxes at angle 0, then posed."""
+    for row in data.get("implements") or []:
+        name = row["name"]
+        for part in row["parts"]:
+            box: list[tuple] = []
+            _box(box, _snap(part["center_m"], res), _snap(np.maximum(np.array(part["size_m"], _F), _F(res)), res),
+                 _colour(data, part.get("color_slot", "body"), palette), bend)
+            for corners, normal, colour in box:
+                corners, normal = _carried(data, name, angles, corners, normal)
+                out.append((np.asarray(corners, _F), normal, colour, IMPLEMENT + name))
+
+
+def work_tip(data: dict, angles: dict | None = None, yaw: float = 0.0) -> list[float] | None:
+    """Where dust starts: the ``work_tip`` point carried by the last implement and the upper body."""
+    at, rows = _socket(data, WORK_TIP), data.get("implements")
+    if not at or not rows:
+        return at
+    name = rows[-1]["name"]
+    point, _normal = _carried(data, name, _angles(data, angles), np.array(at, float), np.zeros(3))
+    if yaw and on_house(data, name):
+        point = _about(point, data["turret"]["pivot_m"], 1, yaw)
+    return [float(v) for v in point]
+
+
+def mesh(data: dict, state: str, angles: dict | None = None) -> list[tuple]:
+    """Quads ``(corners, normal, rgba, part)`` in the engine's order for one state.
+
+    ``angles`` sets implements in degrees; those not named stay at rest.
+    """
+    angles = _angles(data, angles)
     rules = data["state_rules"]
     rule = rules["night" if state == "night_full" else state]
     parts = list(rule["parts"])
@@ -223,6 +292,10 @@ def mesh(data: dict, state: str) -> list[tuple]:
                     _box(out, _snap(vec(-span * _F(.5) + step * _F(i), _F(ground) + tall * _F(.35), z), res),
                          _snap(np.full(3, tall * _F(.55), _F), res), colour)
         out[first:] = [(*quad, name) for quad in out[first:]]
+    if state != "wreck":  # A wreck has lost its implements.
+        _implements(out, data, res, palette, angles, bend * .3)
+    if "turret" in drop or "turret" not in parts:  # What the upper body carries goes with it.
+        out = [q for q in out if not (q[3].startswith(IMPLEMENT) and on_house(data, q[3][len(IMPLEMENT):]))]
     _lamps(out, data, res, rule.get("lit_sockets", ()))
     pivot = _socket(data, "wreck_pivot")
     if state == "wreck" and pivot:
@@ -257,7 +330,8 @@ def pose(data: dict, quads: list[tuple], yaw: float = 0.0, pitch: float = 0.0) -
         moves = []
         if part == "barrel":
             moves.append((data["barrel"]["elevation_pivot_m"], 2, pitch))
-        if part in ("turret", "barrel") and turns:
+        carried = part.startswith(IMPLEMENT) and on_house(data, part[len(IMPLEMENT):])
+        if (part in ("turret", "barrel") or carried) and turns:
             moves.append((data["turret"]["pivot_m"], 1, yaw))
         for pivot, axis, angle in moves:
             if angle:
@@ -366,6 +440,11 @@ class VehicleDocument(UndoDocument):
                             part[field][axis] = round(part[field][axis] * scale, 3)
             for socket in data["sockets"]:
                 socket["translation_m"][axis] = round(socket["translation_m"][axis] * scale, 3)
+            for row in data.get("implements") or []:
+                row["pivot_m"][axis] = round(row["pivot_m"][axis] * scale, 3)
+                for part in row["parts"]:
+                    for field in ("size_m", "center_m"):
+                        part[field][axis] = round(part[field][axis] * scale, 3)
             gear = {"length_m": (("wheels", "axle_spacing_m"), ("tracks", "run_length_m")),
                     "width_m": (("wheels", "track_width_m"), ("tracks", "track_width_m")),
                     "height_m": (("wheels", "diameter_m"), ("tracks", "height_m"))}[key]
@@ -421,6 +500,8 @@ class VehicleDocument(UndoDocument):
             add(f"{' '.join(where).replace('_', ' ')}: {error.message}", row)
         if out:
             return out
+        for text in implement_errors(data):
+            add(text, "implements")
         if not (data.get("wheels") or data.get("tracks")):
             add("Add wheels or tracks, so the vehicle stands on the ground.")
         have = {s["name"] for s in data["sockets"]}
@@ -443,6 +524,9 @@ class VehicleDocument(UndoDocument):
         if any(gun_in_hull(pose(data, quads, math.radians(yaw))) for yaw in turns):
             add("The level gun passes through the hull. Raise the gun or lower the hull.", "barrel", False)
         points = np.concatenate([q[0] for q in quads])
+        sunk = [q[3] for q in quads if q[3].startswith(IMPLEMENT) and q[0][:, 1].min() < data["ground_contact_y"] - .01]
+        for name in dict.fromkeys(sunk):
+            add(f"{label(name[len(IMPLEMENT):])} goes below the ground at rest.", "implements")
         if abs(float(points[:, 1].min()) - data["ground_contact_y"]) > data["voxel_resolution_m"] * 1.5:
             add("The lowest part does not touch the ground.", "wheels" if data.get("wheels") else "tracks")
         real = points.max(0) - points.min(0)
@@ -467,7 +551,8 @@ class VehicleDocument(UndoDocument):
                     else "yes" if isinstance(v, dict) else ", ".join(map(str, v)) if isinstance(v, list) else str(v))
                 out.append(f"{name}: {show(old)} → {show(new)}")
 
-        keyed = lambda data: {**{k: v for k, v in data.items() if k != "sockets"},
+        keyed = lambda data: {**{k: v for k, v in data.items() if k not in ("sockets", "implements")},
+                              "implement": {r["name"]: r for r in data.get("implements") or ()},
                               "point": {s["name"]: s["translation_m"] for s in data.get("sockets", ())}}
         walk(keyed(self.published), keyed(self.value), ())
         return out
@@ -558,7 +643,8 @@ def render(faces, size: tuple[int, int], origin: tuple[float, float], scale: flo
     near = np.full((tall, wide), -np.inf)
     face_at = np.full((tall, wide), -1)
     part_at = np.full((tall, wide), -1)
-    names = (*PARTS, "cargo", "lights")
+    names = [*PARTS, "cargo", "lights"]
+    names += dict.fromkeys(f[2] for f in faces if f[2] not in names)
     for index, (points, rgb, part) in enumerate(faces):
         p = points[:, :2] * scale + origin
         x0, y0 = np.maximum(np.floor(p.min(0)).astype(int), 0)
