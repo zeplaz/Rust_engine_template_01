@@ -14,6 +14,7 @@ from PIL import Image, ImageTk
 
 from rust_engine_mcp import dcc_bridge
 from rust_engine_mcp import material_library as ml
+from rust_engine_mcp import material_view as mv
 from rust_engine_mcp import material_profiles as mp
 from rust_engine_mcp import material_textures as mt
 from rust_engine_mcp import study_equipment as se
@@ -25,7 +26,7 @@ from .scrollable import ScrollableFrame
 from .studio_fields import FieldPage
 
 SECTION = "Materials"
-PATTERNS = {"brick": "Brick", "concrete": "Concrete", "wood": "Wood planks", "steel": "Steel panel",
+PATTERNS = {"weave": "Woven fabric", "ripples": "Water ripples", "brick": "Brick", "concrete": "Concrete", "wood": "Wood planks", "steel": "Steel panel",
             "cladding": "Ribbed cladding", "paint": "Painted metal", "weathered": "Weathered metal",
             "grating": "Grating", "formwork": "Formwork concrete"}
 GAME_PX = 128  # equipment_kits.rs and studio_package.rs resize every albedo to this.
@@ -78,6 +79,11 @@ class MaterialPage(FieldPage):
         self.pid = pid or getattr(lab, "material_picked", None)
         self.pending, self.thumbs, self.photos = {}, {}, []
         self.busy, self.request = False, 0
+        self.section, self.selected = "Surface", None
+        self.view = tk.StringVar(self, "Lit sphere")
+        self.light = tk.StringVar(self, "Daylight")
+        self.repeat = tk.StringVar(self, "2 × 2")
+        self.study = None
         self._build()
         self.populate()
         self.disk_times, self.read_times = {}, None
@@ -105,6 +111,10 @@ class MaterialPage(FieldPage):
         ui.label(row, "Search").pack(side="left")
         self.search = ttk.Entry(row, textvariable=self.query)
         self.search.pack(side="left", fill="x", expand=True, padx=(8, 0))
+        self.group_filter = ttk.Combobox(left, state="readonly", width=25)
+        self.group_filter.set("All groups")
+        self.group_filter.pack(fill="x", pady=(0, 6))
+        self.group_filter.bind("<<ComboboxSelected>>", lambda _e: self.populate())
         style = ttk.Style(self)
         style.configure("Material.Treeview", background=ui.CARD, fieldbackground=ui.CARD, foreground=ui.INK,
                         rowheight=THUMB + 6, borderwidth=0, font=("Segoe UI", 10))
@@ -118,9 +128,18 @@ class MaterialPage(FieldPage):
         self.listing.pack(side="left", fill="both", expand=True)
         scroll.pack(side="left", fill="y")
 
-        right = ScrollableFrame(self)
-        right.pack(side="right", fill="y", padx=(10, 0))
-        right._canvas.configure(width=300, bg=ui.CARD)
+        panel = tk.Frame(self, bg=ui.CARD)
+        panel.pack(side="right", fill="y", padx=(8, 0))
+        bar = tk.Frame(panel, bg=ui.CARD)
+        bar.pack(fill="x", padx=6, pady=5)
+        self.tabs = {}
+        for tab in ("Surface", "Shading", "Water"):
+            btn = ui.button(bar, tab, lambda t=tab: self.open_section(t), pady=4)
+            btn.pack(side="left", fill="x", expand=True, padx=2)
+            self.tabs[tab] = btn
+        right = self.inspector = ScrollableFrame(panel)
+        right.pack(fill="both", expand=True)
+        right._canvas.configure(width=342, bg=ui.CARD)
         self.fields = tk.Frame(right.interior, bg=ui.CARD, padx=10, pady=8)
         self.fields.pack(fill="both", expand=True)
 
@@ -150,13 +169,23 @@ class MaterialPage(FieldPage):
                 use.configure(menu=self.use_menu)
                 use.pack(side="left", padx=(0, 4))
                 self.buttons["Use"] = use
+        controls = tk.Frame(center, bg=ui.BG)
+        controls.pack(fill="x", pady=(0, 5))
+        for variable, choices, width in ((self.repeat, ("1 × 1", "2 × 2", "4 × 4"), 7),
+                                         (self.view, mv.VIEWS, 18), (self.light, mv.LIGHTS, 12)):
+            box = ttk.Combobox(controls, state="readonly", values=choices, textvariable=variable, width=width)
+            box.pack(side="left", padx=(0, 5))
+            box.bind("<<ComboboxSelected>>", lambda _e: self.render())
         views = tk.Frame(center, bg=ui.BG)
         views.pack(fill="both", expand=True)
         views.columnconfigure((0, 1), weight=1, uniform="view")
         views.rowconfigure(1, weight=1)
         self.views = []
-        for column, text in enumerate(("Repeated tile", f"In the game, {GAME_PX} pixels")):
-            ui.label(views, text, color=ui.MUTED, size=9).grid(row=0, column=column, sticky="w")
+        for column, text in enumerate(("Source tile", "Lighting study  ·  approximate")):
+            caption = ui.label(views, text, color=ui.MUTED, size=9)
+            caption.grid(row=0, column=column, sticky="w")
+            if column:
+                self.caption = caption
             view = tk.Canvas(views, bg=ui.CARD, width=260, height=260, highlightthickness=0)
             view.grid(row=1, column=column, sticky="nsew", padx=(0, 5))
             view.bind("<Configure>", lambda _e: self.draw())
@@ -172,11 +201,17 @@ class MaterialPage(FieldPage):
     # ---- list ----------------------------------------------------------------------------
 
     def populate(self):
+        groups = ["All groups", *self.library.choices("category")]
+        self.group_filter.configure(values=groups)
+        if self.group_filter.get() not in groups:
+            self.group_filter.current(0)
         words = self.query.get().casefold().split()
         rows, pack_of = [], {pid: pack for pack, pids in self.library.packs().items() for pid in pids}
         for pid in self.library.ids():
             f = self.library.fields(pid)
-            if all(w in f"{pid} {f['label']} {f['category']} {pack_of.get(pid, '')}".casefold() for w in words):
+            if self.group_filter.current() > 0 and self.group_filter.get() != f["category"]:
+                continue
+            if all(w in f"{f['surface_type']} {pid} {f['label']} {f['category']} {pack_of.get(pid, '')}".casefold() for w in words):
                 rows.append((f["category"], f["label"], pid))
         self.listing.delete(*self.listing.get_children())
         for _category, name, pid in sorted(rows):
@@ -207,6 +242,11 @@ class MaterialPage(FieldPage):
     def show(self):
         """Fields, notes, buttons and preview for the picked material."""
         self.lab.material_picked = self.pid
+        self.roles = self.library.water_roles()
+        if self.pid != self.selected:
+            self.selected = self.pid
+            self.view.set("Water strokes" if self.pid == self.roles.get("strokes") else
+                          "Breaking foam" if self.pid == self.roles.get("foam") else "Lit sphere")
         self.build_fields()
         self.gate()
         self.render()
@@ -229,11 +269,12 @@ class MaterialPage(FieldPage):
             return
         self.title.configure(text=self.library.fields(pid)["label"] + (" *" if dirty else ""))
         own = mt.hand_made_maps(pid)
-        text = f"{pid}   ·   " + (f"Kept pictures: {', '.join(own)}" if own else "Drawn from the settings")
-        if "albedo" in own:
-            text += ". Pattern, colour and seed have no effect until you replace the picture."
+        f = self.library.fields(pid)
+        mode = "Picture" if "albedo" in own else PATTERNS.get(f["generator"], f["generator"])
+        roles = [f"Water {name}" for name, used in self.roles.items() if used == pid]
+        text = "   ·   ".join([pid, mode, f["surface_type"], *roles])
         if dirty:
-            text += "\nSave before copying or moving it. Using it on the building saves it first."
+            text += "\nUnsaved changes. Save to update the game files and external editors."
         self.source.configure(text=text)
 
     # ---- fields --------------------------------------------------------------------------
@@ -246,8 +287,80 @@ class MaterialPage(FieldPage):
             return
         pid, f = self.pid, self.library.fields(self.pid)
         edit = lambda key: lambda value: self.library.set_field(pid, key, value)
-        self._heading("In the game")
-        self._choice(self.fields, "Pattern", f["generator"], [(PATTERNS.get(g, g), g) for g in mt.GENERATOR_NAMES],
+        for tab, button in self.tabs.items():
+            button.configure(bg=self.ui.ACCENT if tab == self.section else self.ui.BG,
+                             fg=self.ui.BG if tab == self.section else self.ui.INK)
+        if self.section == "Water":
+            self._heading("From this texture", "Separate the dark marks and bright crests into curves or layers.")
+            self._action(self.fields, "Wave finder & layer motion…", self.waves)
+            self._heading("World water", "These slots affect every river, lake and sea on the next game start. "
+                          "The material type alone does not assign a slot.")
+            for role, label in (("strokes", "Water strokes"), ("foam", "Foam mask")):
+                current = self.roles.get(role)
+                self._heading(label, current or "Missing or invalid water configuration")
+                if current and current != pid:
+                    self._action(self.fields, "Assign " + label.lower() + "…",
+                                 lambda r=role, old=current: self.assign_water(r, old))
+                elif current:
+                    self._note(self.fields, "Assigned to this material", color=self.ui.ACCENT)
+            self._heading("Strokes  /  3D water", "The strokes slot also reads roughness, metal and specular "
+                          "from Surface and Shading. Depth supplies the water colour.")
+            for key, title in (("stroke_strength", "Stroke contrast"), ("ripple_strength", "Ripple strength"),
+                               ("foam_strength", "Foam mask gain")):
+                if key == "foam_strength":
+                    self._heading("Foam  /  3D water", "Uses the foam slot only. The simulation determines where water breaks.")
+                self.amount(title, key, f)
+            return
+        if self.section == "Shading":
+            self._heading("Specular highlights", "Reflection strength and colour on non-metals. "
+                          "Metals reflect their base colour.")
+            self.amount("Specular", "specular", f)
+            tint = "#%02x%02x%02x" % tuple(round(c**(1/2.2)*255) for c in f["specular_tint"])
+            self._action(self.fields, "Highlight tint  " + tint, lambda: self.highlight(tint))
+            self._heading("Clearcoat", "A second glossy layer for lacquer or varnish.")
+            self.amount("Coat strength", "clearcoat", f)
+            self.amount("Coat roughness", "coat_roughness", f)
+            self._heading("Directional highlights", "Stretch reflections along brushed metal or woven fibres.")
+            self.amount("Anisotropy", "anisotropy", f)
+            self.amount("Direction (°)", "grain_angle", f, 360)
+            self._heading("Surface detail", "Relief uses the normal map. Occlusion darkens ambient light.")
+            self.amount("Normal strength", "normal_strength", f)
+            self.amount("Occlusion", "occlusion", f)
+            self._heading("3D walls and equipment", "Coat, direction and detail apply to solid finishes. "
+                          "Use Water for moving surfaces.")
+            return
+        self._heading("Material library", "Type describes the surface. Group organises the library.")
+        self._entry(self.fields, "Name", f["label"], edit("label"), kind=str).configure(width=21)
+        for key, title in (("surface_type", "Material type"), ("category", "Group")):
+            values = self.library.choices(key)
+            def change(value, k=key, caption=title):
+                if value is None:
+                    value = simpledialog.askstring("Add " + caption.lower(), "New " + caption.lower(), parent=self)
+                if value:
+                    self.library.set_field(pid, k, value)
+            self._choice(self.fields, title, f[key], [(c, c) for c in values] + [("+ Add " + title.lower() + "…", None)], change)
+        self._heading("Image source")
+        if "albedo" in mt.hand_made_maps(pid):
+            row = self.library._rows().get(pid, {})
+            self._note(self.fields, "Picture  ·  " + (row.get("source") or "albedo.png"),
+                       wraplength=305, justify="left")
+            self._note(self.fields, "Your artwork supplies the pattern. Use picture to replace it, or duplicate to make a variation.",
+                       wraplength=305, color=self.ui.MUTED, size=9, justify="left")
+        else:
+            self.generator_fields(f, edit)
+        self._heading("3D surface", "Roughness spreads highlights. Metallic changes what colour they reflect.")
+        kind = f["surface_type"]
+        if kind in ml.PRESETS:
+            self._action(self.fields, "Use " + kind.lower() + " starting values", lambda: self.apply(
+                lambda: self.library.preset(pid, kind)))
+        self.amount("Roughness (0 to 1)", "roughness_base", f)
+        self.amount("Metallic (0 to 1)", "metallic", f)
+        self._heading("Game use", "Apply to a building and export, or assign a slot under Water. "
+                      "Save and restart the game to reload finishes.")
+        self._action(self.fields, "Make a pattern copy…", self.duplicate)
+
+    def generator_fields(self, f, edit):
+        self._choice(self.fields, "Generate pattern", f["generator"], [(PATTERNS.get(g, g), g) for g in mt.GENERATOR_NAMES],
                      edit("generator"))
         if ml.takes_tint(f["generator"]):
             row = tk.Frame(self.fields, bg=self.ui.CARD)
@@ -265,12 +378,58 @@ class MaterialPage(FieldPage):
         self.ui.button(self.fields, "Try another seed",
                        lambda: self.apply(lambda: edit("seed")((f["seed"] + 1) % 1_000_000)), pady=2).pack(
             anchor="e", pady=2)
-        self._heading("Studio preview only", "The game does not read these.")
-        self._entry(self.fields, "Roughness (0 to 1)", f["roughness_base"], edit("roughness_base"))
-        self._entry(self.fields, "Metallic (0 to 1)", f["metallic"], edit("metallic"))
-        self._heading("In the library")
-        self._entry(self.fields, "Name", f["label"], edit("label"), kind=str)
-        self._choice(self.fields, "Group", f["category"], [(c, c) for c in ml.CATEGORIES], edit("category"))
+
+    def amount(self, title, key, fields, maximum=1):
+        pid = self.pid
+        entry = self._entry(self.fields, title, fields[key], lambda v: self.library.set_field(pid, key, v))
+        slider = ttk.Scale(self.fields, from_=0, to=maximum, value=fields[key])
+        slider.pack(fill="x", pady=(0, 3))
+        def slide(value):
+            entry.delete(0, "end")
+            entry.insert(0, f"{float(value):.2f}")
+        slider.configure(command=slide)
+        slider.bind("<ButtonRelease-1>", lambda _e: self.flush())
+        slider.bind("<KeyRelease>", lambda _e: self.flush())
+
+    def highlight(self, colour):
+        rgb, _ = colorchooser.askcolor(colour, title="Specular tint", parent=self)
+        if rgb:
+            self.apply(lambda: self.library.set_field(self.pid, "specular_tint", tuple((c / 255)**2.2 for c in rgb)))
+
+    def open_section(self, section):
+        if not self.flush():
+            return
+        self.section = section
+        self.inspector._canvas.yview_moveto(0)
+        self.view.set(("Breaking foam" if self.roles.get("foam") == self.pid else "Water strokes")
+                      if section == "Water" else "Lit sphere")
+        self.show()
+
+    def waves(self):
+        from .wave_dialog import WaveDialog
+
+        if self.busy or not self.flush() or not self.pid:
+            return
+        pid = self.pid
+        def open_dialog(source, error):
+            if error:
+                self.message.configure(text=str(error))
+            elif pid == self.pid:
+                self.wave_dialog = WaveDialog(self, pid, source)
+
+        self._background(lambda: self.library.albedo(pid), open_dialog)
+
+    def assign_water(self, role, old):
+        pid = self.pid
+        if self.busy or not self.flush():
+            return
+        if self.library.dirty(pid):
+            self.message.configure(text="Save the material before assigning it to water.")
+            return
+        if messagebox.askyesno("Change world water?", f"Replace {old} with {pid} for {role} on all water? "
+                               "This takes effect on the next game start.", parent=self, default="no"):
+            self.view.set("Water strokes" if role == "strokes" else "Breaking foam")
+            self.apply(lambda: self.library.assign_water(pid, role, old))
 
     def apply(self, action):
         try:
@@ -323,14 +482,25 @@ class MaterialPage(FieldPage):
             self.draw()
             return
 
-        def done(image, error):
+        view, light = self.view.get(), self.light.get()
+        detail = "128 px • game colour" if view == "Wall / 128 px" else (
+            "Approximate lighting" if view in ("Lit sphere", "Water strokes", "Breaking foam") else "Map")
+        self.caption.configure(text=f"{view}  ·  {detail}")
+
+        def study():
+            if request != self.request:
+                return None
+            maps = self.library.preview_maps(pid)
+            return maps["albedo"], mv.preview(maps, self.library.fields(pid), view, light)
+
+        def done(result, error):
             if request == self.request:
-                self.image = image
+                self.image, self.study = result or (None, None)
                 if error:
                     self.message.configure(text=f"No preview: {error}")
                 self.draw()
 
-        self._background(lambda: self.library.albedo(pid) if request == self.request else None, done)
+        self._background(study, done)
 
     def draw(self):
         self.photos = []
@@ -340,14 +510,16 @@ class MaterialPage(FieldPage):
                 continue
             side = max(32, min(view.winfo_width(), view.winfo_height()))
             if game:
-                tile = self.image.resize((GAME_PX, GAME_PX), Image.Resampling.BILINEAR)
-                picture = tile.resize((side, side), Image.Resampling.NEAREST)
+                resample = Image.Resampling.NEAREST if self.study.width == GAME_PX else Image.Resampling.BILINEAR
+                picture = self.study.resize((side, side), resample)
             else:
-                tile = self.image.resize((side // 2, side // 2), Image.Resampling.LANCZOS)
-                picture = Image.new("RGB", (side // 2 * 2, side // 2 * 2))
-                for x in (0, side // 2):
-                    for y in (0, side // 2):
-                        picture.paste(tile, (x, y))
+                count = int(self.repeat.get()[0])
+                unit = side // count
+                tile = self.image.resize((unit, unit), Image.Resampling.LANCZOS)
+                picture = Image.new("RGB", (unit * count, unit * count))
+                for x in range(count):
+                    for y in range(count):
+                        picture.paste(tile, (x * unit, y * unit))
             self.photos.append(ImageTk.PhotoImage(picture, master=self))
             view.create_image(view.winfo_width() // 2, view.winfo_height() // 2, image=self.photos[-1])
 
@@ -370,6 +542,7 @@ class MaterialPage(FieldPage):
             self.busy = False
             if not error:
                 self.pid = pid or self.pid
+                self.group_filter.current(0)
                 self.query.set("") if self.query.get() else self.populate()
                 self.touched()
             else:
@@ -385,7 +558,8 @@ class MaterialPage(FieldPage):
             return
         pid, swap = self.pid, False
         own = mt.hand_made_maps(pid)
-        if own and self.library.redraws(pid):
+        changed_pattern = any(self.library.fields(pid)[k] != self.library.saved(pid)[k] for k in ml.PATTERN)
+        if own and changed_pattern and self.library.redraws(pid):
             swap = messagebox.askyesnocancel(
                 "Replace pictures?", f"{pid} has pictures these settings did not draw: {', '.join(own)}.\n\nReplace them? "
                 "Choose No to keep them and save the settings.", default="no", icon="warning", parent=self)
@@ -399,11 +573,52 @@ class MaterialPage(FieldPage):
         return answer.strip() if answer else None
 
     def new(self):
-        if new := self._ask_id("New material", ""):
-            self.write(lambda: self.library.create(new, mp.infer_generator(new)), new, f"Created {new}.")
+        """Any saved material is a reusable pattern. A copy is independent of its source."""
+        if self.busy or not self.flush():
+            return
+        dialog = tk.Toplevel(self)
+        dialog.title("New material")
+        dialog.transient(self.winfo_toplevel())
+        dialog.configure(bg=self.ui.CARD, padx=18, pady=14)
+        self.ui.label(dialog, "Material ID", bold=True).pack(anchor="w")
+        name = ttk.Entry(dialog, width=42)
+        name.pack(fill="x", pady=(2, 10))
+        self.ui.label(dialog, "Start with a generated pattern or saved material", bold=True).pack(anchor="w")
+        sources = {f"Generate   /   {label}": (gen, None) for gen, label in PATTERNS.items()}
+        sources.update({f"Copy   /   {self.library.saved(pid)['label']}   ({pid})": (None, pid)
+                        for pid in self.library.ids() if not self.library.dirty(pid)})
+        choice = ttk.Combobox(dialog, values=list(sources), state="readonly", width=48)
+        choice.current(0)
+        choice.pack(fill="x", pady=6)
+        note = self.ui.label(dialog, "Use lower-case letters, numbers and underscores.", color=self.ui.MUTED)
+        note.pack(anchor="w", pady=4)
+
+        def create(_event=None):
+            new = name.get().strip()
+            try:
+                self.library._new_id(new)
+            except ValueError as err:
+                note.configure(text=str(err), color=self.ui.WARN)
+                return
+            generator, source = sources[choice.get()]
+            dialog.destroy()
+            self.section = "Surface"
+            work = (lambda: self.library.duplicate(source, new)) if source else (
+                lambda: self.library.create(new, generator))
+            self.write(work, new, f"Created {new}.")
+
+        self.ui.button(dialog, "Create material", create, primary=True).pack(side="right")
+        self.ui.button(dialog, "Cancel", dialog.destroy).pack(side="right", padx=5)
+        dialog.bind("<Escape>", lambda _e: dialog.destroy())
+        name.bind("<Return>", create)
+        name.focus_set()
+        dialog.grab_set()
 
     def duplicate(self):
         pid = self.pid
+        if self.library.dirty(pid):
+            self.message.configure(text="Save before making a new pattern from this material.")
+            return
         if pid and (new := self._ask_id("Duplicate material", f"{pid}_copy")):
             self.write(lambda: self.library.duplicate(pid, new), new, f"Created {new}.")
 

@@ -56,6 +56,8 @@ pub struct WaterFieldDrawGlobals {
     pub zoom_alpha: f32,
     pub wet_texels: u32,
     pub _pad: u32,
+    pub waves: Vec4,
+    pub glints: Vec4,
 }
 
 #[derive(Resource)]
@@ -112,7 +114,10 @@ fn sync_water_field_draw_globals(
     cam_scale: Option<Res<crate::render::pipelines::gpu_particles::FireParticleCameraScale>>,
     world_mode: Option<Res<crate::gui::WorldPresentationMode>>,
     time: Res<Time>,
+    ink: Res<WaterInk>,
 ) {
+    globals.waves = ink.waves;
+    globals.glints = ink.glints;
     globals.time_secs = time.elapsed_secs();
     globals.zoom_alpha = cam_scale
         .as_deref()
@@ -164,7 +169,7 @@ fn init_water_field_draw_pipeline(
         "water_ink_layout",
         &BindGroupLayoutEntries::sequential(
             ShaderStages::FRAGMENT,
-            (texture_2d(TextureSampleType::Float { filterable: true }), sampler(SamplerBindingType::Filtering)),
+            (texture_2d(TextureSampleType::Float { filterable: true }), sampler(SamplerBindingType::Filtering), texture_2d(TextureSampleType::Float { filterable: true })),
         ),
     );
     let shader = asset_server.load(WATER_FIELD_WGSL);
@@ -302,11 +307,11 @@ fn prepare_water_ink_bind_group(
     if bind.0.as_ref().is_some_and(|(made, _)| *made == id) {
         return;
     }
-    if let Some(gpu) = gpu_images.get(id) {
+    if let (Some(gpu), Some(layers)) = (gpu_images.get(id), gpu_images.get(ink.layers.id())) {
         let group = render_device.create_bind_group(
             "water_ink_bind_group",
             &pipeline_cache.get_bind_group_layout(&pipeline.ink_layout),
-            &BindGroupEntries::sequential((&gpu.texture_view, &gpu.sampler)),
+            &BindGroupEntries::sequential((&gpu.texture_view, &gpu.sampler, &layers.texture_view)),
         );
         bind.0 = Some((id, group));
     }

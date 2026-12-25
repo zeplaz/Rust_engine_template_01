@@ -59,7 +59,10 @@ def test_save_asks_before_replacing_a_picture_and_keeps_it_on_no(page, root, mon
         assert (albedo.read_bytes() == mine) is (answer is not True)
         assert page.library.dirty("brick_red_01") is (answer is None)
         if answer is False:
-            type_in(page, "Seed", "78")
+            # After reloading the external picture, the generator is hidden. Simulate a pending
+            # generator edit from another control and check that replacement still requires consent.
+            assert not any(isinstance(w, tk.Label) and w["text"] == "Seed" for w in walk(page.fields))
+            page.library.set_field("brick_red_01", "seed", 78)
 
 
 def test_duplicate_rename_and_delete_from_the_buttons(page, monkeypatch):
@@ -150,7 +153,6 @@ def test_find_uses_names_an_unsaved_vehicle_and_links_to_it(page, lab, monkeypat
     assert f"Go to {names(family)}" in [row[0] for row in shown]
     doc.dirty = False
     assert names(family) not in page.drafts()
-
 
 def test_an_unsaved_kit_counts_as_a_user_of_its_material(page, lab, monkeypatch):  # noqa: F811
     from rust_engine_mcp import kit_document as kd

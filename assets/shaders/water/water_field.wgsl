@@ -8,6 +8,8 @@ struct FieldGlobals {
     zoom_alpha: f32,
     wet_texels: u32,
     _pad: u32,
+    waves: vec4<f32>,
+    glints: vec4<f32>,
 }
 
 @group(0) @binding(0)
@@ -24,6 +26,8 @@ var ink_tex: texture_2d<f32>;
 
 @group(1) @binding(1)
 var ink_samp: sampler;
+@group(1) @binding(2)
+var layer_tex: texture_2d<f32>;
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
@@ -140,6 +144,8 @@ const INK_PX: f32 = 256.0;
 // Tiles one swatch covers.
 const INK_TILES: f32 = 9.0;
 const INK_STROKE: f32 = 0.55;
+// Encoded flow below this is still water: just above the 8-bit texture's rounding.
+const STILL_FLOW: f32 = 0.012;
 
 // Two-phase advected swatch at `p`. The mip comes from the pixel's size in tiles.
 fn ink_at(p: vec2<f32>, flow: vec2<f32>, t: f32) -> vec4<f32> {
@@ -170,6 +176,58 @@ fn water_tint(depth01: f32, speed: f32, foam01: f32, shoreline: f32, rip: f32, s
     let alpha = WATER_ALPHA_BASE + smoothstep(0.02, 0.12, depth01) * WATER_ALPHA_DEPTH
         + foam_w * fleck * 0.25 + shoreline * 0.1;
     return vec4<f32>(tint, alpha);
+}
+// One extracted layer: xy still-water velocity in tiles/s, z opacity, w repeat span in tiles.
+// `p` and `flow` are in picture space. A current carries the layer along itself at the layer's own
+// speed. Only still water uses the compass direction. `rust_engine_mcp/wave_flow.py` previews this.
+const LAYER_CYCLE_S: f32 = 5.0;
+// How far curves bend (tiles).
+const LAYER_BEND: f32 = 1.1;
+
+// One life of the pattern: fades in, travels and fades out. Every life, and every patch of water,
+// reads another part of the mask, so the tile never shows as a repeat.
+fn layer_life(p: vec2<f32>, velocity: vec2<f32>, t: f32, shift: f32, span: f32, lod: f32) -> vec4<f32> {
+    let life = t / LAYER_CYCLE_S + shift;
+    let seed = floor(life) % 64.0 + shift * 34.0;
+    let q = (p - velocity * ((fract(life) - 0.5) * LAYER_CYCLE_S)) / span;
+    let patch_at = ripple_noise(q * 1.7 + vec2<f32>(seed * 3.7, seed * 1.3)) * 6.0;
+    let n = floor(patch_at);
+    let uv_a = q + fract(vec2<f32>(0.754, 0.569) * (n + seed * 5.0));
+    let uv_b = q + fract(vec2<f32>(0.754, 0.569) * (n + 1.0 + seed * 5.0));
+    let a = textureSampleLevel(layer_tex, ink_samp, uv_a, lod);
+    let b = textureSampleLevel(layer_tex, ink_samp, uv_b, lod);
+    return mix(a, b, smoothstep(0.3, 0.7, fract(patch_at)))
+        * smoothstep(0.0, 0.7, 1.0 - abs(1.0 - 2.0 * fract(life)));
+}
+
+fn drifting_layer(p: vec2<f32>, flow: vec2<f32>, t: f32, layer: vec4<f32>, footprint: f32) -> vec4<f32> {
+    let span = max(layer.w, 1.0);
+    let lod = log2(max(1.0, footprint * INK_PX / span));
+    let current = length(flow);
+    let downstream = flow / max(current, 1e-4) * length(layer.xy);
+    let velocity = mix(layer.xy, downstream, smoothstep(STILL_FLOW, STILL_FLOW * 3.0, current));
+    // Slow broad bends and quicker small ones. Curves change shape as they pass through.
+    let slow = p * 0.23 + vec2<f32>(t * 0.05, -t * 0.04);
+    let quick = p * 0.71 + vec2<f32>(-t * 0.13, t * 0.11);
+    let bend = vec2<f32>(ripple_noise(slow) + 0.35 * ripple_noise(quick),
+                         ripple_noise(slow + vec2<f32>(19.3, 7.1)) + 0.35 * ripple_noise(quick + vec2<f32>(5.7, 31.9)));
+    let q = p + (bend - vec2<f32>(0.675)) * (2.0 * LAYER_BEND);
+    // Lives start at different times in different places, or the whole surface would pulse.
+    let clock = t + ripple_noise(p * 0.08 + vec2<f32>(41.0, span)) * 2.0 * LAYER_CYCLE_S;
+    let marks = layer_life(q, velocity, clock, 0.0, span, lod) + layer_life(q, velocity, clock, 0.5, span, lod);
+    // Busy and calm stretches drift with the water.
+    let busy = smoothstep(0.2, 0.7, ripple_noise((p - layer.xy * t * 0.3) * 0.11 + vec2<f32>(span, 3.0)));
+    return marks * mix(0.45, 1.25, busy);
+}
+
+// The masks and compass angles are in picture space (y down), tactical y runs north, so flip once.
+fn extracted_tint(world_xy: vec2<f32>, flow: vec2<f32>, t: f32, waves: vec4<f32>, glints: vec4<f32>, base: vec3<f32>) -> vec3<f32> {
+    let flip = vec2<f32>(1.0, -1.0);
+    let footprint = max(fwidth(world_xy.x), fwidth(world_xy.y));
+    let wave = drifting_layer(world_xy * flip, flow * flip, t, waves, footprint).r;
+    let light = drifting_layer(world_xy * flip, flow * flip, t, glints, footprint).g;
+    let shade = mix(base, vec3<f32>(0.012, 0.068, 0.105), min(1.0, wave * waves.z));
+    return mix(shade, vec3<f32>(0.85, 0.97, 1.0), min(1.0, light * glints.z));
 }
 // END flow look
 
@@ -224,7 +282,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let slick = flow_slick(in.world_xy, flow, globals.time_secs);
     let ink = ink_at(in.world_xy, flow, globals.time_secs);
     let look = water_tint(depth01, speed, water_foam(depth01, speed), shoreline, rip, slick, ink, aa);
-    let tint = look.rgb;
+    let tint = extracted_tint(in.world_xy, flow, globals.time_secs, globals.waves, globals.glints, look.rgb);
     var alpha = look.a;
     alpha *= clamp(globals.zoom_alpha * 0.15 + 0.85, 0.85, 1.0); // zoom fade no longer greys the river
     // Soft edge so subsampled ROI does not brick-wall.

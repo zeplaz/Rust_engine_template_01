@@ -76,7 +76,7 @@ sha2 = "0.10"
 studio_package = { path = "crates/studio_package" }
 
 # --- Bevy and UI (Bevy 0.20 line — PLAN-BEVY-020-MIG-v1) ---
-bevy = { version = "0.20", features = ["serialize", "bevy_gizmos", "bevy_gizmos_render", "multi_threaded", "debug", "wav", "pbr_light_textures"] }
+bevy = { version = "0.20", features = ["serialize", "bevy_gizmos", "bevy_gizmos_render", "multi_threaded", "debug", "wav", "pbr_light_textures", "pbr_specular_textures", "pbr_multi_layer_material_textures", "pbr_anisotropy_texture"] }
 # PNG + GIF for gameplay capture.
 image = { version = "0.25", default-features = false, features = ["png", "gif"] }
 bitflags = "2"

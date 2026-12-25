@@ -1,0 +1,18 @@
+{
+  "waves": {
+    "mask": "waves_beadf4cb812556dc.png",
+    "source": "texture_024_01",
+    "speed": 0.45,
+    "direction": 10,
+    "strength": 0.75,
+    "repeat": 16
+  },
+  "highlights": {
+    "mask": "highlights_97724e4fbf954e9d.png",
+    "source": "texture_024_01",
+    "speed": 0.75,
+    "direction": 345,
+    "strength": 0.55,
+    "repeat": 16
+  }
+}

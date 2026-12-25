@@ -33,6 +33,13 @@ struct WaterInkFile {
 #[extract_app(bevy::render::RenderApp)]
 pub(crate) struct WaterInk {
     pub image: Handle<Image>,
+    /// Linear tinted specular RGB, perceptual roughness in W.
+    pub highlights: Vec4,
+    /// Metallic, ripple strength, foam strength and stroke contrast.
+    pub surface: Vec4,
+    pub waves: Vec4,
+    pub glints: Vec4,
+    pub layers: Handle<Image>,
 }
 
 pub(crate) struct WaterInkPlugin;
@@ -47,13 +54,45 @@ impl Plugin for WaterInkPlugin {
 
 fn load_water_ink(mut images: ResMut<Assets<Image>>, mut ink: ResMut<WaterInk>) {
     let (strokes, foam) = match read_config(Path::new(CONFIG)) {
-        Ok(file) => (swatch(&file.strokes), swatch(&file.foam)),
+        Ok(file) => {
+            let rows = super::pixel_world::studio_package::finish_response::profiles();
+            (ink.highlights, ink.surface) = water_settings(&rows[&file.strokes], &rows[&file.foam]);
+            (swatch(&file.strokes), swatch(&file.foam))
+        }
         Err(e) => {
+            (ink.highlights, ink.surface) = water_settings(&serde_json::Value::Null, &serde_json::Value::Null);
             warn!("{CONFIG}: {e}, drawing plain water");
             (None, None)
         }
     };
+    let dir = Path::new("assets/materials/water_layers");
+    let config: serde_json::Value = std::fs::read(dir.join("layers_v1.json")).ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+    let mut pixels = vec![0; (INK_PX * INK_PX * 4) as usize];
+    ink.waves = load_layer(dir, &config["waves"], &mut pixels, 0);
+    ink.glints = load_layer(dir, &config["highlights"], &mut pixels, 1);
+    info!("Water motion waves {:?}, highlights {:?}", ink.waves, ink.glints);
+    ink.layers = images.add(ink_image(pixels));
     ink.image = images.add(ink_image(pack(strokes.as_ref(), foam.as_ref())));
+}
+
+fn water_settings(row: &serde_json::Value, foam: &serde_json::Value) -> (Vec4, Vec4) {
+    let unit = |v: &serde_json::Value, default: f32| v.as_f64().map_or(default, |n| n.clamp(0., 1.) as f32);
+    let spec = unit(&row["specular"], 0.15);
+    let [r, g, b] = [0usize, 1, 2].map(|i| unit(&row["specular_tint"][i], 1.) * spec);
+    (Vec4::new(r, g, b, unit(&row["roughness_base"], 0.55)),
+     Vec4::new(unit(&row["metallic"], 0.), unit(&row["ripple_strength"], 0.5),
+               unit(&foam["foam_strength"], 0.5), unit(&row["stroke_strength"], 0.5)))
+}
+
+#[cfg(test)]
+#[test]
+fn water_settings_respect_separate_stroke_and_foam_sources() {
+    let row = serde_json::json!({"specular":0.8,"specular_tint":[1,0.5,0],"roughness_base":0.3,
+                                 "ripple_strength":1.5,"metallic":0.1,"stroke_strength":0.25});
+    let (light, surface) = water_settings(&row, &serde_json::json!({"foam_strength":0.7}));
+    assert_eq!(light, Vec4::new(0.8,0.4,0.,0.3));
+    assert_eq!(surface, Vec4::new(0.1,1.,0.7,0.25));
 }
 
 fn read_config(path: &Path) -> Result<WaterInkFile, String> {
@@ -206,4 +245,47 @@ mod tests {
             assert!(src.contains(&format!("const INK_PX: f32 = {INK_PX}.0;")), "{path}");
         }
     }
+}
+
+#[derive(Deserialize)]
+struct Layer {
+    mask: String,
+    speed: f32,
+    direction: f32,
+    strength: f32,
+    repeat: f32,
+}
+
+fn load_layer(dir: &Path, value: &serde_json::Value, pixels: &mut [u8], channel: usize) -> Vec4 {
+    let Ok(layer) = serde_json::from_value::<Layer>(value.clone()) else { return Vec4::ZERO };
+    if !layer.mask.ends_with(".png") || Path::new(&layer.mask).file_name() != Some(layer.mask.as_ref())
+        || !(0.0..=4.0).contains(&layer.speed) || !(0.0..=360.0).contains(&layer.direction)
+        || !(0.0..=1.0).contains(&layer.strength) || !(2.0..=64.0).contains(&layer.repeat) {
+        return Vec4::ZERO;
+    }
+    let Ok(mask) = image::open(dir.join(&layer.mask)) else {
+        warn!("Missing water mask {}", layer.mask);
+        return Vec4::ZERO;
+    };
+    let gray = mask.resize_exact(INK_PX, INK_PX, imageops::FilterType::Triangle).to_luma8();
+    for (pixel, alpha) in pixels.chunks_exact_mut(4).zip(gray.into_raw()) {
+        pixel[channel] = alpha;
+    }
+    let (y, x) = layer.direction.to_radians().sin_cos();
+    Vec4::new(x * layer.speed, y * layer.speed, layer.strength, layer.repeat)
+}
+
+#[test]
+fn water_motion_channels() {
+    let dir = Path::new("assets/materials/water_layers");
+    let mut cfg: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("layers_v1.json")).unwrap()).unwrap();
+    let mut data = vec![0; (INK_PX * INK_PX * 4) as usize];
+    cfg["waves"]["direction"] = 90.into();
+    cfg["waves"]["speed"] = 2.into();
+    let v = load_layer(dir, &cfg["waves"], &mut data, 0);
+    assert!(v.x.abs() < 1e-5 && v.y == 2.);
+    assert!(data.chunks_exact(4).any(|p| p[0] > 0));
+    assert!(data.chunks_exact(4).all(|p| p[1] == 0));
+    load_layer(dir, &cfg["highlights"], &mut data, 1);
+    assert!(data.chunks_exact(4).any(|p| p[1] > 0));
 }

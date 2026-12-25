@@ -275,6 +275,9 @@ fn parse_yard(
 pub(super) fn yard_hash(seed: u64, x: u32, y: u32) -> u64 {
     super::layers::mix64(seed ^ super::layers::mix64((u64::from(x) << 32) | u64::from(y)))
 }
+#[path = "finish_response.rs"]
+pub(crate) mod finish_response;
+
 /// One finish albedo at atlas slot size; `None` (flat colour) when missing or unreadable.
 fn load_finish(id: &str) -> Option<RgbaImage> {
     let path = super::equipment_kits::finish_albedo(id)?;
@@ -649,6 +652,7 @@ pub(crate) struct StudioPackageBook {
     pub(super) revision: u64,
     pub(super) atlas: Option<Handle<Image>>,
     pub(super) emission: Option<Handle<Image>>,
+    pub(super) finish_response: finish_response::FinishMaps,
     pub(super) atlas_side: f32,
     pub(crate) reports: BTreeMap<String, Value>,
     /// Prop hint -> registry module, for every hint any package uses (missing = proxy).
@@ -986,6 +990,8 @@ pub(super) fn refresh_packages(
         let stride = ((1 + packages + finish_len + sign_len) as f32).sqrt().ceil() as u32;
         let side = stride * 128;
         let mut atlas = RgbaImage::from_pixel(side, side, image::Rgba([255; 4]));
+        let profiles = finish_response::profiles();
+        let mut response = finish_response::Atlas::new(side);
         let slot = |n: u32| {
             let (x, y) = (n % stride * 128, n / stride * 128);
             let uv = [(0, 127), (127, 127), (127, 0), (0, 0)].map(|(u, v)| {
@@ -996,11 +1002,16 @@ pub(super) fn refresh_packages(
         for (i, (id, revision, tex)) in textures.into_iter().enumerate() {
             let (x, y, uv) = slot(i as u32 + 1);
             imageops::replace(&mut atlas, &tex, x.into(), y.into());
-            next.packages.get_mut(&id).unwrap().get_mut(&revision).unwrap().uv = uv;
+            let package = next.packages.get_mut(&id).unwrap().get_mut(&revision).unwrap();
+            package.uv = uv;
+            if let Some(finish) = package.bays["wall_finish"].as_str() {
+                finish_response::write_slot(&mut response, x, y, finish, &profiles);
+            }
         }
         for (i, (id, tex)) in finishes.into_iter().enumerate() {
             let (x, y, uv) = slot((packages + i) as u32 + 1);
             imageops::replace(&mut atlas, &tex, x.into(), y.into());
+            finish_response::write_slot(&mut response, x, y, &id, &profiles);
             next.finishes.insert(id, uv);
         }
         for (i, (sign_ref, panel)) in signs.into_iter().enumerate() {
@@ -1012,6 +1023,7 @@ pub(super) fn refresh_packages(
         // Slot zero is untextured white. The companion map holds a linear
         // intensity ramp inside that slot. Legacy UV (0,0) stays black.
         next.atlas_side = side as f32;
+        next.finish_response = response.upload(&mut images);
         let mut emission = RgbaImage::new(side, side);
         for x in 1..=126 {
             let level = (255 * x / 126) as u8;

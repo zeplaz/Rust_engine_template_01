@@ -420,6 +420,8 @@ class MaterialLibraryWidget(ttk.Frame):
 
     def reload_catalog(self) -> None:
         self._entries = load_material_profile_catalog()
+        groups = {entry.category for entry in self._entries if entry.category}
+        self._category_combo.configure(values=(*CATEGORY_ORDER, *sorted(groups.difference(CATEGORY_ORDER))))
         self._apply_filters()
 
     def _apply_filters(self) -> None:
@@ -430,7 +432,8 @@ class MaterialLibraryWidget(ttk.Frame):
             entry_category = entry.category or infer_category(entry.profile_id)
             if not self._category_matches_filter(entry_category):
                 continue
-            blob = f"{entry.profile_id} {entry.label} {entry.generator} {entry.category}".lower()
+            source = "picture" if entry.picture else entry.generator
+            blob = f"{entry.profile_id} {entry.label} {source} {entry.category} {entry.surface_type}".lower()
             if q and q not in blob:
                 continue
             filtered.append(entry)
@@ -566,7 +569,7 @@ class MaterialLibraryWidget(ttk.Frame):
             f"{entry.display_label()}\n"
             f"id: {entry.profile_id}\n"
             f"category: {entry.category}\n"
-            f"generator: {entry.generator}  "
+            f"source: {'picture' if entry.picture else entry.generator}  "
             f"registry: {'yes' if entry.in_registry else 'inferred'}\n"
             f"metallic: {entry.metallic:.2f}  roughness: {entry.roughness_base:.2f}"
         )

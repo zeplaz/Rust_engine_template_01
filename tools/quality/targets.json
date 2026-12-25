@@ -1,4 +1,9 @@
 {
+  "src/render/pixel_world/finish_response.rs": {
+    "package": "proc_A_dine01",
+    "filter": "quality_fuzz_finish_response",
+    "harness": "src/render/pixel_world/finish_response.rs"
+  },
   "src/construction/supply_chain_role.rs": {"probe": "roles"},
   "crates/studio_package/src/bays.rs": {
     "package": "studio_package",

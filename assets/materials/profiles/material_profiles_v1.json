@@ -372,14 +372,15 @@
       "roughness_base": 0.85,
       "metallic": 0.0,
       "label": "Texture 024 01",
-      "category": "other",
+      "category": "water",
       "textures": {
         "albedo": "assets/materials/textures/texture_024_01/albedo.png",
         "normal": "assets/materials/textures/texture_024_01/normal.png",
         "roughness": "assets/materials/textures/texture_024_01/roughness.png"
       },
       "pack": "texture_024",
-      "source": "texture_024.tif"
+      "source": "texture_024.tif",
+      "surface_type": "Water"
     },
     "texture_024_02": {
       "generator": "concrete",
@@ -387,14 +388,15 @@
       "roughness_base": 0.85,
       "metallic": 0.0,
       "label": "Texture 024 02",
-      "category": "other",
+      "category": "water",
       "textures": {
         "albedo": "assets/materials/textures/texture_024_02/albedo.png",
         "normal": "assets/materials/textures/texture_024_02/normal.png",
         "roughness": "assets/materials/textures/texture_024_02/roughness.png"
       },
       "pack": "texture_024",
-      "source": "texture_024.tif"
+      "source": "texture_024.tif",
+      "surface_type": "Water"
     },
     "texture_024_03": {
       "generator": "concrete",

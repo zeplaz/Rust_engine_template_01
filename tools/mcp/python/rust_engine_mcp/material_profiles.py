@@ -21,6 +21,8 @@ CATEGORY_ORDER = (
     "residential/wood",
     "roof",
     "glass",
+    "water",
+    "fabric",
     "other",
 )
 
@@ -37,6 +39,8 @@ class MaterialProfileEntry:
     metallic: float
     roughness_base: float
     in_registry: bool = False
+    surface_type: str = ""
+    picture: bool = False
 
     def display_label(self) -> str:
         return self.label or self.profile_id.replace("_", " ").title()
@@ -83,6 +87,10 @@ def infer_category(profile_id: str) -> str:
 
 def infer_generator(profile_id: str) -> str:
     pid = profile_id.lower()
+    if "water" in pid or "ripple" in pid:
+        return "ripples"
+    if "fabric" in pid or "cloth" in pid:
+        return "weave"
     if "steel" in pid or "metal" in pid:
         return "steel"
     if "brick" in pid:
@@ -149,6 +157,8 @@ def _entry_from_row(
         metallic=float(row.get("metallic", 0.0)),
         roughness_base=float(row.get("roughness_base", 0.65)),
         in_registry=in_registry,
+        surface_type=str(row.get("surface_type") or ""),
+        picture=bool(row.get("source") or row.get("pack")),
     )
 
 

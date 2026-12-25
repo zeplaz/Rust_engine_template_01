@@ -3,8 +3,7 @@
 Settings are edited in memory. ``save`` writes the registry row and its maps together. Duplicate, rename,
 delete and replacing an albedo write at once. Every step, saved or not, can be undone in the session.
 
-The engine reads only ``albedo.png`` (``equipment_kits.rs finish_albedo``), so ``IN_GAME`` names the
-settings that change it. Roughness and metallic affect Studio previews only.
+Picture source, library classification and renderer assignment are independent.
 """
 
 from __future__ import annotations
@@ -12,6 +11,8 @@ from __future__ import annotations
 import io
 import json
 import re
+import os
+import tempfile
 from pathlib import Path
 
 from PIL import Image
@@ -21,13 +22,26 @@ from . import material_textures as mt
 from . import texture_scan as ts
 from .paths import repo_root
 
-IN_GAME = ("generator", "tint", "seed")
-PREVIEW_ONLY = ("roughness_base", "metallic")
-LABELS = ("label", "category")
-FIELDS = (*IN_GAME, *PREVIEW_ONLY, *LABELS)
+PATTERN = ("generator", "tint", "seed")
+EXTRA = dict(specular=.15, specular_tint=(1., 1., 1.), clearcoat=0., coat_roughness=.25,
+             normal_strength=0., occlusion=0., anisotropy=0., grain_angle=0.,
+             ripple_strength=.5, stroke_strength=.5, foam_strength=.5)
+RESPONSE = ("roughness_base", "metallic", *EXTRA)
+LABELS = ("label", "category", "surface_type")
+FIELDS = (*PATTERN, *RESPONSE, *LABELS)
 CATEGORIES = tuple(c for c in mp.CATEGORY_ORDER if c != "all") + ("industrial/equipment",)
 FILES = tuple(f"{name}.png" for name in mt.MAPS) + ("manifest.json",)
+_WATER = re.compile(r'^[ \t]*(strokes|foam)\s*:\s*"([a-z0-9_]{1,64})"', re.MULTILINE)
 _ID = re.compile(r"[a-z0-9_]{1,64}")
+
+
+TYPES = {"concrete": "Concrete", "formwork": "Concrete", "wood": "Wood", "brick": "Brick",
+         "cladding": "Metal", "paint": "Metal", "steel": "Metal", "weathered": "Metal",
+         "grating": "Metal", "weave": "Fabric", "ripples": "Water"}
+# These are optional starting values for solid finishes. Water rendering has its own shader.
+PRESETS = {"Fabric": (.92, 0.), "Metal": (.28, .93), "Wood": (.68, 0.), "Concrete": (.88, 0.),
+           "Brick": (.81, 0.), "Glass": (.09, 0.), "Water": (.12, 0.), "Stone": (.7, 0.),
+           "Rubber": (.8, 0.), "Ceramic": (.22, 0.), "Plastic": (.42, 0.)}
 
 
 def takes_tint(generator: str) -> bool:
@@ -41,9 +55,16 @@ def _check(key: str, value):
     elif key == "seed":
         if type(value) is not int or not 0 <= value <= 999_999:
             raise ValueError("Seed must be a whole number from 0 to 999999.")
-    elif key in PREVIEW_ONLY:
+    elif key == "grain_angle":
+        if not 0 <= value <= 360:
+            raise ValueError("Direction must be between 0 and 360 degrees.")
+    elif key == "specular_tint":
+        if value is None:
+            raise ValueError("Choose a highlight colour.")
+        return _check("tint", value)
+    elif key in RESPONSE:
         if not 0 <= value <= 1:
-            raise ValueError("Roughness and metallic must be between 0 and 1.")
+            raise ValueError("Choose a value between 0 and 1.")
     elif key == "tint":
         if value is not None and (len(value) != 3 or not all(0 <= c <= 1 for c in value)):
             raise ValueError("A colour needs three values between 0 and 1.")
@@ -52,7 +73,11 @@ def _check(key: str, value):
         if not str(value).strip():
             raise ValueError("The material needs a name.")
         return str(value).strip()[:64]
-    elif key != "category":
+    elif key in ("category", "surface_type"):
+        value = str(value).strip()
+        if not value or len(value) > 48 or not value.isprintable() or value.casefold() == "all":
+            raise ValueError("Choose a name of 1 to 48 characters other than All.")
+    else:
         raise ValueError(f"Unknown setting {key!r}.")
     return value
 
@@ -77,9 +102,13 @@ class MaterialLibrary:
 
     def saved(self, pid: str) -> dict:
         row, settings = self._rows().get(pid) or {}, mp.profile_def_for_id(pid)
-        return dict(generator=settings.generator, tint=settings.tint, seed=settings.seed,
+        extra = {k: row.get(k, v) for k, v in EXTRA.items()}
+        extra["specular_tint"] = tuple(extra["specular_tint"])
+        return dict(**extra, generator=settings.generator, tint=settings.tint, seed=settings.seed,
                     roughness_base=settings.roughness_base, metallic=settings.metallic,
                     label=str(row.get("label") or mp._profile_label(pid)),
+                    surface_type=row.get("surface_type") or ("Unclassified" if row.get("pack") else
+                        TYPES.get(settings.generator, "Unclassified")),
                     category=str(row.get("category") or mp.infer_category(pid)))
 
     def fields(self, pid: str) -> dict:
@@ -95,7 +124,7 @@ class MaterialLibrary:
     def redraws(self, pid: str) -> bool:
         """Saving would draw the maps again. Names and groups never touch them."""
         now, old = self.fields(pid), self.saved(pid)
-        return (any(now[k] != old[k] for k in (*IN_GAME, "roughness_base"))
+        return (any(now[k] != old[k] for k in (*PATTERN, "roughness_base"))
                 or any(not (mt.texture_dir(pid) / f"{name}.png").is_file() for name in mt.MAPS))
 
     def albedo(self, pid: str) -> Image.Image:
@@ -105,6 +134,70 @@ class MaterialLibrary:
             with Image.open(path) as image:
                 return image.convert("RGB")
         return mt.draw_profile(self.settings(pid))["albedo"]
+
+    def choices(self, key):
+        builtins = CATEGORIES if key == "category" else (*PRESETS, "Unclassified")
+        values = {r.get(key) for r in [*self._rows().values(), *self.work.values()]}
+        return sorted({*builtins, *(v for v in values if v)}, key=str.casefold)
+
+    def preset(self, pid, kind):
+        rough, metal = PRESETS[kind]
+        fields = dict(self.fields(pid), surface_type=kind, roughness_base=rough, metallic=metal)
+        self._step(lambda: self.work.update({pid: fields}) if fields != self.saved(pid)
+                   else self.work.pop(pid, None))
+
+    def preview_maps(self, pid):
+        """Use saved maps when possible. A kept picture always wins over the generator."""
+        kept = mt.hand_made_maps(pid)
+        redraw = self.redraws(pid)
+        folder = mt.texture_dir(pid)
+        maps = {}
+        for name in mt.MAPS:
+            if name in kept or not redraw:
+                with Image.open(folder / f"{name}.png") as source:
+                    maps[name] = source.convert("L" if name == "roughness" else "RGB")
+        if len(maps) < len(mt.MAPS):
+            maps = {**mt.draw_profile(self.settings(pid), albedo=maps.get("albedo")), **maps}
+        return maps
+
+    def water_path(self):
+        return repo_root() / "assets/configs/water/water_ink_v1.ron"
+
+    def water_roles(self):
+        path = self.water_path()
+        if not path.is_file():
+            return {}
+        pairs = _WATER.findall(path.read_text(encoding="utf-8"))
+        return dict(pairs) if len(pairs) == 2 and len(dict(pairs)) == 2 else {}
+
+    def assign_water(self, pid, role, expected):
+        if role not in ("strokes", "foam") or not _ID.fullmatch(pid) or self.dirty(pid):
+            raise ValueError("Choose a saved material and a water slot.")
+        if not (mt.texture_dir(pid) / "albedo.png").is_file():
+            raise ValueError("Save the colour image first.")
+        before = self.water_path().read_bytes()
+        current = self.water_roles()
+        if not current or current[role] != expected:
+            raise ValueError("Water settings changed. Reopen Materials to review them.")
+        if expected == pid:
+            return
+        after = _WATER.sub(lambda m: m[0][:m.start(2)-m.start()] + pid + '"' if m[1] == role else m[0],
+                           before.decode("utf-8")).encode("utf-8")
+        self._water_write(before, after)
+        self._past = [*self._past[-49:], {"water": (before, after)}]
+        self._future.clear()
+
+    def _water_write(self, expected, content):
+        path = self.water_path()
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+            staged = Path(out.name)
+            out.write(content)
+        try:
+            if path.read_bytes() != expected:
+                raise ValueError("Water settings changed on disk. Reopen Materials before editing.")
+            os.replace(staged, path)
+        finally:
+            staged.unlink(missing_ok=True)
 
     def packs(self) -> dict[str, list[str]]:
         """Materials cut from the same sheet, by pack name."""
@@ -210,6 +303,11 @@ class MaterialLibrary:
         source, target = (self._future, self._past) if redo else (self._past, self._future)
         if not source:
             return False
+        if "water" in source[-1]:
+            before, after = source[-1]["water"]
+            self._water_write(before, after) if redo else self._water_write(after, before)
+            target.append(source.pop())
+            return True
         step = source.pop()
         work, disk = step["after" if redo else "before"]
         self.work = {pid: dict(f) for pid, f in work.items()}
@@ -247,6 +345,9 @@ class MaterialLibrary:
     def _row(self, pid: str, fields: dict) -> dict:
         row = {**(self._rows().get(pid) or {}), **fields,
                "textures": {name: f"assets/materials/textures/{pid}/{name}.png" for name in mt.MAPS}}
+        for key, default in EXTRA.items():
+            if row.get(key) == default:
+                row.pop(key, None)
         if fields["tint"] is None:
             row.pop("tint")
         else:
@@ -268,7 +369,10 @@ class MaterialLibrary:
         _check("generator", generator)
 
         def action():
-            fields = {**self.saved(pid), "generator": generator}
+            kind = TYPES.get(generator, "Unclassified")
+            fields = {**self.saved(pid), "generator": generator, "surface_type": kind}
+            if generator in ("weave", "ripples"):
+                fields.update(category=kind.lower(), roughness_base=PRESETS[kind][0], metallic=0.)
             self._write_row(pid, self._row(pid, fields))
             mt.generate_profile(self.settings(pid))
 
@@ -283,8 +387,10 @@ class MaterialLibrary:
             manifest["paths"] = {n: f"assets/materials/textures/{new}/{n}.png" for n in mt.MAPS}
             state["files"]["manifest.json"] = (json.dumps(manifest, indent=2) + "\n").encode()
         state["row"] = self._row(new, {**self.saved(pid), "label": label})
-        if pack := (self._rows().get(pid) or {}).get("pack"):
-            state["row"]["pack"] = pack
+        original = self._rows().get(pid) or {}
+        for key in ("pack", "source"):
+            if key in original:
+                state["row"][key] = original[key]
         self._restore(new, state)
         if pid in self.work:
             self.work[new] = {**self.work[pid], "label": label}
@@ -330,7 +436,7 @@ class MaterialLibrary:
             folder = mt.texture_dir(pid)
             folder.mkdir(parents=True, exist_ok=True)
             (folder / "albedo.png").write_bytes(data.getvalue())
-            self._write_row(pid, self._row(pid, self.saved(pid)))
+            self._write_row(pid, {**self._row(pid, self.saved(pid)), "source": Path(source).name})
             mt.generate_profile(mp.profile_def_for_id(pid))
 
         self._step(action, (pid,))
@@ -349,7 +455,7 @@ class MaterialLibrary:
                 folder = mt.texture_dir(pid)
                 folder.mkdir(parents=True, exist_ok=True)
                 tile.save(folder / "albedo.png")
-                fields = {**self.saved(pid), "metallic": 0.0, "roughness_base": 0.85, "category": "other"}
+                fields = {**self.saved(pid), "metallic": 0.0, "roughness_base": 0.85, "category": "other", "surface_type": "Unclassified"}
                 self._write_row(pid, {**self._row(pid, fields), "pack": pack, "source": Path(source).name})
                 mt.generate_profile(mp.profile_def_for_id(pid))
 

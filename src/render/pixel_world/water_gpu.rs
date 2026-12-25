@@ -48,6 +48,10 @@ pub struct WaterField3dUniform {
     pub origin_extent: Vec4,
     /// xy = bed_min_h, bed_range (world Y); zw unused
     pub bed_range: Vec4,
+    pub highlights: Vec4,
+    pub surface: Vec4,
+    pub waves: Vec4,
+    pub glints: Vec4,
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
@@ -64,6 +68,8 @@ pub struct WaterFieldMaterial3d {
     #[texture(5)]
     #[sampler(6)]
     pub ink: Option<Handle<Image>>,
+    #[texture(7)]
+    pub layers: Option<Handle<Image>>,
     pub alpha_mode: AlphaMode,
 }
 
@@ -421,6 +427,7 @@ pub(crate) fn sync_pixel_world_gpu_water(
                 field: gpu.image.clone(),
                 bed: bed_image.clone(),
                 ink: None,
+                layers: None,
                 alpha_mode: AlphaMode::Blend,
             })
         })
@@ -527,6 +534,10 @@ pub(crate) fn update_pixel_world_water_material(
             (gpu.height.max(1) * gpu.step.max(1)) as f32,
         ),
         bed_range: Vec4::new(bed_min, bed_range, 0.0, 0.0),
+        highlights: ink.as_ref().map_or(Vec4::new(0.15, 0.15, 0.15, 0.55), |i| i.highlights),
+        waves: ink.as_ref().map_or(Vec4::ZERO, |i| i.waves),
+        glints: ink.as_ref().map_or(Vec4::ZERO, |i| i.glints),
+        surface: ink.as_ref().map_or(Vec4::new(0., 0.5, 0.5, 0.5), |i| i.surface),
     };
     if m.field != gpu.image {
         m.field = gpu.image.clone();
@@ -535,6 +546,7 @@ pub(crate) fn update_pixel_world_water_material(
         m.bed = bed_image.clone();
     }
     if let Some(ink) = ink.filter(|i| m.ink.as_ref() != Some(&i.image)) {
+        m.layers = Some(ink.layers.clone());
         m.ink = Some(ink.image.clone());
     }
 }

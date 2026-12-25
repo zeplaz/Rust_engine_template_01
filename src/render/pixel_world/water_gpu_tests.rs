@@ -34,7 +34,10 @@ fn water_flow_look_matches() {
     assert_eq!(a, block(&voxel, "// ONE flow look", "// END flow look"));
     // The ripple moves with the local flow, never along a fixed world direction.
     assert!(a.contains("p - travel * ph0"), "flow-advected sample");
+    // So do the drawn waves and highlights: across a river's current they looked wrong.
+    assert!(a.contains("let downstream = flow / max(current, 1e-4)"), "layers follow the current");
     for src in [&flat, &voxel] {
+        assert!(src.contains("_xy, flow, "), "the layers get the local flow");
         assert!(!src.contains("vec2<f32>(0.31, 0.47)"), "fixed-direction scroll is gone");
         assert!(src.contains("flow_ripple(") && src.contains("water_tint("));
     }

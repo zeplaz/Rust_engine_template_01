@@ -395,6 +395,36 @@ def _normal_from_albedo(albedo: Image.Image, *, strength: float = 2.2) -> Image.
     return out
 
 
+def _gen_weave(rng, size, tint=None):
+    """Alternating warp and weft, with a whole number of threads across the tile."""
+    import numpy as np
+
+    y, x = np.indices((size, size)) * (24 / size)
+    warp = (x.astype(int) + y.astype(int)) % 2 == 0
+    yarn = np.where(warp, x, y)
+    light = .88 - .20 * np.cos(2 * np.pi * yarn) + .05 * np.sin(2 * np.pi * (x + y))
+    light += np.array([rng.uniform(-.065, .065) for _ in range(24)])[y.astype(int) % 24]
+    return _colour_tile(light, tint or (.68, .52, .35))
+
+
+def _gen_ripples(rng, size, tint=None):
+    """A repeating ripple source. Motion comes from the game water field."""
+    import numpy as np
+
+    y, x = np.indices((size, size)) * (2 * np.pi / size)
+    phase = rng.random() * 2 * np.pi
+    bands = np.sin(7 * y + 2 * np.sin(3 * x + phase) + np.cos(x + 2 * y))
+    light = .84 + .14 * bands + .28 * np.maximum(0, bands) ** 8 + .08 * np.cos(4 * x - y + phase)
+    return _colour_tile(light, tint or (.17, .56, .76))
+
+
+def _colour_tile(light, tint):
+    import numpy as np
+
+    pixels = light[:, :, None] * np.asarray(tint) * 255
+    return Image.fromarray(np.clip(pixels, 0, 255).astype(np.uint8))
+
+
 _GENERATORS: dict[str, Callable[[random.Random, int], Image.Image]] = {
     "brick": _gen_brick,
     "concrete": _gen_concrete,
@@ -403,6 +433,8 @@ _GENERATORS: dict[str, Callable[[random.Random, int], Image.Image]] = {
 }
 # Generators that take a base colour (``ProfileDef.tint``).
 _TINTED: dict[str, Callable[..., Image.Image]] = {
+    "weave": _gen_weave,
+    "ripples": _gen_ripples,
     "cladding": _gen_cladding,
     "paint": _gen_paint,
     "weathered": _gen_weathered,

@@ -1729,6 +1729,11 @@ pub(crate) fn apply_site_mesh(
         .clone();
     if let Some(mut mat) = materials.get_mut(&material) {
         mat.base_color_texture = packages.as_ref().and_then(|book| book.atlas.clone());
+        if let Some(book) = packages.as_ref() {
+            book.finish_response.bind(&mut mat);
+        } else {
+            super::studio_package::finish_response::FinishMaps::default().bind(&mut mat);
+        }
         mat.emissive_texture = packages.as_ref().and_then(|book| book.emission.clone());
         mat.emissive = if mat.emissive_texture.is_some() {
             LinearRgba::rgb(2.4, 1.55, 0.68)
@@ -1743,7 +1748,17 @@ pub(crate) fn apply_site_mesh(
         }
         return;
     }
-    let mesh = buf.into_mesh();
+    let mut mesh = buf.into_mesh();
+    if materials.get(&material).is_some_and(|m| m.normal_map_texture.is_some() || m.anisotropy_texture.is_some()) {
+        if let Err(error) = mesh.generate_tangents() {
+            warn!("Site tangents unavailable: {error:?}");
+            if let Some(mut mat) = materials.get_mut(&material) {
+                mat.normal_map_texture = None;
+                mat.anisotropy_strength = 0.;
+                mat.anisotropy_texture = None;
+            }
+        }
+    }
     match (state.entity, state.mesh.as_ref().filter(|h| meshes.contains(*h))) {
         (Some(e), Some(h)) => {
             let _ = meshes.insert(h, mesh);

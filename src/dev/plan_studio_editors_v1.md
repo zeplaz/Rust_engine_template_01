@@ -13,7 +13,7 @@ The old tools are a second application. `app.py` hides the Studio and swaps in t
 | Editor | In the Studio | What reaches the game | Still open |
 |---|---|---|---|
 | Kits | **Equipment kits**: parts, ports, outlets, lights, fields, drafts, undo, publish as successor, swap one piece | All published fields | Swapped pair seen in the running game |
-| Materials | **Materials**: edit, draw, duplicate, rename, delete, use, undo | `albedo.png`, resized to 128 px. Roughness and metallic are preview only | None |
+| Materials | **Materials**: edit, draw, duplicate, rename, delete, use, undo | [3D finish maps, water and reuse](#material-toolbox) | None |
 | Vehicles | **Vehicles**: size, parts, colours, attach points, 8 angles, 7 states, all sheets, drafts, undo, publish | `assets/configs/vehicles/grammar/*.ron`, at the next start | Published change seen in the running game |
 
 Defects found and fixed on the way: every vehicle file had its front at -X, so 3D trucks drove cab last. Loaded trucks lost their load at night. The registry refresh dropped custom profiles. Hand-made pictures could be overwritten. A failed publish blocked its own retry.
@@ -57,6 +57,57 @@ Layout: parts list on the left, plan and 3D preview in the center, inspector on 
 In GIMP, **Filters > Rust Engine** opens a pack as one layer per material and sends changed layers back. In Blender, **Import Texture Pack** in the Rust Engine sidebar adds the materials as assets with 4 m sample planes.
 
 Limits: the seam blend hides hard edges, not a repeating mark. The game reads the albedo at 128 px. Light leaks in a scan stay in the tile.
+
+## Material toolbox
+
+Surface separates the source image from the material type and library group. A scan has a protected picture.
+Generated patterns include woven fabric and water ripples. New material can copy any saved material as an
+independent starting point. A type can supply suggested roughness and metallic values on request. Custom
+types and groups become reusable through the saved profile. A blue fabric can coexist with a water swatch
+made from the same picture. Only an explicit assignment changes world water.
+
+Shading edits linear specular intensity and tint, clearcoat and coat roughness, anisotropy and direction
+in degrees, normal strength and ambient occlusion. Values other than degrees are 0 to 1. The preview uses
+a static light study. Game lighting varies with the weather, camera and time. Existing profiles without
+the new keys retain their original 0.15 specular and have no coat, grain, relief or ambient darkening.
+The 3D site renderer reads the colour and roughness images, optional normal image and saved profile when
+loading packages. A building using a library finish needs a fresh export for the optional wall_finish
+field. Per-section and equipment finishes retain their own slots. Signs and unassigned geometry stay matte.
+
+Water shows the global strokes and foam sources. Confirming an assignment replaces that slot for the next
+game start. Undo restores the previous file unless another editor changed it. In the 3D view the strokes
+profile controls ink contrast, ripple strength, specular tint and intensity, metallic and roughness.
+Foam gain comes from the foam profile. The flat view still reads the same pictures without 3D lighting.
+Vehicle paint takes the colour only. No control changes collisions, flooding, layout or simulation state.
+
+Review by comparing the lit sphere in daylight and low sun, then applying the same profile to a wall and a
+piece. Check that reflections change with the viewing angle while windows, signage and adjoining unassigned
+faces keep their original appearance. Inspect moving water at a river bend and on a still lake separately.
+
+### Extracted water layers
+
+Materials → Water → Wave finder & layer motion traces dark and bright peaks independently. Detection scale
+affects smoothing. Output thickness affects the PNG, OpenRaster and SVG strokes. Length limits measure the
+smoothed polyline in source pixels, with maximum zero meaning unlimited. The long-curve preset lowers both
+thresholds and follows weak marks across gaps up to 22 px. Check the overlay for accidental joins and click
+to exclude them. The preset preserves length and thickness. On texture_024_01 at minimum 200 px it yields
+five waves and three highlights. A small gap and high continuation threshold keep nearby marks separate.
+
+The adjacent motion preview follows enabled curves as you edit. Only selected, nonempty slots are saved.
+Use saved masks to adjust motion on the existing pair. Speed is in world tiles per second. Each layer has its own
+compass for still water: 0 is right and 90 is down on the picture and on the map. Where water flows, the layer follows
+the current at its own speed. Curves bend as they travel, live about five seconds and read another part of the mask each
+time, so the tile does not show. `wave_flow.py` previews the shader's `drifting_layer`. The curve compass only chooses which strokes are traced. Strength zero mutes a slot. Repeat sets the span in tiles.
+Game layers repeat without cut edges: a stroke cut by one edge bends to meet its nearest partner on the
+opposite edge, or runs on into the next tile (`tile_mask`). Exported curves and PNGs keep the scan as traced.
+Save game layers publishes grayscale alpha masks and assets/materials/water_layers/layers_v1.json together.
+A restart loads the pair into red and green channels, shared by flat and 3D water. Missing masks are silent.
+These are visual details. Check that stopping one leaves the other moving without moving the shoreline.
+
+## Round parts
+
+Tyres, road wheels, track belts and gun barrels are rounded in the mesh: 12 sides for a tyre, 8 for the small
+ones. Running gear uses its exact size, not the voxel step, so every wheel touches the ground. Both meshers follow one fixture.
 
 ## Vehicle workflow
 
