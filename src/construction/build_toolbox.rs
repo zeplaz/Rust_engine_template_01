@@ -209,6 +209,7 @@ fn tool_summary(tool: &ActiveBuildTool) -> String {
         BuildTool::Firebreak => "Firebreak".to_string(),
         BuildTool::Lot => "Truck lot".to_string(),
         BuildTool::ClearLand => "Clear area".to_string(),
+        BuildTool::LandWork(t) => t.label().to_string(),
         BuildTool::Demolish => "Demolish".to_string(),
     }
 }

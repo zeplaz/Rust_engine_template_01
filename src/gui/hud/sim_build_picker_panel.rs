@@ -14,6 +14,8 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use crate::gui::DeprecatedInteraction;
 
+use crate::construction::land_work::LandTool;
+use crate::economy::logistics::orders::model::MachineKind;
 use crate::construction::building_definitions::menu_rows::{
     affordability, player_depot_stock, MenuItem, MenuPick, MenuRow,
 };
@@ -37,7 +39,7 @@ use crate::gui::hud::sim_hud_copy::{
     PICKER_ROW_DEMOLISH, PICKER_ROW_DRAGON_TEETH, PICKER_ROW_MINEFIELD, PICKER_ROW_TRENCH_LINE,
     PICKER_SECTION_DEPLOYABLES, PICKER_SECTION_FORTIFICATION, PICKER_SECTION_TRENCHES,
     PICKER_SECTION_WALLS, PICKER_LAND_TOOLS_NOTE, PICKER_ROW_CAPTION_FIREBREAK,
-    PICKER_ROW_CAPTION_CLEAR_AREA, PICKER_ROW_CLEAR_AREA, PICKER_ROW_FIREBREAK, PICKER_SECTION_LAND,
+    PICKER_ROW_CAPTION_CLEAR_AREA, PICKER_ROW_CLEAR_AREA, PICKER_ROW_FIREBREAK, PICKER_SECTION_LAND, PICKER_SECTION_DOZER, PICKER_SECTION_LOADER,
 };
 use crate::gui::hud::build_rail::build_rail_slot_anchor_xy;
 use crate::gui::hud::shell_persistence::LibraryPicksR8;
@@ -134,6 +136,7 @@ enum PickerAction {
     Rail,
     Lot,
     ClearLand,
+    LandWork(LandTool),
     Firebreak,
     Defense(DefenseKind),
     Demolish,
@@ -159,6 +162,10 @@ impl PickerAction {
                 tool.clear_building_intent();
                 tool.tool = BuildTool::ClearLand;
             }
+            Self::LandWork(t) => {
+                tool.clear_building_intent();
+                tool.tool = BuildTool::LandWork(*t);
+            }
             Self::Firebreak => {
                 tool.clear_building_intent();
                 tool.tool = BuildTool::Firebreak;
@@ -182,6 +189,7 @@ impl PickerAction {
             Self::Rail => matches!(tool.tool, BuildTool::Rail(_)),
             Self::Lot => tool.tool == BuildTool::Lot,
             Self::ClearLand => tool.tool == BuildTool::ClearLand,
+            Self::LandWork(t) => tool.tool == BuildTool::LandWork(*t),
             Self::Firebreak => tool.tool == BuildTool::Firebreak,
             Self::Defense(kind) => tool.tool == BuildTool::Defense(*kind),
             Self::Demolish => tool.tool == BuildTool::Demolish,
@@ -403,6 +411,13 @@ fn tool_drafts(registry: &BuildingDefinitionRegistry, library: &BuildingLibrary)
     let ecology = rail_player_label(ToolContext::Ecology);
     add("land.tools", PICKER_SECTION_LAND, ecology, PICKER_ROW_CLEAR_AREA, PICKER_ROW_CAPTION_CLEAR_AREA, P::ClearLand);
     add("land.tools", PICKER_SECTION_LAND, ecology, PICKER_ROW_FIREBREAK, PICKER_ROW_CAPTION_FIREBREAK, P::Firebreak);
+    for tool in LandTool::ALL {
+        let (sub, section) = match tool.machine() {
+            MachineKind::Loader => ("land.loader", PICKER_SECTION_LOADER),
+            _ => ("land.dozer", PICKER_SECTION_DOZER),
+        };
+        add(sub, section, ecology, tool.label(), tool.caption(), P::LandWork(tool));
+    }
     for (sub, sub_label, label, caption, kind) in [
         ("defense.walls", PICKER_SECTION_WALLS, PICKER_ROW_DEFENSIVE_WALL,
             PICKER_ROW_CAPTION_DEFENSIVE_WALL, DefenseKind::DefensiveWall),
@@ -1839,6 +1854,22 @@ mod tests {
         PickerAction::Firebreak.apply(&mut tool, &mut pending);
         assert_eq!(tool.tool, BuildTool::Firebreak);
         assert!(PickerAction::Firebreak.is_selected(&tool));
+    }
+
+    #[test]
+    fn ecology_has_a_submenu_for_the_bulldozer_and_the_front_loader() {
+        let model = model_of(&BuildingDefinitionRegistry::default());
+        let land = model.tabs.iter().find(|t| t.id == "land").expect("ecology tab");
+        let subs: Vec<&str> = land.subs.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(subs, [PICKER_SECTION_LAND, PICKER_SECTION_DOZER, PICKER_SECTION_LOADER]);
+        for tool in LandTool::ALL {
+            let entry = model.entries.iter().find(|e| matches!(e.action, PickerAction::LandWork(t) if t == tool));
+            let entry = entry.unwrap_or_else(|| panic!("{tool:?} has no card"));
+            let mut armed = ActiveBuildTool::default();
+            entry.action.apply(&mut armed, &mut PendingConstructionQueue::default());
+            assert_eq!(armed.tool, BuildTool::LandWork(tool));
+            assert_eq!(armed.tool.to_tool_context(), ToolContext::Ecology);
+        }
     }
 
     /// The Power tab lists every catalog building with a power role (plants, grid, dams), each

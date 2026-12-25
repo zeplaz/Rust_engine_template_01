@@ -30,6 +30,14 @@ The same rule holds for repairs, new buildings and road works, and for every sid
 - A crew with hand tools does the same work at about a tenth of a machine's rate, so no side can be stuck for good.
 - Rates, prices and speeds sit in one data file.
 
+## Land orders from the player
+
+The Ecology menu has a submenu for each machine. Bulldozer: level ground, clear rubble, fill craters. Front loader: move loose rubble, raise ground.
+
+- A drag marks a box of up to 20 x 20 tiles. The preview shows what is dug and what is raised, the earth in m³ and the time. Nothing changes before the button is let go.
+- Roads, rails, buildings, yards, ruins and water are left out. An order that cannot be done says why.
+- The ground jobs do the work, with a machine or a hand crew. Pointing at open work with a tool in hand shows how far it is; Delete stops it, and the work done so far stays.
+
 ## Who owns what
 
 - **Order simulation:** a machine is a vehicle there, with a machine kind and no cargo. It keeps roads, floods, damage, repair and saves, and stays the only writer of vehicle positions.
@@ -74,3 +82,4 @@ The same rule holds for repairs, new buildings and road works, and for every sid
 | MACH-JOB | B | Ground jobs that machines or a hand crew work off | MACH-WAY, MACH-FLEET |
 | MACH-LOOK | B | Machines at work in 3D and on the 2D map | MACH-JOB, MACH-ART |
 | MACH-CARD | B | Yard card: buy and send; site card: blocked, planned way, progress | MACH-JOB |
+| MACH-LAND | B | Ecology menu: the player marks land for the bulldozer or the front loader | MACH-JOB |

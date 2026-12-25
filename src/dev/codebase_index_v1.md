@@ -85,6 +85,7 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Fallen bridge rebuild order | src/construction/bridges.rs | BridgeRebuild, bridge_rebuild, line_on_order. The road card (HudRoadRebuildReport) and the AI both queue it |
 | Sites trucks cannot reach | src/construction/way_in.rs | WayInBlocked (`named`, `line`), plan_way_in (pure: grading and road tiles), WayInSet |
 | Construction machines | src/economy/logistics/orders/machines.rs | VehicleMode::Machine, MachineSpecs (`construction_machines.ron`), BuyMachine / SendMachine / CallBackMachine; snapshot rows `machines`, `machine_yards` |
+| Land tools of the Ecology menu | src/construction/land_work.rs | LandTool, LandWorkGhost (preview only), LandWorkPlugin; sends GroundJobRequest::OrderLand |
 | Ground jobs that open a way | src/construction/ground_jobs.rs | GroundJobBook (sole writer), GroundJobsFrame (read), GroundJobRequest, MachineWorkRates, GroundJobsSet |
 | AI purchase of construction machines | src/ai/faction/machine_yard.rs | AiMachineBuying, ai_buy_machines_system, plan_machine. Sends the same purchase request as the player; yard room through ai_extend_yard_for_a_machine_system in truck_yard.rs |
 | Way-in section of the site card | src/gui/hud/ground_job_card_section.rs | GroundJobCardView (sole writer publish_ground_job_card_system), ground_job_lines. Reads GroundJobsFrame and WayInBlocked |

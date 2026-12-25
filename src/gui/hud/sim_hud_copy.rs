@@ -14,8 +14,10 @@ pub const RAIL_TEXT_SHOPS_LOGISTICS: &str = "⌂ Shops and logistics";
 pub const RAIL_TOOLTIP_SHOPS_LOGISTICS: &str =
     "Shops and logistics: retail, warehouses, terminals and yards";
 pub const PICKER_LAND_TOOLS_NOTE: &str =
-    "Clear trees for building room and timber. Tree planting and earthworks come later.";
+    "Clear trees, or send a bulldozer or front loader to work the ground. Tree planting comes later.";
 pub const PICKER_SECTION_LAND: &str = "Land";
+pub const PICKER_SECTION_DOZER: &str = "Bulldozer";
+pub const PICKER_SECTION_LOADER: &str = "Front loader";
 pub const PICKER_ROW_CLEAR_AREA: &str = "Clear area";
 pub const PICKER_ROW_CAPTION_CLEAR_AREA: &str = "drag a box; trucks bring the timber to a depot";
 pub const PICKER_ROW_FIREBREAK: &str = "Firebreak";
@@ -255,6 +257,7 @@ pub fn active_place_subject(tool: &ActiveBuildTool) -> Option<String> {
         BuildTool::Firebreak => Some("Firebreak".to_string()),
         BuildTool::Lot => Some("Truck lot".to_string()),
         BuildTool::ClearLand => Some(PICKER_ROW_CLEAR_AREA.to_string()),
+        BuildTool::LandWork(t) => Some(t.label().to_string()),
         BuildTool::Demolish => Some("Demolish".to_string()),
         BuildTool::Zone(_) => Some("Zone".to_string()),
         BuildTool::Building(_) | BuildTool::None => None,

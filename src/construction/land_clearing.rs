@@ -22,7 +22,7 @@ use bevy::prelude::*;
 
 use super::build_tool_authority::{ActiveBuildTool, BuildTool};
 use super::ruin::{nearest_depot, site_pile_state};
-use super::visual_authority::{ConstructionVisualRequests, FootprintTileColorKind, FootprintTileRequest};
+use super::visual_authority::ConstructionVisualRequests;
 use crate::economy::logistics::orders::{
     CargoKind, LogisticsOrderCommand, LogisticsOrderRequest, LogisticsOrderSite, LogisticsOrderSiteId,
     LogisticsOrderSimRes, LogisticsOrdersSnapshot, LogisticsOrdersSnapshotRes, OrderStatus, OwnerId, Priority, SiteId, SiteRole,
@@ -151,9 +151,31 @@ pub struct ClearAreaGhost {
 /// Every tile of the box between two corners, the far one pulled in to the largest side allowed.
 #[must_use]
 pub fn clear_box(anchor: IVec2, cursor: IVec2) -> (IVec2, IVec2) {
-    let reach = IVec2::splat(CLEAR_MAX_SIDE_TILES - 1);
+    side_box(anchor, cursor, CLEAR_MAX_SIDE_TILES)
+}
+
+fn side_box(anchor: IVec2, cursor: IVec2, side: i32) -> (IVec2, IVec2) {
+    let reach = IVec2::splat(side - 1);
     let far = cursor.clamp(anchor - reach, anchor + reach);
     (anchor.min(far), anchor.max(far))
+}
+
+/// One frame of dragging a box of at most `side` tiles each way: press sets the corner. Returns the box
+/// when it is let go.
+pub fn drag_box(
+    side: i32,
+    anchor: &mut Option<IVec2>,
+    area: &mut Option<(IVec2, IVec2)>,
+    buttons: &ButtonInput<MouseButton>,
+    cursor: &FrontMapCursor,
+) -> Option<(IVec2, IVec2)> {
+    let tile = cursor.xy.filter(|_| cursor.free).map(|xy| xy.floor().as_ivec2())?;
+    if buttons.just_pressed(MouseButton::Left) {
+        *anchor = Some(tile);
+    }
+    let marked = side_box(anchor.unwrap_or(tile), tile, side);
+    *area = Some(marked);
+    (buttons.just_released(MouseButton::Left) && anchor.take().is_some()).then_some(marked)
 }
 
 /// Tiles of a box, row by row.
@@ -203,18 +225,10 @@ pub fn clear_area_input_system(
         }
         return;
     }
-    let Some(tile) = cursor.xy.filter(|_| cursor.free).map(|xy| xy.floor().as_ivec2()) else {
-        return;
-    };
-    if buttons.just_pressed(MouseButton::Left) {
-        ghost.anchor = Some(tile);
-    }
-    let area = clear_box(ghost.anchor.unwrap_or(tile), tile);
-    if buttons.just_released(MouseButton::Left) && ghost.anchor.is_some() {
+    let marking = &mut *ghost;
+    if let Some(area) = drag_box(CLEAR_MAX_SIDE_TILES, &mut marking.anchor, &mut marking.area, &buttons, &cursor) {
         requests.write(LandClearingRequest::Start { tiles: box_tiles(area).collect(), owner: OwnerId::PLAYER });
         *ghost = ClearAreaGhost::default();
-    } else if ghost.area != Some(area) {
-        ghost.area = Some(area);
     }
 }
 
@@ -430,12 +444,7 @@ pub fn sync_land_clearing_visual_requests(
     let marks = ghost.area.into_iter().flat_map(box_tiles).map(|t| (t, if ghost.cells.contains(&t) { 1.0 } else { 0.2 }));
     let open = jobs.iter().flat_map(|j| j.remaining().iter().map(|t| (*t, 0.6)));
     for (tile, weight) in marks.chain(open) {
-        requests.footprint_tiles.push(FootprintTileRequest {
-            tile,
-            color_kind: FootprintTileColorKind::Valid,
-            weight,
-            fill_override: Some(UiRgba { a: (f32::from(MARK_RGBA.a) * weight) as u8, ..MARK_RGBA }),
-        });
+        requests.mark(tile, weight, MARK_RGBA);
     }
 }
 

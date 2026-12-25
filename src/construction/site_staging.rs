@@ -476,6 +476,12 @@ impl GroundHeights<'_> {
         self.params.is_some() && self.dense.as_ref().is_some_and(|d| !d.elevation.is_empty())
     }
 
+    /// Tiles of the map, each way.
+    #[must_use]
+    pub fn size(&self) -> UVec2 {
+        self.dense.as_ref().map_or(UVec2::ZERO, |d| UVec2::new(d.width, d.height))
+    }
+
     /// Ground height (m) of a tile.
     #[must_use]
     pub fn at(&self, t: IVec2) -> Option<f32> {

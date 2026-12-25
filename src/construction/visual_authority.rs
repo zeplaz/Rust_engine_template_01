@@ -104,6 +104,16 @@ pub struct ConstructionVisualRequests {
 }
 
 impl ConstructionVisualRequests {
+    /// Colour one tile; a lower `weight` draws it fainter.
+    pub fn mark(&mut self, tile: IVec2, weight: f32, colour: crate::gui::UiRgba) {
+        self.footprint_tiles.push(FootprintTileRequest {
+            tile,
+            color_kind: FootprintTileColorKind::Valid,
+            weight,
+            fill_override: Some(crate::gui::UiRgba { a: (f32::from(colour.a) * weight) as u8, ..colour }),
+        });
+    }
+
     pub fn clear(&mut self) {
         self.paths.clear();
         self.zone_tiles.clear();

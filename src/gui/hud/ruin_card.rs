@@ -14,6 +14,7 @@ use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
 use bevy::ui_widgets::Button;
 
+use crate::construction::land_work::{LandTool, LandWorkGhost, LAND_SIDE_TILES};
 use crate::construction::land_clearing::{ClearAreaGhost, LandClearing, LandClearingRequest, CLEAR_MAX_SIDE_TILES};
 use crate::construction::ruin::{Ruin, RuinBook, RuinClearRequest, RuinClearing};
 use crate::construction::{ActiveBuildTool, BuildTool};
@@ -130,6 +131,47 @@ pub fn clear_area_report(ghost: &ClearAreaGhost) -> HudRuinReport {
     HudRuinReport { lines, action: None }
 }
 
+/// Card lines while a machine's work is being marked.
+#[must_use]
+pub fn land_work_report(tool: LandTool, ghost: &LandWorkGhost) -> HudRuinReport {
+    let machine = tool.machine().label();
+    let mut lines = vec![format!("{} ({machine})", tool.label())];
+    if let Some(seen) = ghost.seen {
+        let by = if seen.by_hand { "by hand" } else { "with machines" };
+        lines.push(format!("Work here: {:.0} % done, {by}", seen.progress_01 * 100.0));
+        lines.push("Delete stops it; the ground moved so far stays".to_owned());
+        return HudRuinReport { lines, action: None };
+    }
+    if tool == LandTool::LoaderFill {
+        lines.push(format!("Raise by {:.1} m (PgUp / PgDn)", ghost.raise_m));
+    }
+    let Some((lo, hi)) = ghost.area.filter(|_| ghost.dragging()) else {
+        lines.push(format!("Drag a box, up to {LAND_SIDE_TILES} x {LAND_SIDE_TILES} tiles"));
+        lines.extend(ghost.refused.as_ref().map(|why| format!("Last order refused: {why}")));
+        return HudRuinReport { lines, action: None };
+    };
+    let size = hi - lo + IVec2::ONE;
+    lines.push(format!("Box: {} x {} tiles, {} to work", size.x, size.y, ghost.tiles.len()));
+    if ghost.taken > 0 {
+        lines.push(format!("{} tiles left out: built on or under water", ghost.taken));
+    }
+    if ghost.tiles.is_empty() {
+        lines.push("Nothing to do here".to_owned());
+    } else if let Some(problem) = &ghost.problem {
+        lines.push(format!("Cannot order: {problem}"));
+    } else {
+        let (dug, fill) = ghost.earth_m3();
+        lines.push(format!("Dig {dug:.0} m3, fill {fill:.0} m3"));
+        let minutes = |s: f32| (s / 60.0).max(1.0);
+        lines.push(format!("About {:.0} min; by hand {:.0} min", minutes(ghost.secs.0), minutes(ghost.secs.1)));
+        if !ghost.has_machine {
+            lines.push(format!("You have no {}: buy one at a depot, or a crew does it by hand", machine.to_lowercase()));
+        }
+        lines.push("Let go to order, right-click to cancel".to_owned());
+    }
+    HudRuinReport { lines, action: None }
+}
+
 /// Card lines for the armed tool, else the selected ruin or job (empty when neither, or it is gone).
 pub fn sync_ruin_report_system(
     mut focus: ResMut<HudRuinFocus>,
@@ -137,10 +179,16 @@ pub fn sync_ruin_report_system(
     jobs: Query<&LandClearing>,
     tool: Option<Res<ActiveBuildTool>>,
     ghost: Option<Res<ClearAreaGhost>>,
+    land: Option<Res<LandWorkGhost>>,
     mut report: ResMut<HudRuinReport>,
 ) {
+    let working = tool.as_deref().zip(land.as_deref()).and_then(|(t, g)| match t.tool {
+        BuildTool::LandWork(tool) => Some(land_work_report(tool, g)),
+        _ => None,
+    });
     let marking = ghost.filter(|_| tool.is_some_and(|t| t.tool == BuildTool::ClearLand));
     let next = match focus.ruin.map(|e| (ruins.get(e), jobs.get(e))) {
+        _ if working.is_some() => working.unwrap_or_default(),
         _ if marking.is_some() => marking.map(|g| clear_area_report(&g)).unwrap_or_default(),
         Some((Ok((ruin, clearing)), _)) => ruin_report(ruin, clearing),
         Some((_, Ok(job))) => clearing_report(job),

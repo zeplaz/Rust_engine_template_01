@@ -71,6 +71,7 @@ pub mod corridor_tool;
 pub mod corridor_link;
 pub mod lots;
 pub mod land_clearing;
+pub mod land_work;
 pub mod driveway;
 pub mod bridges;
 pub mod corridor_works;
@@ -429,7 +430,7 @@ impl Plugin for BuildPlanningPlugin {
         app.insert_resource(BuildCommandActor(owner))
             .add_plugins(SiteStageTickPlugin)
             .add_plugins(ConstructionBlastPlugin)
-            .add_plugins(dam_works::DamWorksPlugin)
+            .add_plugins((dam_works::DamWorksPlugin, land_work::LandWorkPlugin))
             .init_resource::<BuildStripState>()
             .init_resource::<ActiveBuildTool>()
             .init_resource::<site_staging::LotPlanQueue>()

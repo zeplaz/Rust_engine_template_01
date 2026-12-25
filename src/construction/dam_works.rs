@@ -30,7 +30,7 @@ use super::dam_barrier::{default_crest_m_for_kind, dam_kind_from_catalog_id, Dam
 use super::dam_site_plan::{plan_dam_site, DamSitePlan, DamSiteProblem, DamWish, PoolLimit, REACH_TILES};
 use super::preview_commit_guard::{placement_tiles, site_bounds};
 use super::site_staging::GroundHeights;
-use super::visual_authority::{ConstructionVisualRequests, FootprintTileColorKind, FootprintTileRequest};
+use super::visual_authority::ConstructionVisualRequests;
 use crate::gui::{in_simulation_or_editor, UiRgba};
 use crate::strategic::{SiteFootprint, SitePlacementValidation, TileOccupationBook};
 use crate::systems::sim_control::SimStepClock;
@@ -49,8 +49,8 @@ const LEVEL_KEY_M: f32 = 1.0;
 const PLANS_KEPT: usize = 6;
 
 const FLOOD_RGBA: UiRgba = UiRgba { r: 60, g: 130, b: 230, a: 130 };
-const RAISE_RGBA: UiRgba = UiRgba { r: 226, g: 160, b: 60, a: 190 };
-const DIG_RGBA: UiRgba = UiRgba { r: 190, g: 80, b: 60, a: 190 };
+pub(super) const RAISE_RGBA: UiRgba = UiRgba { r: 226, g: 160, b: 60, a: 190 };
+pub(super) const DIG_RGBA: UiRgba = UiRgba { r: 190, g: 80, b: 60, a: 190 };
 
 type PlanResult = Result<DamSitePlan, DamSiteProblem>;
 
@@ -412,14 +412,7 @@ pub fn sync_dam_works_visual_requests(
     dams: Query<&DamWorks>,
     mut requests: ResMut<ConstructionVisualRequests>,
 ) {
-    let mut mark = |tile: IVec2, weight: f32, colour: UiRgba| {
-        requests.footprint_tiles.push(FootprintTileRequest {
-            tile,
-            color_kind: FootprintTileColorKind::Valid,
-            weight,
-            fill_override: Some(UiRgba { a: (f32::from(colour.a) * weight) as u8, ..colour }),
-        });
-    };
+    let mut mark = |tile: IVec2, weight: f32, colour: UiRgba| requests.mark(tile, weight, colour);
     let work = |change: f32| if change > 0.0 { RAISE_RGBA } else { DIG_RGBA };
     if let Some(Ok(plan)) = view.shown() {
         for (tile, depth) in &plan.flooded {

@@ -141,6 +141,8 @@ pub enum BuildTool {
     Lot,
     /// Drag a box: crews fell what grows there and trucks take the wood to a depot.
     ClearLand,
+    /// Drag a box: a bulldozer or front loader works the ground.
+    LandWork(super::land_work::LandTool),
     Demolish,
 }
 
@@ -158,6 +160,7 @@ impl BuildTool {
             Self::Firebreak => "firebreak",
             Self::Lot => "lot",
             Self::ClearLand => "clear_land",
+            Self::LandWork(_) => "land_work",
             Self::Demolish => "demolish",
         }
     }
@@ -187,7 +190,7 @@ impl BuildTool {
             Self::Road(_) | Self::Lot => ToolContext::Roads,
             Self::Rail(_) => ToolContext::Rail,
             Self::PowerLine(_) => ToolContext::Utilities,
-            Self::Firebreak | Self::ClearLand => ToolContext::Ecology,
+            Self::Firebreak | Self::ClearLand | Self::LandWork(_) => ToolContext::Ecology,
         }
     }
 

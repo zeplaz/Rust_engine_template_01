@@ -64,7 +64,7 @@ pub fn sync_build_mode_state(
                     BuildMode::PlaceBuilding
                 }
             }
-            BuildTool::Demolish | BuildTool::Lot | BuildTool::ClearLand => BuildMode::PlaceBuilding,
+            BuildTool::Demolish | BuildTool::Lot | BuildTool::ClearLand | BuildTool::LandWork(_) => BuildMode::PlaceBuilding,
             BuildTool::None => BuildMode::None,
             BuildTool::Zone(_) => BuildMode::PlaceBuilding,
         }

@@ -45,12 +45,19 @@ Single source — context strip, picker, tray, toast — no drift
 | `picker.title.shops_logistics` | `Shops and logistics` |
 | `rail.text.shops_logistics` | `⌂ Shops and logistics` |
 | `rail.tooltip.shops_logistics` | `Shops and logistics: retail, warehouses, terminals and yards` |
-| `picker.ecology.note` | `Clear trees for building room and timber. Tree planting and earthworks come later.` |
+| `picker.ecology.note` | `Clear trees, or send a bulldozer or front loader to work the ground. Tree planting comes later.` |
 | `picker.ecology.section.land` | `Land` |
 | `picker.ecology.row.clear_area` | `Clear area` |
 | `picker.ecology.row.caption.clear_area` | `drag a box; trucks bring the timber to a depot` |
 | `picker.ecology.row.firebreak` | `Firebreak` |
 | `picker.ecology.row.caption.firebreak` | `Cleared fuel strip` |
+| `picker.ecology.section.dozer` | `Bulldozer` |
+| `picker.ecology.row.dozer_level` | `Level ground` · `drag a box; high ground fills the low` |
+| `picker.ecology.row.dozer_rubble` | `Clear rubble` · `drag a box; pushes heaps off the land` |
+| `picker.ecology.row.dozer_craters` | `Fill craters` · `drag a box; fills holes back to the old ground` |
+| `picker.ecology.section.loader` | `Front loader` |
+| `picker.ecology.row.loader_rubble` | `Move loose rubble` · `drag a box; faster on the road, slower at the heap` |
+| `picker.ecology.row.loader_fill` | `Raise ground` · `drag a box; PgUp / PgDn set the height` |
 | `picker.industry.lead` | `Place each step separately — power adds on the grid.` |
 | `picker.industry.other` | `Other industry` |
 | `picker.generic.factory` | `Generic factory` |
