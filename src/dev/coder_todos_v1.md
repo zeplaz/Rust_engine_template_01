@@ -10,7 +10,7 @@
 |:--|:--|:--|
 | 1 | Repair and flood: broken dams, buildings, bridges and roads come back; trucks survive | REPAIR-BILL, DAM-REPAIR, ROAD-REPAIR, TRUCK-FLOOD, TRUCK-STRANDED |
 | 1b | Work sites that trucks cannot reach: say why, then machines open the way | MACH-WAY, MACH-ART, MACH-MESH, MACH-FLEET, MACH-JOB, MACH-LOOK, MACH-CARD |
-| 1c | Studio: vehicle roles, parts, paint, tabs and layers in one workflow | STU-ROLE-GAME, STU-ROLE-EDIT, STU-LAYERS, STU-NAV, STU-VEH-CHECKS, STU-VEH-PARTS, STU-PLAN-LAYERS, STU-PAINT, STU-EXPORT, STU-FLOW |
+| 1c | Studio: vehicle roles, parts, paint, tabs and layers in one workflow | STU-ROLE-GAME, STU-ROLE-EDIT, STU-LAYERS, STU-NAV, STU-VEH-CHECKS, STU-VEH-PARTS, STU-PLAN-LAYERS, STU-PAINT, STU-EXPORT, STU-FLOW, STU-LINKS, STU-CATALOG |
 | 1d | Studio: one shared look in the game closes several | STUDIO-LOOK, STU-KIT-WORKSPACE, STU-VEH-EDITOR, ART-AUTHOR, APS-S1, APS-S2, APS-V1 |
 | 2 | Clicks and the first minute of a game | CLICK-OFFSET, FIRST-YARD, BASE-TIDY |
 | 3 | Frame rate | PERF-DAM, PERF-WINDOWS |
@@ -169,6 +169,8 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 89](#wave-89) - Studio: roles, layers, tabs and checks: STU-ROLE-GAME, STU-ROLE-EDIT, STU-LAYERS, STU-NAV, STU-VEH-CHECKS, STU-EXPORT
 - [Wave 90](#wave-90) - Studio: vehicle parts and plan layers: STU-VEH-PARTS, STU-PLAN-LAYERS, STU-FLOW
 - [Wave 91](#wave-91) - Studio: paint from materials: STU-PAINT
+- [Wave 92](#wave-92) - Studio: links and search: STU-LINKS
+- [Wave 93](#wave-93) - Studio: old catalogue: STU-CATALOG
 
 ## Wave 1
 
@@ -4060,6 +4062,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/presentation/vehicle_voxel_mesher.rs` → `pub fn mesh_vehicle_state(`
 - **Hard Constraints (Bevy 0.20):** Same file and seed, same shape. No generated pictures. Published only after review.
 - **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), Art. Schema, editor preview, model build and the four families carry implements. A review sheet shows each in eight directions, at rest and working, beside a truck. Player check: the operator accepts the look.
+- **Progress (2026-12-24):** Four machines drawn and reviewed; 103 vehicle tests pass on copies and the ten older vehicles are unchanged. Waiting for the operator to accept the look. Still to do: the grader blade is hard to see when small, sprite sheets, the Blender model.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_grammar
@@ -4272,5 +4275,35 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_grammar
 powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_material_workspace.py
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
+```
+
+## Wave 92
+
+### [STU-LINKS] Link related Studio pages and search them all
+- **Track:** B | **Wave:** 92 | **Status:** [OPEN] | **Depends On:** STU-NAV, STU-VEH-PARTS, STU-PAINT
+- **Subsystem Scope:** `src/render/pixel_world/equipment_kits.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/design_lab.py`, `tools/mcp/art_pipeline_suite/studio_shell.py`
+- **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs` → `pub(crate) fn box_finish<`
+- **Hard Constraints (Bevy 0.20):** Keyboard reach and readable contrast in both themes. No old page is removed without the operator's approval.
+- **Acceptance & Verification Gate:** [Main Studio and old catalogue](plan_studio_editors_v1.md#main-studio-and-old-catalogue). A test opens every link and comes back to the same item. Search finds one of each kind and opens its page.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_studio_navigation.py
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
+```
+
+## Wave 93
+
+### [STU-CATALOG] Bring the old catalogue pages up to the new Studio
+- **Track:** B | **Wave:** 93 | **Status:** [OPEN] | **Depends On:** STU-LINKS
+- **Subsystem Scope:** `src/render/pixel_world/equipment_kits.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/app.py`, `tools/mcp/art_pipeline_suite/domain_router.py`
+- **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs` → `pub(crate) fn box_finish<`
+- **Hard Constraints (Bevy 0.20):** Keyboard reach and readable contrast in both themes. No old page is removed without the operator's approval.
+- **Acceptance & Verification Gate:** [Main Studio and old catalogue](plan_studio_editors_v1.md#main-studio-and-old-catalogue). Every old page has its place, title, purpose, current look and way back. Buttons that call programs which no longer exist are gone.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_studio_windows.py
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
 ```

@@ -81,6 +81,14 @@ The file lists every role once: `(id: "cargo_light", family: "civ_truck_01", kin
 - **Layers.** Kits, vehicles and the building plan use the same layer list with show, lock and show alone. Hidden is a view setting: it is never saved into the work and never published.
 - **Links.** A material shows which walls, kits and vehicles use it. A kit or vehicle part opens its material, and Back returns to the same part.
 
+### Main Studio and old catalogue
+
+- **Every thing has one page.** A design, kit, material, vehicle, lamp or sheet opens on one page only. Every other place that names it links there and Back returns.
+- **Similar features sit together.** Finishes, wall sections and texture checks belong to Materials; parts, sheets, checks and roles to Vehicles; parts, ports and starters to Equipment kits; variants, revisions and menu placement to Designs.
+- **The old catalogue follows.** Each old page is either brought into its new tab, or restyled and linked from there with its name, purpose and way back. No page is a dead end, and no page offers a step that no longer works.
+- **Search finds all.** One search over designs, kits, materials, vehicles and lamps opens the right page.
+- Old pages are taken out only after the operator approves the [old tab review](#old-tab-review).
+
 ### Flow on every tab
 
 Each tab follows the same five steps, so an artist learns it once: **pick → edit → check → publish → see it in the game**.
@@ -123,6 +131,8 @@ Each tab follows the same five steps, so an artist learns it once: **pick → ed
 | STU-VEH-CHECKS | Promotion checks and tags move to the Vehicles page | — |
 | STU-VEH-PARTS | Parts tree with implements, pose sliders, role and check panels, copy a vehicle | MACH-ART and the pieces above |
 | STU-PAINT | Take a colour from a material; show where a material is used | STU-VEH-PARTS |
+| STU-LINKS | Links between related pages, one search, Back everywhere | STU-NAV, STU-VEH-PARTS |
+| STU-CATALOG | Old catalogue pages brought in or restyled and linked | STU-LINKS |
 | STU-PLAN-LAYERS | The layer list on the building plan | STU-LAYERS, STU-NAV |
 | STU-EXPORT | Trace and time every published file into the game; test both checks together | — |
 | STU-FLOW | Count steps and times on every tab, then remove the slow ones | STU-NAV |
