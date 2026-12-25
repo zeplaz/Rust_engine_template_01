@@ -8,8 +8,9 @@
 
 | # | Work | Tickets |
 |:--|:--|:--|
-| 1 | Repair and flood: broken dams, buildings, bridges and roads come back; trucks survive | REPAIR-BILL, DAM-REPAIR, DAM-ENDS, ROAD-REPAIR, TRUCK-FLOOD, TRUCK-STRANDED |
-| 2 | Clicks and the first minute of a game | CLICK-OFFSET, START-HITCH, FIRST-YARD, BASE-TIDY |
+| 1 | Repair and flood: broken dams, buildings, bridges and roads come back; trucks survive | REPAIR-BILL, DAM-REPAIR, ROAD-REPAIR, TRUCK-FLOOD, TRUCK-STRANDED |
+| 1b | Work sites that trucks cannot reach: say why, then machines open the way | MACH-WAY, MACH-ART, MACH-MESH, MACH-FLEET, MACH-JOB, MACH-LOOK, MACH-CARD |
+| 2 | Clicks and the first minute of a game | CLICK-OFFSET, FIRST-YARD, BASE-TIDY |
 | 3 | Frame rate | PERF-DAM, PERF-WINDOWS |
 | 4 | Small faults a player meets | FA-PAUSE, AD-6-8, PG-6, MINIMAP-FLOOD, MOTION-REST, WATER-FRAMES |
 | 5 | Yard tiers and the last truck faults | TY-TIERS, TY-LOTS, ROAD-GAME-LAB, ROADLAB-R3, VPART-TRUCKS |
@@ -159,6 +160,10 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 82](#wave-82) - Town growth: choose by need: GROW-NEED
 - [Wave 83](#wave-83) - Town growth: land, war, player control: GROW-PLACE, GROW-WAR, GROW-CONTROL
 - [Wave 84](#wave-84) - Town growth: real buildings and new streets: GROW-CATALOG, GROW-STREETS
+- [Wave 85](#wave-85) - Machines: find the way in, vehicle format, art: MACH-WAY, MACH-ART, MACH-MESH
+- [Wave 86](#wave-86) - Machines: buy, park and send: MACH-FLEET
+- [Wave 87](#wave-87) - Machines: ground jobs: MACH-JOB
+- [Wave 88](#wave-88) - Machines: look and cards: MACH-LOOK, MACH-CARD
 
 ## Wave 1
 
@@ -4023,5 +4028,99 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_skeleton
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --view voxel
+```
+
+## Wave 85
+
+### [MACH-WAY] Say what blocks a work site and plan the way in
+- **Track:** B | **Wave:** 85 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/construction/corridor_works.rs` | **Edit Scope:** `src/construction/corridor_works.rs`
+- **Contract / Entry Points:** `src/construction/corridor_works.rs` → `pub fn supply_works_bill(`
+- **New file:** `way_in.rs` in `src/construction`.
+- **Hard Constraints (Bevy 0.20):** The planner is a pure function and changes no ground. Same rule for every owner and every kind of works. No rule for one map.
+- **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), steps 2 to 4. A site without a way in names the tile and the cause within a minute, in the event list and on its card. The plan lists tiles, cut, fill and time, or says why there is none. Deep water is never filled. Play check: break the road to a repair and read the reason.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib way_in
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --charts repair,trucks_held
+```
+
+### [MACH-ART] Make a bulldozer, digger, loader and grader in the vehicle pipeline
+- **Track:** C | **Wave:** 85 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/presentation/vehicle_voxel_mesher.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp`, `assets/configs/vehicles/grammar`
+- **Contract / Entry Points:** `src/presentation/vehicle_voxel_mesher.rs` → `pub fn mesh_vehicle_state(`
+- **Hard Constraints (Bevy 0.20):** Same file and seed, same shape. No generated pictures. Published only after review.
+- **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), Art. Schema, editor preview, model build and the four families carry implements. A review sheet shows each in eight directions, at rest and working, beside a truck. Player check: the operator accepts the look.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_grammar
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --view voxel
+```
+
+### [MACH-MESH] Draw arms, blades and buckets from the vehicle file
+- **Track:** B | **Wave:** 85 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/presentation/vehicle_voxel_mesher.rs` | **Edit Scope:** `src/presentation/vehicle_voxel_mesher.rs`, `src/presentation/vehicle_grammar`
+- **Contract / Entry Points:** `src/presentation/vehicle_voxel_mesher.rs` → `pub fn mesh_vehicle_state(`
+- **Hard Constraints (Bevy 0.20):** One shared mesh with moving groups. Vehicles without implements keep the mesh they have today. Display only.
+- **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), Art. The game loads the new files, and each implement turns about its pivot with its children. An unknown parent or a loop is refused at load. Play check: existing vehicles look the same.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --view voxel
+```
+
+## Wave 86
+
+### [MACH-FLEET] Buy, park, send and call back machines
+- **Track:** B | **Wave:** 86 | **Status:** [OPEN] | **Depends On:** MACH-MESH
+- **Subsystem Scope:** `src/economy/logistics/orders/fleet_growth.rs` | **Edit Scope:** `src/economy/logistics/orders/model.rs`, `src/economy/logistics/orders/sim.rs`, `src/economy/logistics/orders/fleet_growth.rs`
+- **Contract / Entry Points:** `src/economy/logistics/orders/fleet_growth.rs` → `pub fn depot_may_build(`
+- **Hard Constraints (Bevy 0.20):** The order simulation stays the only writer of vehicles. A machine is never given cargo. Older saves load.
+- **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), Who owns what. A depot buys a machine from its stock and parks it in two bays. It drives to a job and back by road, can be lost to a flood, and is saved. Play check: buy a bulldozer and send it to a site.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib fleet_growth
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --charts logistics
+```
+
+## Wave 87
+
+### [MACH-JOB] Machines open the way to a blocked site
+- **Track:** B | **Wave:** 87 | **Status:** [OPEN] | **Depends On:** MACH-WAY, MACH-FLEET
+- **Subsystem Scope:** `src/terrain/ground_deform.rs` | **Edit Scope:** `src/construction/site_repair.rs`
+- **Contract / Entry Points:** `src/terrain/ground_deform.rs` → `pub fn drain_ground_deform_system(`
+- **New file:** `ground_jobs.rs` in `src/construction`.
+- **Hard Constraints (Bevy 0.20):** The ground queue stays the only way to change height. Work stops with pause and follows time scaling. Volume is counted.
+- **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), steps 3 to 5. A blocked site opens a job; machines or a hand crew work it off from the reachable end, and trucks follow. A lost machine leaves the job open; a save keeps its progress. Play check: break the dam and watch the repair finish.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ground_jobs
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --charts repair,trucks_held
+```
+
+## Wave 88
+
+### [MACH-LOOK] Show machines at work
+- **Track:** B | **Wave:** 88 | **Status:** [OPEN] | **Depends On:** MACH-JOB, MACH-ART
+- **Subsystem Scope:** `src/presentation/vehicle_voxel_mesher.rs` | **Edit Scope:** `src/render/pixel_world`, `src/presentation`
+- **Contract / Entry Points:** `src/presentation/vehicle_voxel_mesher.rs` → `pub fn part_pose(`
+- **Hard Constraints (Bevy 0.20):** Display only. Reduced motion holds arms still. One body per machine.
+- **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), Machines. Blade, arm and bucket move while the machine works and rest while it drives, in 3D and on the 2D map. Play check: tell the four machines apart at normal zoom.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_voxel
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --view voxel
+```
+
+### [MACH-CARD] Buy and send machines from the yard card
+- **Track:** B | **Wave:** 88 | **Status:** [OPEN] | **Depends On:** MACH-JOB
+- **Subsystem Scope:** `src/gui/hud/yard_card_section.rs` | **Edit Scope:** `src/gui/hud/yard_card_section.rs`, `src/gui/hud/repair_card_section.rs`
+- **Contract / Entry Points:** `src/gui/hud/yard_card_section.rs` → `pub fn ask_yard_extensions_system(`
+- **Hard Constraints (Bevy 0.20):** The card only sends requests. Every value comes from the published summary.
+- **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), Yards and purchase. The yard card buys, sends, calls back and switches automatic sending. The site card shows what blocks it, the planned way and progress. Play check: do all of it with the keyboard.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib yard_card
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --view voxel
 ```
