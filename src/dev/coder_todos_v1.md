@@ -290,6 +290,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Evidence 2026-12-24 (second batch):** In code: key L steps a paused game once (Options, "Step while paused"). Left: the step is used up in `advance_sim_tick`, so systems that ask `should_tick()` later in the frame miss it; then the pause and step check in play.
 - **Check 2026-12-24 (read against the code):** `dbg06_single_step_advances_one_sim_second_then_refreezes` tests the clock alone; no test checks that a system reading `should_tick()` later in the frame sees the step.
 - **In review 2026-12-24 (patches read, not built):** A patch makes one step visible to the whole frame; a stepping frame is one sim step long at any speed.
+- **Evidence (2026-12-25):** Built and committed; the full library run passed for this part. One step is visible to every system in its frame (`SimControlSystemSet::LatchStep`). Left: the pause and step check in play.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib dbg06_
@@ -722,6 +723,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Acceptance & Verification Gate:** AD-6/8 landed December 9. Verify picker cycle, clear selection and edge-pill pan with one input owner. Operator assesses feel. Event-row pan belongs to FEAT-13.
 - **Check 2026-12-24 (read against the code):** `selected_track_id` is set when a pill is clicked and never cleared, so a picked track sticks. The test covers opening the lenses only. Review together with AD-11.
 - **In review 2026-12-24 (patches read, not built):** A patch clears the picked track on a second click, when the tray closes, the lenses are off or the track is gone.
+- **Evidence (2026-12-25):** Built and committed; the full library run passed for this part. The picked track clears on a second click, when the tray closes or when the track is gone. Left: the operator assesses feel.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib pill_activates_lenses
@@ -1350,6 +1352,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Acceptance & Verification Gate:** Follow plan_power_grid_v2.md. Recheck transformer fire damage over time and show the affected district name in the knockout preview. Confirm preview leaves state unchanged.
 - **Check 2026-12-24 (read against the code):** The outage count is worked out in `cut_input.rs` at the moment of the cut, so the player gets no warning before the click.
 - **In review 2026-12-24 (patches read, not built):** A patch shows the loads that would newly lose power while the Demolish tool hovers a line or pad. Fire damage stays open.
+- **Evidence (2026-12-25):** Built and committed; the full library run passed for this part. The Demolish tool shows which loads would newly lose power before the click. Left: district names, fire damage.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib node_damage
@@ -3435,6 +3438,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Evidence 2026-12-24:** Tests pass. Left: a repair seen finished in a game. A repair cannot be cancelled, and trucks on a flooded stretch stay held.
 - **Evidence 2026-12-24:** In code: a repair can be cancelled from the road card and its material goes back to the nearest depot; damage stays on its road when roads are split or merged. Left: a game check.
 - **Found 2026-12-24 (`batch_1224q`):** A fallen bridge was never rebuilt: the AI did not order it and the player has no button. Helper patches (AI order, card button) are written, not built.
+- **Evidence (2026-12-25):** Built and committed; the full library run passed for this part. A fallen bridge can be rebuilt from the road card, and AI sides order it themselves. Left: a repair and a rebuild seen finished in a game.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_repair
@@ -3524,7 +3528,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [MOTION-REST] Calm the remaining motion under Reduced motion
-- **Track:** B | **Wave:** 79 | **Status:** [OPEN] | **Depends On:** STUDIO-LOOK
+- **Track:** B | **Wave:** 79 | **Status:** [PARTIAL] | **Depends On:** STUDIO-LOOK
 - **Subsystem Scope:** `src/render/particle_domains/exhaust.rs` | **Edit Scope:** `src/render/pixel_world/plant_motion.rs`, `src/render/particle_domains/exhaust.rs`
 - **Contract / Entry Points:** `src/render/particle_domains/exhaust.rs`, `src/gui/options_reduced_motion_ui.rs` → `pub fn steady_rate(`
 - **Hard Constraints (Bevy 0.20):** Read the option, never write it. Fire, damage and warnings stay readable at rest.
@@ -3534,6 +3538,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Evidence 2026-12-24 (second batch):** In code: flames, embers and fire smoke hold still while size and density follow the fire; the option names what rests. Left: whether the fire light flickers, and a look in play.
 - **Evidence 2026-12-24 (repair batch):** In code: fire light holds steady. Still moving with the option on: burning trees (`layers.rs`, `world_map_vegetation_mesh.rs`), front line pulses (`world_map_front_mesh.rs`), cloud flicker (`cloud_sheets.rs`), heat shimmer, water twinkle. Doubt: with the option off fire lights may go dark on frames without an extract.
 - **In review 2026-12-24 (patches read, not built):** A patch holds burning trees, front pulses, cloud alpha and heat haze still. Water twinkle stays open.
+- **Evidence (2026-12-25):** Built and committed; the full library run passed for this part. Burning trees, front pulses, cloud alpha, blast dust and heat haze hold still. Left: water twinkle and a look in play.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib pixel_world
@@ -3557,7 +3562,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [MINIMAP-FLOOD] Show the flood on the minimap where it is
-- **Track:** B | **Wave:** 79 | **Status:** [OPEN] | **Depends On:** None
+- **Track:** B | **Wave:** 79 | **Status:** [PARTIAL] | **Depends On:** None
 - **Subsystem Scope:** `src/render/minimap_compositor/water.rs` | **Edit Scope:** `src/render/minimap_compositor/water.rs`
 - **Contract / Entry Points:** `src/render/minimap_compositor/water.rs` → `pub fn paint_minimap_water_system(`
 - **Hard Constraints (Bevy 0.20):** Reads the water snapshot only; no second water rule.
@@ -3568,6 +3573,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Evidence 2026-12-24 (past the breach):** `batch_1224o`, dam seed 77, dam finished at stage tick 13,279, breach between ticks 22,158 and 22,218: wrong minimap cells fell from 2,560 to 1,920 on the calm river and from 1,966 to 1,434 while the flood drains; the drawn river is 14 tiles wide for 13 (was 17). Left: the same count at the flood peak; no chart was taken there.
 - **Evidence 2026-12-24 (repair batch):** In code: the minimap water is redrawn after a rebuild or a load; before, the old water stayed until a cell changed. Left: a count at the flood peak needs a new dump value.
 - **In review 2026-12-24 (patches read, not built):** A patch records the minimap errors at the flood peak (`minimap_water_peak`).
+- **Evidence (2026-12-25):** Built and committed; the full library run passed for this part. The dump records `minimap_water_peak`. Left: its value from the running dam game.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib minimap
@@ -3683,13 +3689,14 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [AD-MASK-VIEW] Show where hills hide targets from a radar
-- **Track:** B | **Wave:** 81 | **Status:** [OPEN] | **Depends On:** None
+- **Track:** B | **Wave:** 81 | **Status:** [PARTIAL] | **Depends On:** None
 - **Found 2026-12-24 (plan sweep):** The rings show range and horizon only, so a radar behind a hill looks as good as one on top.
 - **Subsystem Scope:** `src/combat/air_defense/placement_preview.rs` | **Edit Scope:** `src/combat/air_defense/placement_preview.rs`, `src/combat/air_defense/coverage.rs`
 - **Contract / Entry Points:** `src/combat/air_defense/placement_preview.rs` → `pub fn publish_ad_placement_preview_system(`
 - **Hard Constraints (Bevy 0.20):** Use the line-of-sight test in `terrain_los.rs`; no second one. View only, the tracks do not change. Work out sectors once per tile and height, not every frame.
 - **Acceptance & Verification Gate:** [Air defence plan](plan_air_defense_v1.md), left over from AD-7. While placing a radar, and in the coverage view, land and air it cannot see behind hills is shaded. The view agrees with what the radar tracks. Play check: place a radar behind a ridge, then on it.
 - **In review 2026-12-24 (patches read, not built):** A patch hatches and outlines ground hidden by hills, with the same sight rule as the tracks. Also fixed in it: the sight cache kept one answer per patch of ground whatever the height of the target, so a hidden low missile could hide a high aircraft; and the placement ring took the map position for mast height.
+- **Evidence (2026-12-25):** Built and committed; the full library run passed for this part. Ground hidden by hills is hatched while placing a radar and in the coverage view. Left: the play check behind and on a ridge.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib air_defense
@@ -3697,13 +3704,14 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [EDIT-ROADS] Keep drawn roads when playing an edited map
-- **Track:** B | **Wave:** 81 | **Status:** [OPEN] | **Depends On:** None
+- **Track:** B | **Wave:** 81 | **Status:** [PARTIAL] | **Depends On:** None
 - **Found 2026-12-24 (plan sweep):** [Hydrology plan](plan_glacial_hydrology_v1.md) states that unbaked road markers are lost.
 - **Subsystem Scope:** `src/gui/editor/map_editor/play.rs` | **Edit Scope:** `src/gui/editor/map_editor`
 - **Contract / Entry Points:** `src/gui/editor/map_editor/play.rs` → `fn open_generated_world_in_editor(`
 - **Hard Constraints (Bevy 0.20):** Roads reach the game through the corridor funnel only. Unchanged maps give back the same world.
 - **Acceptance & Verification Gate:** Road markers drawn in the map editor and not baked are in the game after "Play this map", or the player is told before starting that they will be left out. Play check: draw one road, play the map, find the road.
 - **In review 2026-12-24 (patches read, not built):** A patch lays the road markers of a loaded map when it is played, without a bill, and reports stretches that cannot be laid. Left: the editor has no way to place a marker (`place_road_marker` has no caller) or to bake, so the play check needs that tool first. All markers of a map join into one line.
+- **Evidence (2026-12-25):** Built and committed; the full library run passed for this part. Loaded road markers are laid when the map is played. Left: a way to place a marker in the editor, then the play check.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib map_editor
@@ -3799,13 +3807,14 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ## Wave 85
 
 ### [MACH-WAY] Say what blocks a work site and plan the way in
-- **Track:** B | **Wave:** 85 | **Status:** [OPEN] | **Depends On:** None
+- **Track:** B | **Wave:** 85 | **Status:** [PARTIAL] | **Depends On:** None
 - **Subsystem Scope:** `src/construction/corridor_works.rs` | **Edit Scope:** `src/construction/corridor_works.rs`
 - **Contract / Entry Points:** `src/construction/corridor_works.rs` → `pub fn supply_works_bill(`
 - **New file:** `way_in.rs` in `src/construction`.
 - **Hard Constraints (Bevy 0.20):** The planner is a pure function and changes no ground. Same rule for every owner and every kind of works. No rule for one map.
 - **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), steps 2 to 4. A site without a way in names the tile and the cause within a minute, in the event list and on its card. The plan lists tiles, cut, fill and time, or says why there is none. Deep water is never filled. Play check: break the road to a repair and read the reason.
 - **Progress (2026-12-24):** Planner and detection are written and reviewed, not merged or built in the game. Run alone, the planner passes its 8 tests. A site behind water is answered in under 1 ms, an open 40-tile way in 11 ms, a site behind a cliff in 69 ms at most once per 300 order ticks. Still to do: the line on the site card, the way on the map, another drop point on reachable ground, trees in the way, and a play check.
+- **Evidence (2026-12-25):** Built and committed; the full library run passed for this part. The planner and the event line for a cut-off site are in the game. Left: the line on the site card, the way on the map, another drop point, trees in the way.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib way_in
@@ -3990,12 +3999,13 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ## Wave 90
 
 ### [STU-VEH-PARTS] Vehicle parts tree with arms and blades
-- **Track:** B | **Wave:** 90 | **Status:** [OPEN] | **Depends On:** MACH-ART, STU-ROLE-GAME, STU-ROLE-EDIT, STU-LAYERS, STU-VEH-CHECKS
+- **Track:** B | **Wave:** 90 | **Status:** [PARTIAL] | **Depends On:** MACH-ART, STU-ROLE-GAME, STU-ROLE-EDIT, STU-LAYERS, STU-VEH-CHECKS
 - **Subsystem Scope:** `src/presentation/vehicle_grammar/validate.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/vehicle_editor.py`
 - **Contract / Entry Points:** `src/presentation/vehicle_grammar/validate.rs` → `pub fn validate_vehicle_grammar(`
 - **Hard Constraints (Bevy 0.20):** Every edit can be undone. Keyboard reach and readable contrast in both themes. The Studio writes no simulation numbers.
 - **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), The artist's path. Implements can be added, edited, nested and posed. Copy a vehicle makes a new family. Role and check panels sit on the page. Player check: copy a truck, reshape it, give it a role and see it in the game.
 - **Progress (2026-12-25):** In the repo with tests, not on the page yet: copying a vehicle, the parts tree (vehicle_tree.py), drag handles (vehicle_handles.py) and the pose strip (vehicle_pose_strip.py). Being assembled now: the page itself, with the role and checks panels and one Publish. Left after that: the operator tries it in the Studio.
+- **Evidence (2026-12-25):** The new Vehicles page is in the repo (cacaed65): list, parts tree, copy, drag handles, poses, role, checks and one Publish; 269 tests pass around it. The excavator opens in about 0.4 s (aim 0.3 s). Left: 150% text size, a sweep that may leave the picture, the loader refusing a wrong family_id, unsaved role drafts named when the Studio closes, and the operator trying it.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_grammar
