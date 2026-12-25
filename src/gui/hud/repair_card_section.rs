@@ -215,6 +215,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn factory_offer_matches_the_bill_only_after_the_player_orders_repair() {
+        use crate::construction::site_repair::order_site_repairs_system;
+        use crate::strategic::{LayerType, SiteArchetype, SiteConstructionPhase};
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut world = World::new();
+        world.init_resource::<SiteRepairBook>();
+        world.init_resource::<SiteRepairQueue>();
+        let site = world
+            .spawn((
+                ConstructionSite {
+                    site_id: 7,
+                    owner: Entity::PLACEHOLDER,
+                    archetype: SiteArchetype::Factory,
+                    phase: SiteConstructionPhase::Operational,
+                    operational_readiness: 1.0,
+                },
+                SiteFootprint { tiles: vec![IVec2::ZERO, IVec2::X], layer: LayerType::Surface },
+                SiteColumnIntegrity { columns: vec![1.0, 0.5] },
+            ))
+            .id();
+        world.insert_resource(HudLogisticsFocus { tracked_entity: Some(site) });
+        let card = |focus: RepairFocus| focus.section(None).expect("focused damaged factory");
+        let (section, offer) = world.run_system_once(card).unwrap();
+        assert_eq!(section.kind, SectionKind::Offer);
+        assert!(offer.contains("Lost: 25%"), "{offer}");
+        world.run_system_once(order_site_repairs_system).unwrap();
+        assert!(world.resource::<SiteRepairBook>().for_site(site).is_none());
+
+        world.spawn((DeprecatedInteraction::Pressed, RepairCardButton { site: section.site, cancel: false }));
+        world.run_system_once(repair_card_button_system).unwrap();
+        assert!(world.resource::<SiteRepairBook>().for_site(site).is_none());
+        world.run_system_once(order_site_repairs_system).unwrap();
+        let job = world.resource::<SiteRepairBook>().for_site(site).unwrap();
+        assert_eq!(job.planned, 0.5);
+        assert!(!job.bill.is_empty());
+        assert!(offer.contains(&format!("Repair costs {}\n", price(&job.bill))), "{offer}");
+        assert_eq!(world.run_system_once(card).unwrap().0.kind, SectionKind::UnderWay);
+    }
+
+    #[test]
     fn the_offer_names_the_loss_the_price_and_the_time() {
         let rate = RepairRate { per_tile: [200.0, 80.0, 40.0, 20.0], secs_per_tile: 60.0, powerhouse_tiles: 0.0 };
         let text = offer_lines(2.0, 8, &rate);

@@ -354,11 +354,35 @@ impl DeliveredTotal {
     }
 }
 
+/// Tick of first observation of each change. Each reporter owns a separate local buffer.
+#[derive(Default)]
+pub struct DumpChanges {
+    pub(super) rows: std::collections::VecDeque<Value>,
+    last_tick: u64,
+}
+
+impl DumpChanges {
+    pub(super) fn observe(&mut self, tick: u64, sample: Value) {
+        if tick < self.last_tick {
+            self.rows.clear();
+        }
+        self.last_tick = tick;
+        if self.rows.back().is_some_and(|row| row["sample"] == sample) {
+            return;
+        }
+        if self.rows.len() == 64 {
+            self.rows.pop_front();
+        }
+        self.rows.push_back(json!({"tick": tick, "sample": sample}));
+    }
+}
+
 pub fn dump_logistics_section(
     arm: Res<SimDumpArm>,
     logistics: Option<Res<LogisticsOrdersSnapshotRes>>,
     logistics_sim: Option<Res<LogisticsOrderSimRes>>,
     mut delivered_total: Local<DeliveredTotal>,
+    mut fleet_changes: Local<DumpChanges>,
     mut dump: ResMut<SimRunDump>,
 ) {
     // Every frame, so an order is seen before it is pruned.
@@ -372,6 +396,17 @@ pub fn dump_logistics_section(
         dump.put_value("logistics", json!({ "available": false }));
         return;
     };
+    // The flood owner publishes the set, not the specific depth, current or fallen deck.
+    if let Some(s) = logistics_sim.as_ref() {
+        let waits = &s.sim.vehicle_water_wait;
+        fleet_changes.observe(arm.tick, json!({
+            "water_wait_count": waits.len(),
+            "water_wait_vehicle_ids": waits.iter().take(32).map(|id| id.0).collect::<Vec<_>>(),
+            "lost_to_fire_total": s.sim.vehicles_lost_to_fire,
+            "lost_to_flood_total": s.sim.vehicles_lost_to_flood,
+            "lost_to_blast_total": s.sim.vehicles_lost_to_blast,
+        }));
+    }
     let standing = snap.standing_lines().count();
     let one_off = snap.one_off_runs().count();
     let one_off_completed = snap
@@ -459,6 +494,7 @@ pub fn dump_logistics_section(
                 .collect::<Vec<_>>(),
             "vehicles_total": vehicles_total,
             "vehicles_busy": vehicles_busy,
+            "fleet_changes": logistics_sim.as_ref().map(|_| &fleet_changes.rows),
             "rejected_requests": snap.rejected.len(),
             "fire_delayed_trips": fire_delayed,
             "vehicles_lost_to_fire": vehicles_lost,
@@ -1543,6 +1579,21 @@ pub fn dump_voxel_camera_section(
 #[cfg(test)]
 mod delivered_total_tests {
     use super::DeliveredTotal;
+
+    #[test]
+    fn dump_changes_keep_first_observation_drop_oldest_and_reset_on_rewind() {
+        let mut history = super::DumpChanges::default();
+        for tick in 0..65 {
+            history.observe(tick, serde_json::json!({"count": tick}));
+        }
+        history.observe(80, serde_json::json!({"count": 64}));
+        assert_eq!(history.rows.len(), 64);
+        assert_eq!(history.rows[0]["tick"], 1);
+        assert_eq!(history.rows[63]["tick"], 64);
+        history.observe(70, serde_json::json!({"count": 64}));
+        assert_eq!(history.rows.len(), 1);
+        assert_eq!(history.rows[0]["tick"], 70);
+    }
 
     #[test]
     fn pruned_orders_stay_in_the_total() {

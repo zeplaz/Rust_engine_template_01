@@ -222,28 +222,32 @@ pub fn dump_construction_sites_section(
 pub fn dump_site_repairs_section(
     arm: Res<SimDumpArm>,
     book: Option<Res<crate::construction::SiteRepairBook>>,
+    mut changes: Local<super::sim_run_dump_reporters::DumpChanges>,
     mut dump: ResMut<SimRunDump>,
 ) {
     let Some(book) = book.filter(|_| arm.due) else {
         return;
     };
-    dump.put_value(
-        "site_repairs",
-        json!({
-            "under_way": book.jobs.len(),
-            "finished": book.finished_total,
-            "rows": book.jobs.iter().take(16).map(|(id, j)| json!({
-                "site_id": id,
-                "owner": j.owner.0,
-                "state": j.state.label(),
-                "closing": j.closing,
-                "planned_tiles": j.planned,
-                "restored_tiles": j.restored,
-                "delivered_ratio": j.delivered_ratio(),
-                "bill": j.bill.iter().map(|m| json!({"cargo": m.cargo, "needed": m.needed, "delivered": m.delivered})).collect::<Vec<_>>(),
-            })).collect::<Vec<_>>(),
-        }),
-    );
+    // Delivered stock is not necessarily consumed. Keep the observed bill through closure
+    // so the final dump can still show the course of a job removed from the live book.
+    let mut current = json!({
+        "under_way": book.jobs.len(),
+        "finished": book.finished_total,
+        "rows": book.jobs.iter().take(16).map(|(id, j)| json!({
+            "site_id": id,
+            "owner": j.owner.0,
+            "state": j.state.label(),
+            "closing": j.closing,
+            "planned_tiles": j.planned,
+            "restored_tiles": j.restored,
+            "progress": j.progress(),
+            "delivered_ratio": j.delivered_ratio(),
+            "bill": j.bill.iter().map(|m| json!({"cargo": m.cargo, "needed": m.needed, "delivered": m.delivered})).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+    });
+    changes.observe(arm.tick, current.clone());
+    current["changes"] = json!(changes.rows);
+    dump.put_value("site_repairs", current);
 }
 
 #[cfg(test)]
