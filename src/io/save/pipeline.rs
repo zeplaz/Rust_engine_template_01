@@ -199,6 +199,7 @@ pub fn build_incremental_save_manifest(
             overlays.extend(crate::io::save::build_street_lamps_overlay_refs());
             overlays.extend(crate::io::save::build_sim_clock_overlay_refs());
             overlays.extend(crate::io::save::build_truck_lots_overlay_refs());
+            overlays.extend(crate::io::save::build_ground_jobs_overlay_refs());
             overlays
         },
 
@@ -551,6 +552,9 @@ impl Plugin for WorldSaveSpinePlugin {
                     crate::io::save::write_street_lamps_overlay_on_save_flush,
                     crate::io::save::write_sim_clock_overlay_on_save_flush,
                     crate::io::save::write_truck_lots_overlay_on_save_flush,
+                    // After the step's earthwork, so saved progress matches what went to the ground.
+                    crate::io::save::write_ground_jobs_overlay_on_save_flush
+                        .after(crate::construction::way_in::ground_jobs::GroundJobsSet::Work),
                 )
                     .before(flush_dirty_chunk_save_queue),
             )
@@ -658,6 +662,13 @@ impl Plugin for WorldSaveSpinePlugin {
                         .before(crate::construction::site_staging::attach_depot_yard_system),
                 )
                     .chain(),
+            )
+            // Ground jobs: the load flag, like the truck lots.
+            .add_systems(
+                Update,
+                crate::io::save::restore_ground_jobs_on_play_load
+                    .after(crate::io::save::drain_play_load_pending_system)
+                    .before(crate::io::save::apply_play_hydrate_reset_b_system),
             )
             .add_message::<crate::io::save::dirty_queue::RequestWorldSaveFlush>()
 

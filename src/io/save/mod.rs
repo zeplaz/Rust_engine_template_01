@@ -20,6 +20,7 @@ mod transport_overlay;
 mod corridor_books_overlay;
 mod power_damage_overlay;
 mod road_repairs_overlay;
+mod ground_jobs_overlay;
 mod corridor_network_overlay;
 mod voxel_occupation_overlay;
 mod utility_overlay;
@@ -200,6 +201,9 @@ pub use street_lamps_overlay::{
     try_hydrate_street_lamps_on_bundle_dir, write_street_lamps_overlay_on_save_flush,
     StreetLampsHydrateState, StreetLampsOverlaySnapshot, STREET_LAMPS_OVERLAY_NAME,
     STREET_LAMPS_OVERLAY_REL_PATH,
+};
+pub use ground_jobs_overlay::{
+    build_ground_jobs_overlay_refs, restore_ground_jobs_on_play_load, write_ground_jobs_overlay_on_save_flush,
 };
 pub use truck_lots_overlay::{
     build_truck_lots_overlay_refs, read_truck_lots_on_play_load, write_truck_lots_overlay_on_save_flush,

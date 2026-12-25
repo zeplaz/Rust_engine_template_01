@@ -31,6 +31,10 @@ use crate::terrain::ground_deform::{GroundDeltaBook, GroundDeltaJournal};
 use crate::terrain::generation::WorldGenDenseTerrainCache;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
+/// The ground jobs that open a planned way (MACH-JOB).
+#[path = "ground_jobs.rs"]
+pub mod ground_jobs;
+
 /// The search looks no further than this from the drop point (tiles, each way).
 pub const WAY_IN_SEARCH_TILES: i32 = 48;
 /// Height step (m) of the levels a tile may be graded to.
@@ -562,6 +566,7 @@ pub enum WayInSet {
 
 /// Registers the resources and systems of this module.
 pub fn add_way_in(app: &mut App) {
+    ground_jobs::add_ground_jobs(app);
     app.init_resource::<WayInBlocked>()
         .init_resource::<WayInClosed>()
         .configure_sets(
