@@ -37,7 +37,7 @@ impl ReducedMotionSettings {
 
 impl OptionToggle for ReducedMotionSettings {
     const NOTE: &'static str =
-        "Holds plant plumes and fans, flames, engine smoke, flare light, warning blinks and the selection pulse still";
+        "Holds plant plumes and fans, flames, burning trees, front pulses, cloud flicker, heat haze, engine smoke, flare light, warning blinks and the selection pulse still";
 
     fn label(&self) -> &'static str {
         if self.enabled { "Reduced motion: on" } else { "Reduced motion: off" }

@@ -28,10 +28,11 @@ use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 
-use crate::gui::MainWorldCamera;
+use crate::gui::{MainWorldCamera, ReducedMotionSettings};
 use crate::render::extraction::extracted_camera_metrics::{
     ExtractedCameraMetrics, ExtractedCameraMetricsSet,
 };
+use crate::render::pixel_world::motion_still;
 use crate::systems::atmosphere::pipeline::AtmospherePipelineSet;
 use crate::systems::weather::CameraLocalWeatherSample;
 use crate::systems::weather::WEATHER_TACTICAL_PRECIP_ZOOM_ALPHA;
@@ -77,12 +78,16 @@ fn cloud_cover_alpha(cloud: f32, tactical: bool) -> f32 {
 
 /// Per-puff alpha: deck cover × layer depth fade × slow flicker (view time only).
 #[must_use]
-fn cloud_puff_alpha(cover_alpha: f32, layer: u8, speed_mul: f32, phase: f32, t: f32) -> f32 {
+fn cloud_puff_alpha(cover_alpha: f32, layer: u8, speed_mul: f32, phase: f32, t: f32, still: bool) -> f32 {
     let depth_fade = 0.55 + 0.45 * (1.0 - f32::from(layer) / 2.0);
-    let flicker = 0.82
-        + 0.18
-            * ((t * 0.22 + phase).sin() * 0.5 + 0.5)
-                .mul_add(0.6, (t * 0.11 + phase * 1.7).cos() * 0.2 + 0.5);
+    // Reduced motion holds the wave at its mean.
+    let wave = if still {
+        0.8
+    } else {
+        ((t * 0.22 + phase).sin() * 0.5 + 0.5)
+            .mul_add(0.6, (t * 0.11 + phase * 1.7).cos() * 0.2 + 0.5)
+    };
+    let flicker = 0.82 + 0.18 * wave;
     (cover_alpha * depth_fade * flicker * speed_mul.clamp(0.5, 1.1)).min(0.42)
 }
 
@@ -228,6 +233,7 @@ fn update_cloud_sheets(
     local: Res<CameraLocalWeatherSample>,
     cam: Res<ExtractedCameraMetrics>,
     time: Res<Time>,
+    motion: Option<Res<ReducedMotionSettings>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
     sheet_mats: Option<Res<WeatherCloudSheetMaterials>>,
     mut sheets: Query<(&mut WeatherCloudSheet, &mut Transform, &mut Visibility)>,
@@ -281,6 +287,7 @@ fn update_cloud_sheets(
         FIELD_HALF_H
     };
     let size_mul = if tactical { 0.62 } else { 1.0 };
+    let still = motion_still(motion.as_deref());
 
     for (mut puff, mut tf, mut vis) in &mut sheets {
         let layer_f = puff.layer as f32;
@@ -311,7 +318,7 @@ fn update_cloud_sheets(
         // Face slightly into the wind so ellipses read as streaming.
         tf.rotation = Quat::from_rotation_z(wind_dir.y.atan2(wind_dir.x) * 0.35);
 
-        let alpha = cloud_puff_alpha(cover_alpha, puff.layer, puff.speed_mul, puff.phase, t);
+        let alpha = cloud_puff_alpha(cover_alpha, puff.layer, puff.speed_mul, puff.phase, t, still);
         *vis = if alpha < 0.02 {
             Visibility::Hidden
         } else {
@@ -356,12 +363,21 @@ mod tests {
     fn rnd04_cloud_puff_alpha_fades_with_layer_depth() {
         let cover = cloud_cover_alpha(0.8, false);
         assert!(cover > 0.0);
-        let a0 = cloud_puff_alpha(cover, 0, 1.0, 0.0, 0.0);
-        let a2 = cloud_puff_alpha(cover, 2, 1.0, 0.0, 0.0);
+        let a0 = cloud_puff_alpha(cover, 0, 1.0, 0.0, 0.0, false);
+        let a2 = cloud_puff_alpha(cover, 2, 1.0, 0.0, 0.0, false);
         assert!(
             a0 > a2,
             "lower cloud layers keep higher alpha (depth fade): a0={a0} a2={a2}"
         );
         assert!(a0 <= 0.42 && a2 <= 0.42);
+    }
+
+    #[test]
+    fn reduced_motion_holds_cloud_alpha() {
+        let cover = cloud_cover_alpha(0.8, false);
+        let at = |t: f32, still: bool| cloud_puff_alpha(cover, 1, 1.0, 0.7, t, still);
+        assert_ne!(at(0.0, false), at(9.0, false), "off: the deck flickers");
+        assert_eq!(at(0.0, true), at(9.0, true));
+        assert!(at(0.0, true) > 0.0, "cover still shows");
     }
 }

@@ -413,6 +413,7 @@ fn sync_heat_shimmer_settings_values(
     frame: Res<PixelWorldCameraFrame>,
     mode: Option<Res<WorldPresentationMode>>,
     ortho: Option<Res<MainWorldCameraOrthoTrace>>,
+    motion: Option<Res<crate::gui::ReducedMotionSettings>>,
     mut pixel_q: Query<&mut HeatShimmerSettings, With<PixelWorldCamera>>,
     mut tactical_q: Query<
         &mut HeatShimmerSettings,
@@ -425,14 +426,20 @@ fn sync_heat_shimmer_settings_values(
         && ortho
             .as_ref()
             .is_some_and(|o| heat_shimmer_tactical_active(&budget, o));
+    // Reduced motion freezes the haze: the warp stays over the heat and does not move.
+    let now = if crate::render::pixel_world::motion_still(motion.as_deref()) {
+        0.0
+    } else {
+        time.elapsed_secs()
+    };
     for mut s in &mut pixel_q {
         s.intensity = budget.intensity;
-        s.time_secs = time.elapsed_secs();
+        s.time_secs = now;
         s.enabled = if pixel_on { 1.0 } else { 0.0 };
     }
     for mut s in &mut tactical_q {
         s.intensity = budget.intensity * 0.85;
-        s.time_secs = time.elapsed_secs();
+        s.time_secs = now;
         s.enabled = if tactical_on { 1.0 } else { 0.0 };
     }
 }
@@ -871,5 +878,23 @@ mod tests {
         // Env may be set in CI; just ensure construction is total.
         let _ = HeatShimmerBudget::default();
         assert_eq!(std::mem::size_of::<GpuBlastCore>(), 32);
+    }
+
+    #[test]
+    fn reduced_motion_freezes_the_shimmer_clock() {
+        let clock = |enabled: bool| {
+            let mut world = World::new();
+            world.init_resource::<Time>();
+            world.resource_mut::<Time>().advance_by(std::time::Duration::from_secs(3));
+            world.init_resource::<HeatShimmerBudget>();
+            world.init_resource::<PixelWorldCameraFrame>();
+            world.insert_resource(crate::gui::ReducedMotionSettings { enabled });
+            let cam = world.spawn((MainWorldCamera, HeatShimmerSettings::default())).id();
+            let sync = world.register_system(sync_heat_shimmer_settings_values);
+            world.run_system(sync).unwrap();
+            world.get::<HeatShimmerSettings>(cam).unwrap().time_secs
+        };
+        assert_eq!(clock(false), 3.0);
+        assert_eq!(clock(true), 0.0);
     }
 }

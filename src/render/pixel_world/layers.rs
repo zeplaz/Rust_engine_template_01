@@ -24,6 +24,7 @@ use super::camera::PixelWorldCameraFrame;
 use super::field::PixelWorldTerrainField;
 use super::instance_cull::GroundCullRect;
 use super::measure::PixelWorldMeasure;
+use super::motion_still;
 use super::power_lights::{BuildingPowerLights, PowerLightState};
 use super::terrain::MeshBuf;
 use super::tree_growth::{crown_scale, tree_material, GrowBand, ShownGrowth, TreeMaterial, TreeMesh};
@@ -36,7 +37,7 @@ use super::water_gpu::WaterSheetBound;
 use super::PIXEL_WORLD_RENDER_LAYER;
 use crate::construction::procedural::ProceduralModuleRegistry;
 use crate::construction::{derive_massing_floors, ConstructionVisualRequests, FootprintTileColorKind};
-use crate::gui::WorldPresentationMode;
+use crate::gui::{ReducedMotionSettings, WorldPresentationMode};
 use crate::render::extraction::{ProceduralModuleSceneCatalog, VegExtractRow, VegetationExtractFrame};
 use crate::render::world_map_front_mesh::FrontOverlaySources;
 use crate::render::vegetation_species::{Maturity, VegSpeciesTable};
@@ -150,7 +151,7 @@ impl Plant {
 /// band keeps a trunk and reads as a tree, not a floating cube). Live trees take tiers / trunk / colours from the
 /// species table ([`VegSpeciesTable::resolve_shape`]); every stage gets a small deterministic per-instance
 /// variation from `inst.rand` ([`Variation`]: size, lean, tint).
-fn push_tree(buf: &mut MeshBuf, table: &VegSpeciesTable, inst: &VegInstance, base: f32, k: f32) {
+fn push_tree(buf: &mut MeshBuf, table: &VegSpeciesTable, inst: &VegInstance, base: f32, k: f32, still: bool) {
     let v = Variation::of(inst.rand);
     let p = Plant { at: inst.pos, base, tint: 1.0 + v.tint };
     let kj = k * v.size;
@@ -186,7 +187,8 @@ fn push_tree(buf: &mut MeshBuf, table: &VegSpeciesTable, inst: &VegInstance, bas
         Cover::Burning => {
             let sh = fire_shape();
             let hs = sh.height / 1.6;
-            let flick = if inst.burn_phase.is_multiple_of(2) { 1.0 } else { 0.85 };
+            // Reduced motion holds every flame at full height.
+            let flick = if still || inst.burn_phase.is_multiple_of(2) { 1.0 } else { 0.85 };
             let tw = sh.trunk_width * kj;
             p.bx(buf, (0.0, 0.0), tw, tw, 0.0, 0.4 * kj * hs, [0.12, 0.09, 0.07], false);
             let off = lean(sh.crown_width, 0.6);
@@ -244,6 +246,7 @@ pub(crate) fn build_tree_chunk(
     table: &VegSpeciesTable,
     scratch: &mut Vec<(VegInstance, f32)>,
     band: GrowBand,
+    still: bool,
 ) -> TreeMesh {
     let mut out = TreeMesh::default();
     let k = crown_scale(band.lo());
@@ -257,14 +260,19 @@ pub(crate) fn build_tree_chunk(
         // what is under the surface (crowns of tall timber stay above a shallow flood). Ecology
         // decides its fate: swept stands turn Bare, drowned ones turn Dead (both via the cell
         // codes). Rivers and lakes carry no stands (`footprint_wet` on the static class).
-        push_tree(&mut out.buf, table, inst, field.ground[i], k);
+        push_tree(&mut out.buf, table, inst, field.ground[i], k, still);
         out.end_plant(inst.pos, field.ground[i], *rank);
     }
     out
 }
 
-fn tree_chunk_key(row: &VegExtractRow, band: i32, field_rev: u64) -> u64 {
-    let burn = if row.burn_active { u64::from(row.frame_index / 3) + 1 } else { 0 };
+fn tree_chunk_key(row: &VegExtractRow, band: i32, field_rev: u64, still: bool) -> u64 {
+    // Held flames ignore the burn clock; 0x100 lies past every clock step, so a toggle rebuilds.
+    let burn = match (row.burn_active, still) {
+        (false, _) => 0,
+        (true, true) => 0x100,
+        (true, false) => u64::from(row.frame_index / 3) + 1,
+    };
     mix64(
         u64::from(row.cells_rev)
             ^ u64::from(row.species_rev).wrapping_mul(0xD6E8_FEB8_6659_FD93)
@@ -282,6 +290,7 @@ pub(crate) struct VoxelCamView<'w> {
     frame: Res<'w, PixelWorldCameraFrame>,
     culling: Res<'w, super::PixelWorldCulling>,
     real: Option<Res<'w, Time<Real>>>,
+    motion: Option<Res<'w, ReducedMotionSettings>>,
 }
 
 /// CPU tree mesh publication assets and the corresponding chunk state.
@@ -326,6 +335,7 @@ pub(crate) fn sync_pixel_world_trees(
         .map(|m| m.size)
         .filter(|s| s.x > 0 && s.y > 0)
         .unwrap_or(UVec2::splat(CHUNK_TILES_SIM));
+    let still = motion_still(view.motion.as_deref());
     let dt = view.real.as_deref().map_or(0.0, Time::delta_secs);
     let (shown, band) = state.growth.follow(cam.px_per_tile, dt);
     let material = state
@@ -367,7 +377,7 @@ pub(crate) fn sync_pixel_world_trees(
     for (_, row) in wanted {
         // Trees stand on `field.ground` only: key on the ground revision. `revision` bumps on
         // every water rebuild, which re-meshed every tree chunk per water tick (flicker).
-        let key = tree_chunk_key(row, band.0, field.ground_revision);
+        let key = tree_chunk_key(row, band.0, field.ground_revision, still);
         if state.chunks.get(&row.coord).is_some_and(|s| s.key == key) {
             continue;
         }
@@ -384,6 +394,7 @@ pub(crate) fn sync_pixel_world_trees(
             &table,
             &mut state.scratch,
             band,
+            still,
         );
         measure.tree_rebuild_ms_frame += started.elapsed().as_secs_f32() * 1_000.0;
         measure.tree_rebuild_chunks_frame += 1;
@@ -3248,6 +3259,7 @@ mod tests {
             &VegSpeciesTable::default(),
             &mut scratch,
             GrowBand::of(thin_keep_fraction(px)),
+            false,
         );
         (buf, scratch.len())
     }
@@ -3255,13 +3267,13 @@ mod tests {
     #[test]
     fn burn_tick_does_not_change_key_of_unburnt_chunk() {
         let mut r = row(|_| 0);
-        let k0 = tree_chunk_key(&r, 0, 7);
+        let k0 = tree_chunk_key(&r, 0, 7, false);
         r.frame_index = 5;
-        assert_eq!(k0, tree_chunk_key(&r, 0, 7), "no burn: frame tick is ignored");
+        assert_eq!(k0, tree_chunk_key(&r, 0, 7, false), "no burn: frame tick is ignored");
         r.burn_active = true;
-        let a = tree_chunk_key(&r, 0, 7);
+        let a = tree_chunk_key(&r, 0, 7, false);
         r.frame_index = 8;
-        assert_ne!(a, tree_chunk_key(&r, 0, 7), "burning chunk animates");
+        assert_ne!(a, tree_chunk_key(&r, 0, 7, false), "burning chunk animates");
     }
 
     #[test]
@@ -3330,7 +3342,7 @@ mod tests {
         let mut scratch = Vec::new();
         let field = flat_field();
         let mut publish = |world: &mut World, prev: Option<TreeChunkSlot>, key: u64| {
-            let buf = build_tree_chunk(&r, UVec2::splat(CHUNK), &field, &table, &mut scratch, GrowBand(1));
+            let buf = build_tree_chunk(&r, UVec2::splat(CHUNK), &field, &table, &mut scratch, GrowBand(1), false);
             let mut meshes = world.remove_resource::<Assets<Mesh>>().unwrap();
             let mut queue = bevy::ecs::world::CommandQueue::default();
             let slot = {
@@ -3422,7 +3434,7 @@ mod tests {
 
     fn one(cover: Cover, rand: f32, step: u32) -> MeshBuf {
         let mut b = MeshBuf::default();
-        push_tree(&mut b, &VegSpeciesTable::default(), &stage_instance(cover, rand), 0.0, crown_scale(1.0 / (step * step) as f32));
+        push_tree(&mut b, &VegSpeciesTable::default(), &stage_instance(cover, rand), 0.0, crown_scale(1.0 / (step * step) as f32), false);
         b
     }
 
@@ -3472,6 +3484,27 @@ mod tests {
         let keep = |t: IVec2| book.cell(t.x, t.y) < MASK_DESTROYED;
         assert!(keep(IVec2::new(0, 0)));
         assert!(!keep(IVec2::new(2, 3)));
+    }
+
+    #[test]
+    fn reduced_motion_holds_voxel_flames() {
+        let flames = |phase: u8, still: bool| {
+            let mut inst = stage_instance(Cover::Burning, 0.3);
+            inst.burn_phase = phase;
+            let mut b = MeshBuf::default();
+            push_tree(&mut b, &VegSpeciesTable::default(), &inst, 0.0, 1.0, still);
+            b.positions
+        };
+        assert_ne!(flames(0, false), flames(1, false), "off: flames flicker");
+        assert_eq!(flames(0, true), flames(1, true), "on: flames hold");
+        assert_eq!(flames(1, true), flames(0, false), "held at full height");
+
+        let mut r = row(|_| 0);
+        r.burn_active = true;
+        let held = tree_chunk_key(&r, 0, 7, true);
+        assert_ne!(held, tree_chunk_key(&r, 0, 7, false), "toggling rebuilds");
+        r.frame_index = 8;
+        assert_eq!(held, tree_chunk_key(&r, 0, 7, true), "no rebuild on the burn clock");
     }
 }
 

@@ -32,7 +32,7 @@ use crate::gui::ReducedMotionSettings;
 use crate::presentation::formation_view::{body_family, living_member_set};
 use crate::presentation::vehicle_voxel_mesher::DamageLook;
 use crate::presentation::{
-    InDepotShed, ParkedHeading, TruckPresentation, TruckVoxelDraw, VehicleMeshState, VehicleVoxelMesh,
+    InDepotShed, ParkedHeading, TruckPresentation, TruckVoxelDraw, VehicleMeshState, VehicleRoleTable, VehicleVoxelMesh,
     VehicleVoxelMeshCatalog,
 };
 use crate::render::pixel_world::vehicle_draw_heading;
@@ -198,6 +198,7 @@ pub struct EngineSmokeSources<'w, 's> {
     formations: Query<'w, 's, &'static Formation>,
     members: Query<'w, 's, (Entity, &'static FormationMember, Option<&'static MemberDamage>)>,
     catalog: Option<Res<'w, VehicleVoxelMeshCatalog>>,
+    roles: Option<Res<'w, VehicleRoleTable>>,
     sim_time: Option<Res<'w, SimTimeMicros>>,
     motion: Option<Res<'w, ReducedMotionSettings>>,
 }
@@ -241,7 +242,7 @@ fn engine_anim(sim_time: Option<&SimTimeMicros>, motion: Option<&ReducedMotionSe
 /// Smoke over the exhaust of every living vehicle with a lost engine. The puffs run on sim time,
 /// so pause holds them; with reduced motion they stand still. Repair ends them.
 fn append_engine_smoke(src: &EngineSmokeSources, frame: &mut WorldFireParticleFrame) {
-    let Some(catalog) = src.catalog.as_deref() else { return };
+    let (Some(catalog), Some(roles)) = (src.catalog.as_deref(), src.roles.as_deref()) else { return };
     if !src.members.iter().any(|(.., d)| d.is_some_and(|d| DamageLook::from(d.lost).engine)) {
         return;
     }
@@ -251,7 +252,7 @@ fn append_engine_smoke(src: &EngineSmokeSources, frame: &mut WorldFireParticleFr
     for (e, member, damage) in &src.members {
         let (Some(damage), true) = (damage, living.contains(&e.to_bits())) else { continue };
         let Ok(f) = src.formations.get(member.formation) else { continue };
-        let Some(mesh) = body_family(f.kind).and_then(|id| catalog.get(id, VehicleMeshState::Empty)) else {
+        let Some(mesh) = body_family(f.kind, roles).and_then(|id| catalog.get(id, VehicleMeshState::Empty)) else {
             continue;
         };
         let ahead = member_heading(f, member, Some(damage)).normalize_or(Vec2::Y);
@@ -395,6 +396,7 @@ mod tests {
         app.add_message::<SiteDestroyed>()
             .init_resource::<Time>()
             .init_resource::<BlastDustBook>()
+            .init_resource::<VehicleRoleTable>()
             .init_resource::<WorldFireParticleFrame>()
             .add_systems(
                 Update,

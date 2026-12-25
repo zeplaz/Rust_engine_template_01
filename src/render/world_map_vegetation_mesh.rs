@@ -42,9 +42,10 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
 use crate::engine::states::BaseState;
-use crate::gui::{MainWorldCameraOrthoTrace, RttCore2dOverlayHostState, WorldPresentationMode};
+use crate::gui::{MainWorldCameraOrthoTrace, ReducedMotionSettings, RttCore2dOverlayHostState, WorldPresentationMode};
 use crate::render::extraction::extracted_camera_metrics::ExtractedCameraMetrics;
 use crate::render::extraction::{VegExtractRow, VegetationExtractFrame, VegetationExtractFrameSet};
+use crate::render::pixel_world::motion_still;
 use crate::render::pipelines::gpu_veg_quad_buffer::{
     register_veg_quad_instance_storage_upload, GpuVegQuadInstance, VegGpuQuadFrame,
 };
@@ -1255,6 +1256,7 @@ pub(crate) fn sample_world_map_vegetation(
     table: Res<VegSpeciesTable>,
     trace: Option<Res<MainWorldCameraOrthoTrace>>,
     matrices: Query<&ChunkCellMatrix>,
+    motion: Option<Res<ReducedMotionSettings>>,
     mut veg: ResMut<VegetationInstanceFrame>,
     mut state: Local<SampleState>,
 ) {
@@ -1284,15 +1286,22 @@ pub(crate) fn sample_world_map_vegetation(
     } else {
         chunk_window_snapped(trace, chunk)
     };
-    let sample_key = mix64(state.content_hash ^ (lod as u64) ^ sample_window_key(window));
+    let still = motion_still(motion.as_deref());
+    let sample_key = mix64(state.content_hash ^ (lod as u64) ^ sample_window_key(window) ^ (u64::from(still) << 62));
     if state.sample_key == Some(sample_key) {
         return;
     }
     state.sample_key = Some(sample_key);
     // Plant geometry is not built here: the GPU path packs quads from the cached instances and the
     // no-host fallback meshes the filtered subset. Only Wash block geometry comes back.
-    let (geo, used_lod, instances) =
+    let (geo, used_lod, mut instances) =
         build_vegetation_geometry_impl(&frame.rows, chunk, lod, window, &table, false);
+    if still {
+        // One middle phase for every burning tree: full flame colour, no flicker.
+        for inst in &mut instances {
+            inst.burn_phase = 1;
+        }
+    }
     veg.instances = instances;
     veg.revision = veg.revision.wrapping_add(1);
     veg.lod = Some(used_lod);
@@ -2121,5 +2130,26 @@ mod tests {
         assert_eq!(app.world().resource::<VegetationInstanceFrame>().lod, Some(VegLod::Fine));
         assert!(!app.world().resource::<VegGpuQuadFrame>().quads.is_empty());
         assert_eq!(layer_vis(&mut app), vec![Visibility::Hidden], "GPU path active: Mesh2d hidden");
+    }
+
+    #[test]
+    fn reduced_motion_holds_flat_flames() {
+        let phases = |enabled: bool| {
+            let mut burning = with_cells(known_rows().remove(0), CHUNK_TILES_SIM, |_, _| CELL_BURNING);
+            burning.coord = IVec2::ZERO;
+            let mut world = World::new();
+            world.insert_resource(State::new(BaseState::Simulation));
+            world.insert_resource(VegSpeciesTable::default());
+            world.insert_resource(VegetationExtractFrame { rows: vec![burning], ..Default::default() });
+            world.insert_resource(veg_trace(14.0));
+            world.insert_resource(ReducedMotionSettings { enabled });
+            world.init_resource::<VegetationInstanceFrame>();
+            let sample = world.register_system(sample_world_map_vegetation);
+            world.run_system(sample).unwrap();
+            let veg = world.resource::<VegetationInstanceFrame>();
+            veg.instances.iter().map(|i| i.burn_phase).collect::<std::collections::BTreeSet<u8>>()
+        };
+        assert!(phases(false).len() > 1, "off: sites differ and flicker");
+        assert_eq!(phases(true).into_iter().collect::<Vec<_>>(), vec![1]);
     }
 }
