@@ -3610,6 +3610,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Evidence 2026-12-23:** Recorded and seen filled in round `20261223_193800`: wall water, yard occupancy, trucks over time, units delivered in total. Open: `ai_road_actions` recorded no requests although AI links exist, so they do not come through `CorridorLinkRequest` (RD-8 stays unproven); a damaged but standing site has no recorded cause.
 - **Evidence 2026-12-23 (batch):** In code: the dump has AI road action links, the fire stage of a site and AI plant spots. Left: no owner publishes the cause of standing damage.
 - **Check 2026-12-24 (read against the code):** The causes of site damage are in the dump now (`sim_run_dump_construction.rs`). Left: a run with AI road requests and their bills; that belongs to RD-8.
+- **Found 2026-12-24 (chart review):** The flow through a gap of collapsed columns is not recorded: `breach_flow_m3s` holds scripted breaches only. Also missing: material used, start and course of a repair, when each truck was lost, and why it waits for water.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib sim_run_dump
