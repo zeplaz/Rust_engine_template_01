@@ -1,0 +1,581 @@
+"""The "New art" window: look at staged sheets beside the game's, then accept or reject them.
+
+All reading, deciding and undoing is in ``rust_engine_mcp.sheet_review``; this is the window over it.
+Pictures are read on a worker thread and drawn on the Tk thread.
+"""
+from __future__ import annotations
+
+import tkinter as tk
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from PIL import Image, ImageTk
+
+from rust_engine_mcp import sheet_review as sr
+
+from . import aps_theme as theme
+from .aps_tk import themed_text
+from .studio_shell import follow_popup_rules
+
+SIZE = (1240, 640)  # fits a 1280x720 screen
+LIST_PX, SIDE_PX = 230, 290  # at 100 percent text
+SMALL_PX_PER_M = 5  # about the size of a vehicle while playing
+GROUNDS = {"dark": ("#3d4438", "#f2f2ee"), "light": ("#c9c3ac", "#1d1d1b")}  # ground, ink on it
+STATE_COLOURS = {sr.WAITING: "COLOR_ACCENT", sr.IN_GAME: "COLOR_PASS", sr.ACCEPTED: "COLOR_WARN",
+                 sr.REJECTED: "COLOR_FAIL", sr.OUT_OF_DATE: "COLOR_WARN"}
+
+
+def new_art_button(parent, make_button, root: Path | None = None) -> tk.Button:
+    """A "New art (n waiting)" button for a Studio page. ``make_button(parent, title, action)``."""
+    def title() -> str:
+        try:
+            count = sr.waiting_count(root)
+        except (OSError, ValueError, KeyError):
+            return "New art"
+        return f"New art ({count} waiting)" if count else "New art"
+
+    def refresh() -> None:
+        if button.winfo_exists():
+            button.configure(text=title())
+
+    button = make_button(parent, title(), lambda: open_review(button, root=root, on_change=refresh))
+    return button
+
+
+def open_review(parent: tk.Misc, *, root: Path | None = None, on_change=None) -> "ReviewWindow":
+    """Open the window, or bring the open one forward."""
+    top = parent.winfo_toplevel()
+    window = getattr(top, "_sheet_review", None)
+    if window is not None and window.winfo_exists():
+        window.lift()
+        window.items_box.focus_set()
+        return window
+    window = top._sheet_review = ReviewWindow(top, root=root, on_change=on_change)
+    return window
+
+
+class ReviewWindow(tk.Toplevel):
+    def __init__(self, owner, *, root: Path | None = None, on_change=None):
+        super().__init__(owner)
+        self.title("New art")
+        self.configure(bg=theme.COLOR_PANEL_BG)
+        self.transient(owner)
+        self.root_dir, self.on_change = root, on_change or (lambda: None)
+        # Undo outlives the window: closing it must not strand an accept.
+        if not hasattr(owner, "_sheet_review_undo"):
+            owner._sheet_review_undo = []
+        self.history: list[sr.Step] = owner._sheet_review_undo
+        self.unit = max(1.0, self.winfo_fpixels("1i") / 96)
+        self.items, self.skipped, self.item, self.version = [], [], None, None
+        self.load = tk.StringVar(self, "empty")
+        self.light = tk.StringVar(self, "midday")
+        self.ground = tk.StringVar(self, "dark")
+        self.choice = tk.StringVar(self)
+        self.confirming = False
+        self.pool = ThreadPoolExecutor(max_workers=1)
+        self.jobs: dict = {}  # key -> future
+        self.pictures: dict = {}  # what the worker has read
+        self.thumbs, self.photos = {}, []
+        self.poll_job = self.draw_job = None
+        self._build()
+        self.bind("<Escape>", lambda _e: (self.escape(), "break")[1])
+        for keys, step in (("<Up> <Left>", -1), ("<Down> <Right>", 1)):
+            for key in keys.split():
+                self.bind(key, lambda e, s=step: self.arrow(e, s))
+        self.bind("<Destroy>", lambda e: e.widget is self and self._stop(), add="+")
+        self.refresh()
+        first = next((i for i in self.items if i.state == sr.WAITING), self.items[0] if self.items else None)
+        self.select(first)
+        follow_popup_rules(self, focus=self.items_box, size=SIZE)
+
+    # ---- building --------------------------------------------------------------------
+
+    def button(self, parent, title, action, *, primary=False):
+        button = tk.Button(
+            parent, text=title, command=action, relief="flat", bd=0, padx=10, pady=4, font=theme.FONT_UI,
+            cursor="hand2", takefocus=1, bg=theme.COLOR_ACCENT if primary else theme.COLOR_SELECT_BG,
+            fg=theme.COLOR_PANEL_BG if primary else theme.COLOR_TEXT_BODY,
+            activebackground=theme.COLOR_SELECT_ACTIVE, activeforeground=theme.COLOR_TEXT_BODY,
+            disabledforeground=theme.COLOR_TEXT_HINT, highlightthickness=2,
+            highlightbackground=theme.COLOR_PANEL_BG, highlightcolor=theme.COLOR_ACCENT)
+        button.bind("<Return>", lambda _e: button.invoke())
+        return button
+
+    def label(self, parent, text="", *, font=None, colour=None, **kw):
+        return tk.Label(parent, text=text, bg=parent.cget("bg"), fg=colour or theme.COLOR_TEXT_BODY,
+                        font=font or theme.FONT_UI, anchor="w", justify="left", **kw)
+
+    def toggles(self, parent, variable, choices, command):
+        group = tk.Frame(parent, bg=theme.COLOR_PANEL_BG)
+        for value, title in choices:
+            made = tk.Radiobutton(
+                group, text=title, value=value, variable=variable, command=command, indicatoron=False, bd=0,
+                padx=8, pady=3, font=theme.FONT_UI, bg=theme.COLOR_INPUT_BG, fg=theme.COLOR_TEXT_BODY,
+                selectcolor=theme.COLOR_SELECT_ACTIVE, activebackground=theme.COLOR_SELECT_BG,
+                activeforeground=theme.COLOR_TEXT_BODY, highlightthickness=2,
+                highlightbackground=theme.COLOR_PANEL_BG, highlightcolor=theme.COLOR_ACCENT)
+            made.bind("<Return>", lambda e: e.widget.invoke())
+            made.pack(side="left")
+        return group
+
+    def _build(self):
+        grow = min(self.unit, 1.25)
+        bg = theme.COLOR_PANEL_BG
+
+        left = tk.Frame(self, bg=bg, width=round(LIST_PX * grow), padx=8, pady=8)
+        left.pack(side="left", fill="y")
+        left.pack_propagate(False)
+        self.count = self.label(left, font=theme.FONT_SECTION)
+        self.count.pack(fill="x", pady=(0, 4))
+        steps = tk.Frame(left, bg=bg)
+        steps.pack(side="bottom", fill="x", pady=(4, 0))
+        self.previous = self.button(steps, "◀ Previous", lambda: self.move(-1))
+        self.next = self.button(steps, "Next ▶", lambda: self.move(1))
+        self.previous.pack(side="left", expand=True, fill="x", padx=(0, 2))
+        self.next.pack(side="left", expand=True, fill="x", padx=(2, 0))
+        self.left_out = self.label(left, font=theme.FONT_SMALL, colour=theme.COLOR_TEXT_HINT,
+                                   wraplength=round((LIST_PX - 20) * grow))
+        self.left_out.pack(side="bottom", fill="x", pady=(4, 0))
+        self.items_box = tk.Canvas(left, bg=theme.COLOR_INPUT_BG, takefocus=1, highlightthickness=2,
+                                   highlightbackground=theme.COLOR_OUTLINE, highlightcolor=theme.COLOR_ACCENT)
+        self.items_box.pack(fill="both", expand=True)
+        self.items_box.bind("<Button-1>", self.click_list)
+        self.items_box.bind("<MouseWheel>", lambda e: self.items_box.yview_scroll(-e.delta // 120, "units"))
+        self.items_box.bind("<Configure>", lambda _e: self.draw_list())
+
+        right = tk.Frame(self, bg=bg, width=round(SIDE_PX * grow), padx=8, pady=8)
+        right.pack(side="right", fill="y")
+        right.pack_propagate(False)
+        wrap = round((SIDE_PX - 20) * grow)
+        self.name = self.label(right, font=theme.FONT_TITLE, wraplength=wrap)
+        self.name.pack(fill="x")
+        self.state = self.label(right, font=theme.FONT_SECTION, wraplength=wrap)
+        self.state.pack(fill="x")
+        self.said = self.label(right, font=theme.FONT_SMALL, wraplength=wrap)  # what the last press did
+        self.said.pack(side="bottom", fill="x", pady=(4, 0))
+        self.undo_button = self.button(right, "Undo", self.press_undo)
+        self.undo_button.pack(side="bottom", fill="x", pady=(4, 0))
+        self.choices = tk.Frame(right, bg=bg)
+        self.choices.pack(side="bottom", fill="x", pady=(6, 0))
+        self.accept_button = self.button(self.choices, "Accept", self.press_accept, primary=True)
+        self.reject_button = self.button(self.choices, "Reject", self.press_reject)
+        self.confirm_button = self.button(self.choices, "Put it in the game", self.press_confirm, primary=True)
+        self.cancel_button = self.button(self.choices, "Cancel", self.cancel_confirm)
+        self.note = themed_text(right, height=3, width=10, wrap="word", font=theme.FONT_UI, undo=True,
+                                highlightthickness=2, bg=theme.COLOR_INPUT_BG)
+        self.note.pack(side="bottom", fill="x")
+        self.note.bind("<Tab>", lambda e: (e.widget.tk_focusNext().focus_set(), "break")[1])
+        self.label(right, "Note (optional)", font=theme.FONT_SMALL).pack(side="bottom", fill="x", pady=(6, 0))
+        self.info = themed_text(right, height=4, width=10, wrap="word", font=theme.FONT_UI, takefocus=0,
+                                bg=bg, highlightthickness=0, padx=0, pady=4)
+        self.info.pack(fill="both", expand=True)
+
+        middle = tk.Frame(self, bg=bg, pady=8)
+        middle.pack(side="left", fill="both", expand=True)
+        first = tk.Frame(middle, bg=bg)
+        first.pack(fill="x")
+        self.toggles(first, self.light, (("midday", "Day"), ("night", "Night")), self.show).pack(side="left")
+        self.toggles(first, self.load, (("empty", "Empty"), ("full", "Loaded")), self.show).pack(side="left", padx=8)
+        second = tk.Frame(middle, bg=bg)
+        second.pack(fill="x", pady=(4, 4))
+        self.toggles(second, self.ground, (("dark", "Dark ground"), ("light", "Light ground")),
+                     self.draw).pack(side="left")
+        self.versions = tk.Frame(second, bg=bg)
+        self.versions.pack(side="left", padx=8)
+        self.load_note = self.label(middle, font=theme.FONT_SMALL, colour=theme.COLOR_TEXT_HINT)
+        self.load_note.pack(side="bottom", fill="x")
+        self.canvas = tk.Canvas(middle, highlightthickness=0, bg=GROUNDS["dark"][0])
+        self.canvas.pack(fill="both", expand=True)
+        self.canvas.bind("<Configure>", lambda _e: self.draw_soon())
+
+    # ---- the list ----------------------------------------------------------------------
+
+    def refresh(self):
+        try:
+            self.items, self.skipped = sr.scan(self.root_dir)
+        except (OSError, ValueError, KeyError) as error:
+            self.items, self.skipped = [], []
+            self.said.configure(text=str(error), fg=theme.COLOR_FAIL)
+        waiting = sum(i.state == sr.WAITING for i in self.items)
+        self.count.configure(text=f"{waiting} waiting" if waiting else "Nothing is waiting")
+        self.left_out.configure(text="")
+        if self.skipped:  # one line per reason, so a long list stays short
+            reasons: dict[str, list[str]] = {}
+            for name, reason in self.skipped:
+                reasons.setdefault(reason, []).append(name)
+            lines = [f"{', '.join(names[:3])}{' and more' if len(names) > 3 else ''}: {reason}"
+                     for reason, names in list(reasons.items())[:3]]
+            self.left_out.configure(text="Not shown\n" + "\n".join(lines))
+        for item in self.items:
+            version = item.versions[0]
+            self.fetch(("thumb", version.key, version.sheets_sha), self.read_thumb, version)
+        self.draw_list()
+
+    @staticmethod
+    def read_thumb(version):
+        return sr.new_cells(version, "empty", "midday")[0][1]
+
+    def row_px(self) -> int:
+        return round(52 * self.unit)
+
+    def draw_list(self):
+        box, high, side = self.items_box, self.row_px(), round(46 * self.unit)
+        box.delete("all")
+        width = max(box.winfo_width(), round((LIST_PX - 20) * min(self.unit, 1.25)))
+        for n, item in enumerate(self.items):
+            top = n * high
+            if self.item is not None and item.family == self.item.family:
+                box.create_rectangle(0, top, width, top + high, fill=theme.COLOR_SELECT_ACTIVE, width=0)
+            key = ("thumb", item.versions[0].key, item.versions[0].sheets_sha)
+            picture = self.pictures.get(key)
+            if picture is not None:
+                if (key, side) not in self.thumbs:
+                    self.thumbs[key, side] = ImageTk.PhotoImage(picture.resize((side, side), Image.Resampling.LANCZOS))
+                box.create_image(4 + side // 2, top + high // 2, image=self.thumbs[key, side])
+            x = side + 10
+            box.create_text(x, top + high // 2, text=item.name, anchor="sw", fill=theme.COLOR_TEXT_BODY,
+                            font=theme.FONT_UI_BOLD)
+            words = sr.STATE_WORDS[item.state].replace(", not in the game yet", ", not in game")
+            box.create_text(x, top + high // 2, text=words, anchor="nw",
+                            fill=theme.COLOR_TEXT_BODY, font=theme.FONT_SMALL)
+        box.configure(scrollregion=(0, 0, width, len(self.items) * high), yscrollincrement=high)
+
+    def click_list(self, event):
+        self.items_box.focus_set()
+        index = int(self.items_box.canvasy(event.y)) // self.row_px()
+        if 0 <= index < len(self.items):
+            self.select(self.items[index])
+
+    def arrow(self, event, step):
+        if event.widget is self.note:  # the arrows move the text cursor there
+            return None
+        self.move(step)
+        return "break"
+
+    def move(self, step):
+        if not self.items:
+            return
+        at = next((n for n, i in enumerate(self.items) if self.item and i.family == self.item.family), 0)
+        self.select(self.items[max(0, min(len(self.items) - 1, at + step))])
+
+    def _see_selected(self):
+        total, high = len(self.items) * self.row_px(), self.items_box.winfo_height()
+        if not self.item or total <= high or high <= 1:
+            return
+        at = next(n for n, i in enumerate(self.items) if i.family == self.item.family)
+        top, bottom = self.items_box.yview()
+        if at * self.row_px() < top * total:
+            self.items_box.yview_moveto(at * self.row_px() / total)
+        elif (at + 1) * self.row_px() > bottom * total:
+            self.items_box.yview_moveto(((at + 1) * self.row_px() - high) / total)
+
+    # ---- the chosen vehicle ------------------------------------------------------------
+
+    def select(self, item, key: str | None = None):
+        self.item = item
+        self.confirming = False
+        self.version = None if item is None else next((v for v in item.versions if v.key == key), item.first())
+        for child in self.versions.winfo_children():
+            child.destroy()
+        if self.version is not None:
+            self.choice.set(self.version.key)
+            if len(item.versions) > 1:
+                choices = [(v.key, f"Trial: {v.trial.replace('_', ' ')}" if v.trial else "As drawn")
+                           for v in item.versions]
+                self.toggles(self.versions, self.choice, choices,
+                             lambda: self.select(self.item, self.choice.get())).pack()
+        self.note.delete("1.0", "end")
+        if self.version is not None:
+            self.note.insert("1.0", self.version.note)
+        self.note.edit_reset()
+        self.draw_list()
+        self._see_selected()
+        self.draw_side()
+        self.show()
+
+    def say(self, info: str):
+        self.info.configure(state="normal")
+        self.info.delete("1.0", "end")
+        self.info.insert("1.0", info)
+        self.info.configure(state="disabled")
+
+    def draw_side(self):
+        version = self.version
+        for button in (self.accept_button, self.reject_button, self.confirm_button, self.cancel_button):
+            button.pack_forget()
+        self.undo_button.configure(state="normal" if self.history else "disabled",
+                                   text=f"Undo {self.history[-1].title}" if self.history else "Undo")
+        if version is None:
+            self.name.configure(text="No staged art")
+            self.state.configure(text="")
+            self.say("Sheets appear here after they are drawn into staging.")
+            return
+        self.name.configure(text=self.item.name)
+        self.state.configure(text=sr.STATE_WORDS[version.state],
+                             fg=getattr(theme, STATE_COLOURS[version.state]))
+        if self.confirming:
+            lines = sr.changes(version, self.root_dir)
+            self.say("Accept will change the game:\n\n" + "\n\n".join(f"• {line}" for line in lines)
+                     + "\n\nThe game shows it after a restart. Undo puts these files back.")
+            self.confirm_button.pack(side="left", expand=True, fill="x", padx=(0, 2))
+            self.cancel_button.pack(side="left", padx=(2, 0))
+            return
+        self.accept_button.pack(side="left", expand=True, fill="x", padx=(0, 2))
+        self.reject_button.pack(side="left", expand=True, fill="x", padx=(2, 0))
+        self.accept_button.configure(state="disabled" if version.state == sr.OUT_OF_DATE else "normal")
+        try:
+            needed = "" if version.state == sr.IN_GAME else sr.blocker(version, self.root_dir)
+        except (OSError, ValueError, KeyError) as error:
+            needed = str(error)
+        if version.state == sr.IN_GAME:
+            self.say("The game already draws these pictures.")
+        elif version.state == sr.OUT_OF_DATE:
+            self.say(needed)
+        elif needed:
+            self.say(f"Accept records your choice only; the game does not change.\n\n{needed}")
+        else:
+            self.say("Accept shows what will change in the game before anything is written.\n\n"
+                     "Reject keeps the pictures and records your note.")
+
+    # ---- decisions ---------------------------------------------------------------------
+
+    def _decide(self, action):
+        try:
+            said = action()
+        except (OSError, ValueError, KeyError) as error:
+            self.confirming = False
+            self.refresh()
+            self.select(self._find(self.item), self.version.key if self.version else None)
+            self.said.configure(text=str(error), fg=theme.COLOR_FAIL)
+            return False
+        self.said.configure(text=said, fg=theme.COLOR_TEXT_BODY)
+        return True
+
+    def _find(self, item):
+        return next((i for i in self.items if item is not None and i.family == item.family),
+                    self.items[0] if self.items else None)
+
+    def _advance(self, before: list[str]):
+        """After a decision: the next waiting vehicle in the order the list had when it was made."""
+        current = self.item.family
+        self.refresh()
+        self.on_change()
+        by_family = {i.family: i for i in self.items}
+        at = before.index(current)
+        following = next((by_family[f] for f in before[at:] + before[:at]
+                          if f in by_family and by_family[f].state == sr.WAITING), None)
+        self.select(following or by_family.get(current))
+        self.items_box.focus_set()
+
+    def press_accept(self):
+        version = self.version
+        if version is None or version.state == sr.OUT_OF_DATE:
+            return
+        try:
+            installs = version.state != sr.IN_GAME and not sr.blocker(version, self.root_dir) \
+                and bool(sr.changes(version, self.root_dir))
+        except (OSError, ValueError, KeyError) as error:
+            self.said.configure(text=str(error), fg=theme.COLOR_FAIL)
+            return
+        if not installs:  # nothing in the game changes, so there is nothing to confirm
+            self.press_confirm()
+            return
+        self.confirming = True
+        self.draw_side()
+        self.confirm_button.focus_set()
+
+    def press_confirm(self):
+        before = [i.family for i in self.items]
+
+        def action():
+            step, needed = sr.accept(self.item, self.version, self.note.get("1.0", "end"), self.root_dir)
+            self.history.append(step)
+            if needed:
+                return f"{self.item.name}: choice recorded, the game is unchanged. {needed}"
+            return f"{self.item.name} is in the game. It shows after the game is restarted."
+
+        if self._decide(action):
+            self._advance(before)
+
+    def press_reject(self):
+        if self.version is None:
+            return
+        before = [i.family for i in self.items]
+        still = self.version.state == sr.IN_GAME
+
+        def action():
+            self.history.append(sr.reject(self.item, self.version, self.note.get("1.0", "end")))
+            return (f"{self.item.name} rejected. The pictures are kept."
+                    + (" The game still draws them; Undo of the accept removes them." if still else ""))
+
+        if self._decide(action):
+            self._advance(before)
+
+    def cancel_confirm(self):
+        self.confirming = False
+        self.draw_side()
+        self.accept_button.focus_set()
+
+    def press_undo(self):
+        if not self.history:
+            return
+        step = self.history[-1]
+
+        def action():
+            sr.undo(step)
+            self.history.pop()
+            return f"Undone: {step.title}."
+
+        if self._decide(action):
+            self.refresh()
+            self.on_change()
+            family = next((i for i in self.items if any(v.key == step.key for v in i.versions)), None)
+            self.select(family, step.key)
+            self.items_box.focus_set()
+
+    def escape(self):
+        if self.confirming:
+            self.cancel_confirm()
+        else:
+            self.destroy()
+
+    # ---- pictures ------------------------------------------------------------------------
+
+    def fetch(self, key, read, *args):
+        if key in self.pictures or key in self.jobs:
+            return
+        self.jobs[key] = self.pool.submit(read, *args)
+        if self.poll_job is None:
+            self.poll_job = self.after(15, self.poll)
+
+    def poll(self):
+        self.poll_job = None
+        done = [key for key, job in self.jobs.items() if job.done()]
+        for key in done:
+            job = self.jobs.pop(key)
+            self.pictures[key] = None if job.exception() else job.result()
+        if done:
+            self.draw_list()
+            self.draw_soon()
+        if self.jobs:
+            self.poll_job = self.after(15, self.poll)
+
+    @property
+    def busy(self) -> bool:
+        return bool(self.jobs) or self.draw_job is not None
+
+    def view_key(self):
+        v = self.version
+        return ("view", v.key, v.sheets_sha, v.state, self.load.get(), self.light.get())
+
+    def read_view(self, version, load, light):
+        new, own = sr.new_cells(version, load, light)
+        shape = sr.shape_path(version, self.root_dir or sr.repo_root())
+        now = sr.game_cells(version.family, load, light, self.root_dir)
+        truck = sr.game_cells(sr.TRUCK, "empty", light, self.root_dir)
+        return dict(new=new, own=own, now=now, truck=truck[2] if truck else None,
+                    new_m=sr.metres(version.family, shape=shape), now_m=sr.metres(version.family, self.root_dir),
+                    truck_m=sr.metres(sr.TRUCK, self.root_dir))
+
+    def show(self):
+        if self.version is not None:
+            self.fetch(self.view_key(), self.read_view, self.version, self.load.get(), self.light.get())
+        self.draw_soon()
+
+    def draw_soon(self):
+        if self.draw_job is None:
+            self.draw_job = self.after_idle(self.draw)
+
+    def draw(self):
+        if self.draw_job is not None:
+            self.after_cancel(self.draw_job)
+            self.draw_job = None
+        canvas = self.canvas
+        ground, ink = GROUNDS[self.ground.get()]
+        canvas.delete("all")
+        canvas.configure(bg=ground)
+        self.photos = []
+        view = self.pictures.get(self.view_key()) if self.version is not None else None
+        width, height = canvas.winfo_width(), canvas.winfo_height()
+        if view is None:
+            failed = self.version is not None and self.view_key() in self.pictures
+            text = "" if self.version is None else \
+                "These pictures cannot be read." if failed else "Reading pictures…"
+            canvas.create_text(width // 2, height // 2, text=text, fill=ink, font=theme.FONT_UI)
+            self.load_note.configure(text="")
+            return
+        self.load_note.configure(text="" if view["own"] else
+                                 "These sheets have no loaded picture: the game shows the empty one.")
+
+        def words(x, y, text, anchor="nw", bold=False, **kw):
+            canvas.create_text(x, y, text=text, anchor=anchor, fill=ink,
+                               font=theme.FONT_UI_BOLD if bold else theme.FONT_SMALL, **kw)
+
+        def place(cell, x, y, side):
+            photo = ImageTk.PhotoImage(cell.resize((max(1, side), max(1, side)), Image.Resampling.LANCZOS))
+            self.photos.append(photo)
+            canvas.create_image(x, y, image=photo)
+
+        head = round(20 * self.unit)
+        widest = max(view["new_m"], view["now_m"], view["truck_m"])
+        small_ppm = SMALL_PX_PER_M * self.unit
+        small_row = max(round(widest * small_ppm * .6), head)
+        strip = 2 * small_row + head + 8
+        big_h = height - strip
+
+        # The arrangement that draws the vehicles largest: New and Now side by side or one over the other.
+        # With nothing in the game yet, the new sheet has the whole area.
+        panels = [("New", view["new"], view["new_m"])]
+        if view["now"] is not None:
+            panels.append(("In the game now", view["now"], view["now_m"]))
+        best = (0,)
+        for across in (True, False):
+            for columns in (2, 4, 8):
+                beside = len(panels) if across else 1
+                under = len(panels) // beside
+                wide = columns * beside + 1  # one more column for the truck
+                side = min((width - 24) / wide, (big_h - head * under) / (8 // columns * under) / .72)
+                if side > best[0]:
+                    best = (side, across, columns)
+        side, across, columns = best
+        ppm = side / widest
+        row_h = side * .72
+        panel_w, panel_h = columns * side, head + 8 // columns * row_h
+        used = side + 8 + (panel_w + 8) * (len(panels) if across else 1)
+        indent = max(0, (width - 8 - used) / 2)
+        if view["truck"] is not None:
+            words(indent + 8 + side / 2, 4, "Truck, for scale", anchor="n", width=max(60, side))
+            place(view["truck"], indent + 8 + side / 2, head * 2 + row_h / 2, round(view["truck_m"] * ppm))
+        for n, (title, cells, size) in enumerate(panels):
+            left = indent + 16 + side + (n * (panel_w + 8) if across else 0)
+            top = 4 + (0 if across else n * panel_h)
+            words(left, top, title if view["now"] is not None else "New (nothing in the game yet)", bold=True)
+            for f, cell in enumerate(cells):
+                place(cell, left + (f % columns + .5) * side, top + head + (f // columns + .5) * row_h,
+                      round(size * ppm))
+
+        # Small, about as in the game: truck first, then all eight directions.
+        base = height - strip
+        canvas.create_line(8, base, width - 8, base, fill=ink)
+        words(8, base + 4, "Small, about as in the game", bold=True)
+        label_w = round(70 * self.unit)
+        step = min((width - label_w - 16) / 9, widest * small_ppm)
+        for n, (title, cells, size) in enumerate((("New", view["new"], view["new_m"]),
+                                                  ("Now", view["now"], view["now_m"]))):
+            mid = base + head + 4 + small_row * (n + .5)
+            words(8, mid, title, anchor="w")
+            if view["truck"] is not None:
+                place(view["truck"], label_w + step / 2, mid, round(view["truck_m"] * small_ppm))
+            if cells is None:
+                words(label_w + step * 1.5, mid, "Nothing in the game yet", anchor="w")
+                continue
+            for f, cell in enumerate(cells):
+                place(cell, label_w + step * (f + 1.5), mid, round(size * small_ppm))
+
+    def _stop(self):
+        for job in (self.poll_job, self.draw_job):
+            if job is not None:
+                self.after_cancel(job)
+        self.poll_job = self.draw_job = None
+        self.jobs.clear()
+        self.pool.shutdown(wait=False, cancel_futures=True)

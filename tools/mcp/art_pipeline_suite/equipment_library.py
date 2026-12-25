@@ -14,7 +14,9 @@ from rust_engine_mcp import study_equipment as se
 from rust_engine_mcp import study_equipment_browser as eb
 from rust_engine_mcp.study_instances import id_at, index_of_id
 
+from . import studio_links
 from .kit_workspace import confirm_leave, draw_piece, open_kits
+from .studio_shell import follow_popup_rules
 
 
 def finish_ids(lab):
@@ -166,7 +168,13 @@ def open_library(lab, index=None, *, unit=None):
         x, y = (int(v.get()) - 1 for v in coords)
         return se.revise(source, index, x, y, state["pid"], state["turn"], names[finish.get()])
 
+    def open_material():
+        material = names.get(finish.get())
+        win.destroy()
+        studio_links.open(lab, "material", material)
+
     def refresh(*_):
+        material_button.configure(state="normal" if names.get(finish.get()) else "disabled")
         view.delete("all")
         accept.configure(state="disabled")
         kit_button.configure(state="disabled")
@@ -309,6 +317,8 @@ def open_library(lab, index=None, *, unit=None):
     ttk.Combobox(controls, values=list(names), textvariable=finish, state="readonly", width=23).pack(side="left", padx=6)
     kit_button = button(right, "Edit or update this kit…", edit_kit, pady=4)
     kit_button.pack(before=kind_note, anchor="w", pady=(0, 5))
+    material_button = button(right, "Open material", open_material, pady=4)
+    material_button.pack(before=kind_note, anchor="w", pady=(0, 5))
     if old:
         button(actions, "Remove", lambda: apply(remove=True)).pack(side="left")
         button(actions, "Reset", lambda: apply(reset=True)).pack(side="left", padx=5)
@@ -326,5 +336,5 @@ def open_library(lab, index=None, *, unit=None):
         win.grab_set()
     except tk.TclError:
         pass
-    entry.focus_set()
+    follow_popup_rules(win, focus=entry)
     return win

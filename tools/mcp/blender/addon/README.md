@@ -4,6 +4,8 @@ Shared operators for the Artist Studio task bus (PLAN-ARTIST-STUDIO-EXPANSION-v1
 
 ## Enable
 
+From `tools/mcp/python`, `python -m rust_engine_mcp.cli install-art-plugins blender` copies and enables it. By hand:
+
 1. Symlink or copy `rust_engine_studio/` into Blender’s addons folder, **or**
 2. Preferences → Add-ons → Install → select a zip of `rust_engine_studio/`.
 3. Enable **Import-Export: Rust Engine Studio**.
@@ -22,6 +24,7 @@ study imports use Blender's bundled Python and the checkout alone.
 | Escalate ParamFrame Hints | Enqueue child StudioTasks from `escalate.*_path` on a ParamFrame (parity with `studio-task-escalate`) |
 | Run Geometry Job JSON | Enqueue a StudioTask and wait for an isolated background Blender worker. Keep the current scene open. |
 | Import Studio Material | Choose a staged `recipe.json` to create a new material without assigning it. |
+| Import Texture Pack | Add the materials cut from a scan as assets, with optional 4 m sample planes. Painting and saving the image edits the Studio's own file. |
 | Import Building Study | Choose the same recipe to add an editable mesh at the origin. Enable **Add study key and sky lights** in the file browser for a separate light collection. |
 | Open Staging | Open `assets/staging` |
 

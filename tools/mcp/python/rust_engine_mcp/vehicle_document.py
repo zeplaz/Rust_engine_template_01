@@ -35,7 +35,7 @@ COLOURS = ("body", "trim", "glass", "cargo", "charred")
 SLOTS = ("body", "trim", "glass", "cargo", "charred")
 _ORDER = ("schema_version", "family_id", "kind", "seed", "proportions", *PARTS, "implements",
           "ground_contact_y",
-          "voxel_resolution_m", "sockets", "livery", "state_rules")
+          "voxel_resolution_m", "sockets", "livery", "material_links", "state_rules")
 _QUOTED = {"family_id", "length_class", "width_class", "height_class", "camo_pattern_id"}
 _OPTIONAL = {"cab", "bed_or_hull", "turret", "barrel", "wheels", "tracks", "collapse_socket", "palette",
              "rotation_deg"}
@@ -138,6 +138,9 @@ def to_ron(data: dict) -> str:
             continue
         if key == "implements":
             lines += _implements_ron(value) if value else []
+        elif key == "material_links":  # Quoted ids, so the library's "Find uses" sees them.
+            rows = [f"        {slot}: {json.dumps(pid)}," for slot, pid in value.items()]
+            lines += ["    material_links: (", *rows, "    ),"] if rows else []
         elif key == "sockets":
             lines += ["    sockets: [", *(f"        {_ron(row)}," for row in value), "    ],"]
         elif key in _BLOCKS:
@@ -152,6 +155,45 @@ def parse(text: str) -> dict:
     if not isinstance(data, dict):
         raise ValueError("The vehicle file must hold one record.")
     return data
+
+
+def read_game(family: str) -> tuple[dict, bytes]:
+    """The game's file of one vehicle and its bytes. Refused when the vehicle inside has another name."""
+    path = grammar_dir() / f"{family}.ron"
+    raw = path.read_bytes()
+    data = parse(raw.decode("utf-8"))
+    if (inside := data.get("family_id")) != family:
+        raise ValueError(f"The file is named {family} but the vehicle inside it is called {inside or 'nothing'}. "
+                         "Give both the same name.")
+    return data, raw
+
+
+# ---- paint ---------------------------------------------------------------------------------
+
+
+def materials() -> list[tuple[str, str]]:
+    """``(name, id)`` of every material of the library, by name. Two alike names get their id added."""
+    from . import material_library as ml
+    from . import material_profiles as mp
+
+    library = ml.MaterialLibrary()
+    rows = library._rows()
+    named = [(str((rows.get(pid) or {}).get("label") or mp._profile_label(pid)), pid) for pid in library.ids()]
+    seen = [name for name, _ in named]
+    return sorted((f"{name} ({pid})" if seen.count(name) > 1 else name, pid) for name, pid in named)
+
+
+def material_colour(pid: str) -> list[float]:
+    """The one colour a material gives a vehicle: the average of its saved picture."""
+    from PIL import Image
+
+    from .material_library import MaterialLibrary
+
+    library = MaterialLibrary()
+    if pid not in library.ids():
+        raise ValueError("That material is no longer in the library.")
+    pixel = library.albedo(pid).resize((1, 1), Image.Resampling.BOX).getpixel((0, 0))
+    return [round(c / 255, 3) for c in pixel]
 
 
 # ---- shape ---------------------------------------------------------------------------------
@@ -423,13 +465,14 @@ class VehicleDocument(UndoDocument):
         """The saved draft when there is one, else the game's file."""
         path = grammar_dir() / f"{family}.ron"
         draft = drafts_root() / f"{family}.json"
+        game = read_game(family) if path.is_file() or not draft.is_file() else None
         if draft.is_file():
             raw = json.loads(draft.read_text(encoding="utf-8"))
             if not isinstance(raw, dict) or raw.get("schema") != SCHEMA or raw["vehicle"].get("family_id") != family:
                 raise ValueError(f"The draft of {family} is damaged: {draft.name}")
             return cls(raw["vehicle"], source=raw["source"], draft=True)
-        text = path.read_bytes()
-        return cls(parse(text.decode("utf-8")), source=_sha(text))
+        data, raw = game
+        return cls(data, source=_sha(raw))
 
     @property
     def new_file(self) -> bool:
@@ -467,6 +510,25 @@ class VehicleDocument(UndoDocument):
     def set_socket(self, name: str, axis: int, value: float) -> bool:
         def mutate(data):
             next(s for s in data["sockets"] if s["name"] == name)["translation_m"][axis] = float(value)
+        return self.change(mutate)
+
+    def paint_from(self, slot: str, pid: str) -> bool:
+        """Give one of the vehicle's colours the colour of a material, and remember which."""
+        rgb = material_colour(pid)
+
+        def mutate(data):
+            data["livery"][slot] = [*rgb, (data["livery"].get(slot) or (0, 0, 0, 1.0))[3]]
+            data.setdefault("material_links", {})[slot] = pid
+        return self.change(mutate)
+
+    def set_colour(self, slot: str, value: list[float] | None = None) -> bool:
+        """Forget the material of a colour and, with ``value``, set the artist's own colour."""
+        def mutate(data):
+            if value is not None:
+                data["livery"][slot] = value
+            data.get("material_links", {}).pop(slot, None)
+            if not data.get("material_links"):
+                data.pop("material_links", None)
         return self.change(mutate)
 
     def set_value(self, group: str, key: str, value) -> bool:
@@ -539,6 +601,11 @@ class VehicleDocument(UndoDocument):
         """What the engine or the format would refuse, then what would look wrong in the game."""
         data, out = self.value, []
         add = lambda text, row="", blocks=True: out.append(Problem(text, row, blocks))
+        if links := data.get("material_links"):
+            known = {pid for _, pid in materials()}
+            for slot, pid in links.items():
+                if pid not in known:
+                    add(f"The {slot} colour came from {pid}, which is no longer in the material library.", slot, False)
         clean = {k: v for k, v in data.items() if v is not None}
         for error in sorted(schemas.vehicle_grammar_errors(clean), key=lambda e: list(map(str, e.absolute_path))):
             where = [str(p) for p in error.absolute_path]
@@ -546,7 +613,7 @@ class VehicleDocument(UndoDocument):
             if row == "sockets" and len(where) > 1:
                 row = data["sockets"][int(where[1])]["name"]
             add(f"{' '.join(where).replace('_', ' ')}: {error.message}", row)
-        if out:
+        if any(p.blocks for p in out):
             return out
         for text in implement_errors(data):
             add(text, "implements")
@@ -559,7 +626,7 @@ class VehicleDocument(UndoDocument):
         for name in BOXES:
             if data.get(name) and min(data[name]["size_m"]) <= 0:
                 add(f"{label(name)} needs a size above zero.", name)
-        if out:
+        if any(p.blocks for p in out):
             return out
         front, back = _socket(data, "headlights")[0], _socket(data, "taillights")[0]
         if not front > 0 > back:
@@ -601,7 +668,8 @@ class VehicleDocument(UndoDocument):
                     else "yes" if isinstance(v, dict) else ", ".join(map(str, v)) if isinstance(v, list) else str(v))
                 out.append(f"{name}: {show(old)} → {show(new)}")
 
-        keyed = lambda data: {**{k: v for k, v in data.items() if k not in ("sockets", "implements")},
+        keyed = lambda data: {**{k: v for k, v in data.items() if k not in ("sockets", "implements", "material_links")},
+                              "material of": data.get("material_links") or {},
                               "implement": {r["name"]: r for r in data.get("implements") or ()},
                               "point": {s["name"]: s["translation_m"] for s in data.get("sockets", ())}}
         walk(keyed(self.published), keyed(self.value), ())

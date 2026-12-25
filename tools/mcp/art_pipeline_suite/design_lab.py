@@ -23,8 +23,9 @@ from .scrollable import ScrollableFrame
 from .shape_library import list_shapes, open_shape_editor
 from .plan_canvas import PlanCanvas, ZONE as ZONE_COLOURS, held_reasons, CONNECT
 from .studio_search_box import SearchBox
+from .studio_related import open_links
 from .studio_shell import CONTROL_EDGE
-from .studio_shell import TABS
+from .studio_shell import TABS, follow_popup_rules
 from .studio_shell import (BRUSH_KEYS, CENTER_MODES, Inspector, StatusLine, StudioShell, ViewNav,
                            brush_caption, brush_key, coalesce, explain_disabled, group_of,
                            remember_place, return_to_place)
@@ -223,6 +224,12 @@ class DesignLab(tk.Frame):
         self.search_box = SearchBox(header, self)
         self.search_box.pack(side="left", padx=(8, 0))
         parent.bind("<Control-f>", self.search_box.focus_search, add="+")
+        # Related items of the open page and what is selected on it.
+        self.links_button = button(header, "Links  ▾", lambda: open_links(self), padx=10, pady=5)
+        self.links_button.pack(side="left", padx=(6, 0))
+        for key in ("<Return>", "<Down>"):
+            self.links_button.bind(key, lambda _e: self.links_button.invoke())
+        parent.bind("<Control-l>", lambda _e: self.links_button.invoke(), add="+")
         self.file_actions = tk.Frame(header,bg=BG)
         self.save_button = button(self.file_actions,"Save design",self.save_draft,primary=True)
         self.save_button.pack(side="right",padx=3)
@@ -334,6 +341,7 @@ class DesignLab(tk.Frame):
         self.plan.on_hover = self.status_line.show_cursor
         self.plan.on_select_toggle = self.shell.toggle_select
         self.plan.on_brush_key = self.brush_shortcut
+        self.plan.on_blocked = self.status.set
         self.plan.brush_keys = BRUSH_KEYS
         self.plan_nav = self.plan.nav = ViewNav(self.plan, self.plan.draw)
         self.canvas = tk.Canvas(self.stage_area, bg=STAGE_BG, highlightthickness=0, width=240, height=240)
@@ -1353,10 +1361,17 @@ class DesignLab(tk.Frame):
         win.transient(self.winfo_toplevel())
         win.grab_set()
         label(win, prompt, wraplength=380, justify="left").pack(padx=16, pady=(14, 8))
+        choices = []
         for option in options:
-            button(win, option, lambda o=option: (result.append(o), win.destroy()),
-                   anchor="w").pack(fill="x", padx=16, pady=3)
-        button(win, "Cancel", lambda: win.destroy(), padx=10, pady=5).pack(padx=16, pady=(6, 12))
+            choices.append(button(win, option, lambda o=option: (result.append(o), win.destroy()), anchor="w"))
+            choices[-1].pack(fill="x", padx=16, pady=3)
+        choices.append(button(win, "Cancel", lambda: win.destroy(), padx=10, pady=5))
+        choices[-1].pack(padx=16, pady=(6, 12))
+        for item in choices:
+            item.configure(takefocus=1, highlightthickness=2, highlightbackground=BG, highlightcolor=ACCENT)
+            item.bind("<Return>", lambda _e, w=item: w.invoke())
+        win.configure(bg=BG)
+        follow_popup_rules(win, focus=choices[0])
         self.wait_window(win)
         return result[0] if result else None
 
@@ -2897,7 +2912,7 @@ class DesignLab(tk.Frame):
     def toolboxes(self):
         self.show_section("Toolboxes")
         label(self.page,"Production toolboxes",size=20,bold=True).pack(fill="x")
-        label(self.page,"These editors use catalog assets, assembly snapshots and bake jobs. Your Create draft stays open.",
+        label(self.page,"These editors use catalog assets, saved assemblies and bake jobs. Your Create draft stays open.",
               color=MUTED).pack(fill="x",pady=(4,14))
         area = ScrollableFrame(self.page)
         area.pack(fill="both",expand=True)

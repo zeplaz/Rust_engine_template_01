@@ -286,12 +286,16 @@ class Publishing:
         if self.doc is None:
             folder = draft.parent if draft.is_file() else game.parent
             actions = [("Try again", lambda: self.open(family)), ("Open folder", lambda: self.open_folder(folder))]
-            readable = vr.kind_of(family) is not None
+            try:
+                vd.read_game(family)
+                readable = True
+            except (OSError, ValueError):
+                readable = False
             if draft.is_file() and readable:
                 self.banner("The draft cannot be read. The game's file is fine.",
                             [("Open the game's file", self.set_draft_aside), *actions])
             else:
-                name = draft.name if draft.is_file() else game.name
+                name = draft.name if draft.is_file() and not game.is_file() else game.name
                 self.banner(f"✖ {name} cannot be read: {self.open_error}", actions)
         elif self.doc.changed_elsewhere and (self.doc.dirty or self.doc.from_draft) and family not in self.kept:
             lines = "\n".join(self.doc.changes()[:6]) or "no difference left"

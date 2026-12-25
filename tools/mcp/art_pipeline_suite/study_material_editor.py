@@ -9,6 +9,7 @@ this inspector; signs are anchored overlays checked for bounds, layering, font, 
 from dataclasses import replace
 from pathlib import Path
 from . import aps_theme as theme
+from .studio_shell import follow_popup_rules
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
@@ -331,6 +332,7 @@ def open_editor(lab, presets, channels, face=None):
             status.set(str(err))
             return
         top = tk.Toplevel(win)
+        top.transient(win)
         top.title(f"Before / after · fixed sun {sm.FIXED_AZIMUTH}° · {sm.face_label(active)}")
         for title, image in (("Before", before), ("After", after)):
             frame = ttk.Frame(top, padding=6)
@@ -340,7 +342,7 @@ def open_editor(lab, presets, channels, face=None):
             holder = ttk.Label(frame, image=photo)
             holder.image = photo
             holder.pack()
-        top.bind("<Escape>", lambda _e: top.destroy())
+        follow_popup_rules(top, focus=top)
 
     def reset_orphans():
         lost = layers.keys() - walls.keys()
@@ -360,6 +362,19 @@ def open_editor(lab, presets, channels, face=None):
     button(local,"New seed",generate)
     button(local,"Load texture",texture)
     button(local,"Apply locally",lambda: paint(active))
+
+    def open_material():
+        from . import studio_links
+        from .design_lab import is_library
+        picked = surface.material
+        if not is_library(picked):
+            status.set("This finish is a built-in pattern. It has no page in Materials.")
+            return
+        close()  # asks before it drops wall edits
+        if not win.winfo_exists():
+            studio_links.open(lab, "material", picked)
+
+    button(local,"Open material",open_material)
     button(bar,"Reset scope",lambda: paint(active,reset=True))
     button(bar,"Clear overrides",clear)
     button(bar,"Reset orphans",reset_orphans)
@@ -383,3 +398,5 @@ def open_editor(lab, presets, channels, face=None):
     win.protocol("WM_DELETE_WINDOW",close)
     win.bind("<Escape>",lambda _: close())
     inspect(active)
+    first = next(w for w in toolbar.winfo_children() if isinstance(w, ttk.Combobox))
+    follow_popup_rules(win, focus=first)

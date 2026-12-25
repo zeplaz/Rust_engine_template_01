@@ -11,6 +11,7 @@ from rust_engine_mcp import study_equipment
 from rust_engine_mcp.study_plan import connector_truck_lanes, paint_bay
 from rust_engine_mcp.study_instances import instances
 
+from .plan_layers import ACCESS_BRUSHES, PlanLayers, layer_of
 from .study_damage import damaged_heights
 
 SYMBOL = {"Vent":"V","AC":"AC","Tank":"T","Lamp":"L","Transformer":"TR","Smokestack":"S","Door":"D"}
@@ -94,7 +95,10 @@ class PlanCanvas(tk.Canvas):
     def __init__(self, parent, paint):
         super().__init__(parent, bg="#111c29", highlightthickness=2, highlightbackground="#111c29",
                          highlightcolor=LIGHT_PICKED, width=160, height=160, cursor="crosshair")
-        self.paint = paint
+        self._apply_paint = paint
+        # The last layer refusal, shown first in the info line; the shell may also take it.
+        self.blocked_note = ""
+        self.on_blocked = None
         # Strike mode: clicks place an impact point (metres) instead of painting.
         self.on_strike = None
         self.strike_mode = False
@@ -161,6 +165,50 @@ class PlanCanvas(tk.Canvas):
         self.bind("<Key>", self.key)
         self.bind("<Tab>", self.cycle)
         self.configure(takefocus=True)
+        from . import design_lab as ui
+        self.layers = PlanLayers(self, ui, self.layers_changed)
+
+    # ---- layers: hidden is view only, locked and hidden layers are skipped by the brushes ----
+
+    def shows(self, key):
+        return not self.layers.hidden(key)
+
+    def say(self, text):
+        """Put a refusal in the info line, where it stays until the pointer or cursor moves on."""
+        self.blocked_note = text
+        self.itemconfigure("info", text=text)
+        if self.on_blocked:
+            self.on_blocked(text)
+
+    def blocked(self, reason):
+        if reason:
+            self.say(reason)
+        return bool(reason)
+
+    def layers_changed(self):
+        """Drop whatever is held on a layer that can no longer be edited, then redraw."""
+        self.stroke, self.stroke_open = None, False
+        self.layer, self.blocked_note = 0, ""
+        if not self.layers.usable("equipment"):
+            self.picked = self.drag = self.press = None
+            self.connector_draft, self.connector_start = (), None
+        if not self.layers.usable("doors"):
+            self.door_press = None
+        self.draw()
+
+    def paint(self, x, y, remove=False, target=None, stroke=False):
+        """The Studio's paint, skipping what the layers protect. False when refused."""
+        brush = target if remove and target else getattr(self, "brush", "")
+        if not brush and not self.layers.usable("equipment") and study_equipment.piece_at(self.study, x, y):
+            reason = self.layers.refusal("equipment")
+        else:
+            reason = self.layers.paint_refusal(self.study, x, y, brush, remove, self.turn)
+        if self.blocked(reason):
+            return False
+        extra = {"target": target} if target is not None else {}
+        if stroke:
+            extra["stroke"] = stroke
+        return self._apply_paint(x, y, remove, **extra)
 
     def update_plan(self, study, brush, damage="Intact", offset=(0, 0), selected=None, fracs=None, strikes=()):
         if self.study != study or getattr(self, "brush", None) != brush:
@@ -222,6 +270,8 @@ class PlanCanvas(tk.Canvas):
         self.delete("all")
         self._describe_key = None
         w,h = self.winfo_width(),self.winfo_height()
+        if w - self.layers.width() >= 260:
+            w -= self.layers.width()  # Keep the plan beside the open list, not under it.
         nx,ny = self.study.width,self.study.depth
         zoom, (panx, pany) = self.nav.state() if self.nav else (1.0, (0, 0))
         p = max(1,int(min((w-24)//nx,(h-150)//ny)*zoom))
@@ -231,16 +281,20 @@ class PlanCanvas(tk.Canvas):
         self.create_text(w/2,oy-12,text=f"{nx*4} m",fill="#b6c6dc")
         used_features, used_zones, lost = set(), set(), False
         used_yard = set()
+        show_height, show_rooms, show_doors, show_equipment, show_yard = (
+            self.shows(k) for k in ("height", "rooms", "doors", "equipment", "yard"))
         for x in range(nx):
             for y in range(ny):
                 i,j = ox+x*p,oy+y*p
                 n = self.heights.get((x,y),0)
                 feature = self.props.get((x,y))
-                zone = self.zones.get((x,y))
-                fill = "#263449" if not n else f"#1b{66+n*7:02x}{89+n*7:02x}"
+                if feature and not (show_doors if feature == "Door" else show_equipment):
+                    feature = None
+                zone = self.zones.get((x,y)) if show_rooms else None
+                fill = "#263449" if not n else f"#1b{66+n*7:02x}{89+n*7:02x}" if show_height else "#1b6f92"
                 if n and zone:
                     fill = mix(fill, ZONE[zone], .45)
-                ground = None if n else self.yard.get((x,y))
+                ground = None if n or not show_yard else self.yard.get((x,y))
                 if ground:
                     fill = mix("#263449", YARD_PLAN[ground], .6)
                     used_yard.add(ground)
@@ -249,7 +303,7 @@ class PlanCanvas(tk.Canvas):
                     if ground in YARD_PATTERN:
                         colour, stipple = YARD_PATTERN[ground]
                         self.create_rectangle(i+1,j+1,i+p-1,j+p-1,fill=colour,stipple=stipple,outline="")
-                    elif (x,y) in self.yard_held:
+                    elif show_yard and (x,y) in self.yard_held:
                         # Held apart: a leftover item keeps this open bay at Ground.
                         self.create_line(i+3,j+p-3,i+p-3,j+3,fill=HELD,width=2,tags="yard_held")
                         self.create_rectangle(i+2,j+2,i+p-2,j+p-2,outline=HELD,dash=(2,3),tags="yard_held")
@@ -257,19 +311,21 @@ class PlanCanvas(tk.Canvas):
                 if zone:
                     used_zones.add(zone)
                     self.create_rectangle(i+2,j+2,i+p-2,j+p-2,outline=ZONE[zone],width=2 if p>=20 else 1)
-                if (x,y) in self.cleared and p>=10:
+                if show_equipment and (x,y) in self.cleared and p>=10:
                     # Clear mark: generated roof equipment skips this bay.
                     k = p*.22
                     self.create_line(i+k,j+k,i+p-k,j+p-k,fill=CLEAR_MARK,width=2)
                     self.create_line(i+p-k,j+k,i+k,j+p-k,fill=CLEAR_MARK,width=2)
                     used_features.add("Clear")
                 left = self.standing.get((x,y),n)
-                if left<n:
+                if show_height and left<n:
                     lost = True
                     # Red band = share of floors lost at this damage stage.
                     self.create_rectangle(i+1,j+1,i+p-1,j+1+(p-2)*(n-left)/n,fill="#8f2d2d",outline="")
                 # Small cells show storeys left only; the red band already shows the share lost.
                 text = str(n) if left==n else f"{left}/{n}" if p>=34 else str(left)
+                if not show_height:
+                    text = ""
                 if feature:
                     used_features.add(feature)
                     if p>=25:
@@ -281,18 +337,19 @@ class PlanCanvas(tk.Canvas):
                 elif p>=12:
                     self.create_text(i+p/2,j+p/2,text=text,fill="white",font=("Segoe UI",min(13,max(9,p//2)),"bold"))
                 self.cell_box[(x,y)] = (i,j,p)
-                if self.lights.get((x,y)):
+                if self.lights.get((x,y)) and self.shows("lights"):
                     self.draw_bay_lights(x,y)
                     used_features.add("Light")
                 sides = {self.entries[anchor] for anchor, cells in self.door_spans.items() if (x,y) in cells}
                 if (x,y) in self.entries:
                     sides.add(self.entries[x,y])
-                for side in sides:
+                for side in sides if show_doors else ():
                     a,b = 1,p-1
                     line = ((p-2,a,p-2,b),(a,p-2,b,p-2),(2,a,2,b),(a,2,b,2))[side]
                     self.create_line(i+line[0],j+line[1],i+line[2],j+line[3],fill=DOOR,width=4)
-        self.draw_yard_contours(ox,oy,p)
-        self.draw_access(ox,oy,p)
+        if show_yard:
+            self.draw_yard_contours(ox,oy,p)
+            self.draw_access(ox,oy,p)
         self.draw_locks(ox,oy,p)
         # Each group is the width of one gameplay tile if aligned at local origin.
         for x in range(4,nx,4):
@@ -306,12 +363,13 @@ class PlanCanvas(tk.Canvas):
             self.create_oval(cx-rr*1.35,cy-rr*1.35,cx+rr*1.35,cy+rr*1.35,outline=STRIKE,dash=(1,4))
             self.create_line(cx-8,cy,cx+8,cy,fill=STRIKE,width=3)
             self.create_line(cx,cy-8,cx,cy+8,fill=STRIKE,width=3)
-        self.draw_equipment(ox,oy,p)
-        self.draw_connectors(ox,oy,p)
+        if show_equipment:
+            self.draw_equipment(ox,oy,p)
+            self.draw_connectors(ox,oy,p)
         if self.lighting_mode:
             self.draw_plume(ox,oy,p)
         # Draw last so the neighbouring bay and its equipment cannot cover the arrow.
-        for (x, y), side in self.entries.items():
+        for (x, y), side in self.entries.items() if show_doors else ():
             sx, sy = ((1,0),(0,1),(-1,0),(0,-1))[side]
             ax, ay = x + sx, y + sy
             blocked = ((ax, ay) in self.heights or self.yard.get((ax, ay), "").lower() == "pool"
@@ -324,14 +382,15 @@ class PlanCanvas(tk.Canvas):
         self.highlight_pick()
         self.draw_selection()
         self.draw_highlights()
-        if self.study.equipment:
+        if self.study.equipment and show_equipment:
             used_features.add("Equipment")
         self.create_text(w/2,oy+p*ny+12,text="STREET",fill="#ffce83")
         self.legend(w,oy+p*ny+34,used_features,used_zones,lost,used_yard)
         info = ("Strike mode   ·   left click places an impact, right click removes the nearest"
                 if self.strike_mode else (self.brush+" brush" if self.brush else "Inspect   ·   click a piece to edit")) + (
                 "" if self.damage=="Intact" else f"   ·   {self.damage} preview, red = floors lost")
-        self.create_text(12,h-18,anchor="w",fill="#c7d9ef",text=info,tags="info")
+        self.create_text(12,h-18,anchor="w",fill="#c7d9ef",text=info,tags="info",
+                         width=max(120, self.winfo_width()-24))
 
     def draw_plume(self, ox, oy, p):
         from rust_engine_mcp.study_plan import plume_puffs
@@ -640,7 +699,8 @@ class PlanCanvas(tk.Canvas):
             cell = self.cell(event)
             if cell is not None and self.on_door_move:
                 face = self.pointer_door_face(event, cell)
-                if cell != source or face != self.entries.get(source):
+                if (cell != source or face != self.entries.get(source)) and not self.blocked(
+                        self.layers.door_refusal(self.study, *cell, False, face, source)):
                     self.on_door_move(*cell, face=face, move_from=source)
             self.describe()
             return
@@ -741,6 +801,10 @@ class PlanCanvas(tk.Canvas):
 
     def targets(self):
         """Brush keys of authored layers. Generated decorations have no removable record."""
+        return [t for t in self.stacked() if self.layers.usable(layer_of(t) or "equipment")]
+
+    def stacked(self):
+        """Everything painted on the cursor bay, topmost first, whatever its layer's state."""
         cell = self.cursor
         lights = [r[2] for r in self.lights.get(cell,())]
         if self.lighting_mode:
@@ -780,16 +844,22 @@ class PlanCanvas(tk.Canvas):
         self.draw_stroke_blocked()
 
     def activate(self,remove,event=None):
+        self.blocked_note = ""
         if getattr(self, "brush", "").startswith(CONNECT):
-            self.connector_click(remove, event)
+            if not self.blocked(self.layers.refusal("equipment")):
+                self.connector_click(remove, event)
             return
-        if self.brush in ("Road tie", "Access path", "Service area", "Reserved open") and self.on_access_click:
+        if self.brush in ACCESS_BRUSHES and self.on_access_click:
+            if self.blocked(self.layers.refusal("yard")):
+                return
             face = self.door_face if self.door_face is not None else self.first_door_face()
             self.on_access_click(self.brush, self.cursor, face, remove)
             return
         if getattr(self, "brush", "") == "Door" and getattr(self, "on_door_edit", None):
             face = self.door_face if self.door_face is not None else self.first_door_face()
             target = self.door_anchor(self.cursor, face) if remove else self.cursor
+            if self.blocked(self.layers.door_refusal(self.study, *target, remove, face)):
+                return
             self.on_door_edit(*target, remove=remove, face=face)
             return
         if self.strike_mode or self.drag:
@@ -798,6 +868,8 @@ class PlanCanvas(tk.Canvas):
         target = layers[self.layer % len(layers)] if layers else None
         if remove:
             if not target:
+                if held := self.stacked():
+                    self.say(self.layers.refusal(layer_of(held[0]) or "equipment"))
                 return
             if target == "Height" and self.layer:
                 if self.heights[self.cursor] == 1 or layers[0].startswith(study_equipment.BRUSH_PREFIX):
@@ -830,7 +902,7 @@ class PlanCanvas(tk.Canvas):
         key = (id(self.study), self.cursor, getattr(self, "brush", ""), self.door_face,
                getattr(self, "wall_face", None), self.through,
                self.layer, frozenset(self.selection), self.lighting_mode, self.strike_mode,
-               self.door_press is not None, self.drag is not None, bool(self.on_wall_pick))
+               self.door_press is not None, self.drag is not None, bool(self.on_wall_pick), self.blocked_note)
         if getattr(self, "brush", "").startswith(CONNECT):
             key += (self.connector_pointer, self.connector_draft)
         if key == self._describe_key:
@@ -851,7 +923,8 @@ class PlanCanvas(tk.Canvas):
                      "Access path":"Click adjacent open bays / right click backtracks",
                      "Service area":"Click area bays / right click removes",
                      "Reserved open":"Click to reserve / right click clears"}
-            self.itemconfigure("info", text=f"{self.brush} / {hints[self.brush]} / Esc cancels")
+            self.itemconfigure("info", text=self.blocked_note or self.layers.refusal("yard")
+                               or f"{self.brush} / {hints[self.brush]} / Esc cancels")
             return
         if self.brush == "Door" and self.on_door_preview:
             face = self.door_face
@@ -868,15 +941,20 @@ class PlanCanvas(tk.Canvas):
                 self.create_line(ox+x*p+line[0], oy+y*p+line[1], ox+x*p+line[2], oy+y*p+line[3],
                                  fill=color, width=5, tags="hover")
             label = ("east", "south", "west", "north")[face] if face is not None else "no exposed face"
-            self.itemconfigure("info", text=f"{self.study.door} / {label} / {reason or 'R cycles exposed faces'}")
+            self.itemconfigure("info", text=self.blocked_note or self.layers.refusal("doors")
+                               or f"{self.study.door} / {label} / {reason or 'R cycles exposed faces'}")
             return
         if getattr(self, "brush", "").startswith(CONNECT):
-            self.describe_connector(x, y, ox, oy, p)
+            if reason := self.layers.refusal("equipment"):
+                self.itemconfigure("info", text=reason)
+            else:
+                self.describe_connector(x, y, ox, oy, p)
             return
         layers = self.targets()
         target = layers[self.layer % len(layers)] if layers else None
         here = study_equipment.piece_at(self.study, x, y) if target and target.startswith(study_equipment.BRUSH_PREFIX) else None
-        ghost = self.drag_ghost() or (None if here else self.equipment_ghost())
+        refused = self.blocked_note or self.layers.refusal(layer_of(getattr(self, "brush", "")))
+        ghost = refused or self.drag_ghost() or (None if here else self.equipment_ghost())
         if here and not self.drag:
             self.outline_piece(here[1],"hover")
         piece = None
@@ -890,11 +968,13 @@ class PlanCanvas(tk.Canvas):
         if self.through and study_equipment.piece_at(self.study, x, y):
             action = f"Shift: through the piece · LMB {self.through_result()} · " + action
             self.create_rectangle(ox+x*p+4,oy+y*p+4,ox+(x+1)*p-4,oy+(y+1)*p-4,outline=ICON,dash=(2,2),tags="hover")
-        info = [ghost, action, f"{x+1}, {y+1}",f"{self.heights.get(self.cursor,0)} floors",
-                self.yard_text(self.cursor),
+        info = [ghost, action, f"{x+1}, {y+1}",
+                f"{self.heights.get(self.cursor,0)} floors" if self.shows("height") else None,
+                self.yard_text(self.cursor) if self.shows("yard") else None,
                 "Locked" if self.cursor in self.locks else None,
-                self.props.get(self.cursor),self.zones.get(self.cursor),
-                ", ".join(r[2] for r in self.lights.get(self.cursor,()))]
+                self.props.get(self.cursor) if self.shows("equipment") else None,
+                self.zones.get(self.cursor) if self.shows("rooms") else None,
+                ", ".join(r[2] for r in self.lights.get(self.cursor,())) if self.shows("lights") else None]
         self.itemconfigure("info",text="  ·  ".join(filter(None,info)))
         if self.on_hover:
             self.on_hover(self.cursor, action)
@@ -991,7 +1071,7 @@ class PlanCanvas(tk.Canvas):
             elif self.brush.startswith(CONNECT):
                 self.connector_pointer = self.connector_probe(event)
             if cell != self.cursor:
-                self.layer = 0
+                self.layer, self.blocked_note = 0, ""
             self.cursor = cell
             self.describe()
         else:
@@ -1003,7 +1083,7 @@ class PlanCanvas(tk.Canvas):
         """Authored lights: dots in their own colour along the top edge of one bay (own tag)."""
         tag = f"lights_{x}_{y}"
         self.delete(tag)
-        if (x,y) not in self.cell_box:
+        if (x,y) not in self.cell_box or not self.shows("lights"):
             return
         i,j,p = self.cell_box[(x,y)]
         for k,row in enumerate(self.lights.get((x,y),())):
@@ -1036,9 +1116,12 @@ class PlanCanvas(tk.Canvas):
             self.on_select_toggle(cell)
             self.describe()
             return
-        if cell is not None and self.brush in ("Road tie", "Access path", "Service area", "Reserved open") and self.on_access_click:
+        self.blocked_note = ""
+        if cell is not None and self.brush in ACCESS_BRUSHES and self.on_access_click:
             self.focus_set()
             self.cursor = cell
+            if self.blocked(self.layers.refusal("yard")):
+                return
             face = self.pointer_door_face(event, cell) if self.brush == "Road tie" else None
             self.on_access_click(self.brush, cell, face, event.num == 3)
             return
@@ -1063,9 +1146,13 @@ class PlanCanvas(tk.Canvas):
             face = self.door_face = self.pointer_door_face(event, cell)
             target = self.door_anchor(cell, face) if event.num == 3 else cell
             anchor = self.door_anchor(cell, face)
+            if self.blocked(self.layers.refusal("doors")):
+                return
             if event.num == 1 and self.entries.get(anchor) == face and self.on_door_move:
                 self.door_press = anchor
                 self.describe()
+                return
+            if self.blocked(self.layers.door_refusal(self.study, *target, event.num == 3, face)):
                 return
             self.on_door_edit(*target, remove=event.num == 3, face=face)
             return
@@ -1081,6 +1168,9 @@ class PlanCanvas(tk.Canvas):
             self.activate(event.num==3,event)
 
     def key(self,event):
+        if event.keysym in ("y", "Y") and not (getattr(event, "state", 0) & 0x4):
+            self.layers.open(opener=self)
+            return "break"
         if self.strike_mode:
             return
         if self.brush == "Door" and event.keysym in ("r", "R"):
@@ -1102,14 +1192,17 @@ class PlanCanvas(tk.Canvas):
             return "break"
         dx,dy = {"Left":(-1,0),"Right":(1,0),"Up":(0,-1),"Down":(0,1)}.get(event.keysym,(0,0))
         if dx or dy:
-            self.layer = 0
+            self.layer, self.blocked_note = 0, ""
             self.door_face = None
         self.cursor = (min(self.study.width-1,max(0,self.cursor[0]+dx)),
                        min(self.study.depth-1,max(0,self.cursor[1]+dy)))
         if not self.lighting_mode and event.keysym in ("r","R") and self.on_rotate:
-            self.on_rotate()
+            if not (self.picked and self.blocked(self.layers.refusal("equipment"))):
+                self.on_rotate()
         if not self.lighting_mode and event.keysym in ("f","F") and self.on_finish:
-            self.on_finish(*self.cursor)
+            if not (study_equipment.piece_at(self.study, *self.cursor)
+                    and self.blocked(self.layers.refusal("equipment"))):
+                self.on_finish(*self.cursor)
         if not self.lighting_mode and event.keysym in ("l","L") and self.on_lock:
             self.on_lock(*self.cursor)
         if event.keysym == "Escape":

@@ -4,6 +4,7 @@ from tkinter import messagebox, ttk
 
 from rust_engine_mcp.study_shapes import list_shapes, save_shape
 from .aps_headless import apply_headless_root, headless_tests_enabled
+from .studio_shell import follow_popup_rules
 
 BG, CARD, INK, MUTED, ACCENT = "#111722", "#1c2635", "#edf3fc", "#aab9cc", "#70e0c3"
 
@@ -82,7 +83,7 @@ class ShapeEditor(tk.Toplevel):
         self.draw()
         if not headless_tests_enabled():
             self.grab_set()
-            self.entry.focus_set()
+        follow_popup_rules(self, focus=self.entry, size=(780, 640))
 
     def remember(self):
         self.history.append((self.w, self.d, self.cells.copy(), self.name.get()))

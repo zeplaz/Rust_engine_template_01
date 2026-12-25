@@ -136,6 +136,7 @@ class Inspector:
                             lambda v, key=key, axis=axis: self.doc.set_part(name, key, v, axis))
         self._choice(parent, "Painted with", part.get("color_slot", "body"), [(vd.label(s), s) for s in vd.SLOTS],
                      lambda v: self.doc.set_part(name, "color_slot", v))
+        self._material_fields(parent, part.get("color_slot", "body"))
 
     def _moving_fields(self, parent, data, ref):
         name, row = ref.name, _moving(data, ref.name)
@@ -176,6 +177,7 @@ class Inspector:
             self._entry(parent, title, box[key][axis], lambda v, key=key, axis=axis: put(key, v, axis))
         self._choice(parent, "Painted with", box.get("color_slot", "body"), [(vd.label(s), s) for s in vd.SLOTS],
                      lambda v: put("color_slot", v))
+        self._material_fields(parent, box.get("color_slot", "body"))
 
     def _point_fields(self, parent, data, ref):
         ui = self.ui
@@ -190,6 +192,7 @@ class Inspector:
 
     def _colour_fields(self, parent, _data, ref):
         self._swatch_row(parent, ref.name)
+        self._material_fields(parent, ref.name)
 
     def _group_fields(self, parent, _data, _ref):
         self.ui.label(parent, "Open the group in the parts list and pick one.", size=9,
@@ -213,6 +216,53 @@ class Inspector:
         boxes += [b for r in data.get("implements") or [] for b in r["parts"]]
         used = sum(b.get("color_slot", "body") == key for b in boxes)
         ui.label(row, f"paints {used}", size=8, color=ui.MUTED).pack(side="right", padx=6)
+        if pid := data.get("material_links", {}).get(key):
+            ui.label(parent, f"Colour of {self.material_name(pid)}", size=8, color=ui.MUTED, justify="left",
+                     wraplength=self.field_wrap).pack(fill="x")
+
+    # ---- materials -----------------------------------------------------------------------
+
+    def materials(self) -> list[tuple[str, str]]:
+        """Read once for each visit to a vehicle."""
+        if self._materials is None:
+            self._materials = vd.materials()
+        return self._materials
+
+    def material_name(self, pid: str) -> str:
+        return next((name for name, own in self.materials() if own == pid), f"{pid} (missing)")
+
+    def _material_fields(self, parent, slot):
+        """Take this colour from a material. The colour is shared, so say what else it paints."""
+        ui, data = self.ui, self.doc.value
+        if slot not in vd.COLOURS:
+            return
+        linked = data.get("material_links", {}).get(slot)
+        choices = [("None", None), *self.materials()]
+        if linked and linked not in (pid for _, pid in choices):
+            choices.append((self.material_name(linked), linked))
+
+        def take(pid):
+            self.doc.paint_from(slot, pid) if pid else self.doc.set_colour(slot)
+        self._choice(parent, "Colour from material", linked, choices, take)
+
+        def note(text, colour=ui.MUTED):
+            ui.label(parent, text, size=8, color=colour, justify="left", wraplength=self.field_wrap).pack(fill="x")
+        named = "Burnt" if slot == "charred" else vd.label(slot)
+        note(f"Vehicles use the material's colour, not its texture. It changes every surface painted {named}.")
+        if linked and linked in (pid for _, pid in self.materials()):
+            now = data["livery"].get(slot) or [0, 0, 0]
+            try:
+                if any(abs(a - b) > .002 for a, b in zip(now, vd.material_colour(linked))):
+                    note("The material's colour has changed since. Pick it again to take the new one.", ui.WARN)
+            except (OSError, ValueError) as err:
+                note(str(err), ui.WARN)
+            self.button(parent, "Open material", lambda: self.open_material(linked), pady=1).pack(anchor="w")
+
+    def open_material(self, pid):
+        from .material_workspace import open_materials
+
+        if self.flush():
+            open_materials(self.lab, pid)
 
     def select_point(self, name):
         self.point = name
@@ -223,7 +273,7 @@ class Inspector:
                                               title=vd.label(key), parent=self)
         if picked and self.flush():
             value = [round(c / 255, 3) for c in picked] + list(now[3:])
-            self.apply(lambda: self.doc.set_value("livery", key, value))
+            self.apply(lambda: self.doc.set_colour(key, value))
 
 
 def _disable(widget):

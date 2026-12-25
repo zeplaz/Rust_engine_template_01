@@ -56,6 +56,20 @@ def blender_exe() -> Path:
     )
 
 
+def gimp_exe() -> Path:
+    """GIMP 3: env GIMP_EXE, config.local.json gimp_exe, PATH, then the usual Windows folders."""
+    named = (os.environ.get("GIMP_EXE", "").strip(), _load_json(_mcp_root() / "config.local.json").get("gimp_exe"),
+             shutil.which("gimp-3"), shutil.which("gimp"))
+    for raw in named:
+        if raw and Path(raw).is_file():
+            return Path(raw).resolve()
+    for base in (os.environ.get("LOCALAPPDATA", ""), os.environ.get("ProgramFiles", "")):
+        for folder in (Path(base) / "Programs", Path(base)) if base else ():
+            if found := sorted(folder.glob("GIMP*/bin/gimp-3.exe")):
+                return found[-1].resolve()
+    raise FileNotFoundError("GIMP 3 not found. Set GIMP_EXE or gimp_exe in tools/mcp/config.local.json")
+
+
 def repo_rel(path: str | Path | None) -> str | None:
     """Repo-relative POSIX path for anything written to committed files (no machine paths).
 

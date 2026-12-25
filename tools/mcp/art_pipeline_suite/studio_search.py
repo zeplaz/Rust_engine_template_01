@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from rust_engine_mcp import kit_document, material_library, studio_projects, study_equipment, vehicle_document
+from rust_engine_mcp import material_profiles, process_kits, vehicle_roles
+from rust_engine_mcp.paths import repo_root
 from rust_engine_mcp.street_lamp_preview import STATES, TIERS
 from rust_engine_mcp.study_plan import catalog_choices
 
@@ -97,6 +99,23 @@ def _role_rows():
 
 SOURCES = (("Designs", _designs), ("Equipment kits", _kits), ("Materials", _materials),
            ("Vehicles", _vehicles), ("Street lamps", _lamps), ("Building roles", _role_rows))
+
+
+def stamp() -> frozenset:
+    """A cheap mark of the files the lists are read from; it differs after a save, rename or removal."""
+    paths = [material_profiles.registry_path(), vehicle_roles.path(), vehicle_roles.draft_path(),
+             *process_kits.kit_files()]
+    for folder, pattern in ((kit_document.drafts_root(), "*/kit.json"), (vehicle_document.grammar_dir(), "*.ron"),
+                            (studio_projects.projects_root(), "*/*/project.json"),
+                            (repo_root() / "assets/configs/buildings", "*.json")):
+        paths.extend(folder.glob(pattern))
+    marks = set()
+    for path in paths:
+        try:
+            marks.add((str(path), path.stat().st_mtime_ns))
+        except OSError:
+            continue  # not there
+    return frozenset(marks)
 
 
 def build(sources=SOURCES) -> Index:

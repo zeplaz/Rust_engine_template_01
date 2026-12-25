@@ -277,20 +277,29 @@ def package_path(package_id: str) -> Path:
     return repo_root() / STUDIO_PACKAGES / package_id
 
 
+def _check_binary() -> Path | None:
+    for profile in ("debug", "release"):
+        exe = repo_root() / "target" / profile / "studio_package_check.exe"
+        if exe.is_file():
+            return exe
+    return None
+
+
 def studio_package_check(package_dir: Path) -> dict | None:
     """Run the leaf crate's `studio_package_check` on a package directory (PAR-SCHEMA rule 3).
 
     Returns ``{"ok": bool, "verdicts": [...]}`` parsed from the binary's JSON, or ``None`` when
-    the binary has not been built (the Python-side ``limits_report`` still gates the export with
-    the same stable ids, so promotion never silently accepts a rejected package).
+    the binary has not been built or cannot be started.
     """
-    debug = repo_root() / "target" / "debug" / "studio_package_check.exe"
-    release = repo_root() / "target" / "release" / "studio_package_check.exe"
-    exe = debug if debug.is_file() else (release if release.is_file() else None)
+    exe = _check_binary()
     if exe is None:
         return None
+    command = [str(exe), str(package_dir)]
+    limits = repo_root() / "assets/configs/buildings/studio_package_limits_v1.json"
+    if limits.is_file():
+        command += ["--limits", str(limits)]
     try:
-        proc = subprocess.run([str(exe), str(package_dir)], capture_output=True, text=True, timeout=60)
+        proc = subprocess.run(command, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return None
     try:
@@ -298,6 +307,18 @@ def studio_package_check(package_dir: Path) -> dict | None:
     except ValueError:
         return None
     verdict.setdefault("ok", proc.returncode == 0)
+    if not verdict["ok"] and not verdict.get("verdicts"):
+        reason = proc.stderr.strip() or f"exit code {proc.returncode}"
+        verdict["verdicts"] = [dict(id="check.failed", reason=reason)]
+    return verdict
+
+
+def _require_game_check(folder: Path) -> dict | None:
+    """Refuse a package the game's check refuses. None means the check could not run."""
+    verdict = studio_package_check(folder)
+    if verdict is not None and not verdict["ok"]:
+        raise ValueError("The game's package check refused this design: "
+                         + "; ".join(f"{row['id']}: {row['reason']}" for row in verdict["verdicts"]))
     return verdict
 
 
@@ -485,6 +506,35 @@ def _prepare_export(export, catalog_id, variant=None):
                 row_path=row_path)
 
 
+def _hand_made_rows(package_id: str) -> list[dict]:
+    """Rows for ``rev_<n>/`` folders that hold numbers but no art, in a package with no revision list.
+
+    The Studio writes ``manifest.json`` into every revision before moving it into place, so a folder
+    without one was made by hand. It is listed as ``withdrawn`` (nothing to draw), which keeps its
+    profile for placed sites, and its files are never touched.
+    """
+    pkg = package_path(package_id)
+    if read_revisions(package_id) or _incomplete(pkg):
+        return []  # a listed package, or the bare leftover of a stopped publish
+    rows = []
+    for folder in pkg.glob("rev_*"):
+        number = folder.name[4:]
+        if not number.isdigit() or (folder / "manifest.json").exists():
+            continue
+        profile = folder / "sim_profile.json"
+        if not profile.is_file():
+            raise ValueError(f"{package_id}/{folder.name} was not written by the Studio and has no "
+                             "sim_profile.json, so nothing was published")
+        rows.append(dict(revision=int(number), sha256="", profile="",
+                         profile_sha256=hashlib.sha256(profile.read_bytes()).hexdigest(),
+                         status="withdrawn", reason="Numbers only: no art files", fix_revision=None,
+                         published_at=""))
+    rows.sort(key=lambda row: row["revision"])
+    for index, row in enumerate(rows, 1):
+        row["profile"] = f"p{index}"
+    return rows
+
+
 def _migrate_flat(package_id: str, *, now=None) -> bool:
     """Turn a legacy flat package (``building_bays.json`` at the root, no ``rev_*``) into ``rev_1/``.
 
@@ -492,7 +542,7 @@ def _migrate_flat(package_id: str, *, now=None) -> bool:
     """
     pkg = package_path(package_id)
     layout_path = pkg / "building_bays.json"
-    if not layout_path.is_file():
+    if not layout_path.is_file() or _hand_made_rows(package_id):
         return False
     flat = [pkg / name for name in REVISION_FILES if (pkg / name).is_file()]
     rev = pkg / "rev_1"
@@ -569,6 +619,10 @@ def _install_revision(stage: Path, pkg: Path, rev: Path, files: dict[str, bytes]
 def _existing_footprint(package_id):
     """The ``(tiles, mask)`` of the newest published revision, or None when nothing is comparable."""
     pkg = package_path(package_id)
+    if _hand_made_rows(package_id):
+        # The hand-made root layout is not a full floor plan. The game places library.json's footprint.
+        footprint = json.loads((pkg / "library.json").read_text(encoding="utf-8"))["footprint"]
+        return (footprint["w"], footprint["d"]), tuple(footprint["cells"])
     rows = sorted((r for r in read_revisions(package_id)
                    if r.get("status") == "published" and isinstance(r.get("revision"), int)),
                   key=lambda r: r["revision"], reverse=True)
@@ -606,7 +660,7 @@ def _write_revision(data, catalog_id, package_id, revision, parent_sha256, autho
     revision folder is never edited (PAR-REV rule 2)."""
     layout = data["layout"]
     pkg = package_path(package_id)
-    rows = read_revisions(package_id)
+    rows = read_revisions(package_id) or _hand_made_rows(package_id)
     if _find_row(rows, revision) is not None:
         raise FileExistsError(f"Revision {revision} of {package_id} is already published")
     if not rows and not _incomplete(pkg) and pkg.exists():
@@ -618,6 +672,7 @@ def _write_revision(data, catalog_id, package_id, revision, parent_sha256, autho
         for path in data["files"]:
             shutil.copyfile(path, rev / path.name)
         (rev / data["layout_name"]).write_text(json.dumps(layout, indent=2), encoding="utf-8")
+        check = _require_game_check(rev)
         profile = profile_document(layout, data["shares"])
         (rev / "sim_profile.json").write_bytes(canonical_json(profile))
         sha256 = revision_hash(rev)
@@ -631,6 +686,9 @@ def _write_revision(data, catalog_id, package_id, revision, parent_sha256, autho
         rows.append(dict(revision=revision, sha256=sha256, profile=profile_number, profile_sha256=phash,
                          status="published", reason="", fix_revision=None, published_at=_published_at(now)))
         (root / "revisions.json").write_bytes(_json_bytes({"revisions": rows}))
+        # A package that already has a root layout keeps it current: construction reads it first.
+        if (pkg / data["layout_name"]).is_file():
+            shutil.copyfile(rev / data["layout_name"], root / data["layout_name"])
         if data["variant"] is not None:
             _write_thumbnail(data["albedo"], root)
             library = _variant_library(data["extent"], package_id, catalog_id, display_name, layout,
@@ -658,7 +716,7 @@ def _write_revision(data, catalog_id, package_id, revision, parent_sha256, autho
         else:
             _install_revision(stage, pkg, rev, {p.name: p.read_bytes() for p in root.iterdir() if p.is_file()})
     return dict(package=package_id, revision=revision, sha256=sha256, profile=profile_number,
-                profile_sha256=phash)
+                profile_sha256=phash, check=check)
 
 
 def _replaceable(old_id: str, new_id: str) -> dict:
@@ -741,7 +799,7 @@ def publish(export, catalog_id, *, mode="revision", variant=None, replace=None, 
             raise ValueError(f"No existing package {package_id} to revise")
         _check_footprint(package_id, data["extent"])
         _migrate_flat(package_id, now=now)
-        rows = read_revisions(package_id)
+        rows = read_revisions(package_id) or _hand_made_rows(package_id)
         revision = _next_revision(rows)
         parent_sha256 = _newest_published_sha256(rows)
 
@@ -833,6 +891,7 @@ def install_report(export: str | Path, catalog_id: str, *, variant: str | None =
                 shutil.copyfile(path, package/path.name)
             (package/data["layout_name"]).write_text(json.dumps(data["layout"], indent=2), encoding="utf-8")
             write_frontage(data["layout"], package)
+            _require_game_check(package)
             _rename(package, destination)
     catalog_tiles = data["catalog_tiles"]
     check_dir = destination
@@ -897,6 +956,8 @@ def _publish_cli(argv):
         parser.error(str(error))
     print(f"{result['package']} revision {result['revision']} profile {result['profile']} "
           f"sha256 {result['sha256']}")
+    if result.get("check") is None:
+        print("The game's package check did not run: studio_package_check is not built.")
     if result.get("retired"):
         print(f"retired {result['retired']} (replaced by {result['package']})")
     return 0

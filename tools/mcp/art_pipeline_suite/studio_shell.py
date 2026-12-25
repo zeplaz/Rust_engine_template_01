@@ -420,6 +420,126 @@ def open_popup(control, rows):
     return Popup(control, rows)
 
 
+# ------------------------------------------------------------------ pop-up rules for ordinary windows
+
+def watch_controls(widget):
+    """Remember the control last pressed, so a window can open beside the one that asked."""
+    root = widget._root()
+    if getattr(root, "_studio_watching", False):
+        return
+    root._studio_watching = True
+    root._studio_pressed = None
+    root.bind_all("<ButtonPress-1>", lambda e: setattr(root, "_studio_pressed", e.widget), add="+")
+    # A key means the keyboard is in use: the control that asked is then the one with the focus.
+    for sequence in ("<KeyPress>", "<Tab>"):
+        root.bind_all(sequence, lambda _e: setattr(root, "_studio_pressed", None), add="+")
+
+
+def _focused(widget):
+    try:
+        return widget.focus_get()
+    except (KeyError, tk.TclError):  # an open combobox list has no Python widget
+        return None
+
+
+def _usable(widget, owner):
+    try:
+        return (isinstance(widget, tk.Misc) and bool(widget.winfo_exists()) and bool(widget.winfo_viewable())
+                and widget.winfo_toplevel() is owner)
+    except tk.TclError:
+        return False
+
+
+def window_box(anchor, size, bounds):
+    """``popup_box``, but beside the control when neither below nor above leaves it in sight."""
+    x, y = popup_box(anchor, size, bounds)
+    ax, ay, aw, ah = anchor
+    width, height = size
+    if y < ay + ah and y + height > ay and x < ax + aw and x + width > ax:
+        if ax + aw + width <= bounds[2]:
+            x = ax + aw
+        elif ax - width >= bounds[0]:
+            x = ax - width
+    return x, y
+
+
+def _place_window(window, control, owner, size):
+    if not owner.winfo_viewable():
+        return  # nothing to be beside; sizing a child of a hidden window would leave it 1 x 1
+    window.update_idletasks()
+    width, height = size or (window.winfo_reqwidth(), window.winfo_reqheight())
+    anchor = control.winfo_rootx(), control.winfo_rooty(), control.winfo_width(), control.winfo_height()
+    # Room for the title bar and the task bar, which the window sizes do not include.
+    bounds = 0, 0, window.winfo_screenwidth() - 16, window.winfo_screenheight() - 80
+    if not (bounds[0] <= anchor[0] < bounds[2] and bounds[1] <= anchor[1] < bounds[3]):
+        bounds = (owner.winfo_rootx(), owner.winfo_rooty(),  # a second monitor
+                  owner.winfo_rootx() + owner.winfo_width(), owner.winfo_rooty() + owner.winfo_height())
+    fit = min(width, bounds[2] - bounds[0]), min(height, bounds[3] - bounds[1])
+    x, y = window_box(anchor, fit, bounds)
+    shrink = f"{fit[0]}x{fit[1]}" if size or fit != (width, height) else ""
+    window.geometry(f"{shrink}+{x}+{y}")
+
+
+def follow_popup_rules(window, *, focus=None, control=None, size=None):
+    """Give an ordinary window the pop-up rules. Call it once the window is built, before it takes focus.
+
+    It opens beside the control that asked and stays on screen, Esc closes it, ``focus`` gets the
+    keyboard, and closing it returns the keyboard to where it was. Returns that last step, for a
+    window that hides instead of closing.
+    """
+    owner = window.master.winfo_toplevel()
+    was = _focused(owner)
+    if was is not None and _inside(window, was):
+        was = None
+    if control is None:
+        pressed = getattr(owner._root(), "_studio_pressed", None)
+        control = pressed if _usable(pressed, owner) else was
+    if not _usable(control, owner):
+        control = owner
+    _place_window(window, control, owner, size)
+
+    state = getattr(window, "_studio_asked", None)
+    if state is None:
+        state = window._studio_asked = {}
+
+        def give_back():
+            if not owner.winfo_exists():
+                return
+            try:
+                grab = owner.grab_current()
+            except (KeyError, tk.TclError):
+                grab = None
+            if grab is not None and grab is not owner and not (window.winfo_exists() and _inside(window, grab)):
+                return  # a follow-up question is open; the keyboard is its
+            now = _focused(owner)
+            if now is not None and now is not owner and not _inside(window, now):
+                return  # the window's action has already put the keyboard somewhere
+            target = next((w for w in (state["was"], state["control"]) if _usable(w, owner)), owner)
+            if state.get("inside"):
+                target.focus_force()
+            else:
+                target.focus_set()
+
+        def later():
+            try:
+                owner.after_idle(give_back)
+            except tk.TclError:  # the Studio itself is closing
+                pass
+
+        state["give_back"] = later
+        window.bind("<FocusIn>", lambda _e: state.__setitem__("inside", True), add="+")
+        window.bind("<Destroy>", lambda e: later() if e.widget is window else None, add="+")
+        if not window.bind("<Escape>"):
+            window.bind("<Escape>", lambda _e: window.destroy())
+    state.update(was=was, control=control)
+    if focus is not None:
+        if was is not None:  # the Studio has the keyboard, so the new window may take it
+            focus.focus_force()
+        else:
+            focus.focus_set()
+    return state["give_back"]
+
+
 # ------------------------------------------------------------------ unsaved work and places
 
 def unsaved_work(lab):
@@ -794,6 +914,7 @@ class StudioShell:
 
     def __init__(self, lab):
         self.lab = lab
+        watch_controls(lab)
         self.center_mode = "Split"
         self.selection = set()
         self.layout = layout_plan(10_000)
@@ -1169,6 +1290,7 @@ class StudioShell:
         def needed():
             used = 32 + lab.back_nav.winfo_reqwidth() + 8 + lab.more_button.winfo_reqwidth() + 8
             used += lab.search_box.winfo_reqwidth() + 8
+            used += lab.links_button.winfo_reqwidth() + 4
             used += lab.header_title.winfo_reqwidth() + 22 if heading else 0
             used += sum(lab.navigation[t].winfo_reqwidth() + 4 for t in TABS if t not in hidden)
             if lab.section == "Create":

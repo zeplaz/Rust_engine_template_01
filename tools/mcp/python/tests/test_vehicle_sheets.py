@@ -147,7 +147,8 @@ def test_shipped_military_sheets_match_todays_vehicle_files():
     from rust_engine_mcp.paths import repo_root
     rows = json.loads((repo_root() / vs.SPEC).read_text(encoding="utf-8"))["families"]
     baked = {row["family_id"]: row["bake"] for row in rows if "bake" in row}
-    assert set(baked) == set(vs.MILITARY)
+    # Ural and bus join them once their sheets are accepted in the Studio.
+    assert set(vs.MILITARY) <= set(baked) <= set(vs.KINDS)
     for family, bake in baked.items():
         text = (repo_root() / bake["grammar"]).read_text(encoding="utf-8")
         assert vd.parse(text)["seed"] == bake["seed"]
@@ -155,3 +156,104 @@ def test_shipped_military_sheets_match_todays_vehicle_files():
         assert staged["grammar_sha256"] == bake["grammar_sha256"]
         assert hashlib.sha256((repo_root() / bake["grammar"]).read_bytes()).hexdigest() == bake["grammar_sha256"], (
             f"{family}: bake, review and install its sheets again")
+
+
+MACHINES = ("dozer_01", "excavator_01", "loader_01", "grader_01")
+
+
+@pytest.mark.parametrize("family", MACHINES)
+def test_a_machine_bakes_eight_directions_the_same_way_twice(family, tmp_path, monkeypatch):
+    monkeypatch.setattr(vs, "staging", lambda: tmp_path)
+    meta = vs.bake(family)
+    pictures = {path.name: path.read_bytes() for path in (tmp_path / family).iterdir()}
+    assert vs.bake(family) == meta
+    assert pictures == {path.name: path.read_bytes() for path in (tmp_path / family).iterdir()}
+    row = dict(family_id=family, grid=meta["grid"],
+               sheets=[dict(variant=s["variant"], path=f"{family}/{s['file']}") for s in meta["sheets"]])
+    checked = vehicle_massing_qc(row, repo=tmp_path)
+    assert checked["status"] != "fail", checked["issues"]
+
+
+def test_a_trial_shape_file_bakes_beside_itself(tmp_path, monkeypatch):
+    monkeypatch.setattr(vs, "staging", lambda: tmp_path)
+    shipped = (vd.grammar_dir() / "grader_01.ron").read_bytes()
+    trial = tmp_path / "grader_01_trial"
+    trial.mkdir()
+    (trial / "grader_01.ron").write_bytes(shipped.replace(b"seed: 16004", b"seed: 1"))
+    assert vs.bake("grader_01", "trial")["seed"] == 1
+    assert (trial / "tile_map_grader_01_empty_midday.png").is_file()
+    assert not (tmp_path / "grader_01").exists()
+    assert (vd.grammar_dir() / "grader_01.ron").read_bytes() == shipped
+
+
+def _game_copy(tmp_path, family, monkeypatch, loads=("empty",)):
+    """A staged bake of ``family`` and a copy of the game files ``install`` writes."""
+    import hashlib
+    import json
+    import shutil
+    from rust_engine_mcp.paths import repo_root
+    staged = tmp_path / "staged"
+    monkeypatch.setattr(vs, "staging", lambda: staged)
+    meta = vs.bake(family)
+    if "full" in loads:
+        data = vd.VehicleDocument.open(family).value
+        for light, state in (("midday", "full"), ("night", "night_full")):
+            path = staged / family / f"tile_map_{family}_full_{light}.png"
+            vs.sheet(data, state).save(path, optimize=True)
+            meta["sheets"].append(dict(variant=f"full_{light}", load="full", lighting=light, file=path.name,
+                                       sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
+        (staged / family / "atlas_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    root = tmp_path / "game"
+    grammar = root / f"assets/configs/vehicles/grammar/{family}.ron"
+    grammar.parent.mkdir(parents=True)
+    shutil.copyfile(repo_root() / f"assets/configs/vehicles/grammar/{family}.ron", grammar)
+    (root / vs.SPEC).write_text(json.dumps({"families": []}), encoding="utf-8")
+    shutil.copyfile(repo_root() / vs.CATALOG, root / vs.CATALOG)
+    return root
+
+
+def _files(root):
+    return {path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+
+@pytest.mark.parametrize("family", ("ural_01", "bus_01"))
+def test_install_takes_the_truck_and_bus_and_gives_the_catalog_their_grid(family, tmp_path, monkeypatch):
+    root = _game_copy(tmp_path, family, monkeypatch, loads=("empty", "full"))
+    before = (root / vs.CATALOG).read_text(encoding="utf-8")
+    entry = vs.install(family, root)
+    after = (root / vs.CATALOG).read_text(encoding="utf-8")
+    block = lambda text: re.search(rf'\(\n\s+id: "{family}".*?\n    \),', text, re.S)[0]
+    assert "columns: 3," in block(after) and "rows: 3," in block(after)
+    assert len(set(re.findall(r'path: "([^"]+)"', block(after)))) == 4
+    assert after.replace(block(after), "") == before.replace(block(before), ""), "another vehicle changed"
+    assert all((root / row["path"]).is_file() for row in entry["sheets"])
+
+
+@pytest.mark.parametrize("fault, message", [
+    ("unknown", "not a vehicle the installer knows"),
+    ("no_catalog_row", "missing from the game's vehicle catalog"),
+    ("wrong_kind", "does not list"),
+    ("no_night", "day and for night"),
+    ("missing_picture", "tile_map"),
+])
+def test_a_refused_install_writes_nothing(fault, message, tmp_path, monkeypatch):
+    import json
+    family = "grader_01" if fault == "unknown" else "ural_01"
+    root = _game_copy(tmp_path, family, monkeypatch)
+    staged = vs.staging() / family
+    catalog = root / vs.CATALOG
+    if fault == "no_catalog_row":
+        catalog.write_bytes(catalog.read_bytes().replace(b'id: "ural_01"', b'id: "other"'))
+    elif fault == "wrong_kind":
+        catalog.write_bytes(catalog.read_bytes().replace(b'kind: "truck"', b'kind: "bus"'))
+    elif fault == "no_night":
+        meta = json.loads((staged / "atlas_meta.json").read_text(encoding="utf-8"))
+        meta["sheets"] = meta["sheets"][:1]
+        (staged / "atlas_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    elif fault == "missing_picture":
+        (staged / f"tile_map_{family}_empty_night.png").unlink()
+    before = _files(root)
+    with pytest.raises((ValueError, FileNotFoundError), match=message):
+        vs.install(family, root)
+    assert _files(root) == before
+    assert not (root / "assets/textures").exists()

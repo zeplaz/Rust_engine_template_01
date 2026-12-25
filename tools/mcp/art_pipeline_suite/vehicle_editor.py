@@ -101,6 +101,15 @@ def confirm_leave(lab) -> bool:
     return True
 
 
+def vehicle_link_rows(lab, found: list[str]) -> list[tuple]:
+    """Popup rows that open each vehicle named in what ``MaterialLibrary.users`` found."""
+    drafts = vd.drafts_root().name
+    open_names = {f"Open {names(family)}": family for family in vd.families()}
+    hits = [open_names.get(text) or (m[1] if (m := re.search(rf"(?:vehicles/grammar|{drafts})/(\w+)\.(?:ron|json)$",
+                                                             text)) else None) for text in found]
+    return [(f"Go to {names(f)}", lambda f=f: open_vehicles(lab, f), False) for f in dict.fromkeys(hits) if f]
+
+
 def open_vehicles(lab, family=None):
     for name in ("vehicle_docs", "vehicle_views", "vehicle_folds"):
         if not hasattr(lab, name):
@@ -137,6 +146,7 @@ class VehiclePage(Picture, Inspector, Publishing, FieldPage):
         self.family = family or getattr(lab, "vehicle_picked", None) or "civ_truck_01"
         self.pending, self.rows, self.tree_rows, self.swatches, self.sections = {}, [], {}, {}, {}
         self.doc, self.view_state, self.pick_ref, self.point, self.facing = None, None, None, "headlights", 3
+        self._materials = None
         self.failed, self.open_error, self.role_error, self.kept, self.broken = "", "", "", set(), set()
         self.poser = self.role_panel = self.checks = self.popup = self.primary = self.role_scroll = None
         self.size_class, self.short, self.field_wrap, self._check_job = "mid", False, 280, None
@@ -268,6 +278,8 @@ class VehiclePage(Picture, Inspector, Publishing, FieldPage):
         self.picker = ttk.Combobox(choose, state="readonly", width=16)
         self.picker.bind("<<ComboboxSelected>>", self.pick)
         self.copy_button = self.button(choose, "Copy vehicle…", self.copy_menu, pady=3)
+        from .sheet_review_window import new_art_button
+        new_art_button(self.left, self.button).pack(side="bottom", fill="x", pady=(6, 0))
         self.parts = PartsPanel(self.left, self)
         self.parts.pack(fill="both", expand=True, pady=(6, 0))
 
@@ -391,6 +403,7 @@ class VehiclePage(Picture, Inspector, Publishing, FieldPage):
             self.lab.vehicle_previous = self.family
         self.family = self.lab.vehicle_picked = family
         self.failed, self.preview, self.open_error = "", None, ""
+        self._materials = None
         self.handles.cancel()
         if self.poser:
             self.poser.load(None)

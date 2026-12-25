@@ -129,3 +129,24 @@ def test_wall_edits_survive_picking_another_wall(lab):  # noqa: F811
     assert style.get() == "Inherited"
     next(w for w in walk(win) if isinstance(w, ttk.Button) and w.cget("text") == "Update draft").invoke()
     assert [row[4].window for row in lab.draft.wall_finishes] == ["Ribbon"]
+
+
+def test_find_uses_names_an_unsaved_vehicle_and_links_to_it(page, lab, monkeypatch):  # noqa: F811
+    from types import SimpleNamespace
+
+    from art_pipeline_suite import studio_shell
+    from art_pipeline_suite.vehicle_editor import names
+
+    family, shown = "bus_01", []
+    doc = SimpleNamespace(family=family, dirty=True, value={"material_links": {"body": "brick_red_01"}})
+    monkeypatch.setattr(lab, "vehicle_docs", {family: doc}, raising=False)
+    monkeypatch.setattr(studio_shell, "open_popup", lambda _control, rows: shown.extend(rows))
+    page.find_uses()
+    end = time.time() + 20
+    while page.message["text"] == "Searching…" and time.time() < end:
+        page.update()
+        time.sleep(.01)
+    assert f"Open {names(family)}" in page.message["text"]
+    assert f"Go to {names(family)}" in [row[0] for row in shown]
+    doc.dirty = False
+    assert names(family) not in page.drafts()

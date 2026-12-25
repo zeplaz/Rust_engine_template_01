@@ -317,6 +317,34 @@ def _cmd_generate_material_textures(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_material_pack_import(args: argparse.Namespace) -> int:
+    from rust_engine_mcp import texture_scan
+    from rust_engine_mcp.material_library import MaterialLibrary
+
+    sheet = texture_scan.read_scan(Path(args.scan))
+    made = MaterialLibrary().import_pack(args.pack, sheet, texture_scan.find_swatches(sheet), args.scan)
+    print(json.dumps({"pack": args.pack, "materials": made}))
+    return 0
+
+
+def _cmd_material_follow_edits(_args: argparse.Namespace) -> int:
+    from rust_engine_mcp.material_library import MaterialLibrary
+
+    library = MaterialLibrary()
+    changed = library.outside_edits()
+    library.follow_edits(changed)
+    print(json.dumps({"updated": changed}))
+    return 0
+
+
+def _cmd_install_art_plugins(args: argparse.Namespace) -> int:
+    from rust_engine_mcp import dcc_bridge
+
+    steps = {"gimp": dcc_bridge.install_gimp, "blender": dcc_bridge.install_blender}
+    print(json.dumps({app: str(steps[app]()) for app in args.apps or steps}))
+    return 0
+
+
 def _cmd_tile_atlas_pack(args: argparse.Namespace) -> int:
     result = tile_atlas_pack(args.folder, keyframe_rename=args.keyframe_rename)
     print(json.dumps(result, indent=2))
@@ -899,6 +927,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--profile", default="")
     p.add_argument("--all-pilot", action="store_true")
     p.set_defaults(func=_cmd_generate_material_textures)
+
+    p = sub.add_parser("material-pack-import", help="Cut a scanned swatch sheet into materials")
+    p.add_argument("scan")
+    p.add_argument("pack", help="Lower-case name; materials become <pack>_01 onward")
+    p.set_defaults(func=_cmd_material_pack_import)
+
+    p = sub.add_parser("material-follow-edits", help="Redraw maps after GIMP or Blender changed an albedo")
+    p.set_defaults(func=_cmd_material_follow_edits)
+
+    p = sub.add_parser("install-art-plugins", help="Install the GIMP plug-in and Blender add-on")
+    p.add_argument("apps", nargs="*", choices=["gimp", "blender"])
+    p.set_defaults(func=_cmd_install_art_plugins)
 
     p = sub.add_parser("tile-atlas-pack")
     p.add_argument("folder", help="Folder of PNG stills from Blender keyframe render")

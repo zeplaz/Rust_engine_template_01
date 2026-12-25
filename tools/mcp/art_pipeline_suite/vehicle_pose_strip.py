@@ -213,13 +213,21 @@ class PoseStrip(tk.Frame):
     def _moving(self) -> list[Joint]:
         return [j for j in self.joints if j.key == self.selected] or self.joints
 
+    def motion(self) -> list[dict]:
+        """Positions all along the running sweep, so the picture can fit the whole of it."""
+        if not self.sweeping:
+            return []
+        # A turning arm can reach furthest between its limits, so the way there is sampled too.
+        return [{j.key: j.low + (j.high - j.low) * i / 8} for j in self._swept for i in range(9)]
+
     def sweep(self) -> None:
         """Start a sweep; with reduced motion, step to the next limit."""
         if not self.joints:
             return
         if self.reduced():
             if not self.sweeping:
-                self._before, self._queue = self.pose(), limit_poses(self._moving())
+                self._swept = self._moving()
+                self._before, self._queue = self.pose(), limit_poses(self._swept)
             if not self._queue:
                 self.stop()
                 return

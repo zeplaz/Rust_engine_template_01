@@ -12,12 +12,15 @@ from tkinter import colorchooser, filedialog, messagebox, simpledialog, ttk
 
 from PIL import Image, ImageTk
 
+from rust_engine_mcp import dcc_bridge
 from rust_engine_mcp import material_library as ml
 from rust_engine_mcp import material_profiles as mp
 from rust_engine_mcp import material_textures as mt
 from rust_engine_mcp import study_equipment as se
+from rust_engine_mcp import texture_scan as ts
 from rust_engine_mcp.material_thumb_cache import get_cached_thumb
 
+from .scan_dialog import ScanDialog
 from .scrollable import ScrollableFrame
 from .studio_fields import FieldPage
 
@@ -27,6 +30,7 @@ PATTERNS = {"brick": "Brick", "concrete": "Concrete", "wood": "Wood planks", "st
             "grating": "Grating", "formwork": "Formwork concrete"}
 GAME_PX = 128  # equipment_kits.rs and studio_package.rs resize every albedo to this.
 THUMB = 32
+WATCH_MS = 1500  # How often the pictures on disk are checked for edits made in GIMP or Blender.
 
 
 def confirm_leave(lab) -> bool:
@@ -76,6 +80,8 @@ class MaterialPage(FieldPage):
         self.busy, self.request = False, 0
         self._build()
         self.populate()
+        self.disk_times, self.read_times = {}, None
+        self.after(WATCH_MS, self.watch)
 
     def _build(self):
         ui = self.ui
@@ -84,6 +90,8 @@ class MaterialPage(FieldPage):
         ui.label(head, "Materials", size=20, bold=True).pack(side="left")
         self.new_button = ui.button(head, "New material", self.new, primary=True)
         self.new_button.pack(side="right")
+        self.scan_button = ui.button(head, "Import scan…", self.scan)
+        self.scan_button.pack(side="right", padx=(0, 4))
         self.redo_button = ui.button(head, "Redo", lambda: self.travel(True))
         self.redo_button.pack(side="right", padx=(2, 12))
         self.undo_button = ui.button(head, "Undo", lambda: self.travel(False))
@@ -126,6 +134,7 @@ class MaterialPage(FieldPage):
         self.message.pack(side="bottom", fill="x", pady=(6, 0))
         self.buttons = {}
         for actions in ((("Save", self.save), ("Use picture…", self.picture), ("Open folder", self.folder)),
+                        (("Edit in GIMP", self.gimp), ("Open in Blender", self.blender)),
                         (("Duplicate…", self.duplicate), ("Change ID…", self.rename), ("Delete…", self.delete),
                          ("Find uses", self.find_uses))):
             row = tk.Frame(center, bg=ui.BG)
@@ -164,10 +173,10 @@ class MaterialPage(FieldPage):
 
     def populate(self):
         words = self.query.get().casefold().split()
-        rows = []
+        rows, pack_of = [], {pid: pack for pack, pids in self.library.packs().items() for pid in pids}
         for pid in self.library.ids():
             f = self.library.fields(pid)
-            if all(w in f"{pid} {f['label']} {f['category']}".casefold() for w in words):
+            if all(w in f"{pid} {f['label']} {f['category']} {pack_of.get(pid, '')}".casefold() for w in words):
                 rows.append((f["category"], f["label"], pid))
         self.listing.delete(*self.listing.get_children())
         for _category, name, pid in sorted(rows):
@@ -209,6 +218,7 @@ class MaterialPage(FieldPage):
         for name, item in self.buttons.items():
             item.configure(state=on(pid and (dirty if name == "Save" else not dirty or name == "Find uses")))
         self.new_button.configure(state=on(True))
+        self.scan_button.configure(state=on(True))
         self.undo_button.configure(state=on(self.library.can_undo))
         self.redo_button.configure(state=on(self.library.can_redo))
         if not pid:
@@ -396,7 +406,7 @@ class MaterialPage(FieldPage):
     def rename(self):
         pid = self.pid
         if pid and (new := self._ask_id("Change material ID", pid)) and new != pid:
-            drafts = dict(self.lab.drafts)
+            drafts = self.drafts()
             self.write(lambda: self.library.rename(pid, new, drafts), new, f"{pid} is now {new}.")
 
     def delete(self):
@@ -404,21 +414,64 @@ class MaterialPage(FieldPage):
         if pid and not self.library.dirty(pid) and messagebox.askyesno(
                 "Delete material", f"Delete {pid} and its maps? You can undo this until the Studio closes.",
                 default="no", parent=self):
-            drafts = dict(self.lab.drafts)
+            drafts = self.drafts()
             self.write(lambda: self.library.delete(pid, drafts), text=f"Deleted {pid}.")
 
     def picture(self):
         pid = self.pid
         path = filedialog.askopenfilename(parent=self, title="Square, repeating picture",
-                                          filetypes=[("Pictures", "*.png *.jpg *.jpeg *.tga *.bmp")])
+                                          filetypes=[("Pictures", ts.TYPES)])
         if pid and path:
             self.write(lambda: self.library.use_image(pid, Path(path)), text=f"{pid} now uses your picture.")
+
+    def scan(self):
+        path = filedialog.askopenfilename(parent=self, title="Scanned sheet of swatches",
+                                          filetypes=[("Pictures", ts.TYPES)])
+        if path:
+            self.scan_dialog = ScanDialog(self, Path(path))
+
+    def gimp(self):
+        self.launch(lambda: dcc_bridge.open_in_gimp(self.pid),
+                    "Opening in GIMP. Use File > Overwrite albedo.png there; the Studio picks it up by itself.")
+
+    def blender(self):
+        pids = next((own for own in self.library.packs().values() if self.pid in own), [self.pid])
+        self.launch(lambda: dcc_bridge.open_in_blender(pids), f"Opening {len(pids)} in Blender. "
+                    "Paint there and save the image; the Studio picks it up by itself.")
+
+    def launch(self, start, text):
+        try:
+            start()
+        except OSError as err:
+            text = str(err)
+        self.message.configure(text=text)
+
+    def watch(self):
+        """Take in pictures another program saved. A picture counts once its time holds for one round."""
+        if not self.winfo_exists():
+            return
+        self.after(WATCH_MS, self.watch)
+        root = mt.texture_dir("x").parent
+        times = {p.parent.name: p.stat().st_mtime_ns for p in root.glob("*/albedo.png")}
+        settled, self.disk_times = times == self.disk_times, times
+        if self.busy or self.pending or not settled or times == self.read_times:
+            return
+        self.read_times = times
+        if changed := self.library.outside_edits():
+            self.write(lambda: self.library.follow_edits(changed), text=f"Read your changes to {', '.join(changed)}.")
 
     def folder(self):
         mp.open_profile_folder(self.pid)
 
+    def drafts(self):
+        """Open designs, and vehicles with changes that are not saved yet."""
+        from .vehicle_editor import names
+
+        docs = getattr(self.lab, "vehicle_docs", {})
+        return {**self.lab.drafts, **{names(f): d.value for f, d in docs.items() if d.dirty}}
+
     def find_uses(self):
-        pid, drafts = self.pid, dict(self.lab.drafts)
+        pid, drafts = self.pid, self.drafts()
         self.message.configure(text="Searching…")
 
         def done(found, error):
@@ -426,6 +479,11 @@ class MaterialPage(FieldPage):
                 self.message.configure(text=str(error) if error else "Not used anywhere." if not found else
                                        "Used by: " + ", ".join(found[:8]) + (f" and {len(found) - 8} more"
                                                                              if len(found) > 8 else ""))
+                from .studio_shell import open_popup
+                from .vehicle_editor import vehicle_link_rows
+
+                if rows := vehicle_link_rows(self.lab, found or []):
+                    open_popup(self.buttons["Find uses"], rows)
 
         self._background(lambda: self.library.users(pid, drafts), done)
 

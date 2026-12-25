@@ -8,6 +8,7 @@ from typing import Any, Iterable
 from PIL import Image, ImageTk
 
 from . import aps_theme
+from .studio_shell import follow_popup_rules
 
 
 def _capture_path(shot: dict[str, Any]) -> str | None:
@@ -34,6 +35,7 @@ def open_capture_review(parent: tk.Misc, shots: Iterable[dict[str, Any]]) -> tk.
     photos: list[ImageTk.PhotoImage] = []
     shots = list(shots)
     cols = 2 if len(shots) in (2, 4) else 3
+    pictures: list[tk.Label] = []
     for index, shot in enumerate(shots):
         cell = tk.Frame(grid, bg=aps_theme.COLOR_INPUT_BG, padx=aps_theme.GAP_SM, pady=aps_theme.GAP_SM)
         cell.grid(row=index // cols, column=index % cols, sticky="nsew", padx=aps_theme.GAP_XS, pady=aps_theme.GAP_XS)
@@ -48,7 +50,10 @@ def open_capture_review(parent: tk.Misc, shots: Iterable[dict[str, Any]]) -> tk.
                     image.thumbnail((360, 240))
                     photo = ImageTk.PhotoImage(image.copy())
                 photos.append(photo)
-                image_label.configure(image=photo, width=0, height=0, text="", cursor="hand2", takefocus=True)
+                image_label.configure(image=photo, width=0, height=0, text="", cursor="hand2", takefocus=True,
+                                      highlightthickness=2, highlightbackground=aps_theme.COLOR_INPUT_BG,
+                                      highlightcolor=aps_theme.COLOR_ACCENT)
+                pictures.append(image_label)
                 for event in ("<Button-1>", "<Return>", "<space>"):
                     image_label.bind(event, lambda _event, p=path, title=label: _enlarge(window, p, title))
             except (OSError, ValueError):
@@ -57,6 +62,7 @@ def open_capture_review(parent: tk.Misc, shots: Iterable[dict[str, Any]]) -> tk.
         tk.Label(cell, text=label, bg=aps_theme.COLOR_INPUT_BG, fg=aps_theme.COLOR_TEXT_BODY,
                  font=aps_theme.FONT_SMALL, wraplength=360).pack(fill="x", pady=(aps_theme.GAP_XS, 0))
     window._capture_review_photos = photos  # type: ignore[attr-defined]
+    follow_popup_rules(window, focus=pictures[0] if pictures else window)
     return window
 
 
@@ -73,7 +79,9 @@ def _enlarge(parent: tk.Toplevel, path: str, title: str) -> None:
     except (OSError, ValueError):
         tk.Label(detail, text="Capture unavailable", bg=aps_theme.COLOR_PANEL_BG,
                  fg=aps_theme.COLOR_TEXT_HINT).pack(padx=24, pady=24)
+        follow_popup_rules(detail, focus=detail)
         return
     view = tk.Label(detail, image=photo, bg=aps_theme.COLOR_PANEL_BG)
     view.image = photo  # type: ignore[attr-defined]
     view.pack(padx=aps_theme.INSET_PANEL, pady=aps_theme.INSET_PANEL)
+    follow_popup_rules(detail, focus=detail)

@@ -77,6 +77,12 @@
       "items": { "$ref": "#/$defs/socket" }
     },
     "livery": { "$ref": "#/$defs/livery" },
+    "material_links": {
+      "type": "object",
+      "description": "Studio only: the library material each livery colour was taken from. The game ignores it and reads livery.",
+      "propertyNames": { "enum": ["body", "trim", "glass", "cargo", "charred"] },
+      "additionalProperties": { "type": "string", "pattern": "^[a-z0-9_]{1,64}$" }
+    },
     "state_rules": { "$ref": "#/$defs/state_rules" }
   },
   "additionalProperties": false,

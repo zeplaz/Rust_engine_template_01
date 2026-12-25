@@ -3,6 +3,7 @@
 The good file is read back equal from the temporary folder. Where the game has its own rule,
 the constant is read out of the Rust source. Nothing is written into the repository.
 """
+import hashlib
 import json
 import re
 import shutil
@@ -105,6 +106,121 @@ def test_building_catalog_row_survives_a_failed_tag_write(tmp_path, monkeypatch)
 def test_building_image_limit_matches_the_game():
     assert "w.max(h) > 4096" in _rust("src/render/pixel_world/studio_package.rs")
     assert "max(image.size) > 4096" in (repo_root()/"tools/mcp/python/rust_engine_mcp/studio_promote.py").read_text("utf-8")
+
+
+# ---- the game's own check ----------------------------------------------------------------------
+
+LIMITS = "assets/configs/buildings/studio_package_limits_v1.json"
+CHECKER = studio_promote._check_binary()  # the real repository's build, found before any patching
+
+
+@pytest.fixture
+def checker(studio, monkeypatch):
+    if CHECKER is None:
+        pytest.skip("studio_package_check is not built")
+    monkeypatch.setattr(studio_promote, "_check_binary", lambda: CHECKER)
+    return studio
+
+
+def _stricter_game_limits(root):
+    """A game limit the Python check does not read from this folder, so only the game refuses."""
+    limits = json.loads((repo_root()/LIMITS).read_text(encoding="utf-8"))
+    limits["footprint"]["max_total_bays"] = 1
+    (root/LIMITS).write_text(json.dumps(limits), encoding="utf-8")
+
+
+def test_game_check_passes_a_good_publish(checker):
+    root, source = checker
+    assert _publish(source)["check"] == dict(ok=True, verdicts=[])
+
+
+@pytest.mark.parametrize("how", ["publish", "variant install", "role install"])
+def test_game_check_refusal_writes_nothing(checker, how):
+    root, source = checker
+    _stricter_game_limits(root)
+    before = _files(root)
+    calls = {"publish": lambda: _publish(source),
+             "variant install": lambda: studio_promote.install(source, "new_building", variant="alpha"),
+             "role install": lambda: studio_promote.install(source, "new_building")}
+    with pytest.raises(ValueError, match="footprint"):
+        calls[how]()
+    assert _files(root) == before
+
+
+def test_game_check_refusal_leaves_the_old_revision(checker):
+    root, source = checker
+    _publish(source)
+    _stricter_game_limits(root)
+    before = _files(root)
+    with pytest.raises(ValueError, match="package check refused"):
+        _publish(source, mode="revision")
+    assert _files(root) == before
+
+
+def test_game_check_unreadable_package_is_refused(checker):
+    root, _source = checker
+    (root/"building_bays.json").write_text("{", encoding="utf-8")
+    verdict = studio_promote.studio_package_check(root)
+    assert not verdict["ok"] and verdict["verdicts"][0]["id"] == "check.failed"
+
+
+def test_publish_without_the_checker_says_so(studio):
+    assert _publish(studio[1])["check"] is None
+
+
+# ---- a package made by hand --------------------------------------------------------------------
+
+
+def _hand_made_package(root):
+    """The shape of the shipped refinery variant: library, root layout and a lone numbers file."""
+    package = root/"assets/buildings/studio/new_building.alpha"
+    (package/"rev_1").mkdir(parents=True)
+    layout = json.loads((root/"exports/study_1/building_bays.json").read_text(encoding="utf-8"))
+    del layout["entrance_review"], layout["emission"]
+    (package/"building_bays.json").write_text(json.dumps(layout), encoding="utf-8")
+    library = dict(variant_id="new_building.alpha", footprint=dict(w=1, d=1, cells=[1]))
+    (package/"library.json").write_text(json.dumps(library), encoding="utf-8")
+    (package/"rev_1/sim_profile.json").write_bytes(
+        b'{"equipment_power":39.0,"equipment_workers":24,"schema":"sim_profile_v1"}')
+    return package
+
+
+def test_hand_made_package_takes_a_next_revision_and_keeps_its_numbers(studio):
+    root, source = studio
+    package = _hand_made_package(root)
+    numbers = _files(package/"rev_1")
+    result = _publish(source, mode="revision")
+    assert result["revision"] == 2 and result["profile"] == "p2"
+    assert _files(package/"rev_1") == numbers
+    old, new = studio_promote.read_revisions("new_building.alpha")
+    assert (old["revision"], old["profile"], old["status"]) == (1, "p1", "withdrawn")
+    assert old["profile_sha256"] == hashlib.sha256(numbers["sim_profile.json"]).hexdigest()
+    assert new["status"] == "published"
+    assert studio_promote.revision_hash(package/"rev_2") == new["sha256"]
+    assert (package/"building_bays.json").read_bytes() == (package/"rev_2/building_bays.json").read_bytes()
+    assert _publish(source, mode="revision")["revision"] == 3
+    assert _files(package/"rev_1") == numbers
+
+
+def test_hand_made_folder_without_numbers_is_left_alone(studio):
+    root, source = studio
+    package = _hand_made_package(root)
+    (package/"rev_1/sim_profile.json").rename(package/"rev_1/notes.txt")
+    before = _files(root)
+    with pytest.raises(ValueError, match="not written by the Studio"):
+        _publish(source, mode="revision")
+    assert _files(root) == before
+
+
+@pytest.mark.xfail(strict=True, reason="STU-EXPORT fault 1: who writes equipment numbers is undecided")
+def test_published_profile_has_every_equipment_number_the_game_reads(studio):
+    root, source = studio
+    _publish(source)
+    rust = _rust("src/construction/building_definitions.rs")
+    body = rust[rust.index("fn apply_sim_profile"):rust.index("fn load_revision_rows")]
+    read = {key for key in re.findall(r'\.get\("(\w+)"\)', body) if key.startswith(("equipment", "installed"))}
+    profile = json.loads((root/"assets/buildings/studio/new_building.alpha/rev_1/sim_profile.json").read_bytes())
+    assert read <= set(profile), sorted(read - set(profile))
 
 
 # ---- equipment kit -----------------------------------------------------------------------------

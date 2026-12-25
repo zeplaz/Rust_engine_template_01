@@ -29,6 +29,11 @@ def open(lab, kind: str, key) -> bool:
         messagebox.showinfo("Not found", f"{GONE[kind]} is no longer there. It may have been renamed or removed.",
                             parent=lab)
         return False
+    return travel(lab, kind, key, show)
+
+
+def travel(lab, kind: str, key, show) -> bool:
+    """Leave the page as ``open`` does, run ``show`` and keep the old place for Back."""
     if not _may_leave(lab, kind, key):
         return False
     trail = lab.shell.trail

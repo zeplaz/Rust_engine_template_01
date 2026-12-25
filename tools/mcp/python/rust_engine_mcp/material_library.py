@@ -18,6 +18,7 @@ from PIL import Image
 
 from . import material_profiles as mp
 from . import material_textures as mt
+from . import texture_scan as ts
 from .paths import repo_root
 
 IN_GAME = ("generator", "tint", "seed")
@@ -104,6 +105,28 @@ class MaterialLibrary:
             with Image.open(path) as image:
                 return image.convert("RGB")
         return mt.draw_profile(self.settings(pid))["albedo"]
+
+    def packs(self) -> dict[str, list[str]]:
+        """Materials cut from the same sheet, by pack name."""
+        out: dict[str, list[str]] = {}
+        for pid, row in sorted(self._rows().items()):
+            if row.get("pack"):
+                out.setdefault(row["pack"], []).append(pid)
+        return out
+
+    def outside_edits(self) -> list[str]:
+        """Materials whose albedo another program changed after the other maps were made from it."""
+        out = []
+        for pid in self.ids():
+            folder = mt.texture_dir(pid)
+            try:
+                follows = json.loads((folder / "manifest.json").read_text(encoding="utf-8")).get("follows")
+            except (OSError, ValueError, AttributeError):
+                continue
+            path = folder / "albedo.png"
+            if follows and path.is_file() and follows != mt._digest(path):
+                out.append(pid)
+        return out
 
     def users(self, pid: str, drafts: dict[str, object] | None = None) -> list[str]:
         """Everything that names the profile: game data, Studio projects, code and open drafts."""
@@ -260,6 +283,8 @@ class MaterialLibrary:
             manifest["paths"] = {n: f"assets/materials/textures/{new}/{n}.png" for n in mt.MAPS}
             state["files"]["manifest.json"] = (json.dumps(manifest, indent=2) + "\n").encode()
         state["row"] = self._row(new, {**self.saved(pid), "label": label})
+        if pack := (self._rows().get(pid) or {}).get("pack"):
+            state["row"]["pack"] = pack
         self._restore(new, state)
         if pid in self.work:
             self.work[new] = {**self.work[pid], "label": label}
@@ -294,8 +319,7 @@ class MaterialLibrary:
 
     def use_image(self, pid: str, source: Path) -> None:
         """Make the artist's picture the albedo. The other generated maps follow it."""
-        with Image.open(source) as image:
-            picture = image.convert("RGB")
+        picture = ts.read_scan(source)
         if min(picture.size) < 16:
             raise ValueError("The picture must be at least 16 pixels wide and tall.")
         picture.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
@@ -310,3 +334,39 @@ class MaterialLibrary:
             mt.generate_profile(mp.profile_def_for_id(pid))
 
         self._step(action, (pid,))
+
+    def import_pack(self, pack: str, sheet: Image.Image, boxes: list[ts.Box], source: str = "") -> list[str]:
+        """One material per box, named ``<pack>_01`` onward. The whole pack is one undo step."""
+        if not boxes:
+            raise ValueError("Mark at least one swatch.")
+        if pack in self.packs():
+            raise ValueError(f"A pack named {pack} already exists.")
+        new = [self._new_id(f"{pack}_{i:02}") for i in range(1, len(boxes) + 1)]
+        tiles = [ts.cut_tile(sheet, box, mt.SIZE) for box in boxes]
+
+        def action():
+            for pid, tile in zip(new, tiles):
+                folder = mt.texture_dir(pid)
+                folder.mkdir(parents=True, exist_ok=True)
+                tile.save(folder / "albedo.png")
+                fields = {**self.saved(pid), "metallic": 0.0, "roughness_base": 0.85, "category": "other"}
+                self._write_row(pid, {**self._row(pid, fields), "pack": pack, "source": Path(source).name})
+                mt.generate_profile(mp.profile_def_for_id(pid))
+
+        self._step(action, tuple(new))
+        return new
+
+    def follow_edits(self, pids: list[str]) -> None:
+        """Take in pictures changed by GIMP or Blender and draw the maps that follow them again.
+
+        The picture is saved again as plain RGB, which drops the paths and history those programs embed.
+        """
+        # Read first: a half-written file must fail here, before anything on disk changes.
+        pictures = {pid: ts.read_scan(mt.texture_dir(pid) / "albedo.png") for pid in pids}
+
+        def action():
+            for pid, picture in pictures.items():
+                picture.save(mt.texture_dir(pid) / "albedo.png")
+                mt.generate_profile(mp.profile_def_for_id(pid))
+
+        self._step(action, tuple(pids))

@@ -23,13 +23,16 @@ import sys
 from pathlib import Path
 
 import bpy
-from bpy.props import BoolProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, StringProperty
 from bpy.types import Operator, Panel
 
 
 def _repo_root_from_addon() -> Path:
     if os.environ.get("RUST_ENGINE_REPO"):
         return Path(os.environ["RUST_ENGINE_REPO"]).resolve()
+    installed = Path(__file__).with_name("repo.txt")  # Written by ``cli install-art-plugins``.
+    if installed.is_file():
+        return Path(installed.read_text(encoding="utf-8").strip())
     # .../tools/mcp/blender/addon/rust_engine_studio/__init__.py → repo
     return Path(__file__).resolve().parents[5]
 
@@ -486,6 +489,70 @@ class RUSTENGINE_OT_study_material(Operator):
             return {"CANCELLED"}
 
 
+def _material_rows() -> dict:
+    path = _repo_root_from_addon() / "assets/materials/profiles/material_profiles_v1.json"
+    return json.loads(path.read_text(encoding="utf-8")).get("profiles") or {}
+
+
+_pack_items = []  # Blender needs Python to keep the strings of a dynamic list alive.
+
+
+def _pack_choices(_self, _context):
+    try:
+        packs = sorted({row["pack"] for row in _material_rows().values() if row.get("pack")})
+    except (OSError, ValueError):
+        packs = []
+    _pack_items[:] = [("ALL", "All packs", "Every material cut from a scan"), *((p, p, "") for p in packs)]
+    return _pack_items
+
+
+class RUSTENGINE_OT_import_materials(Operator):
+    """Bring Studio materials in as assets. Painting on them and saving the image edits the Studio's own file"""
+    bl_idname = "rustengine.import_materials"
+    bl_label = "Import Texture Pack"
+    bl_options = {"REGISTER", "UNDO"}
+    pack: EnumProperty(name="Pack", items=_pack_choices)
+    ids: StringProperty(default="", options={"HIDDEN"})
+    samples: BoolProperty(name="Add a sample plane for each", default=True)
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self)
+
+    def execute(self, context):
+        _ensure_mcp_path()
+        try:
+            from ops.export_glb import _build_pbr_material
+
+            rows, folder = _material_rows(), _repo_root_from_addon() / "assets/materials/textures"
+            pids = self.ids.split() or [pid for pid, row in sorted(rows.items())
+                                        if row.get("pack") and self.pack in ("ALL", row["pack"])]
+            pids = [pid for pid in pids if (folder / pid / "albedo.png").is_file()]
+            if not pids:
+                raise ValueError("No packs yet. Import a scan on the Studio's Materials page first.")
+            for i, pid in enumerate(pids):
+                maps = {key: folder / pid / f"{key}.png" for key in ("albedo", "normal", "roughness")}
+                maps = {key: path for key, path in maps.items() if path.is_file()}
+                mat = bpy.data.materials.get(f"pbr_{pid}")
+                if mat is None:
+                    mat = _build_pbr_material(pid, maps, metallic=float((rows.get(pid) or {}).get("metallic") or 0))
+                    mat.use_fake_user = True
+                    mat.asset_mark()
+                else:  # Already here and perhaps assigned: read its pictures again.
+                    for node in mat.node_tree.nodes:
+                        if getattr(node, "image", None) and not node.image.is_dirty:
+                            node.image.reload()
+                if self.samples and f"sample_{pid}" not in bpy.data.objects:
+                    # 4 m is the size one tile covers in the game.
+                    bpy.ops.mesh.primitive_plane_add(size=4, location=(i % 6 * 4.5, -(i // 6) * 4.5, 0))
+                    context.object.name = f"sample_{pid}"
+                    context.object.data.materials.append(mat)
+            self.report({"INFO"}, f"Imported {len(pids)} materials")
+            return {"FINISHED"}
+        except (ImportError, OSError, RuntimeError, ValueError, KeyError) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+
+
 class RUSTENGINE_PT_panel(Panel):
     bl_label = "Rust Engine Studio"
     bl_idname = "RUSTENGINE_PT_panel"
@@ -506,12 +573,14 @@ class RUSTENGINE_PT_panel(Panel):
         op = layout.operator("rustengine.run_geometry_job")
         op.job_path = sc.rustengine_job_path
         layout.operator("rustengine.open_staging")
+        layout.operator("rustengine.import_materials")
         layout.operator("rustengine.study_material")
         layout.operator("rustengine.study_material", text="Import Building Study").building = True
 
 
 _CLASSES = (
     RUSTENGINE_OT_study_material,
+    RUSTENGINE_OT_import_materials,
     RUSTENGINE_OT_poll_task,
     RUSTENGINE_OT_run_geometry,
     RUSTENGINE_OT_open_staging,

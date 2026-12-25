@@ -491,6 +491,7 @@ def generate_profile(profile: ProfileDef, *, size: int = SIZE, replace_hand_made
         "size": size,
         "paths": {name: f"{folder}/{name}.png" for name in MAPS},
         "sha256": written,
+        "follows": _digest(out_dir / "albedo.png"),  # The albedo the other maps were made from.
     }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return {**manifest, "kept": list(kept)}

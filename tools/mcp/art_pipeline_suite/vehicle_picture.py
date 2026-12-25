@@ -28,13 +28,13 @@ CARD_ROOM = vh.CARD_PX[1] + 10  # The handles' number card sits above the model.
 _ALT = 0x20000 if sys.platform == "win32" else 0x8
 
 
-def reach(data: dict, state: str, pose: dict) -> np.ndarray:
+def reach(data: dict, state: str, pose: dict, motion=()) -> np.ndarray:
     """Screen metres the vehicle covers at all eight angles, so turning never changes its size.
 
     A turret and gun count at their reach too. Moving parts count at rest and as posed: fitting every
-    limit would shrink the vehicle to a third of the picture.
+    limit would shrink the vehicle to a third of the picture. A sweep passes its ``motion``, which counts too.
     """
-    poses = [{}, pose]
+    poses = [{}, pose, *motion]
     if not data.get("implements"):
         for joint in ps.joints(data):
             for angle in ((-180, -90, 90) if joint.key == "turret" else (joint.high,)):
@@ -150,11 +150,12 @@ class Picture:
     def fit(self, data, wide, tall):
         """Scale and origin of the main picture. Held still while a handle is dragged."""
         state = STATES[self.state.get()]
-        if not ((self.handles.busy or self.posing) and self.frame):
-            pose = self.pose_values()
-            key = (json.dumps(data), state, json.dumps(pose))
+        motion = self.poser.motion() if self.poser else []
+        if motion or not ((self.handles.busy or self.posing) and self.frame):
+            pose = {} if motion else self.pose_values()  # A sweep's changing pose must not move the picture.
+            key = (json.dumps(data), state, json.dumps(pose), json.dumps(motion))
             if self._reach[0] != key:
-                self._reach = (key, reach(data, state, pose))
+                self._reach = (key, reach(data, state, pose, motion))
             x0, y0, x1, y1 = self._reach[1]
             room = max(8, tall - CARD_ROOM)
             scale = .9 * min(wide / max(x1 - x0, .1), room / max(y1 - y0, .1))

@@ -8,6 +8,7 @@ from rust_engine_mcp.study_render import render_building
 from rust_engine_mcp.study_rig import FPS, LOOP_S
 from .aps_headless import apply_headless_root, headless_tests_enabled
 from .aps_tooltips import bind_aps_tooltip
+from .studio_shell import follow_popup_rules
 
 # Render backdrop behind the Blender frame.
 RENDER_BG = "#131d29"
@@ -21,7 +22,9 @@ class BlenderPreview(tk.Toplevel):
         self.title("Artist Studio   /   Blender preview")
         self.geometry("860x720")
         self.minsize(530, 390)
-        self.protocol("WM_DELETE_WINDOW", self.withdraw)
+        self.protocol("WM_DELETE_WINDOW", self.hide)
+        self.bind("<Escape>", self.hide)
+        self.give_back = None
         self.frame = None
         self.frames = []
         self.play_index = 0
@@ -51,10 +54,18 @@ class BlenderPreview(tk.Toplevel):
         self.canvas.bind("<Configure>", self.draw)
 
     def show(self):
+        if not self.winfo_viewable():  # an open preview stays where the artist put it
+            self.give_back = follow_popup_rules(self, size=(860, 720))
         if not headless_tests_enabled():
             self.deiconify()
             self.lift()
+            self.button.focus_force()
         self.render()
+
+    def hide(self, _event=None):
+        self.withdraw()
+        if self.give_back:
+            self.give_back()
 
     def render(self):
         if self.busy:

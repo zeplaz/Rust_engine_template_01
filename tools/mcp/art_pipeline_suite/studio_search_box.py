@@ -2,17 +2,36 @@
 
 from __future__ import annotations
 
+import threading
 import tkinter as tk
+from concurrent.futures import Future
 
 from . import studio_links, studio_search
 
 LIST_CHARS = 64
+READ_AHEAD_MS = 1500  # after the last page change, so the window is up and idle
+READING = "Reading the lists…"
+
+
+def _in_background(work) -> Future:
+    """Run ``work`` off the window's thread. It must not touch a widget."""
+    future = Future()
+
+    def run():
+        try:
+            future.set_result(work())
+        except Exception as error:  # handed to the thread that asks for the result
+            future.set_exception(error)
+
+    threading.Thread(target=run, name="studio-search-lists", daemon=True).start()
+    return future
 
 
 class SearchBox(tk.Frame):
     """Type to search; Up/Down move, Enter opens, Esc closes and gives the keyboard back.
 
-    The lists are read when the field is entered after ``changed()``, never while typing.
+    The lists are first read in the background, before the field is used. Later they are read again when
+    the field is entered after ``changed()`` or after a listed file was saved, never while typing.
     """
 
     def __init__(self, parent, lab, *, load=studio_search.build):
@@ -21,6 +40,7 @@ class SearchBox(tk.Frame):
         super().__init__(parent, bg=ui.BG)
         self.lab, self.ui, self.load = lab, ui, load
         self.index, self.stale = studio_search.Index(), True
+        self.stamp, self.ahead, self.timer, self.used = None, None, None, False
         self.came_from = None
         self.popup = self.listing = None
         self.rows = []  # one per list line: an Entry, or None for a heading or note
@@ -37,12 +57,36 @@ class SearchBox(tk.Frame):
         self.entry.bind("<FocusIn>", self._entered)
         self.entry.bind("<FocusOut>", lambda _e: self.after_idle(self._left))
         self.entry.bind("<Button-1>", lambda _e: self._remember(self.focus_get()))
-        self.bind("<Destroy>", lambda e: self.close() if e.widget is self else None)
+        self.bind("<Destroy>", self._destroyed)
+        self._schedule()
 
     def changed(self):
         """A page published, saved or was left: read the lists again next time, and drop the open list."""
-        self.stale = True
+        self.stale, self.ahead = True, None  # a read in progress may be older than the change
+        self._schedule()
         self.close()
+
+    def _schedule(self):
+        """Before the first use only; after that a list is read when it is asked for."""
+        self._cancel()
+        if not self.used:
+            self.timer = self.after(READ_AHEAD_MS, self.read_ahead)
+
+    def _cancel(self):
+        if self.timer is not None:
+            self.after_cancel(self.timer)
+            self.timer = None
+
+    def _destroyed(self, event):
+        if event.widget is self:
+            self._cancel()
+            self.close()
+
+    def read_ahead(self):
+        self._cancel()
+        if self.stale and self.ahead is None:
+            load = self.load
+            self.ahead = _in_background(lambda: (studio_search.stamp(), load()))
 
     def focus_search(self, _event=None):
         if not self.entry.winfo_viewable():
@@ -50,7 +94,7 @@ class SearchBox(tk.Frame):
         self._remember(self.focus_get())
         self.entry.focus_set()
         self.entry.select_range(0, "end")
-        self._refresh()
+        self._refresh(check=True)
         self.show_results()
         return "break"
 
@@ -58,16 +102,32 @@ class SearchBox(tk.Frame):
         if widget is not None and widget not in (self.entry, self.listing):
             self.came_from = widget
 
-    def _refresh(self):
-        if self.stale:
+    def _refresh(self, check=False) -> bool:
+        """Bring the lists up to date. False while the first read is still going on.
+
+        ``check`` also looks for files saved since the last read.
+        """
+        self._cancel()
+        self.used = True
+        if self.ahead is not None:
+            if not self.ahead.done():
+                return False
+            (self.stamp, self.index), self.ahead, self.stale = self.ahead.result(), None, False
+        if self.stale or (check and studio_search.stamp() != self.stamp):
+            self.stamp = studio_search.stamp()
             self.index, self.stale = self.load(), False
+        return True
+
+    def _wait(self):
+        if self.winfo_exists() and self.popup is not None:
+            self.show_results()
 
     def _entered(self, _event=None):
         if self.focus_get() is not self.entry:
             return  # focus has already moved on
         if self.came_from is None:
             self._remember(self.entry.tk_focusPrev())  # arrived with Tab
-        self._refresh()
+        self._refresh(check=True)
 
     def _left(self):
         if self.winfo_exists() and self.focus_get() not in (self.entry, self.listing):
@@ -78,7 +138,11 @@ class SearchBox(tk.Frame):
         if not text.strip():
             self.close()
             return
-        self._refresh()
+        if not self._refresh():
+            self.rows = [None]
+            self._open_popup([READING])
+            self.after(60, self._wait)
+            return
         lines, self.rows = [], []
 
         def add(line, entry=None):

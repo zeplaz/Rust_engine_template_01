@@ -252,6 +252,16 @@ mod tests {
 
     /// The renderer puts +X along the heading, so a cab or headlight behind the middle drives backwards.
     #[test]
+    fn a_vehicle_may_name_the_material_its_colour_came_from() {
+        let text = std::fs::read_to_string(repo_asset_path("assets/configs/vehicles/grammar/civ_truck_01.ron"))
+            .expect("shipped truck")
+            .replace("\r\n", "\n");
+        let linked = text.replace("    state_rules: (", "    material_links: (body: \"x\"),\n    state_rules: (");
+        assert_ne!(linked, text);
+        validate_vehicle_grammar(&ron::from_str(&linked).expect("the Studio's note loads")).expect("valid vehicle");
+    }
+
+    #[test]
     fn ship_grammars_face_forward() {
         let registry = load_vehicle_grammar_registry();
         for (id, g) in &registry.by_family {
