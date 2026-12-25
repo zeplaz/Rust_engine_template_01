@@ -4,7 +4,10 @@
 //! trucks still waiting to arrive, a word when no bay is free for another, its surface with a button to pave it, and a button per free side to
 //! extend it (pointing at one shows the ground it takes). A road works drop-off yard: the lines it serves and what they
 //! still need. A depot with a truck yard also gets a collapsible Machines section (MACH-CARD): buy,
-//! send and call back construction machines. Presentation only.
+//! send and call back construction machines, and switch off their being sent by themselves. A tile is
+//! picked by a click, or with the arrows and Enter. Presentation only.
+
+use std::collections::BTreeSet;
 
 use bevy::input_focus::{FocusCause, InputFocus};
 use bevy::prelude::*;
@@ -12,6 +15,7 @@ use bevy::ui::UiGlobalTransform;
 use bevy::ui_widgets::Activate;
 
 use crate::construction::corridor_works::{merged_bill, CorridorWorksBook, CorridorWorksSite};
+use crate::construction::way_in::ground_jobs::{GroundJobRequest, GroundJobsFrame};
 use crate::construction::lots::{YardExtension, YardExtensions};
 use crate::construction::BuildingDefinitionRegistry;
 use crate::construction::site_staging::{
@@ -30,7 +34,9 @@ use crate::gui::logistics_orders_panel::{next_control, reveal_delta};
 use crate::gui::style::widgets::{
     scroll_column_bundle, spawn_button, spawn_section_header, UiButton, UiButtonVariant, UiKit, FONT_SMALL, GAP,
 };
-use crate::gui::DeprecatedInteraction;
+use crate::gui::{DeprecatedInteraction, InputBindings, MapCameraDesiredRes, WorldPresentationMode};
+use crate::render::pixel_world::{pixel_world_pan_axes, PixelWorldCameraRig};
+use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
 
 #[derive(Component)]
 pub struct YardCardSection(pub SiteId);
@@ -191,6 +197,7 @@ pub fn ask_yard_extensions_system(
     snapshot: Option<Res<LogisticsOrdersSnapshotRes>>,
     buttons: Query<(&DeprecatedInteraction, &YardExtendButton)>,
     offers: Option<ResMut<YardExtensions>>,
+    machines: Res<MachineCardUi>,
 ) {
     let (Some(snapshot), Some(mut offers)) = (snapshot, offers) else {
         return;
@@ -198,10 +205,13 @@ pub fn ask_yard_extensions_system(
     let yard = focus.tracked_entity.filter(|e| {
         ids.ids.get(*e).ok().and_then(|id| snapshot.0.site(id.0)).is_some_and(|s| s.role == SiteRole::Depot && s.owner == OwnerId::PLAYER)
     });
+    // The tile marked for a machine shows as a one-tile ghost, in the same way as a pointed strip.
+    let marked = machines.picking.and_then(|p| p.at);
     let hovered = buttons.iter().find(|(i, _)| **i != DeprecatedInteraction::None).map(|(_, b)| b.0);
-    if offers.yard != yard || offers.hovered != hovered {
+    if offers.yard != yard || offers.hovered != hovered || offers.marked != marked {
         offers.yard = yard;
         offers.hovered = hovered;
+        offers.marked = marked;
     }
 }
 
@@ -509,6 +519,8 @@ pub enum MachineControl {
     /// Starts (or drops) the pick of a tile for this machine.
     Send(VehicleId),
     CallBack(VehicleId),
+    /// The depot's switch: its machines go to ground jobs by themselves, or only by hand.
+    AutoSend,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -554,6 +566,8 @@ pub struct MachinePick {
     site: SiteId,
     owner: OwnerId,
     vehicle: VehicleId,
+    /// Tile marked for the arrows and Enter; `None` until the key system has placed it.
+    at: Option<IVec2>,
 }
 
 /// Card state of the Machines section.
@@ -561,6 +575,16 @@ pub struct MachinePick {
 pub struct MachineCardUi {
     pub open: bool,
     pub picking: Option<MachinePick>,
+    /// Depots sent by hand only, as published; sole writer [`read_auto_send_system`].
+    pub manual_depots: BTreeSet<u32>,
+}
+
+/// Takes the published switches into the card state.
+pub fn read_auto_send_system(frame: Option<Res<GroundJobsFrame>>, mut ui: ResMut<MachineCardUi>) {
+    let Some(frame) = frame else { return };
+    if ui.manual_depots != frame.manual_depots {
+        ui.manual_depots.clone_from(&frame.manual_depots);
+    }
 }
 
 /// What a machine is doing, in the player's words.
@@ -579,7 +603,8 @@ pub fn machine_state_line(m: &MachineRow) -> String {
 
 /// The section for one depot yard.
 #[must_use]
-pub fn machine_view(snap: &LogisticsOrdersSnapshot, yard: &MachineYardRow, open: bool, picking: Option<VehicleId>) -> MachineView {
+pub fn machine_view(snap: &LogisticsOrdersSnapshot, yard: &MachineYardRow, ui: &MachineCardUi) -> MachineView {
+    let open = ui.open;
     let header = format!("{} machines ({})", if open { "Hide" } else { "Show" }, yard.machines);
     let mut items = Vec::new();
     if open {
@@ -596,14 +621,18 @@ pub fn machine_view(snap: &LogisticsOrdersSnapshot, yard: &MachineYardRow, open:
         }
         for m in snap.machines.iter().filter(|m| m.home == yard.site && m.owner == yard.owner) {
             let name = format!("{} #{}", m.kind.label(), m.id.0);
-            let chosen = picking == Some(m.id);
+            let pick = ui.picking.filter(|p| p.vehicle == m.id);
+            let chosen = pick.is_some();
             items.push(MachineItem::Line(machine_state_line(m)));
             items.push(MachineItem::Button {
                 control: MachineControl::Send(m.id),
-                label: if chosen { "Click a tile in the world (Esc cancels)".to_owned() } else { format!("Send {name}") },
+                label: if chosen { "Click a tile, or arrows and Enter (Esc cancels)".to_owned() } else { format!("Send {name}") },
                 enabled: true,
                 selected: chosen,
             });
+            if let Some(at) = pick.and_then(|p| p.at) {
+                items.push(MachineItem::Line(format!("Marked tile {}, {} (Shift: 5 tiles)", at.x, at.y)));
+            }
             items.push(MachineItem::Button {
                 control: MachineControl::CallBack(m.id),
                 label: format!("Call back {name}"),
@@ -611,6 +640,13 @@ pub fn machine_view(snap: &LogisticsOrdersSnapshot, yard: &MachineYardRow, open:
                 selected: false,
             });
         }
+        let on = if ui.manual_depots.contains(&yard.site.0) { "off" } else { "on" };
+        items.push(MachineItem::Button {
+            control: MachineControl::AutoSend,
+            label: format!("Send machines by themselves: {on}"),
+            enabled: true,
+            selected: false,
+        });
     }
     MachineView { site: yard.site, owner: yard.owner, header, items }
 }
@@ -622,6 +658,7 @@ fn activate_machine_control(
     views: Query<&MachineView>,
     mut ui: ResMut<MachineCardUi>,
     mut requests: MessageWriter<LogisticsOrderRequest>,
+    mut switches: MessageWriter<GroundJobRequest>,
 ) {
     let (Ok((control, button)), Some(view)) = (buttons.get(event.entity), views.iter().next()) else {
         return;
@@ -640,11 +677,15 @@ fn activate_machine_control(
         }
         MachineControl::Send(vehicle) => {
             let same = ui.picking.is_some_and(|p| p.vehicle == vehicle);
-            ui.picking = (!same).then_some(MachinePick { site, owner, vehicle });
+            ui.picking = (!same).then_some(MachinePick { site, owner, vehicle, at: None });
         }
         MachineControl::CallBack(vehicle) => {
             ui.picking = None;
             requests.write(LogisticsOrderRequest(LogisticsOrderCommand::CallBackMachine { owner, vehicle }));
+        }
+        MachineControl::AutoSend => {
+            let on = ui.manual_depots.contains(&site.0);
+            switches.write(GroundJobRequest::SetAutoSend { depot: site, on });
         }
     }
 }
@@ -689,6 +730,90 @@ pub fn machine_send_pick_system(
     ui.picking = None;
 }
 
+/// The map step an arrow makes on screen, turned with the view to the nearest quarter.
+fn screen_steps(yaw: Option<f32>) -> (IVec2, IVec2) {
+    let right = yaw.map_or(Vec2::X, |yaw| pixel_world_pan_axes(yaw).0);
+    let right = if right.x.abs() >= right.y.abs() {
+        IVec2::new(if right.x < 0.0 { -1 } else { 1 }, 0)
+    } else {
+        IVec2::new(0, if right.y < 0.0 { -1 } else { 1 })
+    };
+    (right, IVec2::new(-right.y, right.x))
+}
+
+/// The keyboard side of the pick: the arrows move a marked tile, starting in the middle of the map
+/// view, and Enter sends. The keys that move the camera are taken meanwhile. Runs after
+/// [`machine_send_pick_system`], which has dealt with Esc, the click and a pick that no longer holds.
+#[allow(clippy::too_many_arguments)]
+pub fn machine_pick_keys_system(
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    bindings: Option<Res<InputBindings>>,
+    camera: Option<Res<MapCameraDesiredRes>>,
+    params: Option<Res<WorldGenParams>>,
+    mode: Option<Res<WorldPresentationMode>>,
+    rig: Option<Res<PixelWorldCameraRig>>,
+    mut ui: ResMut<MachineCardUi>,
+    mut requests: MessageWriter<LogisticsOrderRequest>,
+) {
+    let Some(mut pick) = ui.picking else { return };
+    let yaw = mode
+        .is_some_and(|m| m.is_pixel_world())
+        .then(|| rig.as_deref().copied().unwrap_or_default().yaw_radians());
+    let (right, up) = screen_steps(yaw);
+    let mut step = IVec2::ZERO;
+    for (code, way) in [(KeyCode::ArrowRight, right), (KeyCode::ArrowLeft, -right), (KeyCode::ArrowUp, up), (KeyCode::ArrowDown, -up)] {
+        if keys.just_pressed(code) {
+            step += way;
+        }
+    }
+    if keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight) {
+        step *= 5;
+    }
+    let enter = keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]);
+    // Taken every frame: a key held down comes back only as its repeats, which this system gets.
+    let b = bindings.as_deref().cloned().unwrap_or_default();
+    for code in [
+        KeyCode::ArrowUp,
+        KeyCode::ArrowDown,
+        KeyCode::ArrowLeft,
+        KeyCode::ArrowRight,
+        KeyCode::Enter,
+        KeyCode::NumpadEnter,
+        b.map_pan_north,
+        b.map_pan_south,
+        b.map_pan_west,
+        b.map_pan_east,
+        b.map_frame_world,
+        b.map_reset_zoom,
+        b.pixel_world_rotate_left,
+        b.pixel_world_rotate_right,
+    ] {
+        keys.reset(code);
+    }
+    let size = params.map_or(IVec2::MAX, |p| IVec2::new(p.width as i32, p.height as i32));
+    let last = (size - IVec2::ONE).max(IVec2::ZERO);
+    match pick.at {
+        // The Enter that started the pick must not send it.
+        None => {
+            let middle = camera.map_or(size / 2, |c| c.translation.truncate().floor().as_ivec2());
+            pick.at = Some(middle.clamp(IVec2::ZERO, last));
+        }
+        Some(at) if enter => {
+            requests.write(LogisticsOrderRequest(LogisticsOrderCommand::SendMachine {
+                owner: pick.owner,
+                vehicle: pick.vehicle,
+                tile: at.to_array(),
+            }));
+            ui.picking = None;
+            return;
+        }
+        Some(at) => pick.at = Some((at + step).clamp(IVec2::ZERO, last)),
+    }
+    if ui.picking != Some(pick) {
+        ui.picking = Some(pick);
+    }
+}
+
 /// Tab enters the section and, with Shift and the arrows, moves in it; Esc leaves it. Enter and
 /// Space are pressed by the focused button itself; they and the arrows are kept from the map.
 pub fn machine_card_keyboard_system(
@@ -698,8 +823,16 @@ pub fn machine_card_keyboard_system(
     children: Query<&Children>,
     controls: Query<&UiButton, With<MachineControl>>,
     orders_window: Option<Res<crate::gui::logistics_orders_panel::LogisticsOrdersPanelState>>,
+    ui: Res<MachineCardUi>,
 ) {
     let (Some(mut focus), Some(root)) = (focus, sections.iter().next()) else { return };
+    // While a tile is picked no button has the keyboard, so Enter only sends.
+    if ui.picking.is_some() {
+        if focus.get().is_some() {
+            focus.clear();
+        }
+        return;
+    }
     if orders_window.is_some_and(|w| w.visible) {
         return;
     }
@@ -766,7 +899,7 @@ pub fn sync_machine_section_system(
         .tracked_entity
         .and_then(|e| ids.ids.get(e).ok())
         .and_then(|id| snapshot.0.machine_yards.iter().find(|r| r.site == id.0 && r.owner == OwnerId::PLAYER))
-        .map(|row| machine_view(&snapshot.0, row, ui.open, ui.picking.map(|p| p.vehicle)));
+        .map(|row| machine_view(&snapshot.0, row, &ui));
     let mut kept = false;
     for (e, mut shown) in &mut sections {
         match &view {
@@ -838,6 +971,7 @@ pub fn paint_machine_focus_system(
     mut lists: Query<(Ref<MachineList>, &ComputedNode, &UiGlobalTransform, &mut ScrollPosition)>,
     mut held: Local<Option<(Entity, MachineControl)>>,
     mut scrolled: Local<(f32, Option<Entity>)>,
+    ui: Res<MachineCardUi>,
 ) {
     for (marker, _, _, mut scroll) in &mut lists {
         if marker.is_added() {
@@ -847,8 +981,10 @@ pub fn paint_machine_focus_system(
         }
     }
     let Some(mut focus) = focus else { return };
-    // The focused button was rebuilt or removed: take its successor.
-    if let Some((old, key)) = *held {
+    // The focused button was rebuilt or removed: take its successor. A tile pick holds no focus;
+    // the Send button gets it back afterwards.
+    let picking = ui.picking.is_some();
+    if let Some((old, key)) = held.filter(|_| !picking) {
         if !controls.contains(old) && focus.get().is_none_or(|f| f == old) {
             match controls.iter().find(|(_, c, ..)| **c == key) {
                 Some((e, ..)) => focus.set(e, FocusCause::Navigated),
@@ -857,7 +993,9 @@ pub fn paint_machine_focus_system(
         }
     }
     let focused = focus.get();
-    *held = focused.and_then(|f| controls.get(f).ok().map(|(e, c, ..)| (e, *c)));
+    if !picking {
+        *held = focused.and_then(|f| controls.get(f).ok().map(|(e, c, ..)| (e, *c)));
+    }
     for (e, _, mut outline, ..) in &mut controls {
         let color = if focused == Some(e) { palette.bevy_accent_hot() } else { Color::NONE };
         if outline.color != color {
@@ -967,14 +1105,19 @@ mod tests {
         }
     }
 
+    fn opened() -> MachineCardUi {
+        MachineCardUi { open: true, ..Default::default() }
+    }
+
     fn card_world() -> (World, Entity) {
         let mut world = World::new();
         world.init_resource::<Messages<LogisticsOrderRequest>>();
+        world.init_resource::<Messages<GroundJobRequest>>();
         world.init_resource::<MachineCardUi>();
         world.init_resource::<ButtonInput<MouseButton>>();
         world.init_resource::<ButtonInput<KeyCode>>();
         let snap = LogisticsOrdersSnapshot { machines: vec![machine(MachineState::OnSite)], ..Default::default() };
-        let view = world.spawn(machine_view(&snap, &yard_row(None), true, None)).id();
+        let view = world.spawn(machine_view(&snap, &yard_row(None), &opened())).id();
         world.insert_resource(LogisticsOrdersSnapshotRes(snap));
         (world, view)
     }
@@ -996,10 +1139,10 @@ mod tests {
     fn a_kind_that_cannot_be_bought_is_disabled_and_says_why() {
         use crate::economy::logistics::orders::sim::machines::MachineRefusal;
         let snap = LogisticsOrdersSnapshot::default();
-        let view = machine_view(&snap, &yard_row(Some(MachineRefusal::YardFull)), true, None);
+        let view = machine_view(&snap, &yard_row(Some(MachineRefusal::YardFull)), &opened());
         assert!(matches!(&view.items[0], MachineItem::Button { enabled: false, .. }), "{view:?}");
         assert_eq!(view.items[1], MachineItem::Line("Cannot buy: the yard has no two free bays".into()));
-        let closed = machine_view(&snap, &yard_row(None), false, None);
+        let closed = machine_view(&snap, &yard_row(None), &MachineCardUi::default());
         assert!(closed.items.is_empty());
     }
 
@@ -1042,6 +1185,77 @@ mod tests {
     }
 
     #[test]
+    fn the_switch_sends_one_request_and_shows_the_published_state() {
+        use bevy::ecs::system::RunSystemOnce;
+        let (mut world, _) = card_world();
+        let label = |world: &World| {
+            let ui = world.resource::<MachineCardUi>();
+            let shown = machine_view(&LogisticsOrdersSnapshot::default(), &yard_row(None), &MachineCardUi {
+                manual_depots: ui.manual_depots.clone(),
+                ..opened()
+            });
+            match shown.items.last() {
+                Some(MachineItem::Button { control: MachineControl::AutoSend, label, .. }) => label.clone(),
+                other => panic!("{other:?}"),
+            }
+        };
+        let switched = |world: &mut World| world.resource_mut::<Messages<GroundJobRequest>>().drain().collect::<Vec<_>>();
+        assert_eq!(label(&world), "Send machines by themselves: on");
+        press(&mut world, MachineControl::AutoSend);
+        assert_eq!(switched(&mut world), vec![GroundJobRequest::SetAutoSend { depot: DEPOT, on: false }]);
+        assert_eq!(label(&world), "Send machines by themselves: on", "nothing published yet");
+        world.insert_resource(GroundJobsFrame { manual_depots: [DEPOT.0].into(), ..Default::default() });
+        world.run_system_once(read_auto_send_system).expect("read");
+        assert_eq!(label(&world), "Send machines by themselves: off");
+        press(&mut world, MachineControl::AutoSend);
+        assert_eq!(switched(&mut world), vec![GroundJobRequest::SetAutoSend { depot: DEPOT, on: true }]);
+        assert!(sent(&mut world).is_empty());
+    }
+
+    fn key(world: &mut World, code: KeyCode) {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
+        keys.reset_all();
+        keys.press(code);
+        world.run_system_once(machine_pick_keys_system).expect("keys");
+    }
+
+    #[test]
+    fn the_arrows_move_the_marked_tile_and_enter_sends_it() {
+        let (mut world, _) = card_world();
+        world.insert_resource(MapCameraDesiredRes(crate::gui::tactical::map_camera::MapCameraDesired {
+            translation: Vec3::new(20.4, 30.7, 0.0),
+            ..Default::default()
+        }));
+        press(&mut world, MachineControl::Send(TRUCK));
+        // The Enter that pressed the button only places the mark.
+        key(&mut world, KeyCode::Enter);
+        assert!(sent(&mut world).is_empty());
+        for code in [KeyCode::ArrowRight, KeyCode::ArrowRight, KeyCode::ArrowUp] {
+            key(&mut world, code);
+            assert!(!world.resource::<ButtonInput<KeyCode>>().pressed(code), "kept from the camera");
+        }
+        key(&mut world, KeyCode::Enter);
+        let got = sent(&mut world);
+        assert_eq!(got, vec![LogisticsOrderCommand::SendMachine { owner: OwnerId::PLAYER, vehicle: TRUCK, tile: [22, 31] }]);
+        assert!(world.resource::<MachineCardUi>().picking.is_none());
+    }
+
+    #[test]
+    fn the_camera_keys_are_free_without_a_pick() {
+        let (mut world, _) = card_world();
+        key(&mut world, KeyCode::ArrowLeft);
+        assert!(world.resource::<ButtonInput<KeyCode>>().pressed(KeyCode::ArrowLeft));
+    }
+
+    #[test]
+    fn a_turned_view_turns_the_arrows() {
+        assert_eq!(screen_steps(None), (IVec2::X, IVec2::Y));
+        let (right, up) = screen_steps(Some(std::f32::consts::FRAC_PI_2));
+        assert_eq!((right, up), (IVec2::Y, IVec2::NEG_X));
+    }
+
+    #[test]
     fn a_machine_takes_two_bays_on_the_card() {
         let text = yard_fleet_lines(3, 2, 1, 10);
         assert!(text.contains("Machines of this yard: 2") && text.contains("Bays free for more trucks: 2"), "{text}");
@@ -1069,6 +1283,8 @@ mod tests {
         init_ok(ask_yard_extensions_system);
         init_ok(sync_machine_section_system);
         init_ok(machine_send_pick_system);
+        init_ok(machine_pick_keys_system);
+        init_ok(read_auto_send_system);
         init_ok(machine_card_keyboard_system);
         init_ok(paint_machine_focus_system);
     }

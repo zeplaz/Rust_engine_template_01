@@ -21,6 +21,7 @@ pub mod power_line_card;
 pub mod ruin_card;
 pub mod vehicle_info_card;
 pub mod yard_card_section;
+pub mod ground_job_card_section;
 pub mod site_priority_card_section;
 pub mod refinery_ops_card;
 pub mod sim_hud_esc_cascade;

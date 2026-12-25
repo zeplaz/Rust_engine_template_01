@@ -648,6 +648,8 @@ pub struct GroundJobState {
     pub stand: [i32; 2],
     /// Tile worked now.
     pub front: Option<[i32; 2]>,
+    /// Kind of work due on that tile.
+    pub next_work: Option<WorkKind>,
     pub progress_01: f32,
     pub machines: Vec<GroundJobMachine>,
     pub auto_send: bool,
@@ -665,6 +667,8 @@ pub struct GroundJobState {
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct GroundJobsFrame {
     pub jobs: Vec<GroundJobState>,
+    /// Depot sites (`SiteId.0`) whose machines are only sent by hand.
+    pub manual_depots: BTreeSet<u32>,
 }
 
 fn job_state(job: &GroundJob, snap: &LogisticsOrdersSnapshot, paused: bool, ground_ready: bool) -> GroundJobState {
@@ -698,6 +702,8 @@ fn job_state(job: &GroundJob, snap: &LogisticsOrdersSnapshot, paused: bool, grou
         way: job.way.clone(),
         stand: job.stand,
         front: job.front().map(|i| job.tiles[i].tile),
+        // Set by the publisher, which has the rates.
+        next_work: None,
         progress_01: job.progress_01(),
         machines,
         auto_send: job.auto_send,
@@ -821,13 +827,22 @@ pub fn publish_ground_jobs_system(
     snapshot: Res<LogisticsOrdersSnapshotRes>,
     control: Option<Res<SimControlState>>,
     ground: Option<Res<GroundDeltaBook>>,
+    rates: Res<MachineWorkRates>,
     mut frame: ResMut<GroundJobsFrame>,
 ) {
     let paused = control.is_some_and(|c| c.paused);
     let ready = ground.is_some_and(|g| g.width > 0);
-    let jobs: Vec<GroundJobState> = book.jobs.iter().map(|j| job_state(j, &snapshot.0, paused, ready)).collect();
+    let next = |j: &GroundJob| j.front().and_then(|i| j.tiles[i].next_work(rates.steep_cut_m)).map(|(work, _)| work);
+    let jobs: Vec<GroundJobState> = book
+        .jobs
+        .iter()
+        .map(|j| GroundJobState { next_work: next(j), ..job_state(j, &snapshot.0, paused, ready) })
+        .collect();
     if frame.jobs != jobs {
         frame.jobs = jobs;
+    }
+    if frame.manual_depots != book.manual_depots {
+        frame.manual_depots.clone_from(&book.manual_depots);
     }
 }
 

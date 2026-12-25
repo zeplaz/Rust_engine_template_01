@@ -36,6 +36,8 @@ pub struct LotPaintGhost {
     cursor: Vec2,
     /// Shown for the yard card, which has the price on its button.
     from_card: bool,
+    /// One marked tile, not ground for a lot: nothing can be in its way.
+    marks_tile: bool,
 }
 
 /// Deepest strip (tiles) offered on one side of a yard.
@@ -59,6 +61,8 @@ pub struct YardExtensions {
     pub yard: Option<Entity>,
     /// The strip the player points at.
     pub hovered: Option<LotPlan>,
+    /// The tile marked for a construction machine; shown instead of a strip.
+    pub marked: Option<IVec2>,
     /// The yard `sides` were found for.
     found_for: Option<Entity>,
     sides: Vec<YardExtension>,
@@ -206,9 +210,11 @@ pub fn lot_paint_input_system(
     offers: Res<YardExtensions>,
 ) {
     if tool.tool != BuildTool::Lot {
-        if offers.hovered.is_some() {
-            if ghost.plan != offers.hovered || !ghost.from_card {
-                *ghost = LotPaintGhost { plan: offers.hovered, from_card: true, ..default() };
+        let marks_tile = offers.marked.is_some();
+        let shown = offers.marked.map(|t| LotPlan::between(t, t, 0)).or(offers.hovered);
+        if shown.is_some() {
+            if ghost.plan != shown || !ghost.from_card || ghost.marks_tile != marks_tile {
+                *ghost = LotPaintGhost { plan: shown, from_card: true, marks_tile, ..default() };
             }
         } else if ghost.plan.is_some() || ghost.anchor.is_some() {
             *ghost = LotPaintGhost::default();
@@ -273,7 +279,9 @@ pub fn check_lot_ghost_system(
         }
         return;
     };
-    let problem = if plan.tile_count() > 400 {
+    let problem = if ghost.marks_tile {
+        None
+    } else if plan.tile_count() > 400 {
         lot_plan_problem(&plan, |_| false)
     } else {
         let mut taken = ground.taken(&[]);

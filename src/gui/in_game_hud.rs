@@ -214,11 +214,25 @@ impl Plugin for InGameHudPlugin {
             .init_resource::<crate::gui::hud::plant_info_card::HudSiteShortage>()
             // MACH-CARD: the yard card's Machines section.
             .init_resource::<crate::gui::hud::yard_card_section::MachineCardUi>()
+            // MACH-CARD: the site card's way-in section.
+            .init_resource::<crate::gui::hud::ground_job_card_section::GroundJobCardView>()
+            .add_systems(
+                Update,
+                (
+                    crate::gui::hud::ground_job_card_section::publish_ground_job_card_system
+                        .after(crate::construction::way_in::ground_jobs::GroundJobsSet::Publish),
+                    crate::gui::hud::ground_job_card_section::sync_ground_job_card_section_system
+                        .after(crate::gui::hud::plant_info_card::sync_facility_info_card_system),
+                )
+                    .chain()
+                    .run_if(in_simulation_or_editor),
+            )
             .add_systems(
                 // Before `Update`, so the map never sees a click or key the section has taken.
                 PreUpdate,
                 (
                     crate::gui::hud::yard_card_section::machine_send_pick_system,
+                    crate::gui::hud::yard_card_section::machine_pick_keys_system,
                     crate::gui::hud::yard_card_section::machine_card_keyboard_system,
                 )
                     .chain()
@@ -229,6 +243,7 @@ impl Plugin for InGameHudPlugin {
             .add_systems(
                 Update,
                 (
+                    crate::gui::hud::yard_card_section::read_auto_send_system,
                     crate::gui::hud::yard_card_section::sync_machine_section_system
                         .after(crate::gui::hud::yard_card_section::sync_yard_card_section_system),
                     crate::gui::hud::yard_card_section::paint_machine_focus_system,

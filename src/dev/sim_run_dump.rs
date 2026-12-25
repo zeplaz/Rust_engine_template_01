@@ -495,6 +495,7 @@ impl Plugin for SimRunDumpPlugin {
                     (
                         super::sim_run_dump_construction::dump_construction_sites_section,
                         super::sim_run_dump_construction::dump_site_repairs_section,
+                        super::sim_run_dump_ground_jobs::dump_ground_jobs_section,
                         super::sim_run_dump_air_defense::dump_air_defense_section,
                         r::dump_faction_looks_section,
                         r::dump_drone_inventory_section,

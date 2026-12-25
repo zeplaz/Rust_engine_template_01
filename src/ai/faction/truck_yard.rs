@@ -1,9 +1,11 @@
 //! An AI faction whose trucks wait for a bay, or whose full yard keeps it from building the trucks
 //! its haulage wants, extends its truck yard: the free sides the player's
 //! yard card offers, queued through [`LotPlanQueue`]. The yard owner checks, bills and lays it.
+//! The same is asked for a yard with no room for a construction machine ([`AiMachineBuying`]).
 
 use bevy::prelude::*;
 
+use super::machine_yard::AiMachineBuying;
 use super::FactionAiController;
 use crate::construction::lots::{free_yard_extensions, YardExtension};
 use crate::construction::site_staging::{site_bays, DepotYard, LotGround, LotPlanQueue, TruckLot, YardTier};
@@ -16,6 +18,37 @@ use crate::systems::sim_control::SimStepClock;
 
 /// Sim steps (1 s) between two looks at the waiting trucks.
 const YARD_CHECK_STEPS: u64 = 30;
+
+type Yards<'w, 's> = Query<
+    'w,
+    's,
+    (Option<&'static LogisticsOrderSiteId>, &'static DepotYard, Option<&'static YardTier>, Has<TruckLot>),
+>;
+
+/// The yard of depot `home` itself (not a lot) and its surface.
+fn depot_yard<'a>(yards: &'a Yards, home: SiteId) -> Option<(&'a DepotYard, YardTier)> {
+    let (_, yard, tier, _) = yards.iter().find(|(id, _, _, lot)| !lot && id.is_some_and(|id| id.0 == home))?;
+    Some((yard, tier.copied().unwrap_or_default()))
+}
+
+/// The free side of a yard with the cheapest bays the faction can pay.
+fn cheapest_side(
+    (yard, tier): (&DepotYard, YardTier),
+    slot: u8,
+    snap: &LogisticsOrdersSnapshot,
+    ground: &LotGround,
+    queue: &LotPlanQueue,
+) -> Option<YardExtension> {
+    free_yard_extensions(yard, slot, tier, ground, queue)
+        .into_iter()
+        .filter(|side| can_pay(snap, OwnerId(slot), &side.bill))
+        .min_by_key(cost_per_bay)
+}
+
+/// Whether a lot of this faction is queued or being supplied.
+fn lot_under_way(queue: &LotPlanQueue, slot: u8) -> bool {
+    queue.pending.iter().any(|p| p.owner_slot == slot) || queue.waiting.iter().any(|w| w.plan.owner_slot == slot)
+}
 
 /// Whether the faction's depots together hold the whole bill.
 fn can_pay(snap: &LogisticsOrdersSnapshot, owner: OwnerId, bill: &[(String, u32)]) -> bool {
@@ -51,7 +84,7 @@ pub fn ai_extend_yard_for_waiting_trucks_system(
     sim: Option<Res<LogisticsOrderSimRes>>,
     snapshot: Option<Res<LogisticsOrdersSnapshotRes>>,
     controllers: Query<&FactionAiController>,
-    yards: Query<(Option<&LogisticsOrderSiteId>, &DepotYard, Option<&YardTier>, Has<TruckLot>)>,
+    yards: Yards,
     ground: LotGround,
     queue: Option<ResMut<LotPlanQueue>>,
     clock: Res<SimStepClock>,
@@ -65,9 +98,7 @@ pub fn ai_extend_yard_for_waiting_trucks_system(
     }
     *next_check = clock.steps + YARD_CHECK_STEPS;
     for c in controllers.iter().filter(|c| c.enabled) {
-        let busy = queue.pending.iter().any(|p| p.owner_slot == c.slot)
-            || queue.waiting.iter().any(|w| w.plan.owner_slot == c.slot);
-        if busy {
+        if lot_under_way(&queue, c.slot) {
             continue;
         }
         let owner = OwnerId(c.slot);
@@ -79,18 +110,40 @@ pub fn ai_extend_yard_for_waiting_trucks_system(
             .map(|site| site.id)
             .filter(|home| wants_more || awaited(*home))
             .find_map(|home| {
-                let (_, yard, tier, _) =
-                    yards.iter().find(|(id, _, _, lot)| !lot && id.is_some_and(|id| id.0 == home))?;
+                let (yard, tier) = depot_yard(&yards, home)?;
                 let lots = yards.iter().filter(|(.., lot)| *lot).map(|(_, y, ..)| y);
                 // A free bay takes the next truck.
                 if site_bays(yard, lots).len() > sim.sim.bays_taken_at(home) {
                     return None;
                 }
-                free_yard_extensions(yard, c.slot, tier.copied().unwrap_or_default(), &ground, &queue)
-                    .into_iter()
-                    .filter(|side| can_pay(&snapshot.0, owner, &side.bill))
-                    .min_by_key(cost_per_bay)
+                cheapest_side((yard, tier), c.slot, &snapshot.0, &ground, &queue)
             });
+        if let Some(side) = side {
+            queue.pending.push(side.plan);
+        }
+    }
+}
+
+/// Drains the yards AI machine buying found full: the same extension, though trucks may have a bay.
+pub fn ai_extend_yard_for_a_machine_system(
+    wanted: Option<ResMut<AiMachineBuying>>,
+    snapshot: Option<Res<LogisticsOrdersSnapshotRes>>,
+    yards: Yards,
+    ground: LotGround,
+    queue: Option<ResMut<LotPlanQueue>>,
+) {
+    let (Some(mut wanted), Some(snapshot), Some(mut queue)) = (wanted, snapshot, queue) else {
+        return;
+    };
+    if wanted.bays_wanted.is_empty() {
+        return;
+    }
+    for (slot, home) in std::mem::take(&mut wanted.bays_wanted) {
+        if lot_under_way(&queue, slot) {
+            continue;
+        }
+        let side = depot_yard(&yards, home)
+            .and_then(|yard| cheapest_side(yard, slot, &snapshot.0, &ground, &queue));
         if let Some(side) = side {
             queue.pending.push(side.plan);
         }
@@ -193,6 +246,18 @@ mod tests {
         });
         app.world_mut().resource_mut::<SimStepClock>().steps += YARD_CHECK_STEPS;
         app.update();
+        assert_eq!(pending(&app), [1]);
+    }
+
+    #[test]
+    fn a_yard_full_for_a_machine_is_extended_once() {
+        let (mut app, _) = app(10_000);
+        app.world_mut().resource_mut::<LogisticsOrderSimRes>().sim.waiting_fleets.clear();
+        app.init_resource::<AiMachineBuying>().add_systems(Update, ai_extend_yard_for_a_machine_system);
+        for _ in 0..2 {
+            app.world_mut().resource_mut::<AiMachineBuying>().bays_wanted.insert(1, HOME);
+            app.update();
+        }
         assert_eq!(pending(&app), [1]);
     }
 

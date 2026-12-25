@@ -3863,6 +3863,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** The ground queue stays the only way to change height. Work stops with pause and follows time scaling. Volume is counted.
 - **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), steps 3 to 5. A blocked site opens a job; machines or a hand crew work it off from the reachable end, and trucks follow. A lost machine leaves the job open; a save keeps its progress. Play check: break the dam and watch the repair finish.
 - **Evidence (2026-12-25):** `batch_1225b`: logistics 307, gui 463, construction 708, save and presentation 195, ai 106 passed, 0 failed. A blocked site opens a job, worked from the reachable end by machines or a hand crew (fda5ff6c); work rates are first guesses. Left: a dam game in which a job opens, ends and lets trucks through; a save during a job.
+- **Evidence (2026-12-25, later):** `batch_1225b` (2026-12-25): construction 708, gui 472, logistics 307, ai 111, report 42 passed, 0 failed. In its dam game (seed 77, 38,118 ticks) no site was cut off, so no ground job opened and no machine was bought. The run report now has a `ground_jobs` section. Left: a game that opens a job.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ground_jobs
@@ -3890,6 +3891,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** The card only sends requests. Every value comes from the published summary.
 - **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), Yards and purchase. The yard card buys, sends, calls back and switches automatic sending. The site card shows what blocks it, the planned way and progress. Play check: do all of it with the keyboard.
 - **Evidence (2026-12-25):** `batch_1225b`: logistics 307, gui 463, construction 708, save and presentation 195, ai 106 passed, 0 failed. The yard card buys, sends (click a tile, Esc cancels) and calls back, by keyboard except the tile itself. Left: picking the tile by keyboard, the switch for automatic sending (`GroundJobRequest::SetAutoSend` exists), the site card (`GroundJobsFrame`), and a look in play.
+- **Evidence (2026-12-25, later):** `batch_1225b` (2026-12-25): construction 708, gui 472, logistics 307, ai 111, report 42 passed, 0 failed. Added: the site card section "Way in", the automatic sending switch, and picking the tile with arrows and Enter. Left: the planned way marked on the map (no ready-made tile marking exists), a tile marker outside the 3D view, and the play check.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib yard_card
@@ -3903,9 +3905,22 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **New file:** `machine_yard.rs` in `src/ai/faction`.
 - **Hard Constraints (Bevy 0.20):** The AI sends the same purchase request as the player and pays from its stock. It never sees more than its own jobs. No rule for one map.
 - **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), Yards and purchase. An AI side with a ground job worked by hand, and steel and machinery to spare, buys the kind the job needs most, one at a time. It does not buy while its repairs or plants wait for the same material. Play check: in a dam game an AI job is finished with a machine.
+- **Evidence (2026-12-25, later):** `batch_1225b` (2026-12-25): construction 708, gui 472, logistics 307, ai 111, report 42 passed, 0 failed. In its dam game (seed 77, 38,118 ticks) no site was cut off, so no ground job opened and no machine was bought. Bills of road works are not counted as awaited material. Left: a game in which an AI job is finished with a bought machine.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib machine_yard
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --charts repair,trucks_held
+```
+### [TANKER-REPLACE] A side replaces the tankers a flood took
+- **Track:** B | **Wave:** 88 | **Status:** [OPEN] | **Depends On:** MACH-FLEET
+- **Subsystem Scope:** `src/economy/logistics/orders/fleet_growth.rs` | **Edit Scope:** `src/economy/logistics/orders/fleet_growth.rs`
+- **Contract / Entry Points:** `src/economy/logistics/orders/fleet_growth.rs` → `pub fn depot_may_build(`
+- **Hard Constraints (Bevy 0.20):** No free trucks: a replacement is paid for and arrives like any other. No rule for one map.
+- **Acceptance & Verification Gate:** When an order waits for a truck type a side has too few of, that type is replaced first. Play check: after a flood that takes tankers, the diesel of the dam repair still arrives in good time.
+- **Evidence (2026-12-25):** `batch_1225b`: the flood took 5 trucks. At tick 38,118 the dam repair waited for 528 of 1,291 diesel while the HQ held 1,231; two tankers hauled it, a third stood at a cut road, one order said "no free vehicles". In `batch_1224s` no truck was lost and the same repair finished. Whether a replacement was asked for and refused is not yet traced.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib fleet_growth
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --charts repair,trucks_held
 ```
 

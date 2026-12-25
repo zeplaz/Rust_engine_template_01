@@ -31,6 +31,7 @@ pub mod rng;
 pub mod start;
 pub mod start_ground;
 pub mod truck_yard;
+pub mod machine_yard;
 
 #[cfg(test)]
 mod scenario;
@@ -738,6 +739,7 @@ impl Plugin for FactionAiPlugin {
             .init_resource::<FactionAiRoster>()
             .init_resource::<LocalPlayerOwner>()
             .init_resource::<power::PlantSpotMemory>()
+            .init_resource::<machine_yard::AiMachineBuying>()
             .configure_sets(
                 Update,
                 // LOOP-06 AI tier: after ZoneAndReadModel (combat); cross-tier edges also in
@@ -758,8 +760,12 @@ impl Plugin for FactionAiPlugin {
                     site_repair::ai_order_site_repairs_system,
                     research::ai_research_pick_system,
                     engineering::ai_engineering_flow_system,
+                    machine_yard::ai_buy_machines_system,
                     // Before the yard owner drains the queue, so one faction never has two asks in it.
                     truck_yard::ai_extend_yard_for_waiting_trucks_system
+                        .after(crate::construction::site_staging::ai_extend_full_yards_system)
+                        .before(crate::construction::site_staging::lay_lot_plans_system),
+                    truck_yard::ai_extend_yard_for_a_machine_system
                         .after(crate::construction::site_staging::ai_extend_full_yards_system)
                         .before(crate::construction::site_staging::lay_lot_plans_system),
                 )
