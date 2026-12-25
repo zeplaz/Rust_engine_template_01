@@ -3896,12 +3896,10 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ya
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --view voxel
 ```
 
-## Wave 89
-
 ### [MACH-AI] Computer players buy machines
 - **Track:** B | **Wave:** 88 | **Status:** [OPEN] | **Depends On:** MACH-FLEET, MACH-JOB
 - **Subsystem Scope:** `src/ai/faction/truck_yard.rs` | **Edit Scope:** `src/ai/faction`
-- **Contract / Entry Points:** `src/construction/ground_jobs.rs` → `pub struct GroundJobsFrame`
+- **Contract / Entry Points:** `src/ai/faction/truck_yard.rs` → `pub fn ai_extend_yard_for_waiting_trucks_system(`
 - **New file:** `machine_yard.rs` in `src/ai/faction`.
 - **Hard Constraints (Bevy 0.20):** The AI sends the same purchase request as the player and pays from its stock. It never sees more than its own jobs. No rule for one map.
 - **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), Yards and purchase. An AI side with a ground job worked by hand, and steel and machinery to spare, buys the kind the job needs most, one at a time. It does not buy while its repairs or plants wait for the same material. Play check: in a dam game an AI job is finished with a machine.
@@ -3910,6 +3908,8 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib machine_yard
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --charts repair,trucks_held
 ```
+
+## Wave 89
 
 ### [STU-ROLE-EDIT] Give a vehicle its role in the Studio
 - **Track:** B | **Wave:** 89 | **Status:** [OPEN] | **Depends On:** None
