@@ -4040,6 +4040,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **New file:** `way_in.rs` in `src/construction`.
 - **Hard Constraints (Bevy 0.20):** The planner is a pure function and changes no ground. Same rule for every owner and every kind of works. No rule for one map.
 - **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), steps 2 to 4. A site without a way in names the tile and the cause within a minute, in the event list and on its card. The plan lists tiles, cut, fill and time, or says why there is none. Deep water is never filled. Play check: break the road to a repair and read the reason.
+- **Progress (2026-12-24):** Planner and detection are written and reviewed, not merged or built in the game. Run alone, the planner passes its 8 tests. A site behind water is answered in under 1 ms, an open 40-tile way in 11 ms, a site behind a cliff in 69 ms at most once per 300 order ticks. Still to do: the line on the site card, the way on the map, another drop point on reachable ground, trees in the way, and a play check.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib way_in
@@ -4064,6 +4065,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/presentation/vehicle_voxel_mesher.rs` → `pub fn mesh_vehicle_state(`
 - **Hard Constraints (Bevy 0.20):** One shared mesh with moving groups. Vehicles without implements keep the mesh they have today. Display only.
 - **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), Art. The game loads the new files, and each implement turns about its pivot with its children. An unknown parent or a loop is refused at load. Play check: existing vehicles look the same.
+- **Progress (2026-12-24):** Written and reviewed, not merged or built. Machines draw with implements at rest; a wreck loses them.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_
