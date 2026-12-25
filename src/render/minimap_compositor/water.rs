@@ -24,7 +24,8 @@ pub struct MinimapWaterTexture {
     pub extent: UVec2,
     /// Bumps on every repaint (compositor fingerprint).
     pub revision: u64,
-    src_revision: u64,
+    /// Field `(revision, water_revision)` last painted.
+    painted: (u64, u64),
 }
 
 /// Is wet cell `(x, y)` in water fewer than `span` cells across, along x or along y? Such water
@@ -89,7 +90,8 @@ pub fn paint_water_rgba(width: u32, height: u32, water: &[f32], ground_exact: &[
     out
 }
 
-/// Repaint the water layer when the field's water changed (throttled) or the RT resized.
+/// Repaint the water layer when the field was rebuilt or patched (throttled) or the RT resized.
+/// A rebuild (new world, loaded save) replaces the water and bumps only `revision`.
 pub fn paint_minimap_water_system(
     time: Res<Time>,
     field: Option<Res<PixelWorldTerrainField>>,
@@ -104,7 +106,8 @@ pub fn paint_minimap_water_system(
     };
     let extent = registry.committed_size.max(UVec2::splat(1));
     let resized = tex.extent != extent || images.get(&tex.image).is_none();
-    if !resized && (tex.src_revision == field.water_revision || *since < PAINT_EVERY_S) {
+    let source = (field.revision, field.water_revision);
+    if !resized && (tex.painted == source || *since < PAINT_EVERY_S) {
         return;
     }
     *since = 0.0;
@@ -116,7 +119,7 @@ pub fn paint_minimap_water_system(
     if let Some(mut img) = images.get_mut(&tex.image) {
         img.data = Some(data);
     }
-    tex.src_revision = field.water_revision;
+    tex.painted = source;
     tex.revision = tex.revision.wrapping_add(1);
 }
 
@@ -173,5 +176,36 @@ mod tests {
         let image = world.resource::<Assets<Image>>().get(&handle).expect("image");
         let depth_m = f32::from(image.data.as_ref().expect("data")[0]) / 255.0 * super::DEEP_M;
         assert!(depth_m > 8.0, "8.3 m over the exact ground, got {depth_m}");
+    }
+
+    #[test]
+    fn a_rebuilt_field_repaints_without_a_water_patch() {
+        use bevy::prelude::*;
+
+        let mut field = crate::render::pixel_world::PixelWorldTerrainField::default();
+        (field.width, field.height, field.units_per_metre) = (1, 1, 1.0);
+        field.ground = vec![0.0];
+        field.ground_exact = vec![0.0];
+        field.water = vec![4.0];
+        let mut world = World::new();
+        world.insert_resource(field);
+        world.init_resource::<Time>();
+        world.init_resource::<super::MinimapRenderTargetRegistry>();
+        world.init_resource::<super::MinimapWaterTexture>();
+        world.init_resource::<Assets<Image>>();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(super::paint_minimap_water_system);
+        schedule.run(&mut world);
+
+        // What a rebuild for a dry new world leaves: new water, only `revision` bumped.
+        let mut field = world.resource_mut::<crate::render::pixel_world::PixelWorldTerrainField>();
+        field.water = vec![f32::NEG_INFINITY];
+        field.revision += 1;
+        world.resource_mut::<Time>().advance_by(std::time::Duration::from_secs(1));
+        schedule.run(&mut world);
+
+        let handle = world.resource::<super::MinimapWaterTexture>().image.clone();
+        let image = world.resource::<Assets<Image>>().get(&handle).expect("image");
+        assert_eq!(image.data.as_ref().expect("data")[3], 0, "old water is gone");
     }
 }
