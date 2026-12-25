@@ -63,7 +63,7 @@ A town that cannot get a road at all stays a small outpost. It does not order he
 | **More from own grid** | An own plant elsewhere has spare power | A line, however long | Line material |
 | **Wind or solar** | Fuel would be hard to bring | A spot a road reaches, a line | Large area, output changes |
 | **Coal or gas plant** | Demand is high and fuel can arrive | Road, water, fuel route, line | Trucks and fuel for ever |
-| **Hydro** | An own dam can take a powerhouse | The dam | Slow, flood risk |
+| **Hydro** | An own dam can take a powerhouse, or a river near has a spot where a dam holds | The dam, and before it a road to its spot | Slow, flood risk |
 
 **Lines may be long.** Distance adds material and exposure. It never rules a way out. The code sets no longest line, and this plan adds none. **Roads are the hard part**, so moving the plant to the road and running a long line is often better than forcing a road through a gorge.
 

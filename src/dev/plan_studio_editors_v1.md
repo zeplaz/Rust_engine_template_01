@@ -42,6 +42,22 @@ Layout: parts list on the left, plan and 3D preview in the center, inspector on 
 - **Checks:** one live list from `process_kits.validate`, each problem linked to its part. A clearance below a recipe rule needs explicit confirmation.
 - **Start from:** an existing kit, a draft or a blank piece.
 
+## Scans and outside programs
+
+**Import scan** on the Materials page takes a scanned sheet (TIFF, 8 or 16 bit, converted to sRGB) and proposes one square per coloured patch. Click a square to drop it, drag to add one. Each square becomes a 512 px repeating material and the sheet becomes a pack: registry rows share `pack`, and IDs run `<pack>_01` onward. The import is one undo step. Searching the pack name lists it.
+
+`albedo.png` stays the single source. **Edit in GIMP** and **Open in Blender** open that file; when either program saves it, the page draws normal and roughness again and adds an undo step. `manifest.json` `follows` holds the digest of the albedo the other maps were made from, which is how an outside edit is seen. Without the Studio open, run `material-follow-edits`.
+
+| Command (`python -m rust_engine_mcp.cli …`) | Does |
+|---|---|
+| `material-pack-import <scan> <pack>` | Import with the proposed squares, no dialog |
+| `material-follow-edits` | Redraw maps after an outside edit |
+| `install-art-plugins [gimp] [blender]` | Install the GIMP 3 plug-in and the Blender add-on |
+
+In GIMP, **Filters > Rust Engine** opens a pack as one layer per material and sends changed layers back. In Blender, **Import Texture Pack** in the Rust Engine sidebar adds the materials as assets with 4 m sample planes.
+
+Limits: the seam blend hides hard edges, not a repeating mark. The game reads the albedo at 128 px. Light leaks in a scan stay in the tile.
+
 ## Vehicle workflow
 
 Operator, 2026-12-24: assign vehicle roles easily, bring vehicles, materials and components into one design workflow with clear tabs, pop-ups and layers, and describe how the new vehicle systems fit in.

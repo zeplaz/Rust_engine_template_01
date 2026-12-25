@@ -30,17 +30,13 @@ The water solver moves water only between tiles that share a side, and only down
 | Routing | Flow crosses filled basins to their outlet | `hydrology/flow.rs` |
 | Basins | A basin shallower than 2 m holds no water. Any other fills to its rim, never only its middle | `hydrology/flow.rs` |
 | Basins on a river | Deeper than 20 m becomes a lake. Shallower is cut through | `hydrology/flow.rs` |
-| Headwaters | A river is followed up its valley until it drains a tenth of what makes a river, or the ground gets too steep. Side branches count from 35% on. It starts as a stream 1.5 tiles wide in the hills | `river_network.rs` |
-| Joining | A river that passes near a larger one is led into it: over falling ground, through no more than 15 m of hill, and at least 15 tiles above the larger one's mouth. Its old lower course falls dry | `river_network.rs` |
-| Loose ends | The upper end of a river is led on to the nearest other lake or river within about 80 tiles, on a winding way. A higher one feeds it; a lower one is fed from it, and level ones share a spring halfway. No link where the cut would be deeper than 55 m or the river would run in a ring, and none that turns back beside the river it extends or crosses another link. A link out of higher water starts over a 0.8 m sill, so it takes little of it | `river_links.rs` |
-| Swing | A link swings about 2 tiles to each side every 27 tiles, and runs straight near its ends and other water | `river_channels.rs` |
-| Stubs | A headwater under 24 tiles is dropped. At a junction the longest branch stays | `river_channels.rs` |
-| Course | The centreline is smoothed. A river that comes alongside a lower one joins it there | `river_channels.rs` |
-| Width | Grows with the land drained: 1.5 tiles at the head, 2.6 where it becomes a river, up to 7. Narrower where it falls fast, so it stays deep, but a river fed by two or more streams keeps at least 80 % of its width. Banks stand higher where the bed drops more than 0.6 m a tile. The last 12 tiles before a lake or the sea open out to 1.7 times the width | `river_channels.rs` |
-| Bed | 4.5 m below the ground, 2.5 m of water in it, 0.02 to 0.6 m lower per tile downstream, 1 m for a hill stream. A river out of a lake spreads its whole fall evenly | `river_channels.rs` |
-| Narrows | Where hills stand close on both sides a rock ridge up to 32 m high crosses the valley, and the river cuts through it 3 to 5 tiles wide | `river_channels.rs` |
-| Lakes | Stand at the river that leaves them, or 1 m under the rim. The floor slopes down from the shore. An outlet river within 12 tiles starts at the lake | `river_channels.rs` |
-| Land | River banks 2 m and lake shores 1 m above the water. Valley sides rise slowly, then faster, over 8 tiles | `river_channels.rs` |
+| Network | One network is drawn for the whole map before anything is dug. Rivers grow on a net of nodes 4 tiles apart. Each starts at a spring or a lake and takes the cheapest way down to a river already there, a lake, the sea or the map edge, so none stops halfway | `river_template.rs` |
+| Way | Climbing and digging cost extra, and a cut over 8 m costs much more. A way that needs a cut over 18 m is refused | `river_template.rs` |
+| Size | Water is added up from the springs down and sets each river's width: 1.5 tiles at the head, up to 7. Narrower where it falls fast | `river_template.rs`, `river_channels.rs` |
+| Layers | Spring lakes, a second outlet for some of them, side streams and bends go on top of the finished network. A pond covers only ground within 5 m of its spring | `river_template.rs` |
+| Bed | 5.5 m below the ground, 2.5 m of water in it, always falling to the lake, the sea or the map edge. The limit carries on through lakes, so no river or lake stands above its land | `river_channels.rs` |
+| Lakes | Never above their own shore or the rivers that feed them. The floor slopes down from the shore | `river_channels.rs` |
+| Land | River banks 3 m and lake shores 2 m above the water. Valley sides rise over 8 tiles | `river_channels.rs` |
 | Drawing | Within 2 tiles of water the ground is drawn at its true height. The 50 m terraces return by 7 tiles | `render/pixel_world/field.rs` |
 | Menu worlds | Use chunk storage, and get their simulation chunks on entering play. Opening the map editor turns the world into tile entities | `world_gen_panel.rs`, `world_chunks.rs` |
 
@@ -51,7 +47,7 @@ A tile is 16 m in play. The sizes come from what stands on a river and what draw
 | User | Need |
 |:---|:---|
 | Dam | 12 tiles (192 m) long, with a dry tile at one end at least. The widest river is 7 tiles (112 m) |
-| Turbines | 80 m³/s by design. The water system feeds each stream up to 60 m³/s, so a dam belongs below a junction. Narrows form only where the river is at least 2.6 tiles wide |
+| Turbines | 80 m³/s by design. The water system feeds each stream up to 60 m³/s, so a dam belongs below a junction |
 | Nuclear cooling | 48 m³/s |
 | Trucks | Swept away at 2 m of water, so a river needs a bridge |
 | Bridges | Trestle 150 m, Bailey 200 m, girder 600 m. All cross the widest river |
@@ -66,26 +62,47 @@ Measured in the running game before the channels were widened (debug build, 2026
 | City | 99.7% | 100% | 0 |
 | PlayQuad (seed 50, was 8) | 99.8% | 100% | 0 |
 
-Measured in the water solver after 30 minutes of water, with joined rivers and linked ends (`generated_rivers_keep_flowing_in_the_water_solver`):
+Measured on generated worlds (2026-12-24):
 
-| Seed | River tiles above the wet limit | Water outside the rivers | Places for a 15 m dam |
+| Seed | River tiles above the wet limit | Water outside the rivers | Random places where 8 m of water can stand |
 |:---|---:|---:|---:|
-| 7 | 98.5% | 0% | 6 |
-| 42 | 99.6% | 6.2% | 4 |
-| 77 | 97.7% | 0% | 5 |
-| 1234 | 98.9% | 1.9% | 4 |
-| 99001 (city) | 97.2% | 4.3% | 14 |
+| 7 | 99.3% | 0% | 70 of 80 |
+| 42 | 99.0% | 0% | 67 of 80 |
+| 77 | 99.5% | 0% | 71 of 80 |
+| 1234 | 98.9% | 0% | 76 of 80 |
+| 99001 (city) | 98.9% | 1.8% | 69 of 80 |
 
-The limit for water outside the rivers is 5% of the river tiles, and 7% for seed 42.
+A dam that lies along its river is refused. At least 80% of the random places must work on every map.
 
-The full DamFlood run passes its flood checks. The lakebed and basin rules were added after that run; DamFlood does not use them.
+## A dam anywhere on a river
+
+No place is prepared for a dam. The player picks a spot, and the plan is worked out there from the ground as it is.
+
+| Step | Rule | Owner |
+|:---|:---|:---|
+| Plan | The river must cross the dam and leave on its lower side. A dam with a river running into its end is refused | `construction/dam_site_plan.rs` |
+| Banks | Low ground around the reservoir is closed with earth banks, along the line that takes the least earth | `construction/dam_site_plan.rs` |
+| Level | 8 m above the river, or higher where the valley holds more with hardly any earth. Banks cost at most 400 000 m³ | `construction/dam_site_plan.rs` |
+| Preview | Under the ghost the map shows flooded land in blue, banks to raise in orange and river bed to dig in red. The report gives the figures, warns of flooded buildings and says why a place is refused | `construction/dam_works.rs` |
+| Adjust | Move, turn or stretch the dam. Page Up and Page Down set the level by 1 m, Home returns to the proposal | `construction/dam_works.rs` |
+| Works | The placed dam keeps its plan. Crews move the earth outward from the dam, 120 m³ a second of game time. Works and height are saved | `construction/dam_works.rs` |
+| Water | The dam holds water, and can be repaired, once its works are done | `construction/dam_barrier.rs`, `construction/site_repair.rs` |
+
+A river rises at its headwater. While a dam stands on the reach between that spot and the far end of its lake, it rises at the far end instead, so the water comes in behind the dam.
+
+Dams from scenarios and the AI have no plan and stand on the ground as it is.
+
+- **Player agency:** the plan is a proposal. Nothing changes before the player places the dam.
+- **Room in the world:** a higher level gives more water and takes more land, roads and buildings.
+- **Readability:** the colours show the land lost and the work before it is paid for. The dam's card shows how much earth has been moved.
+- **Trade-off:** the plan takes 0.2 to 0.5 s in the background, so the preview trails a moving ghost.
+- **Play check:** place a dam on any river, raise the level by 2 m, and see the flooded land and the banks grow before building.
 
 Open:
 
-- Seed 42: a river that drops 1.35 m a tile between two lakes wets a strip about one tile wide beside it.
-- Some hill streams still start loose. Leaving out the short ones was tried: the rivers below ran too shallow on two of five seeds. They start loose where no other water is in reach.
+- A dam needs a road within 16 tiles, like every building without its own driveway. The game does not plan that road: a notice in the Build tray asks for it, and the player lays it. An AI faction decides and lays its own under SETTLE-PROJECT; no AI plans a dam yet.
+- The dam preview has been seen in the running game (512-tile city map). Building one there from order to full reservoir has not.
 - Lake shores still run straight for up to 21 tiles (seed 42, 320 and 512 tiles). WG-1 asks for 10.
-
 - The menu path is covered by a test from generated world to seeded water, not by a run through the menu.
 
 ## Sea and beaches

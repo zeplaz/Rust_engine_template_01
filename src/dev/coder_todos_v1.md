@@ -2016,6 +2016,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Acceptance & Verification Gate:** From Studio review §7 (simulation readability). Ural and bus gain loaded and night sheets. `mbt_01`, `ifv_01`, `spg_01`, `aa_01` and `recon_01` gain own art and drop their Ural stand-ins. Each sheet passes `vehicle_massing_qc` and `catalog_sprites_keep_grammar_metres`. Play check: a loaded and an empty Ural and a night convoy read differently at play zoom.
 - **Evidence 2026-12-24 (batch):** Military families already have own sheets. Loaded and night drafts of the Ural and the bus are in `assets/staging/vehicle_sheets`; not promoted, they read as plain boxes. The installer overwrites the empty sheet with the loaded one.
 - **Evidence 2026-12-24 (second batch):** The installer now keeps loaded and empty sheets apart. Left: `KINDS` has no Ural or bus, so installing those fails after the textures are copied; the operator decides on the drafts.
+- **Progress (2026-12-25):** The installer checks everything before it copies, and knows the Ural and the bus (26 sheet tests pass). The drafts are not installed: the Ural reads as a plain box and blends into the ground, the bus as a block. The operator decides: redraw or install. Baking either again rewrites its draft list without the loaded sheets.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_atlas::
@@ -3236,6 +3237,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** Astra owns the contract. No worker implementation before it is adopted. One writer for the list. Planners read it and send requests to existing funnels.
 - **Acceptance & Verification Gate:** From [AI settlement plan](plan_ai_settlement_v1.md). Contract names the project, its ways, needs, commitment, refusal memory and save data. Proof: the plant waits for the road and is then built, and the same seed gives the same order.
 - **Evidence 2026-12-23:** Prep (read-only): planners do not coordinate, no AI plan is saved, refusals are invisible. Recommended: one saved `AiProjectBook` per slot with a single writer after the AI tick and before economy, infrastructure and power; sort factions for a fixed order. Risk: a project that waits forever.
+- **Direction 2026-12-25 (operator):** The game does not plan a missing road on its own. The player gets a notice and lays it; an AI faction decides for itself and lays it as the first need of its project. This includes dams: today no AI plans a dam (`plan_dam_site` in `src/construction/dam_site_plan.rs` can judge a spot for it).
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ai::faction::
@@ -3817,6 +3819,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), Art. Schema, editor preview, model build and the four families carry implements. A review sheet shows each in eight directions, at rest and working, beside a truck. Player check: the operator accepts the look.
 - **Progress (2026-12-24):** Four machines drawn and reviewed; 103 vehicle tests pass on copies and the ten older vehicles are unchanged. Waiting for the operator to accept the look. Still to do: the grader blade is hard to see when small, sprite sheets, the Blender model.
 - **Evidence (2026-12-25):** The operator accepted the look of all four machines on 2026-12-25. Files are in the repo (1c3395f2) and 214 tool tests pass. Left: grader blade hard to see when small, sprite sheets, the Blender model.
+- **Progress (2026-12-25, later):** At-rest sheets for the four machines and a grader trial with a light blade are in `assets/staging/vehicle_sheets`, not installed. The sheet format has no working pose. Left: the operator picks the blade and accepts the sheets; the Blender model.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_grammar
@@ -3964,6 +3967,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** Every edit can be undone. Keyboard reach and readable contrast in both themes. The Studio writes no simulation numbers.
 - **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), One workspace. Tabs in the order of the plan; a dot for unsaved work; Back returns to the same place. At 1280 x 720 and 150 percent every tab can be reached. Esc closes a pop-up and gives the keyboard back.
 - **Progress (2026-12-25):** Merged. Five tabs, More, Back, unsaved dots, pop-ups beside their control. Ctrl+1 to 5 open tabs, Alt+1 to 5 the building steps. Leaving Catalogue admin now asks before it drops edits. Left: the older windows in `POPUPS`: publish choices, wall study, equipment library, capture review, shape editor, Blender preview; a look by the operator.
+- **Progress (2026-12-25, later):** The older pop-ups open beside their control, stay on screen, close with Esc and give the keyboard back (6 tests). Left: a look by the operator.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
@@ -3997,6 +4001,8 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** Published files stay as they are. A test writes only to its own temporary folder.
 - **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), From Studio to game. A table names each published file, its writer, both checks, its reader, size and time. One test per kind sends a good and a bad file through both sides. Each difference or unread file gets a fix or a ticket.
 - **Progress (2026-12-25):** Traced and merged: catalogue tags are written whole or not at all, and a sign strip the game would refuse is refused at publish. One good and one bad file tested per kind. Faults found, still open: (1) published equipment adds no power, workers or capacity because `sim_profile.json` lacks those fields; (2) the shipped refinery variant has only its numbers file in `rev_1/`, so the game draws the plain building and a new revision cannot be published; (3) publish does not run the game's own check; (4) equipment warnings skip packages with revisions; (5) vehicle sheets are installed file by file; (6) 13.6 of 21.4 MB of textures are never read by the game; (7) street lamps have no publish and fall back silently. Load time in the game is not measured.
+- **Progress (2026-12-25, later):** Publish now runs the game's package check when `studio_package_check` is built and writes nothing if it refuses. The hand-made refinery `rev_1` is kept and the next revision can be published (59 tests pass). Hold that revision until fault 1 is decided: it would have no equipment numbers.
+- **Still open:** (1) who supplies equipment power, workers and capacity; recommended: the package stores unit ids and the game adds up the kit numbers. (2) Rust, `building_definitions.rs` `read_studio_variant`: a revisioned variant with neither a root layout nor connector pins is skipped. (3) Rust, `studio_entrance.rs` `StudioEquipmentVerdicts::load` reads only the root layout, not the pinned revision. Both found by reading, not run. (4) Street lamps have no publisher.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
@@ -4006,6 +4012,21 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ## Wave 90
 
+### [STU-REVIEW] Review new art inside the Studio
+- **Track:** B | **Wave:** 90 | **Status:** [OPEN] | **Depends On:** None
+- **New file:** `sheet_review.py` in `tools/mcp/python/rust_engine_mcp`, `sheet_review_window.py` in `tools/mcp/art_pipeline_suite`.
+- **Subsystem Scope:** `src/presentation/vehicle_atlas.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp/vehicle_sheets.py`
+- **Contract / Entry Points:** `src/presentation/vehicle_atlas.rs` → `pub fn sprite_size_for_family(`
+- **Hard Constraints (Bevy 0.20):** Nothing enters the game without Accept. Reject deletes nothing. Accept can be undone. Keyboard reach and readable contrast in both themes.
+- **Acceptance & Verification Gate:** Operator request 2026-12-25. Staged sheets are listed, shown beside what the game has now in all directions, day, night, empty and loaded, and accepted or rejected with a note. A redrawn sheet waits again. The window opens in under 0.5 s. Player check: the operator reviews the four machines without help.
+- **Progress (2026-12-25):** The window is built and tested (35 tests with the sheet tests): list, new beside current, day and night, empty and loaded, game size, note, Accept, Reject, Undo. Three clicks to accept a sheet. Its button is on the Vehicles page. Left: places in the game catalog for the four machines, and the operator review.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_atlas
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_vehicle_sheets.py
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
+```
+
 ### [STU-VEH-PARTS] Vehicle parts tree with arms and blades
 - **Track:** B | **Wave:** 90 | **Status:** [PARTIAL] | **Depends On:** MACH-ART, STU-ROLE-GAME, STU-ROLE-EDIT, STU-LAYERS, STU-VEH-CHECKS
 - **Subsystem Scope:** `src/presentation/vehicle_grammar/validate.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/vehicle_editor.py`
@@ -4014,6 +4035,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), The artist's path. Implements can be added, edited, nested and posed. Copy a vehicle makes a new family. Role and check panels sit on the page. Player check: copy a truck, reshape it, give it a role and see it in the game.
 - **Progress (2026-12-25):** In the repo with tests, not on the page yet: copying a vehicle, the parts tree (vehicle_tree.py), drag handles (vehicle_handles.py) and the pose strip (vehicle_pose_strip.py). Being assembled now: the page itself, with the role and checks panels and one Publish. Left after that: the operator tries it in the Studio.
 - **Evidence (2026-12-25):** The new Vehicles page is in the repo (cacaed65): list, parts tree, copy, drag handles, poses, role, checks and one Publish; 269 tests pass around it. The excavator opens in about 0.4 s (aim 0.3 s). Left: 150% text size, a sweep that may leave the picture, the loader refusing a wrong family_id, unsaved role drafts named when the Studio closes, and the operator trying it.
+- **Progress (2026-12-25, later):** A sweep stays in the picture, a vehicle whose name does not match its file is refused with a reason, 150 percent text at 1280x720 and naming of unsaved role drafts are covered by tests. Left: the operator tries it.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_grammar
@@ -4027,6 +4049,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs` → `pub(crate) fn box_finish<`
 - **Hard Constraints (Bevy 0.20):** Every edit can be undone. Keyboard reach and readable contrast in both themes. The Studio writes no simulation numbers. Hidden is never saved or published.
 - **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), One workspace. Rooms, doors, equipment, lights, yard marks and height can be hidden, locked or shown alone. Brushes skip locked layers and say so.
+- **Progress (2026-12-25):** The plan has six layers with show, lock and show alone (`plan_layers.py`, key Y); brushes skip locked and hidden layers and say why. 15 new tests pass. Left: side panels (light editor, equipment window, shape and lot fields, Generate) can still change a locked layer; a real package export with a hidden layer; the operator tries it.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
@@ -4058,6 +4081,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/presentation/vehicle_grammar/validate.rs` → `pub fn validate_vehicle_grammar(`
 - **Hard Constraints (Bevy 0.20):** Every edit can be undone. Keyboard reach and readable contrast in both themes. The Studio writes no simulation numbers. The page says that vehicles use the colour, not the texture.
 - **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), One workspace. A part takes its colour from a material; a material lists the walls, kits and vehicles that use it, with links both ways.
+- **Progress (2026-12-25):** Vehicle side done: a part takes the average colour of a material, saved as `material_links`, with undo; the page says the texture is not used and when the material changed since. The material page links to the vehicles that use a material. Left: kits, the loader test run, a try in the open Studio.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_grammar
@@ -4075,6 +4099,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Acceptance & Verification Gate:** [Main Studio and old catalogue](plan_studio_editors_v1.md#main-studio-and-old-catalogue). A test opens every link and comes back to the same item. Search finds one of each kind and opens its page.
 - **Progress (2026-12-24):** Traced: [link map](handoff/studio_links_v1.md). Pieces L1 to L8. L1 to L5 come first; they do not wait for the vehicle page.
 - **Progress (2026-12-25):** Merged: L3 to L5 (`studio_links.py`, `studio_search.py`, header search with Ctrl+F). 500 designs: first read 1.9 s, later 0.2 s, each search 0.2 ms. Left: read the list ahead of the first use, `search_box.changed()` after kit, material, vehicle and role saves, L6 to L8.
+- **Progress (2026-12-25, later):** Search reads its lists ahead and notices saves; L6 to L8 are one header list, Links (Ctrl+L). Left: links from a vehicle role, and the operator view on one list instead of a button per row.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
