@@ -18,6 +18,7 @@ use crate::terrain::generation::{Chunk, ChunkCellMatrix};
 use crate::terrain::ChunkCellKey;
 
 use super::cell_spread::fire_strength_in_rain;
+use super::chunk_fire_overlay::FireColdChunks;
 use super::chunk_surface_fire::ChunkSurfaceFire;
 use super::ecology_metrics::FireEcologyStats;
 use super::ember_physics::spot_landing_offset_tiles;
@@ -96,12 +97,14 @@ pub fn emit_ember_spot_ignition_events(
     water_gate: SurfaceWaterFireGate,
     mut queue: ResMut<SimEffectQueue>,
     mut witness: Option<ResMut<FireEcologyStats>>,
+    cold: Option<Res<FireColdChunks>>,
     q: Query<(
+        Entity,
         &Chunk,
         &ChunkCellMatrix,
         &ChunkWeather,
         Option<&FireFuelField>,
-        &ChunkFireOverlay,
+        Ref<ChunkFireOverlay>,
     )>,
 ) {
     // PH-1: fire advances on whole sim steps (fixed dt), not frame time.
@@ -122,7 +125,12 @@ pub fn emit_ember_spot_ignition_events(
 
     let mut cells: Vec<(ChunkCellKey, f32)> = Vec::new();
 
-    for (chunk, matrix, wx, fuel_opt, ovl) in &q {
+    for (entity, chunk, matrix, wx, fuel_opt, ovl) in &q {
+        // No heat at the overlay tick and no write since this system last ran: nothing to throw.
+        // Rolls are hashed per step, chunk and cell, so a skipped chunk shifts no other roll.
+        if !ovl.is_changed() && cold.as_ref().is_some_and(|c| c.0.contains(&entity)) {
+            continue;
+        }
         let sx_u = matrix.size.x as usize;
         let sy_u = matrix.size.y as usize;
         let n = sx_u.saturating_mul(sy_u);
@@ -342,5 +350,117 @@ mod tests {
             "spot diffusion must enqueue SimEffectQueue — sole MessageWriter is drain"
         );
         assert!(src.contains("ResMut<SimEffectQueue>"));
+    }
+
+    use crate::systems::fire::chunk_fire_overlay::{chunk_fire_overlay_tick, FireColdChunks};
+    use crate::systems::fire::{ChunkSurfaceFire, FireEcologyStats};
+    use crate::systems::sim_control::{SimControlState, SimStepClock};
+
+    const SIDE: u32 = 16;
+
+    /// Overlay tick, a test write between tick and emit, then emit. `skip: false` empties the
+    /// cold set so that emit scans every chunk; both apps are built the same way.
+    fn app(skip: bool, ignite_at_frame: u32) -> App {
+        let mut frame = 0u32;
+        let poke = move |mut q: Query<(&Chunk, &mut ChunkFireOverlay)>| {
+            frame += 1;
+            if frame != ignite_at_frame {
+                return;
+            }
+            for (chunk, mut ovl) in &mut q {
+                if chunk.coord == IVec2::new(6, 0) {
+                    ovl.heat.fill(0.95);
+                    ovl.fuel.fill(1.0);
+                }
+            }
+        };
+        let forget = move |mut cold: ResMut<FireColdChunks>| {
+            if !skip {
+                cold.0.clear();
+            }
+        };
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(SimControlState { paused: false, steps_remaining: 0, speed: 1.0, ..Default::default() })
+            .init_resource::<SimStepClock>()
+            .init_resource::<ChunkEnvironmentPersistHooks>()
+            .init_resource::<FireEcologyStats>()
+            .init_resource::<FireColdChunks>()
+            .init_resource::<SimEffectQueue>()
+            .add_systems(Update, (chunk_fire_overlay_tick, poke, forget, emit_ember_spot_ignition_events).chain());
+        app
+    }
+
+    fn spawn(app: &mut App, x: i32, heat: f32) -> Entity {
+        let n = (SIDE * SIDE) as usize;
+        let mut matrix = ChunkCellMatrix::new(UVec2::splat(SIDE));
+        matrix.elevation.fill(1.0);
+        let mut wx = ChunkWeather::default();
+        wx.wind_mps = Vec2::new(10.0, 0.0);
+        wx.wind_speed = 0.7;
+        app.world_mut()
+            .spawn((
+                Chunk { coord: IVec2::new(x, 0) },
+                matrix,
+                wx,
+                ChunkFireOverlay {
+                    heat: vec![heat; n],
+                    fuel: vec![1.0; n],
+                    smoke: vec![0.0; n],
+                    toxic: vec![0.0; n],
+                    burn_hold: vec![0; n],
+                },
+                ChunkSurfaceFire::default(),
+                ChunkEnvironmentDirty::default(),
+            ))
+            .id()
+    }
+
+    /// One sim step; returns the ember cells enqueued in it.
+    fn step(app: &mut App) -> Vec<(ChunkCellKey, f32)> {
+        {
+            let mut clock = app.world_mut().resource_mut::<SimStepClock>();
+            clock.due = 1;
+            clock.steps += 1;
+        }
+        app.update();
+        let mut queue = app.world_mut().resource_mut::<SimEffectQueue>();
+        let mut out = Vec::new();
+        for event in std::mem::take(&mut queue.pending) {
+            if let SimEffectKind::IgniteCells { cells } = event.kind {
+                out.extend(cells);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn skipping_cold_chunks_leaves_the_ignitions_of_a_mixed_map_unchanged() {
+        let run = |skip: bool| {
+            let mut app = app(skip, 4);
+            for (x, heat) in [(0, 0.9), (1, 0.0), (3, 0.0), (6, 0.0)] {
+                spawn(&mut app, x, heat);
+            }
+            let steps: Vec<_> = (0..10).map(|_| step(&mut app)).collect();
+            let cold = app.world().resource::<FireColdChunks>().0.len();
+            (steps, cold)
+        };
+        let (skipped, cold) = run(true);
+        let (scanned, _) = run(false);
+        assert!(cold > 0, "the run has chunks to skip");
+        assert!(skipped.iter().any(|s| !s.is_empty()), "the fire throws embers");
+        assert_eq!(skipped, scanned);
+    }
+
+    #[test]
+    fn a_chunk_set_alight_after_the_tick_throws_embers_in_the_same_step() {
+        let mut app = app(true, 4);
+        let e = spawn(&mut app, 6, 0.0);
+        for _ in 0..3 {
+            assert!(step(&mut app).is_empty());
+        }
+        let lit = step(&mut app);
+        assert!(app.world().resource::<FireColdChunks>().0.contains(&e), "the tick saw it cold");
+        assert!(!lit.is_empty(), "the write after the tick is picked up");
     }
 }

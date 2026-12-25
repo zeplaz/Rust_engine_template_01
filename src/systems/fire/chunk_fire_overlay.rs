@@ -333,6 +333,11 @@ struct QuietChunk {
     land_cells: u64,
 }
 
+/// Chunks the last due overlay tick left without any heat, rebuilt by that tick (its one writer).
+/// An overlay written after the tick shows as change detection, so readers check both.
+#[derive(Resource, Default)]
+pub struct FireColdChunks(pub HashSet<Entity>);
+
 /// An idle chunk (nothing burning, smoking or held, not woken by a neighbour, no lightning) can
 /// only regrow fuel, which is slow: it is stepped once per this many sim seconds with the time
 /// banked since, instead of walking every cell every frame. Ticking it each frame also marked its
@@ -354,6 +359,7 @@ pub fn chunk_fire_overlay_tick(
     stand_cfg: Option<Res<StandBurnConfig>>,
     mut hooks: ResMut<ChunkEnvironmentPersistHooks>,
     mut witness: ResMut<FireEcologyStats>,
+    mut cold: Option<ResMut<FireColdChunks>>,
     mut q: Query<(
         Entity,
         &Chunk,
@@ -391,6 +397,14 @@ pub fn chunk_fire_overlay_tick(
 
     // Deterministic roll clock: the sim step, not wall time.
     let ember_clock = step_ix;
+    if let Some(c) = cold.as_deref_mut() {
+        c.0.clear();
+    }
+    let mut mark_cold = |e: Entity| {
+        if let Some(c) = cold.as_deref_mut() {
+            c.0.insert(e);
+        }
+    };
     let default_cfg = StandBurnConfig::default();
     let stand_cfg = stand_cfg.as_deref().unwrap_or(&default_cfg);
 
@@ -497,6 +511,7 @@ pub fn chunk_fire_overlay_tick(
             let bank = idle_dt.entry(chunk.coord).or_insert_with(|| idle_phase(chunk.coord) * IDLE_CHUNK_STEP_S);
             *bank += dt_e;
             if *bank < IDLE_CHUNK_STEP_S {
+                mark_cold(entity);
                 let old_growth = prof_opt
                     .map(|p| p.old_growth)
                     .or_else(|| veg_opt.map(|v| v.old_growth))
@@ -526,6 +541,7 @@ pub fn chunk_fire_overlay_tick(
                 if dirty.fire_field {
                     dirty.fire_field = false;
                 }
+                mark_cold(entity);
                 continue;
             }
         } else if let Some(banked) = idle_dt.remove(&chunk.coord) {
@@ -991,6 +1007,11 @@ pub fn chunk_fire_overlay_tick(
         }
 
         witness.accumulate_chunk(mean_h, mean_f, old_growth, fuel_gate > 0.0);
+
+        // Still quiet after the cell pass: no cell of this chunk has heat.
+        if quiet {
+            mark_cold(entity);
+        }
 
         // Water cells count too: one that drains later must already be at its ceiling.
         let settled = idle

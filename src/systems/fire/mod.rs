@@ -29,7 +29,7 @@ pub(crate) use fire_fuel::{fire_fuel_field_tick, spawn_fire_fuel_field_on_new_ch
 pub use crate::terrain::fire::FuelLayer;
 pub use chunk_fire_overlay::{
     apply_edge_fire_deposits, apply_one_edge_deposit, chunk_fire_edge_spread,
-    chunk_fire_overlay_tick, EdgeFireDeposit,
+    chunk_fire_overlay_tick, EdgeFireDeposit, FireColdChunks,
 };
 pub use chunk_fuel_profile::{chunk_fuel_profile_from_vegetation, ChunkFuelProfile};
 pub use chunk_smoke_field::{
@@ -84,6 +84,7 @@ impl Plugin for FirePlugin {
             .init_resource::<entity_exposure::FireEntityExposureStats>()
             .init_resource::<entity_exposure::SiteBurnWashFrame>()
             .add_message::<ember_spot_ignition::EmberSpotIgnitionEvent>()
+            .init_resource::<chunk_fire_overlay::FireColdChunks>()
             .add_systems(
                 Update,
                 (
