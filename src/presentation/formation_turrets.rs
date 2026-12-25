@@ -10,6 +10,7 @@ use bevy::prelude::*;
 use crate::combat::{CombatClock, Formation, FormationMember, MemberDamage, VehiclePart};
 use crate::presentation::formation_view::{art_family, lighting_now, FormationMemberPresentation};
 use crate::presentation::vehicle_atlas::{VehicleAtlasCatalog, VehicleTurretAtlas};
+use crate::presentation::vehicle_roles::VehicleRoleTable;
 use crate::presentation::visual_asm::VisualActionState;
 
 /// Turret speed in sim time, so pause stops it and faster time speeds it up.
@@ -53,10 +54,17 @@ fn pivot_offset(turret: &VehicleTurretAtlas, hull: f32, edge: f32) -> Vec3 {
     Vec3::new(hull.sin() * ahead, hull.cos() * ahead * GROUND_SQUASH, 0.01)
 }
 
+/// Which sheets a body's turret comes from (vehicle art, read only).
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct TurretArt<'w> {
+    atlas: Res<'w, VehicleAtlasCatalog>,
+    roles: Res<'w, VehicleRoleTable>,
+}
+
 /// Turn every turret toward its formation's target, or back to the front when there is none.
 pub fn turn_member_turrets(
     mut commands: Commands,
-    atlas: Res<VehicleAtlasCatalog>,
+    art: TurretArt,
     day_clock: Option<Res<crate::systems::sim_control::SimDayClock>>,
     clock: Option<Res<CombatClock>>,
     formations: Query<&Formation>,
@@ -67,6 +75,7 @@ pub fn turn_member_turrets(
     >,
     mut turrets: Query<(&mut MemberTurret, &mut Transform, &mut Sprite)>,
 ) {
+    let TurretArt { atlas, roles } = art;
     if !atlas.ready {
         return;
     }
@@ -76,7 +85,7 @@ pub fn turn_member_turrets(
         let (Ok(formation), Ok((member, damage))) = (formations.get(shown.formation), members.get(shown.member)) else {
             continue;
         };
-        let Some(turret) = art_family(formation.kind, &atlas)
+        let Some(turret) = art_family(formation.kind, &atlas, &roles)
             .and_then(|id| atlas.by_id.get(id))
             .and_then(|family| family.turret.as_ref())
         else {
@@ -160,6 +169,7 @@ mod tests {
         });
         let mut world = World::new();
         world.insert_resource(atlas);
+        world.insert_resource(VehicleRoleTable::default());
         world.insert_resource(CombatClock::default());
         let mut f = Formation::new(0, UnitKind::Armor, IVec2::ZERO);
         f.aim = aim;

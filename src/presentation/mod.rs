@@ -6,6 +6,7 @@ pub mod site_operating;
 pub mod truck_view;
 pub mod vehicle_atlas;
 pub mod vehicle_grammar;
+pub mod vehicle_roles;
 pub mod vehicle_voxel_mesher;
 pub mod visual_asm;
 
@@ -18,6 +19,7 @@ use formation_view::{
 use truck_view::{sync_truck_presentation, TruckPresentationIndex};
 use vehicle_atlas::load_vehicle_atlas_catalog_system;
 use vehicle_grammar::load_vehicle_grammar_registry_system;
+use vehicle_roles::load_vehicle_role_table_system;
 use vehicle_voxel_mesher::bake_vehicle_voxel_meshes_system;
 use visual_asm::tick_visual_action_age;
 
@@ -36,6 +38,7 @@ pub use vehicle_atlas::{
 pub use vehicle_grammar::{
     VehicleGrammar, VehicleGrammarRegistry, VehicleGrammarRegistryRes, VehicleMeshState,
 };
+pub use vehicle_roles::{VehicleRole, VehicleRoleTable};
 pub use vehicle_voxel_mesher::{MovingGroup, MovingPart, VehicleVoxelMesh, VehicleVoxelMeshCatalog};
 pub use site_operating::{
     load_share, operating_role, publish_site_operating_frame, resolve_operating_load,
@@ -53,6 +56,7 @@ impl Plugin for PresentationAsmPlugin {
             .init_resource::<FormationPresentationIndex>()
             .init_resource::<VehicleAtlasCatalog>()
             .init_resource::<VehicleGrammarRegistryRes>()
+            .init_resource::<VehicleRoleTable>()
             .init_resource::<VehicleVoxelMeshCatalog>()
             .init_resource::<site_operating::SiteOperatingFrame>()
             .add_systems(
@@ -60,6 +64,7 @@ impl Plugin for PresentationAsmPlugin {
                 (
                     load_vehicle_atlas_catalog_system,
                     load_vehicle_grammar_registry_system,
+                    load_vehicle_role_table_system.after(load_vehicle_grammar_registry_system),
                     bake_vehicle_voxel_meshes_system.after(load_vehicle_grammar_registry_system),
                 ),
             )

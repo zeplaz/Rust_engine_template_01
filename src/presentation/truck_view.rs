@@ -13,6 +13,7 @@ use crate::presentation::vehicle_atlas::{
     VehicleLightingKey, VehicleLoadKey,
 };
 use crate::presentation::vehicle_grammar::VehicleGrammarRegistryRes;
+use crate::presentation::vehicle_roles::{VehicleRole, VehicleRoleTable};
 use crate::presentation::visual_asm::{VisualActionPhase, VisualActionState};
 use crate::systems::navigation::{
     eased_heading, eased_pose, point_along_polyline, truck_leg_key, RoadVehicleKinematics, TruckMotionLeg,
@@ -311,19 +312,26 @@ fn voxel_mesh_state(load: VehicleLoadKey, lighting: VehicleLightingKey) -> super
     }
 }
 
-fn voxel_family_id(
-    is_rail: bool,
-    prefer_bus: bool,
-    prefer_ural: bool,
-    atlas: &VehicleAtlasCatalog,
-) -> String {
+/// Job a vehicle of the order sim is drawn for, by its mode and load capacity.
+fn truck_role(is_rail: bool, capacity_units: u32) -> VehicleRole {
     if is_rail {
-        return "train_engine_01".into();
+        VehicleRole::RailEngine
+    } else if capacity_units >= 40 {
+        VehicleRole::Passenger
+    } else if capacity_units >= 20 {
+        VehicleRole::CargoHeavy
+    } else {
+        VehicleRole::CargoLight
     }
-    if prefer_ural {
-        return "ural_01".into();
+}
+
+/// Family of the 2D picture and its size. A train keeps the default family there.
+fn flat_family<'a>(role: VehicleRole, atlas: &'a VehicleAtlasCatalog, roles: &'a VehicleRoleTable) -> &'a str {
+    if role == VehicleRole::RailEngine {
+        &atlas.default_family
+    } else {
+        roles.family(role)
     }
-    atlas.family_for_mode(false, prefer_bus).to_string()
 }
 
 /// Sync presentation proxies from order-sim (sole writer of truck entities).
@@ -332,6 +340,7 @@ fn voxel_family_id(
 pub struct TruckArt<'w> {
     atlas: Res<'w, VehicleAtlasCatalog>,
     grammar: Res<'w, VehicleGrammarRegistryRes>,
+    roles: Res<'w, VehicleRoleTable>,
     day_clock: Option<Res<'w, crate::systems::sim_control::SimDayClock>>,
 }
 
@@ -353,6 +362,7 @@ pub fn sync_truck_presentation(
         Has<InDepotShed>,
         &mut VergePull,
     )>,
+    mut voxels: Query<&mut TruckVoxelDraw>,
 ) {
     let Some(sim) = sim else {
         return;
@@ -360,7 +370,7 @@ pub fn sync_truck_presentation(
     let Some(registry) = registry else {
         return;
     };
-    let TruckArt { atlas, grammar, day_clock } = art;
+    let TruckArt { atlas, grammar, roles, day_clock } = art;
 
     let live: std::collections::HashSet<VehicleId> = sim.sim.vehicles.iter().filter_map(|(id, v)| (!v.unknown_legacy_held).then_some(*id)).collect();
     // V2 night lighting driver — same sim-day sinusoid as map clear / voxel sun.
@@ -401,27 +411,29 @@ pub fn sync_truck_presentation(
             VehiclePhase::ToPickup(_) | VehiclePhase::Hauling(_) | VehiclePhase::Returning(_)
         );
         let is_rail = v.mode.is_rail();
-        // Family pick: bus when capacity is large (passenger/freight bus sheet); else default truck
-        // (civ_truck_01 / ural_01 via catalog default + ural when present for military-ish slots).
-        let prefer_bus = !is_rail && v.capacity_units >= 40;
-        let prefer_ural =
-            !is_rail && !prefer_bus && atlas.by_id.contains_key("ural_01") && v.capacity_units >= 20;
-        let family = if prefer_ural {
-            "ural_01".to_string()
-        } else {
-            atlas.family_for_mode(is_rail, prefer_bus).to_string()
-        };
+        let role = truck_role(is_rail, v.capacity_units);
+        let family = flat_family(role, &atlas, &roles);
         let load = load_key(&v.phase);
         let look = sim.sim.truck_damage.get(id).map(super::vehicle_voxel_mesher::DamageLook::from).unwrap_or_default();
-        let voxel = TruckVoxelDraw {
-            family_id: voxel_family_id(is_rail, prefer_bus, prefer_ural, &atlas),
-            state: voxel_mesh_state(load, lighting),
-            damage: look.mesh_key(),
-        };
-        let sprite_size = sprite_size_for_family(&family, &grammar.registry);
+        let voxel_family = roles.family(role);
+        let state = voxel_mesh_state(load, lighting);
+        let sprite_size = sprite_size_for_family(family, &grammar.registry);
 
         if let Some(&e) = index.by_vehicle.get(id) {
-            commands.entity(e).insert(voxel.clone());
+            // Updated in place, so no new name is allocated for every truck every frame.
+            if let Ok(mut draw) = voxels.get_mut(e) {
+                if draw.family_id != voxel_family {
+                    voxel_family.clone_into(&mut draw.family_id);
+                }
+                draw.state = state;
+                draw.damage = look.mesh_key();
+            } else {
+                commands.entity(e).insert(TruckVoxelDraw {
+                    family_id: voxel_family.to_owned(),
+                    state,
+                    damage: look.mesh_key(),
+                });
+            }
             if let Ok((_, mut tf, mut vis, mut sprite, wp, leg, drive, in_shed, _)) = q.get_mut(e) {
                 let on_leg = nav_driven
                     .then(|| {
@@ -482,11 +494,11 @@ pub fn sync_truck_presentation(
                     facing_from_motion(v, &registry)
                 };
                 vis.set_phase(phase);
-                if atlas.ready && !is_rail && atlas.has_own_art(&family) {
+                if atlas.ready && !is_rail && atlas.has_own_art(family) {
                     apply_atlas_sprite(
                         &mut sprite,
                         &atlas,
-                        &family,
+                        family,
                         load,
                         lighting,
                         vis.facing,
@@ -523,8 +535,8 @@ pub fn sync_truck_presentation(
                 custom_size: Some(size),
                 ..default()
             };
-            if atlas.ready && !is_rail && atlas.has_own_art(&family) {
-                apply_atlas_sprite(&mut sprite, &atlas, &family, load, lighting, facing, size);
+            if atlas.ready && !is_rail && atlas.has_own_art(family) {
+                apply_atlas_sprite(&mut sprite, &atlas, family, load, lighting, facing, size);
                 sprite.color = damaged_sprite_tint(Color::WHITE, look.any());
             }
             let e = commands
@@ -538,7 +550,11 @@ pub fn sync_truck_presentation(
                             crate::economy::logistics::orders::model::VehicleMode::Road => 0,
                         },
                     },
-                    voxel,
+                    TruckVoxelDraw {
+                        family_id: voxel_family.to_owned(),
+                        state,
+                        damage: look.mesh_key(),
+                    },
                     Transform::from_xyz(xz.x, xz.y, 2.0),
                     sprite,
                     VisualActionState {
@@ -1514,5 +1530,29 @@ mod spacing_tests {
         let mut one = vec![standing(9, site)];
         space_out(&mut one, &mut StandSlots::new(), |_| true);
         assert_eq!(one[0].at, site);
+    }
+
+    #[test]
+    fn the_shipped_role_file_picks_the_old_family_for_every_truck() {
+        let registry = crate::presentation::vehicle_grammar::load_vehicle_grammar_registry();
+        let path = crate::presentation::vehicle_roles::vehicle_roles_path();
+        let (roles, _) = crate::presentation::vehicle_roles::load_vehicle_role_table(&path, &registry);
+        let atlas = VehicleAtlasCatalog { default_family: "civ_truck_01".into(), ..default() };
+        for capacity in 0..=60 {
+            let road = if capacity >= 40 {
+                "bus_01"
+            } else if capacity >= 20 {
+                "ural_01"
+            } else {
+                "civ_truck_01"
+            };
+            let role = truck_role(false, capacity);
+            assert_eq!(roles.family(role), road, "{capacity}");
+            assert_eq!(flat_family(role, &atlas, &roles), road, "{capacity}");
+            let rail = truck_role(true, capacity);
+            assert_eq!(roles.family(rail), "train_engine_01", "{capacity}");
+            assert_eq!(flat_family(rail, &atlas, &roles), "civ_truck_01", "{capacity}");
+        }
+        assert_eq!(roles.family(VehicleRole::RailWagon), "train_wagon_01");
     }
 }

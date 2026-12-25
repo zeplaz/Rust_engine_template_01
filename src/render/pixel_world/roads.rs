@@ -16,6 +16,7 @@ use super::layers::{layer, mix64, p3, pixel_world_on, road_height_at, shade};
 use super::terrain::MeshBuf;
 use crate::construction::ConstructionVisualRequests;
 use crate::gui::WorldPresentationMode;
+use crate::presentation::vehicle_roles::{VehicleRole, VehicleRoleTable};
 use crate::presentation::vehicle_voxel_mesher::DamageLook;
 use crate::presentation::{
     InDepotShed, ParkedHeading, TruckPresentation, TruckVoxelDraw, VehicleMeshState, VehicleVoxelMesh,
@@ -32,6 +33,7 @@ pub(crate) struct PixelWorldTruckCtx<'w> {
     field: Res<'w, PixelWorldTerrainField>,
     road: Res<'w, PixelWorldRoadSurface>,
     catalog: Res<'w, VehicleVoxelMeshCatalog>,
+    roles: Res<'w, VehicleRoleTable>,
 }
 
 /// One drawn committed road segment (tactical tile XY).
@@ -685,7 +687,7 @@ pub(crate) fn sync_pixel_world_trucks(
             for (p, h) in trail_along(&route, pos, dir, &backs) {
                 // The damage is the engine's own; what it pulls is whole.
                 let turned = route_stretch_at(&route, p, Some(h)).map_or(h, |on| heading_through_bend(&route, p, on));
-                place("train_wagon_01", mesh_state, DamageLook::default(), p, turned, Some(h), 2, 0.42, 0.42);
+                place(ctx.roles.family(VehicleRole::RailWagon), mesh_state, DamageLook::default(), p, turned, Some(h), 2, 0.42, 0.42);
             }
         }
     }

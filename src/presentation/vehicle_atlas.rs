@@ -5,6 +5,8 @@
 use bevy::prelude::*;
 use serde::Deserialize;
 
+use crate::presentation::vehicle_roles::{VehicleRole, VehicleRoleTable};
+
 const CATALOG_PATH: &str = "configs/vehicles/vehicle_atlas_catalog.ron";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
@@ -26,6 +28,11 @@ struct CatalogSheet {
     load: String,
     lighting: String,
     path: String,
+}
+
+/// Own art = every sheet path names this family (stand-ins point at another folder).
+fn sheets_are_own(id: &str, sheets: &[CatalogSheet]) -> bool {
+    !sheets.is_empty() && sheets.iter().all(|s| s.path.contains(id))
 }
 
 fn parse_load(s: &str) -> VehicleLoadKey {
@@ -131,17 +138,6 @@ impl VehicleAtlasCatalog {
             .or_else(|| fam.sheets.get(&(VehicleLoadKey::Empty, VehicleLightingKey::Midday)))
     }
 
-    #[must_use]
-    pub fn family_for_mode(&self, is_rail: bool, prefer_bus: bool) -> &str {
-        if is_rail {
-            return self.default_family.as_str();
-        }
-        if prefer_bus && self.by_id.contains_key("bus_01") {
-            return "bus_01";
-        }
-        self.default_family.as_str()
-    }
-
     /// Prefer a family id when present, else default.
     #[must_use]
     pub fn prefer<'a>(&'a self, id: &'a str) -> &'a str {
@@ -173,32 +169,22 @@ pub fn sprite_size_for_family(
     Vec2::splat(8.0)
 }
 
-/// MP-5/6: map combat unit kinds onto atlas families.
+/// MP-5/6: sheets for a unit kind's vehicle.
 /// Returns `None` when dedicated art is missing — callers use a faction-tint box, not a fake ural tank.
 #[must_use]
-pub fn family_for_unit_kind(
+pub fn family_for_unit_kind<'a>(
     kind: crate::combat::UnitKind,
-    catalog: &VehicleAtlasCatalog,
-) -> Option<&str> {
-    use crate::combat::UnitKind;
-    let pick = |id: &'static str| catalog.has_own_art(id).then_some(id);
-    match kind {
-        UnitKind::Armor => pick("mbt_01"),
-        UnitKind::Mechanized => pick("ifv_01"),
-        UnitKind::Artillery => pick("spg_01"),
-        UnitKind::AirDefense => pick("aa_01"),
-        UnitKind::Recon => pick("recon_01"),
-        UnitKind::Engineer => {
-            if catalog.has_own_art("ural_01") {
-                Some("ural_01")
-            } else if catalog.has_own_art(catalog.default_family.as_str()) {
-                Some(catalog.default_family.as_str())
-            } else {
-                None
-            }
-        }
-        UnitKind::Infantry => None,
+    catalog: &'a VehicleAtlasCatalog,
+    roles: &'a VehicleRoleTable,
+) -> Option<&'a str> {
+    let role = VehicleRole::for_unit(kind)?;
+    let family = roles.family(role);
+    if catalog.has_own_art(family) {
+        return Some(family);
     }
+    // Only the built-in engineer truck may borrow the default truck; a swapped one never poses as it.
+    let borrows = role == VehicleRole::UnitEngineer && family == role.built_in();
+    (borrows && catalog.has_own_art(&catalog.default_family)).then_some(catalog.default_family.as_str())
 }
 
 /// Sheet cell for a direction (+Y north, up the map). Cell 0 drives up, then clockwise by 45°.
@@ -288,12 +274,7 @@ pub fn load_vehicle_atlas_catalog_system(
             None,
             None,
         ));
-        // Own art = every sheet path names this family (stand-ins point at another folder).
-        let own_art = !fam.sheets.is_empty()
-            && fam
-                .sheets
-                .iter()
-                .all(|s| s.path.contains(&fam.id));
+        let own_art = sheets_are_own(&fam.id, &fam.sheets);
         let mut sheets = std::collections::HashMap::new();
         for s in fam.sheets {
             sheets.insert(
@@ -367,6 +348,59 @@ mod tests {
                 assert!(turret.sheets.iter().any(|s| s.lighting == light && s.path.contains(id)), "{id} {light}");
             }
         }
+    }
+
+    /// The shipped families with their art flags, without loading any image.
+    fn shipped_catalog() -> VehicleAtlasCatalog {
+        let text = std::fs::read_to_string("assets/configs/vehicles/vehicle_atlas_catalog.ron")
+            .expect("catalog on disk");
+        let file: CatalogFile = ron::from_str(&text).expect("ron");
+        let mut catalog = VehicleAtlasCatalog { default_family: file.default_family, ..default() };
+        for f in file.families {
+            let own_art = sheets_are_own(&f.id, &f.sheets);
+            let row = VehicleFamilyAtlas {
+                id: f.id.clone(),
+                kind: f.kind,
+                facings: 8,
+                own_art,
+                sheets: Default::default(),
+                turret: None,
+            };
+            catalog.by_id.insert(f.id, row);
+        }
+        catalog
+    }
+
+    #[test]
+    fn the_shipped_role_file_draws_every_unit_as_the_old_list_did() {
+        use crate::combat::UnitKind;
+        let catalog = shipped_catalog();
+        let registry = crate::presentation::vehicle_grammar::load_vehicle_grammar_registry();
+        let path = crate::presentation::vehicle_roles::vehicle_roles_path();
+        let (roles, _) = crate::presentation::vehicle_roles::load_vehicle_role_table(&path, &registry);
+        for kind in UnitKind::ALL {
+            let old = match kind {
+                UnitKind::Infantry => None,
+                UnitKind::Armor => Some("mbt_01"),
+                UnitKind::Mechanized => Some("ifv_01"),
+                UnitKind::Artillery => Some("spg_01"),
+                UnitKind::AirDefense => Some("aa_01"),
+                UnitKind::Recon => Some("recon_01"),
+                UnitKind::Engineer => Some("ural_01"),
+            };
+            let old = old.filter(|id| catalog.has_own_art(id));
+            assert_eq!(family_for_unit_kind(kind, &catalog, &roles), old, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_swapped_engineer_without_sheets_is_not_drawn_as_a_truck() {
+        let catalog = shipped_catalog();
+        let registry = crate::presentation::vehicle_grammar::load_vehicle_grammar_registry();
+        let text = "(schema_version: 1, roles: [(id: \"unit_engineer\", family: \"dozer_01\")])";
+        let (roles, _) = VehicleRoleTable::from_ron(text, &registry);
+        assert_eq!(roles.family(VehicleRole::UnitEngineer), "dozer_01");
+        assert_eq!(family_for_unit_kind(crate::combat::UnitKind::Engineer, &catalog, &roles), None);
     }
 
     /// Every sheet shows up, up-right, right, down-right, down, down-left, left, up-left.

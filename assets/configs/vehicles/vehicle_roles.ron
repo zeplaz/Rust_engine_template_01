@@ -1,0 +1,21 @@
+// Which vehicle does which job. Change only `family`; a wrong entry falls back to the built-in one.
+(
+    schema_version: 1,
+    roles: [
+        (id: "cargo_light", family: "civ_truck_01", kinds: [truck]),
+        (id: "cargo_heavy", family: "ural_01", kinds: [truck]),
+        (id: "passenger", family: "bus_01", kinds: [bus]),
+        (id: "rail_engine", family: "train_engine_01", kinds: [train_engine]),
+        (id: "rail_wagon", family: "train_wagon_01", kinds: [train_wagon]),
+        (id: "unit_armor", family: "mbt_01", kinds: [armor]),
+        (id: "unit_mechanized", family: "ifv_01", kinds: [ifv]),
+        (id: "unit_artillery", family: "spg_01", kinds: [spg]),
+        (id: "unit_air_defense", family: "aa_01", kinds: [aa]),
+        (id: "unit_recon", family: "recon_01", kinds: [recon]),
+        (id: "unit_engineer", family: "ural_01", kinds: [truck, dozer, excavator, loader, grader]),
+        (id: "machine_dozer", family: "dozer_01", kinds: [dozer]),
+        (id: "machine_excavator", family: "excavator_01", kinds: [excavator]),
+        (id: "machine_loader", family: "loader_01", kinds: [loader]),
+        (id: "machine_grader", family: "grader_01", kinds: [grader]),
+    ],
+)

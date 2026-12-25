@@ -23,6 +23,7 @@ use crate::presentation::vehicle_atlas::{
     VehicleAtlasCatalog, VehicleLightingKey, VehicleLoadKey,
 };
 use crate::presentation::vehicle_grammar::VehicleGrammarRegistryRes;
+use crate::presentation::vehicle_roles::{VehicleRole, VehicleRoleTable};
 use crate::presentation::vehicle_voxel_mesher::DamageLook;
 use crate::presentation::visual_asm::{VisualActionPhase, VisualActionState};
 use crate::render::pixel_world::PixelWorldCameraFrame;
@@ -61,6 +62,7 @@ pub struct FormationPresentationIndex {
 pub(crate) struct FormationPresentCtx<'w> {
     atlas: Res<'w, VehicleAtlasCatalog>,
     grammar: Res<'w, VehicleGrammarRegistryRes>,
+    roles: Res<'w, VehicleRoleTable>,
     day_clock: Option<Res<'w, crate::systems::sim_control::SimDayClock>>,
     mode: Option<Res<'w, WorldPresentationMode>>,
     trace: Option<Res<'w, MainWorldCameraOrthoTrace>>,
@@ -166,22 +168,17 @@ fn sheet_tint(color: Color, lighting: VehicleLightingKey) -> Color {
 }
 
 /// Family each kind's member bodies stand for; `None` is a soldier figure (no vehicle).
-pub(crate) fn body_family(kind: UnitKind) -> Option<&'static str> {
-    match kind {
-        UnitKind::Infantry => None,
-        UnitKind::Armor => Some("mbt_01"),
-        UnitKind::Mechanized => Some("ifv_01"),
-        UnitKind::Artillery => Some("spg_01"),
-        UnitKind::AirDefense => Some("aa_01"),
-        UnitKind::Recon => Some("recon_01"),
-        UnitKind::Engineer => Some("ural_01"),
-    }
+pub(crate) fn body_family(kind: UnitKind, roles: &VehicleRoleTable) -> Option<&str> {
+    VehicleRole::for_unit(kind).map(|role| roles.family(role))
 }
 
 /// Sheets to draw a vehicle member with, only when the family has its own.
-pub(super) fn art_family(kind: UnitKind, atlas: &VehicleAtlasCatalog) -> Option<&str> {
-    body_family(kind)?;
-    family_for_unit_kind(kind, atlas)
+pub(super) fn art_family<'a>(
+    kind: UnitKind,
+    atlas: &'a VehicleAtlasCatalog,
+    roles: &'a VehicleRoleTable,
+) -> Option<&'a str> {
+    family_for_unit_kind(kind, atlas, roles)
 }
 
 /// Body edge in tiles for a length in metres at this zoom.
@@ -193,7 +190,7 @@ pub(crate) fn body_edge_tiles(metres: f32, px: f32) -> f32 {
 
 /// World size of one member body. A soldier is upright, and lies flat when dug in.
 fn body_size(kind: UnitKind, stance: Stance, family_m: f32, px: f32) -> Vec2 {
-    if body_family(kind).is_none() {
+    if VehicleRole::for_unit(kind).is_none() {
         let edge = body_edge_tiles(INFANTRY_BODY_M, px);
         return match stance {
             Stance::DugIn => Vec2::new(edge, edge * 0.5),
@@ -284,8 +281,8 @@ pub fn sync_formation_presentation(
         let phase = phase_for(formation);
         let stance = stance_for(formation);
         let load = load_for(formation);
-        let art = art_family(formation.kind, &ctx.atlas).filter(|_| ctx.atlas.ready);
-        let family_m = body_family(formation.kind)
+        let art = art_family(formation.kind, &ctx.atlas, &ctx.roles).filter(|_| ctx.atlas.ready);
+        let family_m = body_family(formation.kind, &ctx.roles)
             .map_or(INFANTRY_BODY_M, |f| sprite_size_for_family(f, &ctx.grammar.registry).x);
         let size = body_size(formation.kind, stance, family_m, px);
         let mut fresh = Sprite {
@@ -337,12 +334,13 @@ pub fn spawn_formation_wrecks_system(
     mut destroyed: MessageReader<FormationDestroyed>,
     atlas: Res<VehicleAtlasCatalog>,
     grammar: Res<VehicleGrammarRegistryRes>,
+    roles: Res<VehicleRoleTable>,
     day_clock: Option<Res<crate::systems::sim_control::SimDayClock>>,
 ) {
     let lighting = lighting_now(day_clock.as_deref());
     for ev in destroyed.read() {
         let xz = ev.tile.as_vec2() + Vec2::splat(0.5);
-        let family_m = body_family(ev.kind)
+        let family_m = body_family(ev.kind, &roles)
             .map_or(INFANTRY_BODY_M, |f| sprite_size_for_family(f, &grammar.registry).x);
         let size = body_size(ev.kind, Stance::Holding, family_m, FORMATION_VEHICLE_PX_MIN);
         let mut sprite = Sprite {
@@ -350,7 +348,7 @@ pub fn spawn_formation_wrecks_system(
             custom_size: Some(size),
             ..default()
         };
-        if let Some(family) = art_family(ev.kind, &atlas).filter(|_| atlas.ready) {
+        if let Some(family) = art_family(ev.kind, &atlas, &roles).filter(|_| atlas.ready) {
             apply_vehicle_sprite(
                 &mut sprite,
                 &atlas,
@@ -440,18 +438,38 @@ mod tests {
     #[test]
     fn every_member_kind_maps_to_a_body() {
         let borrowed = atlas_with(&[("ural_01", true), ("mbt_01", false)]);
+        let roles = VehicleRoleTable::default();
         for kind in KINDS {
             if kind == UnitKind::Infantry {
-                assert_eq!(body_family(kind), None);
-                assert_eq!(art_family(kind, &borrowed), None, "no truck for a soldier");
+                assert_eq!(body_family(kind, &roles), None);
+                assert_eq!(art_family(kind, &borrowed, &roles), None, "no truck for a soldier");
             } else {
-                assert!(body_family(kind).is_some(), "{kind:?}");
+                assert!(body_family(kind, &roles).is_some(), "{kind:?}");
                 let truck = (kind == UnitKind::Engineer).then_some("ural_01");
-                assert_eq!(art_family(kind, &borrowed), truck, "{kind:?} must not pose as a truck");
+                assert_eq!(art_family(kind, &borrowed, &roles), truck, "{kind:?} must not pose as a truck");
             }
         }
         let own = atlas_with(&[("ural_01", true), ("mbt_01", true)]);
-        assert_eq!(art_family(UnitKind::Armor, &own), Some("mbt_01"));
+        assert_eq!(art_family(UnitKind::Armor, &own, &roles), Some("mbt_01"));
+    }
+
+    #[test]
+    fn the_shipped_role_file_gives_every_unit_the_old_body() {
+        let registry = crate::presentation::vehicle_grammar::load_vehicle_grammar_registry();
+        let path = crate::presentation::vehicle_roles::vehicle_roles_path();
+        let (roles, _) = crate::presentation::vehicle_roles::load_vehicle_role_table(&path, &registry);
+        let old = [
+            None,
+            Some("ifv_01"),
+            Some("mbt_01"),
+            Some("spg_01"),
+            Some("recon_01"),
+            Some("ural_01"),
+            Some("aa_01"),
+        ];
+        for (kind, want) in KINDS.into_iter().zip(old) {
+            assert_eq!(body_family(kind, &roles), want, "{kind:?}");
+        }
     }
 
     /// Every faction must be readable on the shipped sheets, day and night.
@@ -491,10 +509,11 @@ mod tests {
         use crate::combat::{FrontBalance, RunningGear, VehiclePart};
         let registry = crate::presentation::vehicle_grammar::load_vehicle_grammar_registry();
         let balance = FrontBalance::default();
+        let roles = VehicleRoleTable::default();
         for kind in KINDS {
             let rules = balance.parts.kind(kind);
-            assert_eq!(rules.is_some(), body_family(kind).is_some(), "{kind:?}");
-            let (Some(rules), Some(family)) = (rules, body_family(kind)) else { continue };
+            assert_eq!(rules.is_some(), body_family(kind, &roles).is_some(), "{kind:?}");
+            let (Some(rules), Some(family)) = (rules, body_family(kind, &roles)) else { continue };
             let g = registry.get(family).expect(family);
             let has = |part| rules.parts.iter().any(|p| p.part == part);
             assert_eq!(has(VehiclePart::Turret), g.turret.is_some(), "{family}");
