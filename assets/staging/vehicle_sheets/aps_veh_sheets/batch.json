@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "batch_id": "aps_veh_sheets",
+  "ticket": "APS-VEH-SHEETS",
+  "status": "staged_awaiting_human_approval",
+  "tool": "rust_engine_mcp.vehicle_sheets (sheet, fit) + vehicle_massing_qc",
+  "jobs": [
+    { "family_id": "ural_01", "seed": 11003 },
+    { "family_id": "bus_01", "seed": 11002 }
+  ],
+  "variants": ["empty_midday", "empty_night", "full_midday", "full_night"],
+  "contact_sheet": "debug_runs/batch_1224f/veh_sheets_contact.png",
+  "note": "Do not run vehicle_sheets --install for these two families: it does not handle full loads or ural/bus kinds yet."
+}

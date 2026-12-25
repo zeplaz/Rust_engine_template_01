@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "family_id": "grader_01",
+  "status": "staged",
+  "bake_source": "vehicle_grammar_v1",
+  "grammar_sha256": "6e3870f7537a9ff2525ae99fb57193503d557b1fe1f1315d471ef88d4a0d4c27",
+  "seed": 16004,
+  "size_vs_grammar": 1.0,
+  "sheets": [
+    {
+      "variant": "empty_midday",
+      "load": "empty",
+      "lighting": "midday",
+      "file": "tile_map_grader_01_empty_midday.png",
+      "sha256": "b4f07e8740c813867605dd5f36da08b879cee717d81b2ee7350b51c7bb678236"
+    },
+    {
+      "variant": "empty_night",
+      "load": "empty",
+      "lighting": "night",
+      "file": "tile_map_grader_01_empty_night.png",
+      "sha256": "63ffe4f21ce71c3340382178e30f449eea718c05dd1564aafeb54d10be42a296"
+    }
+  ],
+  "grid": {
+    "columns": 3,
+    "rows": 3,
+    "tile_px": 512,
+    "facings": 8,
+    "cell_order": "row_major",
+    "unused_cells": [
+      8
+    ]
+  }
+}

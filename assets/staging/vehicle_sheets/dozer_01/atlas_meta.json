@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "family_id": "dozer_01",
+  "status": "staged",
+  "bake_source": "vehicle_grammar_v1",
+  "grammar_sha256": "1fed4daa6688ac6dfdc586ebea70085f6a4713b4186fba9d4e9278cebd13d116",
+  "seed": 16001,
+  "size_vs_grammar": 0.943,
+  "sheets": [
+    {
+      "variant": "empty_midday",
+      "load": "empty",
+      "lighting": "midday",
+      "file": "tile_map_dozer_01_empty_midday.png",
+      "sha256": "260d3226fc331340575640397e7ba0df4669cf26a6bb941ce694c5465c3b3a20"
+    },
+    {
+      "variant": "empty_night",
+      "load": "empty",
+      "lighting": "night",
+      "file": "tile_map_dozer_01_empty_night.png",
+      "sha256": "973ca608fd78aeb15133d40db80f52e9e41b358451e1b314c217fbaadad54c84"
+    }
+  ],
+  "grid": {
+    "columns": 3,
+    "rows": 3,
+    "tile_px": 512,
+    "facings": 8,
+    "cell_order": "row_major",
+    "unused_cells": [
+      8
+    ]
+  }
+}

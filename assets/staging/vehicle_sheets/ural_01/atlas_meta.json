@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "family_id": "ural_01",
+  "status": "staged",
+  "bake_source": "vehicle_grammar_v1",
+  "grammar_sha256": "e89223608f275d2d88a6a2d1c8e1f64a91d53b7c4ca243ddd4ee9373c7f58d2e",
+  "seed": 11003,
+  "size_vs_grammar": 1.0,
+  "sheets": [
+    {
+      "variant": "empty_midday",
+      "load": "empty",
+      "lighting": "midday",
+      "file": "tile_map_ural_01_empty_midday.png",
+      "sha256": "23e14c3507b04ac7fa85774a3be65d7ba2ff01bec3f964a0c9d8d3611e5be1af"
+    },
+    {
+      "variant": "empty_night",
+      "load": "empty",
+      "lighting": "night",
+      "file": "tile_map_ural_01_empty_night.png",
+      "sha256": "e3447318a256b8d767d12dd9746391046e3d97efaa93e051b834a993301a7c54"
+    },
+    {
+      "variant": "full_midday",
+      "load": "full",
+      "lighting": "midday",
+      "file": "tile_map_ural_01_full_midday.png",
+      "sha256": "f8086922cd2a2e2bdaab9b56af4f6588dbfc6e6b293b3dbdf207455995662f36"
+    },
+    {
+      "variant": "full_night",
+      "load": "full",
+      "lighting": "night",
+      "file": "tile_map_ural_01_full_night.png",
+      "sha256": "652ae01a8f97b2650388f69d8e2abb8753d58c89f0bc5bb195915d090b6bcd2b"
+    }
+  ],
+  "grid": {
+    "columns": 3,
+    "rows": 3,
+    "tile_px": 512,
+    "facings": 8,
+    "cell_order": "row_major",
+    "unused_cells": [
+      8
+    ]
+  }
+}

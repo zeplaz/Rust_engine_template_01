@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "family_id": "bus_01",
+  "status": "staged",
+  "bake_source": "vehicle_grammar_v1",
+  "grammar_sha256": "98310464c3bf8471192a2ab2c0d7bbbf2bc8d443aca40ca29d893a1f8c424e5e",
+  "seed": 11002,
+  "size_vs_grammar": 1.0,
+  "sheets": [
+    {
+      "variant": "empty_midday",
+      "load": "empty",
+      "lighting": "midday",
+      "file": "tile_map_bus_01_empty_midday.png",
+      "sha256": "7eb2bde5d4f5f30d700da54f51008b99bd46e9eb9255096900449c854562ebbd"
+    },
+    {
+      "variant": "empty_night",
+      "load": "empty",
+      "lighting": "night",
+      "file": "tile_map_bus_01_empty_night.png",
+      "sha256": "4f821d53a9abd1266e65208573ebcbd4923d3f44da3c99d84216c4943d83492c"
+    },
+    {
+      "variant": "full_midday",
+      "load": "full",
+      "lighting": "midday",
+      "file": "tile_map_bus_01_full_midday.png",
+      "sha256": "b309a2fb0362813a35f01b096047e5810a7cc1d9aee1bd321f1564b07fcdbb6e"
+    },
+    {
+      "variant": "full_night",
+      "load": "full",
+      "lighting": "night",
+      "file": "tile_map_bus_01_full_night.png",
+      "sha256": "01638167734a228bf910605589fd4153780d74a3e0e78dd941db439d659ec7a8"
+    }
+  ],
+  "grid": {
+    "columns": 3,
+    "rows": 3,
+    "tile_px": 512,
+    "facings": 8,
+    "cell_order": "row_major",
+    "unused_cells": [
+      8
+    ]
+  }
+}

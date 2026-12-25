@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "family_id": "excavator_01",
+  "status": "staged",
+  "bake_source": "vehicle_grammar_v1",
+  "grammar_sha256": "53c6f95753619331e53fc65ffad8ea84bf023ed8bf701a4d8eebaa9dc22e97a7",
+  "seed": 16002,
+  "size_vs_grammar": 0.932,
+  "sheets": [
+    {
+      "variant": "empty_midday",
+      "load": "empty",
+      "lighting": "midday",
+      "file": "tile_map_excavator_01_hull_midday.png",
+      "sha256": "e61623777a989e1867b40ec06c472dace402107a373d6229369e851a218c6ddd"
+    },
+    {
+      "variant": "empty_night",
+      "load": "empty",
+      "lighting": "night",
+      "file": "tile_map_excavator_01_hull_night.png",
+      "sha256": "c4d75b13202c76785e169dafdbd4f75bfda72c0ffb485622846b20f16f51ceed"
+    }
+  ],
+  "grid": {
+    "columns": 3,
+    "rows": 3,
+    "tile_px": 512,
+    "facings": 8,
+    "cell_order": "row_major",
+    "unused_cells": [
+      8
+    ]
+  },
+  "turret": {
+    "grid": {
+      "columns": 4,
+      "rows": 4,
+      "tile_px": 256,
+      "facings": 16,
+      "cell_order": "row_major",
+      "unused_cells": []
+    },
+    "forward": 0.0,
+    "sheets": [
+      {
+        "lighting": "midday",
+        "file": "tile_map_excavator_01_turret_midday.png",
+        "sha256": "b57c8db834f00ac65900b864f689137c834ef70c57d6b08f6a9915d4910586a2"
+      },
+      {
+        "lighting": "night",
+        "file": "tile_map_excavator_01_turret_night.png",
+        "sha256": "92f8db12fa2efc0e4c5bb80d3bbcdc4b6da198d8f7a9b7e19171c9a3d44418cc"
+      }
+    ]
+  }
+}
