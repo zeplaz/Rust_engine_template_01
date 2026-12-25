@@ -2617,3 +2617,21 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
 ```
+
+### [TRUCK-STRANDED] Bring home a truck that has no road left
+- **Track:** B | **Wave:** 80 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/economy/logistics/orders/stuck_watchdog.rs` | **Edit Scope:** `src/economy/logistics/routes.rs`
+- **Contract / Entry Points:** `src/economy/logistics/orders/stuck_watchdog.rs` → `pub fn trip_of(v: &Vehicle) -> Option<((SiteId, SiteId), f32)>`
+- **Hard Constraints (Bevy 0.20):** No jump to another place. Navigation owns the position.
+- **Acceptance & Verification Gate:** A truck at a site it can no longer drive home from finds a way over open ground, or says what blocks it. Play check: no truck is held at the end of a dam run without a reason the player can see.
+- **Found 2026-12-24 (`batch_1224n`, dam seed 77):** Truck 4 of the player is held at (369, 290.5) on its way from site 7 to the HQ, from tick 13,940 to the end: 14 replans and one recall change nothing. The span starts and ends at the same point. It starts soon after the dam is finished.
+- **Evidence 2026-12-24 (late batch):** A way home exists: the ground around the truck touches 12 road nodes, for example (369,259), (384,278) and (326,260), and all 73 nodes, both standing bridges included, are one network. The planner still calls 7 to 1, 1 to 7 and 5 to 1 `disconnected`. The fault is in the route search.
+- **Cause 2026-12-24:** Cause: a missile hit on the bridge at z=236 left a crater in the river bed, and `route_edge_cost_with_nav` closed the road on the standing deck above it; the other crossing was not finished. In code: debris under an open deck no longer closes it. Left: a dam run where 7 to 1 is reachable. `road_look.rs` and `street_lamps.rs` still draw such a stretch as blocked.
+- **Evidence 2026-12-24 (repair batch):** In code: roads, lamps and the road card use the routes' own rule, so a road over a crater under an open deck is shown open.
+- **Evidence 2026-12-24 (second full dam run):** `batch_1224r`: 34 trucks stood in the HQ yard to the end as "road held". They were called back before they had left, and the way home had no length, which the replanner took for "no route". They were free for new work, but looked stuck and cost a search each time. A patch (not built) counts them as arrived, with a test. One truck is held on open ground at (307, 257), `Continuation blocked`, cause not found.
+- **Done 2026-12-24:** `batch_1224s`, dam seed 77: after a full run with breach, flood and repair no truck is held; both yards have a way in; the committed code is f33c6700 and 2d749afb
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib stuck_watchdog
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --charts logistics
+```

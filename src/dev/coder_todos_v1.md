@@ -483,6 +483,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Check 2026-12-24 (read against the code):** `batch_1224k`, ms per frame: render schedule 7.7, `control_relaxation` 5.1, `deformation_apply_tick` 1.9 (walks and marks every chunk though nothing writes a delta), fire overlay 1.3, `emit_ember_spot_ignition` 1.2, frontline 1.1, surface water 1.0. Later rounds had no cost per system because they were built without `perf_spans`.
 - **In review 2026-12-24 (patches read, not built):** Patches: no walk over ground without a change, no ember scan of cold chunks, reservoir beds sorted only when they change. Savings not measured.
 - **Evidence 2026-12-24 (second full dam run):** `batch_1224r`: mean 41.1 ms, p95 79.7, longest 319 (`batch_1224q`: 41.8, 77.9, 488). No real change; built before the patches of this evening.
+- **Evidence (2026-12-25):** `batch_1224s`, dam seed 77: mean 35.0 ms, p95 78.7, no hitch and no stall in 37,432 frames (debug build); round 18 had a mean of 41.1 ms.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib frame_perf::
@@ -3439,6 +3440,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Evidence 2026-12-24:** In code: a repair can be cancelled from the road card and its material goes back to the nearest depot; damage stays on its road when roads are split or merged. Left: a game check.
 - **Found 2026-12-24 (`batch_1224q`):** A fallen bridge was never rebuilt: the AI did not order it and the player has no button. Helper patches (AI order, card button) are written, not built.
 - **Evidence (2026-12-25):** Built and committed; the full library run passed for this part. A fallen bridge can be rebuilt from the road card, and AI sides order it themselves. Left: a repair and a rebuild seen finished in a game.
+- **Evidence (2026-12-25):** `batch_1224s`, dam seed 77: the bridge at z=236 fell in the flood and still lies there at the end: nobody ordered its rebuild. Check whose road it is and whether the AI should have.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_repair
@@ -3574,6 +3576,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Evidence 2026-12-24 (repair batch):** In code: the minimap water is redrawn after a rebuild or a load; before, the old water stayed until a cell changed. Left: a count at the flood peak needs a new dump value.
 - **In review 2026-12-24 (patches read, not built):** A patch records the minimap errors at the flood peak (`minimap_water_peak`).
 - **Evidence (2026-12-25):** Built and committed; the full library run passed for this part. The dump records `minimap_water_peak`. Left: its value from the running dam game.
+- **Evidence (2026-12-25):** `batch_1224s`, dam seed 77: at the wettest sample (tick 24,018, 47,526 wet cells) the minimap misses 19 blocks and draws 8 dry ones wet. Left: why 19 are missed, and a look in play.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib minimap
@@ -3601,23 +3604,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ## Wave 80
 
-### [TRUCK-STRANDED] Bring home a truck that has no road left
-- **Track:** B | **Wave:** 80 | **Status:** [PARTIAL] | **Depends On:** None
-- **Subsystem Scope:** `src/economy/logistics/orders/stuck_watchdog.rs` | **Edit Scope:** `src/economy/logistics/routes.rs`
-- **Contract / Entry Points:** `src/economy/logistics/orders/stuck_watchdog.rs` → `pub fn trip_of(v: &Vehicle) -> Option<((SiteId, SiteId), f32)>`
-- **Hard Constraints (Bevy 0.20):** No jump to another place. Navigation owns the position.
-- **Acceptance & Verification Gate:** A truck at a site it can no longer drive home from finds a way over open ground, or says what blocks it. Play check: no truck is held at the end of a dam run without a reason the player can see.
-- **Found 2026-12-24 (`batch_1224n`, dam seed 77):** Truck 4 of the player is held at (369, 290.5) on its way from site 7 to the HQ, from tick 13,940 to the end: 14 replans and one recall change nothing. The span starts and ends at the same point. It starts soon after the dam is finished.
-- **Evidence 2026-12-24 (late batch):** A way home exists: the ground around the truck touches 12 road nodes, for example (369,259), (384,278) and (326,260), and all 73 nodes, both standing bridges included, are one network. The planner still calls 7 to 1, 1 to 7 and 5 to 1 `disconnected`. The fault is in the route search.
-- **Cause 2026-12-24:** Cause: a missile hit on the bridge at z=236 left a crater in the river bed, and `route_edge_cost_with_nav` closed the road on the standing deck above it; the other crossing was not finished. In code: debris under an open deck no longer closes it. Left: a dam run where 7 to 1 is reachable. `road_look.rs` and `street_lamps.rs` still draw such a stretch as blocked.
-- **Evidence 2026-12-24 (repair batch):** In code: roads, lamps and the road card use the routes' own rule, so a road over a crater under an open deck is shown open.
-- **Evidence 2026-12-24 (second full dam run):** `batch_1224r`: 34 trucks stood in the HQ yard to the end as "road held". They were called back before they had left, and the way home had no length, which the replanner took for "no route". They were free for new work, but looked stuck and cost a search each time. A patch (not built) counts them as arrived, with a test. One truck is held on open ground at (307, 257), `Continuation blocked`, cause not found.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib stuck_watchdog
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --charts logistics
-```
-
 ### [REPAIR-BILL] Repair a dam with materials and time
 - **Track:** B | **Wave:** 80 | **Status:** [PARTIAL] | **Depends On:** None
 - **Subsystem Scope:** `src/construction/site_repair.rs` | **Edit Scope:** `src/construction/site_repair.rs`, `src/gui/hud/repair_card_section.rs`, `src/ai/faction/site_repair.rs`, `src/scenario/repair_site.rs`
@@ -3631,6 +3617,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Evidence 2026-12-24 (`batch_1224r` tests):** Build and tests pass; committed in 2505b7fb. Left: a finished repair seen in the game, and save and load during a repair.
 - **In review 2026-12-24 (patches read, not built):** A patch keeps the material of a called-off repair and the shoring of a half-repaired gap through a load, with a test on the real save path.
 - **Evidence 2026-12-24 (second full dam run):** `batch_1224r`, dam seed 77: diesel arrives and the first 6 of 104 tiles came back; then the repair stood still from about tick 28,278 with 8,349 concrete in the depot. Cause: material went to the middle of the dam, in the breach, and that spot was cut off once the first tiles were back. A patch (not built) unloads at the building's own yard and saves the spot. Left: a finished repair in play.
+- **Evidence (2026-12-25):** `batch_1224s`, dam seed 77: the dam broke at tick 23,418 and all 96 cells were whole again by about 29,700; trucks brought the material and tiles came back one after another. Left: the card with the bill looked at in play, and the repair of a building that is not a dam.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib site_repair
@@ -3666,6 +3653,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Evidence 2026-12-24 (night round):** In code: a full repair clears the damaged state and moves water out of the column; saves hold each dam with its failed columns; old saves load. Tests pass. Left: break, save, load and repair in play. Gate settings per dam are still not saved.
 - **Evidence 2026-12-24 (repair batch):** In code: a save keeps each dam's gates, outlets and turbines. Also fixed: since 2026-12-22 (16ee7266) a fresh load refused every saved building, because its id was put in the book before the commit. Not yet run. Left: break, save, load, repair in play.
 - **Evidence 2026-12-24 (second full dam run):** `batch_1224r`: 6 of 104 tiles back, then no way to the drop point; see REPAIR-BILL.
+- **Evidence (2026-12-25):** `batch_1224s`, dam seed 77: the repaired dam counts as whole and stands to the end of the run. Left: save, load and repair of a broken dam in play, and the lake coming back after it.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib surface_water
@@ -3828,6 +3816,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** Same file and seed, same shape. No generated pictures. Published only after review.
 - **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), Art. Schema, editor preview, model build and the four families carry implements. A review sheet shows each in eight directions, at rest and working, beside a truck. Player check: the operator accepts the look.
 - **Progress (2026-12-24):** Four machines drawn and reviewed; 103 vehicle tests pass on copies and the ten older vehicles are unchanged. Waiting for the operator to accept the look. Still to do: the grader blade is hard to see when small, sprite sheets, the Blender model.
+- **Evidence (2026-12-25):** The operator accepted the look of all four machines on 2026-12-25. Files are in the repo (1c3395f2) and 214 tool tests pass. Left: grader blade hard to see when small, sprite sheets, the Blender model.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_grammar
@@ -3841,6 +3830,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** One shared mesh with moving groups. Vehicles without implements keep the mesh they have today. Display only.
 - **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), Art. The game loads the new files, and each implement turns about its pivot with its children. An unknown parent or a loop is refused at load. Play check: existing vehicles look the same.
 - **Progress (2026-12-24):** Written and reviewed, not merged or built. Machines draw with implements at rest; a wreck loses them.
+- **Evidence (2026-12-25):** Committed with the four machine files (1c3395f2). Left: the tests with the files in place, and a look that older vehicles are unchanged.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_
@@ -3912,6 +3902,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** Looks only: no role changes speed, load or price. A bad file falls back to the built-in families. No picture changes with the first file.
 - **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), Roles. One lookup replaces the three fixed lists. Tests cover the default file, a swap, a wrong kind and a missing file.
 - **Progress (2026-12-24):** Written and reviewed on copies; not merged or built. The role file waits with the machine files.
+- **Evidence (2026-12-25):** Committed with the role file (bd5e920f). The run before it had 4 failures, all from the missing files. Left: the tests with the files in place.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_atlas
