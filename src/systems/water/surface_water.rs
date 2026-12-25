@@ -4,6 +4,8 @@
 //!
 //! No GPU readback. Render/UI read snapshots only (DF-3).
 
+use std::sync::Arc;
+
 use rayon::prelude::*;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -194,6 +196,7 @@ impl BarrierHydraulics {
 }
 
 /// Hypsometric curve of the cells a level pool can fill: stage <-> stored volume over the real bed.
+#[derive(Debug)]
 struct PoolCurve {
     beds: Vec<f32>,
     /// `prefix[k]` = sum of the lowest `k` beds (f64).
@@ -252,6 +255,14 @@ impl PoolCurve {
         let k = lo.min(n);
         Some(((v / self.cell_a + self.prefix[k]) / k as f64) as f32)
     }
+}
+
+/// The last [`PoolCurve`] and the beds, in field order, it was sorted from. Reused while the pool
+/// reads the same beds, so no writer of beds, crests or the window has to invalidate it.
+#[derive(Clone, Debug)]
+struct PoolBedCache {
+    beds_in_field_order: Vec<f32>,
+    curve: Arc<PoolCurve>,
 }
 
 /// Level-pool window padding around a dam's footprint (cells): the reservoir the pool paints.
@@ -377,6 +388,9 @@ pub struct SurfaceWaterField {
     /// Level-pool window of the primary dam (`None` = whole field).
     #[reflect(ignore)]
     pub(super) pool_window: Option<PoolWindow>,
+    /// Sorted pool beds of the latest step (derived, not saved).
+    #[reflect(ignore)]
+    pool_cache: Option<PoolBedCache>,
 }
 
 impl Default for SurfaceWaterField {
@@ -421,6 +435,7 @@ impl Default for SurfaceWaterField {
             dams: Vec::new(),
             far_release: None,
             pool_window: None,
+            pool_cache: None,
         }
     }
 }
@@ -1313,9 +1328,9 @@ impl SurfaceWaterField {
         }
     }
 
-    /// Beds of the cells the level pool can fill (upstream of the barrier, no dam body),
-    /// ascending.
-    fn pool_beds_sorted(&self) -> Vec<f32> {
+    /// Beds of the cells the level pool can fill (upstream of the barrier, no dam body), in
+    /// field order.
+    fn pool_beds(&self) -> Vec<f32> {
         let (win, w) = (self.window(), self.width.max(1) as usize);
         let mut beds: Vec<f32> = Vec::new();
         for lz in win.z0..win.z1 {
@@ -1328,8 +1343,26 @@ impl SurfaceWaterField {
                     .map(|i| self.bed_m[i]),
             );
         }
-        beds.sort_by(f32::total_cmp);
         beds
+    }
+
+    /// The pool curve over [`Self::pool_beds`]; sorted again only when those beds changed.
+    fn pool_curve(&mut self, cell_a: f64) -> Arc<PoolCurve> {
+        let beds = self.pool_beds();
+        if let Some(c) = &self.pool_cache {
+            // Bit compare: exactly the input the cached curve was built from.
+            if c.curve.cell_a == cell_a
+                && c.beds_in_field_order.len() == beds.len()
+                && c.beds_in_field_order.iter().zip(&beds).all(|(a, b)| a.to_bits() == b.to_bits())
+            {
+                return Arc::clone(&c.curve);
+            }
+        }
+        let mut sorted = beds.clone();
+        sorted.sort_by(f32::total_cmp);
+        let curve = Arc::new(PoolCurve::new(sorted, cell_a));
+        self.pool_cache = Some(PoolBedCache { beds_in_field_order: beds, curve: Arc::clone(&curve) });
+        curve
     }
 
     /// Re-derive the level-pool state (storage, stage, wet area) from the painted depth so the
@@ -1351,7 +1384,7 @@ impl SurfaceWaterField {
                 .map(|i| f64::from(self.depth_m[i]) * cell_a)
                 .sum::<f64>();
         }
-        let curve = PoolCurve::new(self.pool_beds_sorted(), cell_a);
+        let curve = self.pool_curve(cell_a);
         self.pool.storage_m3 = stored;
         self.pool.stage_m = curve.stage_for(stored).unwrap_or(self.pool.bed_min_m);
         self.pool.area_m2 = curve.wet_area_m2(self.pool.stage_m).max(cell_a);
@@ -1390,11 +1423,11 @@ impl SurfaceWaterField {
             return (0.0, FaceFlows::default());
         }
         let cell_a = (self.dx_m as f64) * (self.dx_m as f64);
-        let mut curve = PoolCurve::new(self.pool_beds_sorted(), cell_a);
+        let mut curve = self.pool_curve(cell_a);
         if curve.is_empty() {
             // No upstream cells (degenerate ROI): spread over the nominal upstream block.
             let up_cells = (0..self.depth_m.len()).filter(|&i| self.is_upstream_cell(i)).count().max(1);
-            curve = PoolCurve::new(vec![self.pool.bed_min_m; up_cells], cell_a);
+            curve = Arc::new(PoolCurve::new(vec![self.pool.bed_min_m; up_cells], cell_a));
         }
 
         let crest = self.channel_crest_m();
@@ -1769,6 +1802,60 @@ pub fn measure_dam_break_front_distance(h0_m: f32, duration_s: f32) -> (f32, f32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const CELL_A: f64 = 100.0;
+
+    /// Valley falling toward -z with the primary dam on row 8 and a second dam upstream on row 16.
+    fn two_dam_field() -> SurfaceWaterField {
+        let (w, h) = (16_u32, 24_u32);
+        let bed = (0..w * h).map(|i| (i / w) as f32 * 0.5 + (i % w) as f32 * 0.01).collect();
+        let mut field = SurfaceWaterField::default();
+        field.allocate(0, 0, w, h, bed, 0.0);
+        for z in [8, 16] {
+            let row: Vec<IVec2> = (2..14).map(|x| IVec2::new(x, z)).collect();
+            field.install_barrier_tiles(&row, 6.0);
+        }
+        field
+    }
+
+    /// The cached curve equals one built from nothing, and is kept while the beds stay.
+    fn assert_cached_is_fresh(field: &mut SurfaceWaterField) -> Arc<PoolCurve> {
+        let cached = field.pool_curve(CELL_A);
+        let mut fresh = field.pool_beds();
+        fresh.sort_by(f32::total_cmp);
+        let fresh = PoolCurve::new(fresh, CELL_A);
+        assert_eq!(cached.beds, fresh.beds);
+        assert_eq!(cached.prefix, fresh.prefix);
+        assert!(Arc::ptr_eq(&cached, &field.pool_curve(CELL_A)), "unchanged beds are not sorted again");
+        cached
+    }
+
+    #[test]
+    fn cached_pool_beds_equal_fresh_after_breach_and_repair() {
+        let mut field = two_dam_field();
+        let standing = assert_cached_is_fresh(&mut field);
+
+        assert!(field.set_barrier_column_fractions(&[(IVec2::new(5, 16), 0.0)]));
+        let breached = assert_cached_is_fresh(&mut field);
+        assert_eq!(breached.beds.len(), standing.beds.len() + 1);
+
+        assert!(field.set_barrier_column_fractions(&[(IVec2::new(5, 16), 1.0)]));
+        let repaired = assert_cached_is_fresh(&mut field);
+        assert_eq!(repaired.beds, standing.beds);
+
+        field.apply_barrier_breach(true, 0.0);
+        let cleared = assert_cached_is_fresh(&mut field);
+        assert_eq!(cleared.beds.len(), standing.beds.len() + 12);
+    }
+
+    #[test]
+    fn cached_pool_beds_equal_fresh_after_bed_change() {
+        let mut field = two_dam_field();
+        let before = assert_cached_is_fresh(&mut field);
+        assert!(field.apply_bed_delta(4, 12, -3.0));
+        let after = assert_cached_is_fresh(&mut field);
+        assert_ne!(after.beds, before.beds);
+    }
 
     #[test]
     fn water_mass_conserved_steady_inflow() {
