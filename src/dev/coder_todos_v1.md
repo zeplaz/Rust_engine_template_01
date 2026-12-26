@@ -11,8 +11,8 @@
 | Batch 30 | Outstanding play checks | CHECK-ROAD-RECOVERY, CHECK-DAM-OPERATIONS, CHECK-STUDIO-PARITY |
 | 1 | Repair and flood: broken dams, buildings, bridges and roads come back; trucks survive | REPAIR-BILL, DAM-REPAIR, ROAD-REPAIR, TRUCK-FLOOD, TRUCK-STRANDED |
 | 1b | Work sites that trucks cannot reach: say why, then machines open the way | MACH-WAY, MACH-ART, MACH-MESH, MACH-LOOK, MACH-CARD |
-| 1c | Studio: vehicle roles, parts, paint, tabs and layers in one workflow | STU-ROLE-GAME, STU-ROLE-EDIT, STU-LAYERS, STU-NAV, STU-VEH-PARTS, STU-PLAN-LAYERS, STU-PAINT, STU-EXPORT, STU-FLOW, STU-LINKS, STU-CATALOG |
-| 1d | Studio: one shared look in the game closes several | STUDIO-LOOK, VPART-2D |
+| 1c | Studio: vehicle roles, parts, paint, tabs and layers in one workflow | STU-ROLE-GAME, STU-EXPORT, STU-FLOW, STU-LINKS, STU-CATALOG |
+| 1d | Studio: one shared look in the game closes several | STUDIO-LOOK |
 | 2 | Clicks and the first minute of a game | CLICK-OFFSET, FIRST-YARD, BASE-TIDY |
 | 3 | Frame rate | PERF-DAM |
 | 4 | Small faults a player meets | FA-PAUSE, AD-6-8, PG-6, MINIMAP-FLOOD, WATER-FRAMES |
@@ -26,7 +26,7 @@
 | 12 | Trains carry nothing (the test map's rail link must build first) | RL-10, RL-2 |
 | 13 | Same result at every game speed (schedule patch still needs the operator's approval) | PH-1 |
 | 14 | Large maps and the building library | WS-1, LIB-2 |
-| 15 | Studio leftovers | U-6, PK-6, PK-8, FB-8 |
+| 15 | Studio leftovers | U-6, PK-6, FB-8 |
 | 16 | Towns that grow by need, once the operator approves steps 3 to 9 | GROW-COUNT, GROW-NEED, GROW-PLACE, GROW-WAR, GROW-CONTROL, GROW-CATALOG, GROW-STREETS |
 
 **The live-run hold is lifted.** Where an older card says *OPS-WATCH clears*, that condition is met.
@@ -97,7 +97,7 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 4](#wave-4) · Overload, lights, recovery and road contact · SEI-6P, PG-17, PG-18, PG-19, TRK-3, PK-0, PAR-REVDIR
 - [Wave 5](#wave-5) · Factory cues, flood, supply and road evidence · FB-2, FA-1, FA-2, FA-3, FA-4, FA-7, DF-CHANNEL, CHAIN, RD-FLOW, RD-8, RD-9, DR-4, AD-6-8, TY-2, PK-7, PK-CHEM, PILOT-RES, PAR-0
 - [Wave 6](#wave-6) · Operating effects and long-run checks · FB-6, TRK-4, FA-6, DF-LONG, RD-10, TY-3, PK-5, PK-6, LIB-1, LIB-2, LIB-3, PAR-PIN
-- [Wave 7](#wave-7) · Yards, rail blocks and visual checks · FB-7, RL-2, TY-1, TY-4, TY-5, SAVE-8, WATER-LAB, LOD-HALO, SHORE, FB-8, F7-F8, RND-02, PK-8, PAR-SCHEMA, CSP-NAME
+- [Wave 7](#wave-7) · Yards, rail blocks and visual checks · FB-7, RL-2, TY-1, TY-4, TY-5, SAVE-8, WATER-LAB, LOD-HALO, SHORE, FB-8, F7-F8, RND-02, PAR-SCHEMA, CSP-NAME
 - [Wave 8](#wave-8) · Clock and bounded subsystem work · PH-1, TY-LOTS, RL-1, DX-3, U-3, CAT-4
 - [Wave 9](#wave-9) · Active fields, vehicles and town display · PH-3, RL-3, DX-4, TOWN-9, CSP-SAVE-REV
 - [Wave 10](#wave-10) · Water, junctions and studio tools · FB-9, PH-4, RL-4, ROAD-MESH, PG-6
@@ -130,7 +130,7 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 54](#wave-54) - ROAD-GAME-LAB, START-SPREAD
 - [Wave 57](#wave-57) - ART-SPATIAL-SERVICE, BRIDGE-REWORK
 - [Wave 63](#wave-63) - STU-OLD-TABS
-- [Wave 65](#wave-65) - [Vehicle parts](plan_vehicle_parts_v1.md) on screen and hits: VPART-2D, VPART-3D, VPART-EDITOR
+- [Wave 65](#wave-65) - [Vehicle parts](plan_vehicle_parts_v1.md) on screen and hits: VPART-3D, VPART-EDITOR
 - [Wave 66](#wave-66) - What lost parts do: VPART-EFFECTS, VPART-TRUCKS
 - [Wave 67](#wave-67) - Seeing lost parts: VPART-LOOK
 - [Wave 68](#wave-68) - Trees, first AI town steps, trade permission: VEG-SMOOTH, SETTLE-SPOT, SETTLE-ROAD, TRADE-GATE
@@ -151,9 +151,8 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 84](#wave-84) - Town growth: real buildings and new streets: GROW-CATALOG, GROW-STREETS
 - [Wave 85](#wave-85) - Machines: find the way in, vehicle format, art: MACH-WAY, MACH-ART, MACH-MESH
 - [Wave 88](#wave-88) - Machines: look and cards: MACH-LOOK, MACH-CARD
-- [Wave 89](#wave-89) - Studio: roles, layers, tabs and checks: STU-ROLE-GAME, STU-ROLE-EDIT, STU-LAYERS, STU-NAV, STU-EXPORT
-- [Wave 90](#wave-90) - Studio: vehicle parts and plan layers: STU-VEH-PARTS, STU-PLAN-LAYERS, STU-FLOW
-- [Wave 91](#wave-91) - Studio: paint from materials: STU-PAINT
+- [Wave 89](#wave-89) - Studio: roles, layers, tabs and checks: STU-ROLE-GAME, STU-EXPORT
+- [Wave 90](#wave-90) - Studio: vehicle parts and plan layers: STU-FLOW
 - [Wave 92](#wave-92) - Studio: links and search: STU-LINKS
 - [Wave 93](#wave-93) - Studio: old catalogue: STU-CATALOG
 - [Wave 94](#wave-94) - Shared play checks for roads, DamFlood and Studio
@@ -940,22 +939,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib pan_updates_frustum_counters_and_quads_without_resample_or_mesh
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
-```
-
-### [PK-8] Add house, flat and shop kits with starters
-- **Batch 30 (2026-12-25)** Studio pytest (201 passed including Tk) · Study plan tests passed. Verify the kits in Studio.
-- **Track:** B | **Wave:** 7 | **Status:** [PARTIAL] | **Depends On:** PK-2
-- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp/design_study.py`
-- **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `tools/mcp/python/rust_engine_mcp/design_study.py` → `pub fn from_hint(hint: &str) -> Self`
-- **Hard Constraints (Bevy 0.20):** Studio tools only; the engine side is read-only and is checked downstream. No global schedule or FlatBuffers edits.
-- **Acceptance & Verification Gate:** Porch, veranda, dormer, bay window, garage, shed, fence, hedge, garden bed, rain tank, balcony stack, stair core, roof tank, awning and sign band. Terrace, detached house, flat and corner shop starters. Soft recipes: street-face door and windows, a back yard.
-- **Evidence 2026-12-23:** In code: `residential_access` kit and home starters with hints (`design_study.py`). Tests pass. Open: no page offers the starters yet, balconies reach one storey only, and `residential` is listed twice.
-- **Evidence 2026-12-23 (later):** The design lab offers the home starters ("Start from"), balcony stacks reach 2 to 6 storeys and the double `residential` family is gone. Studio tests pass (101 passed, 1 skipped). Open: the studio playcheck on this card has not been run.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 python -m pytest tools/mcp/python/tests/test_study_plan.py -q
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
 ```
 
 ### [CSP-NAME] Decide the public Command Studio scope
@@ -2552,25 +2535,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ## Wave 65
 
-### [VPART-2D] Turn turrets on the 2D map
-- **Track:** B | **Wave:** 65 | **Status:** [IN CODE] | **Depends On:** None
-- **Evidence 2026-12-22:** `vehicle_sheets.py` bakes a hull sheet (8 headings) and a turret sheet (16 aims) from one vehicle file. All 128 pairs match the whole vehicle with its turret turned. The operator approved the sheets and they are installed. `formation_turrets.rs` turns each turret toward `Formation::aim` at 40° per sim second and back to the front without a target. Rust `--lib` 3448 passed, 0 failed. `test_vehicle_sheets` 13 passed.
-- **Night colour:** hull lamps had hidden that turrets were too dark at night, so night tint is a quarter brighter. All 16 faction colours pass on hull and turret.
-- **Design review 2026-12-22:** Agency: none taken, display only. Room: turrets stay inside the body's picture. Readability: the guns show who is being fought. Trade-off: `ifv_01` and `recon_01` guns are hard to see, and clearer ones mean editing their vehicle files. Play check: two tank formations meet, turrets swing to each other, pause holds them, and they return to the front after the fight.
-- **Resume when:** a live look on the 2D map, day and night.
-- **Subsystem Scope:** `src/presentation/formation_view.rs` | **Edit Scope:** `src/presentation/formation_view.rs`, `src/presentation/formation_turrets.rs`, `src/presentation/vehicle_atlas.rs`, `tools/mcp/python/rust_engine_mcp/vehicle_sheets.py`
-- **Contract / Entry Points:** `src/presentation/formation_view.rs` → `pub fn sync_formation_presentation(`
-- **Hard Constraints (Bevy 0.20):** Display only. Turn rate uses sim time and stops on pause. New sheets need operator review before install. [Plan](plan_vehicle_parts_v1.md).
-- **Acceptance & Verification Gate:** Hull and turret bake apart from the same vehicle file and line up at all 64 heading and aim pairs. The turret follows the published aim and returns to the front without one. Day, night and all 16 faction colours stay readable.
-- **Also checks (merged 2026-12-24):** In the same look, day and night, Ural, bus and all five military families read correctly on the 2D map, civilian art is unchanged, and `night_e16` stays off the catalogue.
-- **Merged cards:** Takes over U-5, APS-V1; the old cards are in the [done log](../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md).
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib formation_view
-powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_vehicle_sheets.py
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
-```
-
 ### [VPART-3D] Draw military vehicles in 3D with moving turrets
 - **Track:** B | **Wave:** 65 | **Status:** [IN CODE] | **Depends On:** VPART-SPLIT, VPART-AIM, U-3
 - **Evidence 2026-12-22:** `src/render/pixel_world/military.rs` draws one body per living member, the same members as the 2D map. Hull, wheels, turret and gun are separate pieces with shared meshes per kind and faction, so a turning turret uploads nothing. Turrets turn at 40° per sim second, artillery raises its gun to fire, guns kick back and wheels roll with the distance driven. Infantry get a box soldier. Beyond 8 px per tile the symbol returns. Full Rust `--lib` run: 3469 passed, 3 failed, 17 ignored. All combat, presentation and 3D view tests pass. The 3 failures are truck driving tests in files another session was editing.
@@ -3280,53 +3244,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 ## Wave 89
 
-### [STU-ROLE-EDIT] Give a vehicle its role in the Studio
-- **Track:** B | **Wave:** 89 | **Status:** [OPEN] | **Depends On:** None
-- **New file:** `vehicle_roles.py` in `tools/mcp/python/rust_engine_mcp`, `vehicle_role_panel.py` in `tools/mcp/art_pipeline_suite`.
-- **Subsystem Scope:** `src/presentation/vehicle_grammar/validate.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/scrollable.py`
-- **Contract / Entry Points:** `src/presentation/vehicle_grammar/validate.rs` → `pub fn validate_vehicle_grammar(`
-- **Hard Constraints (Bevy 0.20):** Every edit can be undone. Keyboard reach and readable contrast in both themes. The Studio writes no simulation numbers.
-- **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), Roles. The panel lists fitting roles, who holds each now, both outlines at one scale and a size warning against a parking bay. It saves with undo.
-- **Bundle 2026-12-25:** All 51 role, editor and grammar tests passed with Tk enabled. Added themed controls and a keyboard-accessible sprite-scale comparison. Physical bay warnings stay in metres. Check both scales on the page after STU-VEH-PARTS integration.
-- **Progress (2026-12-24):** Written and reviewed on copies; 15 tests pass. Not merged or placed on the page. Missing: outlines at game size, light theme.
-- **Progress (2026-12-25):** Merged as a panel; it joins the page with STU-VEH-PARTS.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_grammar
-powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_vehicle_editor.py
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
-```
-
-### [STU-LAYERS] One layer list, first used in Equipment kits
-- **Track:** B | **Wave:** 89 | **Status:** [OPEN] | **Depends On:** None
-- **New file:** `layer_list.py` in `tools/mcp/art_pipeline_suite`.
-- **Subsystem Scope:** `src/render/pixel_world/equipment_kits.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/kit_workspace.py`
-- **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs` → `pub(crate) fn box_finish<`
-- **Hard Constraints (Bevy 0.20):** Every edit can be undone. Keyboard reach and readable contrast in both themes. The Studio writes no simulation numbers. Hidden is never saved or published.
-- **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), One workspace. Show, lock and show alone work by mouse and keyboard. A locked part cannot be moved by accident; a hidden part is still published.
-- **Progress (2026-12-25):** Merged. One list with fold, Show, Lock and Only, used by the kit page (`layer_list.py`). 18 tests. Left: a look by the operator; the plan page and the vehicle page use it next.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
-powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_kit_workspace.py
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
-```
-
-### [STU-NAV] Header tabs, unsaved marks and pop-up rules
-- **Track:** B | **Wave:** 89 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/render/pixel_world/equipment_kits.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/design_lab.py`, `tools/mcp/art_pipeline_suite/studio_shell.py`
-- **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs` → `pub(crate) fn box_finish<`
-- **Hard Constraints (Bevy 0.20):** Every edit can be undone. Keyboard reach and readable contrast in both themes. The Studio writes no simulation numbers.
-- **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), One workspace. Tabs in the order of the plan; a dot for unsaved work; Back returns to the same place. At 1280 x 720 and 150 percent every tab can be reached. Esc closes a pop-up and gives the keyboard back.
-- **Progress (2026-12-25):** Merged. Five tabs, More, Back, unsaved dots, pop-ups beside their control. Ctrl+1 to 5 open tabs, Alt+1 to 5 the building steps. Leaving Catalogue admin now asks before it drops edits. Left: the older windows in `POPUPS`: publish choices, wall study, equipment library, capture review, shape editor, Blender preview; a look by the operator.
-- **Progress (2026-12-25, later):** The older pop-ups open beside their control, stay on screen, close with Esc and give the keyboard back (6 tests). Left: a look by the operator.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
-powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_studio_navigation.py
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
-```
-
 ### [STU-EXPORT] Check and time the way from Studio export to game load
 - **Batch 30 (2026-12-25)** Reuse the install check instead of rerunning after writing. Both regressions passed. Export suites had 65 passes and one expected failure. Equipment data ownership remains open.
 - **Track:** B | **Wave:** 89 | **Status:** [PARTIAL] | **Depends On:** None
@@ -3362,36 +3279,6 @@ powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
 ```
 
-### [STU-VEH-PARTS] Vehicle parts tree with arms and blades
-- **Track:** B | **Wave:** 90 | **Status:** [PARTIAL] | **Depends On:** MACH-ART, STU-ROLE-GAME, STU-ROLE-EDIT, STU-LAYERS, STU-VEH-CHECKS
-- **Subsystem Scope:** `src/presentation/vehicle_grammar/validate.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/vehicle_editor.py`
-- **Contract / Entry Points:** `src/presentation/vehicle_grammar/validate.rs` → `pub fn validate_vehicle_grammar(`
-- **Hard Constraints (Bevy 0.20):** Every edit can be undone. Keyboard reach and readable contrast in both themes. The Studio writes no simulation numbers.
-- **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), The artist's path. Implements can be added, edited, nested and posed. Copy a vehicle makes a new family. Role and check panels sit on the page. Player check: copy a truck, reshape it, give it a role and see it in the game.
-- **Progress (2026-12-25):** In the repo with tests, not on the page yet: copying a vehicle, the parts tree (vehicle_tree.py), drag handles (vehicle_handles.py) and the pose strip (vehicle_pose_strip.py). Being assembled now: the page itself, with the role and checks panels and one Publish. Left after that: the operator tries it in the Studio.
-- **Evidence (2026-12-25):** The new Vehicles page is in the repo (cacaed65): list, parts tree, copy, drag handles, poses, role, checks and one Publish; 269 tests pass around it. The excavator opens in about 0.4 s (aim 0.3 s). Left: 150% text size, a sweep that may leave the picture, the loader refusing a wrong family_id, unsaved role drafts named when the Studio closes, and the operator trying it.
-- **Progress (2026-12-25, later):** A sweep stays in the picture, a vehicle whose name does not match its file is refused with a reason, 150 percent text at 1280x720 and naming of unsaved role drafts are covered by tests. Left: the operator tries it.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_grammar
-powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_vehicle_editor.py
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
-```
-
-### [STU-PLAN-LAYERS] Layers on the building plan
-- **Track:** B | **Wave:** 90 | **Status:** [OPEN] | **Depends On:** STU-LAYERS, STU-NAV
-- **Subsystem Scope:** `src/render/pixel_world/equipment_kits.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/plan_canvas.py`
-- **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs` → `pub(crate) fn box_finish<`
-- **Hard Constraints (Bevy 0.20):** Every edit can be undone. Keyboard reach and readable contrast in both themes. The Studio writes no simulation numbers. Hidden is never saved or published.
-- **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), One workspace. Rooms, doors, equipment, lights, yard marks and height can be hidden, locked or shown alone. Brushes skip locked layers and say so.
-- **Progress (2026-12-25):** The plan has six layers with show, lock and show alone (`plan_layers.py`, key Y); brushes skip locked and hidden layers and say why. 15 new tests pass. Side panels, Generate and kit swaps ask the same check and say why they refuse; a package export holds hidden layers. Left: the operator tries it.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
-powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_studio_shell.py
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
-```
-
 ### [STU-FLOW] Few steps and quick answers on every Studio tab
 - **Track:** B | **Wave:** 90 | **Status:** [OPEN] | **Depends On:** STU-NAV
 - **New file:** `test_studio_flow.py` in `tools/mcp/python/tests`.
@@ -3408,22 +3295,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
 powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_studio_navigation.py
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
-```
-
-## Wave 91
-
-### [STU-PAINT] Paint a vehicle or kit from a material
-- **Track:** B | **Wave:** 91 | **Status:** [OPEN] | **Depends On:** STU-VEH-PARTS
-- **Subsystem Scope:** `src/presentation/vehicle_grammar/validate.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/material_workspace.py`, `tools/mcp/art_pipeline_suite/vehicle_editor.py`
-- **Contract / Entry Points:** `src/presentation/vehicle_grammar/validate.rs` → `pub fn validate_vehicle_grammar(`
-- **Hard Constraints (Bevy 0.20):** Every edit can be undone. Keyboard reach and readable contrast in both themes. The Studio writes no simulation numbers. The page says that vehicles use the colour, not the texture.
-- **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), One workspace. A part takes its colour from a material; a material lists the walls, kits and vehicles that use it, with links both ways.
-- **Progress (2026-12-25):** Vehicle side done: a part takes the average colour of a material, saved as `material_links`, with undo; the page says the texture is not used and when the material changed since. The material page links to the vehicles that use a material. Kits already took a material; two finishes with one name can no longer be mixed up, and an unsaved kit counts under Find uses. The loader accepts `material_links`. Left: a try in the open Studio.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_grammar
-powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_material_workspace.py
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
 ```
 
@@ -3494,7 +3365,8 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Track:** C | **Wave:** 94 | **Status:** [OPEN] | **Depends On:** None
 - **Subsystem Scope:** `src/construction/building_definitions.rs` | **Edit Scope:** `Read only`
 - **Contract / Entry Points:** `src/construction/building_definitions.rs` → `fn infer_family(archetype: SiteArchetype, raw: &BuildingDefinitionFile) -> BuildingFamily`
-- **Transferred checks** from the [December implementation log](../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md) — SEI-CLEAR, APS-TAG-SIM, CAT-2, APS-STUDIO-PREVIEW, APS-PROMO-MASK, STU-VEH-CHECKS, GROW-STACK.
+- **Transferred checks** from the [December implementation log](../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md) — SEI-CLEAR, APS-TAG-SIM, CAT-2, APS-STUDIO-PREVIEW, APS-PROMO-MASK, STU-VEH-CHECKS, GROW-STACK, PK-8, VPART-2D, STU-ROLE-EDIT, STU-LAYERS, STU-NAV, STU-VEH-PARTS, STU-PLAN-LAYERS, STU-PAINT.
+- **Operator pass for the eight additional cards.** At 1280 x 720 with 150% text, navigate away and back to an unsaved draft. Check role reassignment and undo, implement poses, layer locks and solo mode, hidden-layer export and material links in both directions. Open all four home starters. Compare turret alignment and faction readability by day and night in play. Record each outcome separately.
 - **Hard Constraints (Bevy 0.20):** Reuse matching evidence. Keep operator review separate from automated results. Retain all unfinished checks and thresholds from the listed cards.
 - **Acceptance & Verification Gate:** Verify the whole pad and access edges, menu categories, both refinery revisions and their masks, night windows and damage stages. Compare workshop labour against a control. Walk the ten vehicle checks, tags, history and fixes with the designer. Inspect separate building positions after a day of automatic growth. Record each comparison with its package revision and image or value. Record a run ID and result per source card. Leave unobserved cases open.
 
