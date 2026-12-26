@@ -496,8 +496,11 @@ pub(crate) fn advance_water_anim_clock(
     visual: Res<crate::systems::sim_control::SimVisualTime>,
     time: Res<Time<Real>>,
     mut clock: ResMut<WaterAnimClock>,
+    motion: Option<Res<crate::gui::ReducedMotionSettings>>,
 ) {
-    clock.advance(visual.secs, time.delta_secs());
+    // Keep sampling visual time while still so resuming never catches up.
+    let dt = if super::motion_still(motion.as_deref()) { 0.0 } else { time.delta_secs() };
+    clock.advance(visual.secs, dt);
 }
 
 /// Per-frame material inputs: clock, zoom, field / bed handles and their encodings.

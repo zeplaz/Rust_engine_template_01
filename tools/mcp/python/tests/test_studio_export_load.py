@@ -19,6 +19,7 @@ from rust_engine_mcp import material_textures as mt
 from rust_engine_mcp import process_kits as pk
 from rust_engine_mcp import street_lamp_preview, studio_promote, study_equipment, surface_rules
 from rust_engine_mcp import vehicle_document as vd
+from rust_engine_mcp import vehicle_roles
 from rust_engine_mcp.design_study import Study
 from rust_engine_mcp.paths import repo_root
 from rust_engine_mcp.study_plan import export_plan
@@ -166,6 +167,25 @@ def test_game_check_unreadable_package_is_refused(checker):
 
 def test_publish_without_the_checker_says_so(studio):
     assert _publish(studio[1])["check"] is None
+
+
+@pytest.mark.parametrize("variant", [None, "alpha"])
+def test_install_reports_only_the_check_that_authorized_the_write(studio, monkeypatch, variant):
+    root, source = studio
+    destination = root / "assets/buildings/studio" / ("new_building.alpha" if variant else "new_building")
+    checks = []
+
+    def check(folder):
+        assert not destination.exists()
+        assert (folder / "building_bays.json").is_file()
+        checks.append(folder)
+        return {"ok": True, "verdicts": []}
+
+    monkeypatch.setattr(studio_promote, "studio_package_check", check)
+    report = studio_promote.install_report(source, "new_building", variant=variant)
+    assert len(checks) == 1
+    assert report["check"] == {"ok": True, "verdicts": []}
+    assert destination.is_dir()
 
 
 # ---- a package made by hand --------------------------------------------------------------------
@@ -376,6 +396,23 @@ def test_lamp_misspelled_key_is_found():
 # ---- vehicle role ------------------------------------------------------------------------------
 
 
-@pytest.mark.skip(reason="Slot for STU-ROLE-GAME / STU-ROLE-EDIT: add one good and one bad role file")
-def test_vehicle_role_good_and_bad_file():
-    pass
+def test_vehicle_role_good_and_bad_file(tmp_path, monkeypatch):
+    rust = _rust("src/presentation/vehicle_roles.rs")
+    source = vehicle_roles.path()
+    assert source.relative_to(repo_root()).as_posix() in rust
+    version = int(re.search(r"file\.schema_version != (\d+)", rust).group(1))
+    path = tmp_path / source.name
+    shutil.copyfile(source, path)
+    monkeypatch.setattr(vehicle_roles, "path", lambda: path)
+    monkeypatch.setattr(vehicle_roles, "draft_path", lambda: tmp_path / "draft.json")
+    doc = vehicle_roles.RoleDocument.open()
+    replacement = doc.family("cargo_heavy")
+    assert doc.give("cargo_light", replacement, "truck")
+    doc.publish()
+    assert vehicle_roles.RoleDocument.open().family("cargo_light") == replacement
+
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace(f"schema_version: {version}", f"schema_version: {version + 1}", 1),
+                    encoding="utf-8")
+    with pytest.raises(ValueError, match=f"schema_version must be {version}"):
+        vehicle_roles.RoleDocument.open()

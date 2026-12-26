@@ -86,7 +86,16 @@ pub fn vehicle_card_lines(v: &Vehicle, site_name: &dyn Fn(u32) -> String, select
     }
     if let Some(trip) = &v.road_trip {
         if trip.is_held() {
-            lines.push(format!("Road held: {}", trip.hold_reason.map_or("waiting for a route", |r| r.label())));
+            use crate::economy::logistics::orders::suffix::SuffixFailure;
+            let reason = match trip.hold_reason {
+                None => "waiting for a route",
+                Some(SuffixFailure::UnknownProvenance) => "cannot identify the truck's road segment",
+                Some(SuffixFailure::BlockedOccupied) => "the road under this truck is closed",
+                Some(SuffixFailure::BlockedSuffix) => "the road ahead is blocked",
+                Some(SuffixFailure::MissingAccess) => "site access changed or disconnected",
+                Some(SuffixFailure::NoRoute) => "no open route from here to the destination",
+            };
+            lines.push(format!("Road held: {reason}"));
         } else if trip.is_suffix {
             lines.push(format!("Validated bypass: {:.0}% of remaining route", trip.fraction() * 100.0));
         }
@@ -377,5 +386,15 @@ mod tests {
         waiting.road_trip = Some(ron::from_str(trip).unwrap());
         let text = vehicle_card_lines(&waiting, &name, 1, None).join("\n");
         assert!(text.contains("Road held: waiting for a route"), "{text}");
+        use crate::economy::logistics::orders::suffix::SuffixFailure;
+        for (failure, detail) in [
+            (SuffixFailure::BlockedOccupied, "under this truck"),
+            (SuffixFailure::BlockedSuffix, "road ahead"),
+            (SuffixFailure::NoRoute, "no open route"),
+        ] {
+            waiting.road_trip.as_mut().unwrap().hold_reason = Some(failure);
+            let text = vehicle_card_lines(&waiting, &name, 1, None).join("\n");
+            assert!(text.contains(detail) && !text.contains("Validated bypass"), "{text}");
+        }
     }
 }

@@ -83,6 +83,23 @@ def test_two_publishes_give_revisions_1_and_2_with_par_revdir_hash(tmp_path, mon
     assert all(r["status"] == "published" for r in rows)
 
 
+def test_refinery_revisions_reload_with_the_same_footprint(tmp_path, monkeypatch):
+    role = "industrial_fuel_refinery"
+    catalog = studio_promote.repo_root() / "assets/configs/buildings" / f"{role}.json"
+    _catalog(tmp_path, monkeypatch, role, catalog.read_text(encoding="utf-8"))
+    design = Study(shape="Block", width=8, depth=4, floors=2, catalog_id=role)
+    package_id = f"{role}.alpha"
+    for n, mode in enumerate(("variant", "revision"), 1):
+        source = _export(tmp_path, f"study_{n}", design, albedo_color=(30 * n, 60, 90))
+        result = studio_promote.publish(source, role, mode=mode, variant="alpha")
+        assert result["revision"] == n
+    for n in (1, 2):
+        layout = _package(tmp_path, package_id) / f"rev_{n}" / "building_bays.json"
+        extent = studio_promote.extent_mod.extent_from_layout(json.loads(layout.read_text(encoding="utf-8")))
+        assert tuple(extent.tiles) == (2, 1)
+        assert tuple(extent.mask) == (True, True)
+
+
 def test_footprint_change_refused_as_revision_accepted_as_new_variant(tmp_path, monkeypatch):
     _catalog(tmp_path, monkeypatch)
     studio_promote.publish(_export(tmp_path, "study_1", _block()), "new_building",

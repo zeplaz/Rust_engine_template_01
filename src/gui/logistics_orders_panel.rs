@@ -1411,12 +1411,12 @@ fn build_sites_tab(root: &mut ChildSpawnerCommands<'_>, look: &Look, state: &Log
     }
 }
 
-/// Sites that receive deliveries: anything with a draw demand or the sink of a live order.
+/// Sites sharing this owner's fleet, with a draw demand or a live inbound order.
 #[must_use]
-pub fn receiving_sites(snap: &LogisticsOrdersSnapshot) -> Vec<&SiteRow> {
+pub fn receiving_sites(snap: &LogisticsOrdersSnapshot, owner: OwnerId) -> Vec<&SiteRow> {
     let mut ids: std::collections::BTreeSet<SiteId> = snap.demands.iter().map(|d| d.site).collect();
     ids.extend(snap.orders.iter().filter(|o| !o.status.is_terminal()).map(|o| o.sink));
-    let mut rows: Vec<&SiteRow> = snap.sites.iter().filter(|s| ids.contains(&s.id)).collect();
+    let mut rows: Vec<&SiteRow> = snap.sites.iter().filter(|s| s.owner == owner && ids.contains(&s.id)).collect();
     rows.sort_by(|a, b| b.priority.cmp(&a.priority).then_with(|| a.name.cmp(&b.name)).then(a.id.0.cmp(&b.id.0)));
     rows
 }
@@ -1439,8 +1439,7 @@ fn build_priorities_tab(root: &mut ChildSpawnerCommands<'_>, look: &Look, snap: 
         ),
         look.muted(),
     );
-    let mut rows = receiving_sites(snap);
-    rows.retain(|site| site.owner == owner);
+    let rows = receiving_sites(snap, owner);
     if rows.is_empty() {
         label(root, look, "No site is waiting for deliveries yet.", look.muted());
         return;
@@ -1450,9 +1449,17 @@ fn build_priorities_tab(root: &mut ChildSpawnerCommands<'_>, look: &Look, snap: 
         card(root, look, |c| {
             wrap_row(c, |r| {
                 label(r, look, format!("{:<22}", s.name), look.text_color());
-                button(r, look, "-", PanelAction::SitePriority(s.id, s.priority.saturating_sub(1).max(SITE_PRIORITY_MIN)), BtnStyle::Act);
+                if s.priority > SITE_PRIORITY_MIN {
+                    button(r, look, "-", PanelAction::SitePriority(s.id, s.priority - 1), BtnStyle::Act);
+                } else {
+                    refused_button(r, look, "-");
+                }
                 label(r, look, format!("{:>2}", s.priority), look.p.bevy_accent_terminal());
-                button(r, look, "+", PanelAction::SitePriority(s.id, (s.priority + 1).min(SITE_PRIORITY_MAX)), BtnStyle::Act);
+                if s.priority < SITE_PRIORITY_MAX {
+                    button(r, look, "+", PanelAction::SitePriority(s.id, s.priority + 1), BtnStyle::Act);
+                } else {
+                    refused_button(r, look, "+");
+                }
                 for (text, p) in [("low", 4u8), ("normal", SITE_PRIORITY_DEFAULT), ("high", 12), ("top", SITE_PRIORITY_MAX)] {
                     button(r, look, text, PanelAction::SitePriority(s.id, p), BtnStyle::Pick(s.priority == p));
                 }
@@ -2215,19 +2222,36 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_refused_cancel_is_disabled_unfocusable_and_says_why() {
-        let row = |id: u32| OrderRow {
+    fn pending_order(id: u32) -> OrderRow {
+        OrderRow {
             id: OrderId(id), owner: OwnerId::PLAYER, standing: false, source: SiteId(1), sink: SiteId(2),
             source_name: "S1".into(), sink_name: "S2".into(), cargo: "ammo".into(), unit: "t",
             priority: Priority::Normal, status: OrderStatus::Pending, status_label: "pending".into(),
             quantity: Some(10), delivered: 0, in_flight: 0, remaining: 10, trips_done: 0, trips_planned: 1,
             vehicles: 0, vehicle_cap: None, next_eta_ticks: None, fill_ratio: None,
             throughput_per_min: 0.0, lost: 0, created_tick: 0, finished_tick: None,
-        };
+        }
+    }
+
+    #[test]
+    fn site_card_and_drawer_share_only_the_sites_owners_fleet() {
+        let mut snap = snap_with_sites();
+        snap.sites[0].owner = OwnerId(1);
+        snap.orders = vec![pending_order(1), pending_order(2), pending_order(3)];
+        snap.orders[2].sink = SiteId(1);
+        snap.orders[2].owner = OwnerId(1);
+        let waiting = receiving_sites(&snap, OwnerId::PLAYER);
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(priority_share_fraction(&waiting, SiteId(2)), 1.0);
+        let line = crate::gui::hud::site_priority_card_section::site_priority_line(&snap, SiteId(2));
+        assert!(line.contains("100% of trucks among 1 site"), "{line}");
+    }
+
+    #[test]
+    fn a_refused_cancel_is_disabled_unfocusable_and_says_why() {
         let reason = "cannot be cancelled, because of a test";
         let mut snap = snap_with_sites();
-        snap.orders = vec![row(1), row(2)];
+        snap.orders = vec![pending_order(1), pending_order(2)];
         snap.cancel_refused.insert(OrderId(1), reason);
         let mut app = App::new();
         app.init_resource::<LogisticsOrdersPanelState>()

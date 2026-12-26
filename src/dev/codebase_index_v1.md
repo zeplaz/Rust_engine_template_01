@@ -227,7 +227,7 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 | Truck building, one per bay | src/economy/logistics/orders/fleet_growth.rs | saturated_recipes, depot_may_build, YardRoom |
 | Dams in a save, failed columns included | src/systems/water/surface_water.rs | SavedDamSite, SurfaceWaterField::hydraulics_for_save |
 | Blocked-haul notice (FEAT-11) | src/gui/hud/blocked_haul.rs | BlockedHaulPrompt (sole writer track_blocked_haul_system), BlockedHaulPlugin, format_blocked_haul_line |
-| Logistics drawer | src/gui/logistics_orders_panel.rs (registered via src/gui/logistics_targets_panel.rs) | `LogisticsOrdersPanelPlugin`, `LogisticsOrdersPanelState.visible` is the one open state for the bottom Logistics tab, F6 and Esc. Tabs: Orders, Standing lines, Demands, Fleet, Sites (site tracking), Priorities. Writes `LogisticsOrderRequest` only. |
+| Logistics drawer | src/gui/logistics_orders_panel.rs (registered via src/gui/logistics_targets_panel.rs) | `receiving_sites(snapshot, owner)` limits priority share estimates to the same fleet in the drawer and site card. `LogisticsOrdersPanelPlugin`, `LogisticsOrdersPanelState.visible` is the one open state for the bottom Logistics tab, F6 and Esc. Tabs: Orders, Standing lines, Demands, Fleet, Sites (site tracking), Priorities. Writes `LogisticsOrderRequest` only. |
 | Plant and site phase updates | src/presentation/site_operating.rs | PresentationAsmPlugin, resolve_site_visual_phase, SiteOperatingFrame (sole site phase and operating-load writer) |
 | Visual phase and age | src/presentation/visual_asm.rs | VisualActionState, VisualActionPhase, tick_visual_action_age |
 | Fire frame data | src/render/extraction/sim_visual_extract.rs | FireVisualFrame |

@@ -1,10 +1,22 @@
 """Pure diagnostic compatibility and service-denominator checks."""
 import unittest
+from unittest.mock import patch
+import json
 
-from power_town_table import eligible_share, ordered_stages, rows, service_evidence, site_lines
+from power_town_table import eligible_share, main, ordered_stages, rows, service_evidence, site_lines
 
 
 class PowerEvidenceTests(unittest.TestCase):
+    def test_recovery_lists_served_site_even_if_disconnected_at_end(self):
+        load = dict(eligible=True, site_id=22, owner_slot=1, demand_mw=17.5, served_mw=17.5)
+        recovery = dict(stage="P4AiRecover", tick=10, loads=[load])
+        final = dict(loads=[dict(load, served_mw=0, service_status="disconnected")])
+        dump = dict(power_stages=dict(stages=[recovery]), power_flow=final)
+        with patch("pathlib.Path.read_text", return_value=json.dumps(dump)), patch("builtins.print") as output:
+            main()
+        lines = [call.args[0] for call in output.call_args_list if "eligible site:22 " in call.args[0]]
+        self.assertEqual([line.split("cause:")[-1] for line in lines], ["served", "disconnected"])
+
     def test_disconnected_terminal_does_not_change_dispatch_denominator(self):
         snap = dict(served_mw=9, demand_mw=9, eligible_served_mw=9,
                     eligible_demand_mw=26.5, disconnected_demand_mw=17.5,

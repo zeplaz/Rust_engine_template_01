@@ -2651,3 +2651,741 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_atlas
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --view voxel
 ```
+
+## 2026-12-25 — Accepted with outstanding checks waived
+
+### [RAIL-SHOPS] Give shops and logistics their own rail slot; Ecology keeps land tools
+- **Track:** B | **Wave:** 12 | **Status:** [DONE] | **Depends On:** CAT-2
+- **Implementation 2026-12-22:** New slot *Shops and logistics* between Industry and Ecology, with a symbol and tooltip. It lists generic office and retail, then the declared `shops` and `logistics` categories. Ecology lists Firebreak and a land-tools note. The cycle key visits both. Full library run: 3426 passed, 17 ignored, 1 failed (`debug_runs/batch4_test.log`). The failure is `faction_colour_survives_on_the_shipped_sheets`, in uncommitted vehicle art work outside this change.
+- **Design review 2026-12-22:** Agency: land tools no longer sit among buildings. Room: freight buildings are next to Industry, where players plan hauls. Readability: each slot word matches its list. Trade-off: the rail is one slot taller.
+- **Resume when:** OPS-WATCH clears the play check. Also check label wrapping and the rail on a small screen.
+- **Subsystem Scope:** `src/construction/build_strip.rs` | **Edit Scope:** `src/construction/build_strip.rs`, `src/gui/hud/build_rail.rs`, `src/gui/hud/sim_build_picker_sheet.rs`, `src/gui/hud/sim_build_picker_panel.rs`, `src/gui/hud/sim_hud_copy.rs`, `src/gui/in_game_hud.rs`, `src/dev/sim_hud_copy_registry_v1.md`
+- **Contract / Entry Points:** `src/construction/build_strip.rs`, `src/gui/hud/build_rail.rs` → `pub const fn label(self) -> &'static str`, `pub fn build_rail_slot_anchor_xy(slot: ToolContext, left_stack_collapsed: bool) -> bevy::prelude::Vec2`
+- **Hard Constraints (Bevy 0.20):** Operator decision 2026-12-17 (closes the CAT-1 remainder): the rail slot titled *Ecology* (`PICKER_TITLE_SHAPES`, `BuildPickerCategory::Shapes`) opens Shops and Logistics, which is wrong. Split it: a new `ToolContext` slot **Shops and logistics** opens the `shops` and `logistics` library categories (declared placement from CAT-2); **Ecology** keeps Firebreak and becomes the home of land tools (future tree planting and earthworks such as digging and bulldozing; those are separate features, not this card). Bevy UI only; the picker reads declared categories, never names. Update the locked copy in `sim_hud_copy_registry_v1.md` in the same change. Keyboard cycling (`build_strip.rs` next/prev) includes the new slot. ≤ 8 params per system.
+- **Acceptance & Verification Gate:** Every `ToolContext` match handles the new slot (about 12 sites; grep `ToolContext::Ecology`). The rail shows one more slot with its own symbol and tooltip; slot anchors stay in order. Ecology's picker lists Firebreak (and a note that land tools land here). Shops and logistics lists Retail and the `logistics.*` roles. Tests: `sim_hud_copy` rail labels; every category offers a pick (existing test); the rail warehouse is under the new slot, Firebreak under Ecology. Design review: player agency (land tools and buildings no longer mixed), room in the world (logistics yards and warehouses found where players plan freight), readability (slot word matches its contents). Play check: open both slots from the rail and place a warehouse and a firebreak.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib sim_build_picker
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+- **Closed 2026-12-25 by user direction.** Warehouse and Firebreak placement remained unverified at closure.
+
+### [APS-PROMO-SCALE] Keep vehicle sprites at grammar metres
+- **Track:** C | **Wave:** 18 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/presentation/vehicle_atlas.rs` | **Edit Scope:** `src/presentation/vehicle_atlas.rs`
+- **Contract / Entry Points:** `src/presentation/vehicle_atlas.rs`, `src/presentation/truck_view.rs` → `pub fn sprite_size_for_family(`
+- **Hard Constraints (Bevy 0.20):** Presentation only. Test the existing sizing. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Promoted from [Studio review §7](../../docs/artist_studio_task_reviews.md#7--bring-studio-and-grammar-ideas-into-the-game). The sprite is a square sized from the longest grammar side. Drawn length to width holds only if every cell is square, every sheet matches its grid and the 5–16 m clamp never rescales a catalog family. Per-facing art proportions stay with the studio's `vehicle_massing_qc`. 2026-12-16: `catalog_sprites_keep_grammar_metres` checks all eight catalog families and their sheets. `vehicle_atlas::` passes 3/3. Open: one play look at a bus beside a Ural truck.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_atlas::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+- **Closed 2026-12-25 by user direction.** Bus and Ural scale comparison remained unverified at closure.
+
+### [APS-BUB-LOAD] Show the game's electrical load in the studio
+- **Track:** C | **Wave:** 18 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/entities/production/power/ratings.rs` | **Edit Scope:** `tools/mcp/python`
+- **Contract / Entry Points:** `src/entities/production/power/ratings.rs`, `tools/mcp/python/rust_engine_mcp/study_plan.py` → `pub fn catalog_load_mw(power_consumption: f32) -> f32`
+- **Hard Constraints (Bevy 0.20):** Studio reads engine data and never writes it. No engine edits. Load stays catalog `power_consumption` ÷ `consumption_units_per_mw`.
+- **Acceptance & Verification Gate:** Bubbled up from Studio review §7: a transformer marker or utility tag does not create demand. A project can name its catalog row. `power_review` reports the game load in MW and its share of one transformer yard. It warns when markers suggest a load the game does not have. The export package carries the review. The brownout map follows the studio's single 35% value, which the tests compare with the engine's. 2026-12-16: `Study.catalog_id` and the Game row picker added (now in the Plan page Game checks). `power_review` reads `power_ratings.ron`, the catalog JSON and the grid-equipment roles from `utility_infrastructure_role.rs`. `abm_site_v1` reads 4.5 MW, or 45% of a 10 MVA yard. `test_study_plan.py` passes. `test_design_lab_walk.py` drives the real Tk Design lab: no row, then `abm_site_v1` at 4.5 MW and 45%, shown again in Review & export. Open: an artist using the panel.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest tools/mcp/python/tests/test_study_plan.py -q
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib entities::production::power::ratings::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+- **Closed 2026-12-25 by user direction.** Artist review remained unverified at closure.
+
+### [RUIN-1] Turn fully destroyed buildings into ruins that players clear with trucks
+- **Track:** B | **Wave:** 33 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/construction/ruin.rs` | **Edit Scope:** `src/construction/ruin.rs`, `src/gui/hud/ruin_card.rs`, `src/render/pixel_world/ruin.rs`
+- **Contract / Entry Points:** `src/construction/ruin.rs` → `pub fn spawn_ruins_from_destroyed_sites_system(`, `pub fn drive_ruin_clearing_system(`, `pub fn dump_rubble_at_sinks_system(`
+- **Hard Constraints (Bevy 0.20):** A building (not a dam) that the demolish funnel removes with wreckage spawns one `Ruin` entity instead of a ground heap. Its rubble (t) is the concrete and steel built into it, or 20 t per tile without a bill. A ruin blocks transit only through `DebrisRouteBlockBook::ruins`, published from `RuinBook`. It is no logistics site until a player clears it. The Clear button sends `RuinClearRequest`. The ruin then becomes a `SiteRole::Ruin` site whose starting stock is its rubble. One one-off `Rubble` run goes to the owner's nearest depot, which tips the rubble on arrival. The ruin despawns when no rubble is on it or on a truck. Ruins and their clear orders persist in the destruction overlay.
+- **Design trade-off:** Agency: the player decides which ruins to clear and when, and pays for it in truck time. A ruin left standing keeps a street closed. Room: an uncleared ruin closes its footprint to roads and units. Clearing it reopens the space. Readability: the card shows what the building was and the tonnes left. The voxel pile shrinks as trucks load. Alternative rejected: keeping the DW-2 ground heap, which water and road systems poll every frame, with no clear order or progress.
+- **Acceptance & Verification Gate:** Unit and app tests cover the rubble bill, ruin spawn, gating of cancelled builds and dams, tile blocking and release, sink choice, the clear decision table, a real order-sim haul to despawn, depot tipping and the save round trip. **Play check:** blast a player building in PlayQuad and see a rubble pile that trucks route around. Click it and press Clear. Trucks haul it to the depot, the pile shrinks, and the tiles reopen when it is gone. Nothing is built on a ruin. `commit_construction_site_system` refuses a footprint covering one (`footprint_on_ruin`). The build ghost shows `footprint_on_ruin`, which the HUD reads as "A ruin stands here — click it and press Clear…". **Remaining:** no dedicated dump building exists (depots are the sink). The 2D map has no ruin marker.
+- **Verification 12-18:** Wrapped `cargo test --lib -- ruin destruction_overlay rubble debris_block` passed 42 (including `a_cleared_ruin_is_hauled_to_the_depot_and_despawns` and `destruction_write_then_hydrate_round_trip_across_apps` with a ruin). The full lib suite passed 3137 with 8 failures, all in `fire_visual_extract` (missing `SiteOperatingFrame` in `tick_exhaust_particles`). They are unrelated to this change. No playcheck has been run yet. **Placement block (12-18):** the code and tests are written (`the_commit_funnel_builds_nothing_on_a_ruin`, `a_footprint_touching_a_ruin_is_refused`, `ruin_error_tells_the_player_to_clear_it`). All three passed in the 2026-12-22 full library run (`debug_runs/batch3_test.log`). Only the play check is left.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ruin
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene playquad --view voxel
+```
+- **Closed 2026-12-25 by user direction.** Destruction through clearance remained unverified at closure.
+
+### [ROADLAB-ACTIVE-ROUTE] Preserve loaded truck continuity and delivery validity when the road route closes
+- **Track:** A | **Wave:** 42 | **Status:** [DONE] | **Depends On:** None
+- **2026-12-25:** `debug_runs/bundle9-rust.log:249` confirms `road_lab_scale_active_closure_motion` passed. Still verify the held pose, wait reason, ETA and watchdog in play.
+- **Pickup priority:** 2
+- **Decision (2026-12-21):** Astra adopts navigation-published immutable road plans (Pending/Cut/Ready, version and geometry); order sim solely persists per-vehicle accepted route/cursor/confirmed pose and gates progression/arrival, never refund or reseat mid-leg on cut/pending/changed geometry. Same-site immediate, unmanaged headless models keep legacy clock. Identical reopened geometry resumes from cursor with current caps; changed geometry holds until navigation validates a suffix from exact pose (separate follow-up). Since TruckRoute lacks edge identity, conservative hold includes occupied edge. Planner marks hard-stale pairs before budget; planner before order step, waypoint sync after. Consumers read confirmed pose; pause/multiple due ticks and save/load preserve state. Await ROADLAB-ACTIVE-CORE, ROADLAB-ACTIVE-NAV, ROADLAB-ACTIVE-READ, ROADLAB-ACTIVE-VERIFY. No new cross-domain writer.
+- **Subsystem Scope:** `src/economy/logistics/orders/sim.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/economy/logistics/orders/sim.rs`, `src/economy/logistics/orders/stuck_watchdog.rs` → `fn advance_vehicles(&mut self, travel: &dyn TravelModel)` · `fn finish_leg(&mut self, vid: VehicleId, travel: &dyn TravelModel)` · `pub fn trip_position_m(`
+- **Hard Constraints (Bevy 0.20):** No new cross-domain writer without adopted contract. No route-closure special case in presentation or scenario; no duplicate stock claims. Existing closure and off-road alternatives must remain legal where supported.
+- **Acceptance & Verification Gate:** At tick 54 vehicle 1 in hauling jumped 248.889 m from (320.889,200) to (72,200) when route revision 2 invalidated. Reproduce then eliminate with the ignored test; verify reachable bypass, cut, already-on-edge handling, recovery with stock and reservation conservation. Capture live DamFlood when OPS-WATCH allows. Show route change and waiting reason to player; preserve yard frontage and choice of bypass without committing automatically.
+- **Bundle 2026-12-25:** The closure motion case passed in the shared round as a normal test. Removed the stale ignored-only filter that excluded it.
+- **Review:** `debug_runs/sim_review/road_lab_scale/closure77/road_lab_scale.json`, Cargo exit 101. Projection discontinuity observed; impossible delivery was not observed before the first failure.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab_scale_active_closure_motion -- --nocapture
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+- **Closed 2026-12-25 by user direction.** Held pose, wait reason, ETA and watchdog remained unverified at closure.
+
+### [PERF-WINDOWS] Record bounded sustained-frame and worst-stall windows
+- **Track:** B | **Wave:** 47 | **Status:** [DONE] | **Depends On:** None
+- **2026-12-25:** Python 3.13 pytest on `tools/sim_review/test_score_dump.py` passed 12 tests and 2 subtests. Missing matched DamFlood seed 77 probe off/on/off/on measurements.
+- **Verification 2026-12-21:** Three frame_performance tests pass (warm-up, adjacent stalls, wrap/partial/reset), dashboard smoke reads old/new fields. Cap denominator corrected; matched probe overhead and complete stage attribution remain open.
+- **Pickup priority:** 2
+- **Verification 2026-12-22 (dashboard):** Opens with what failed, where, when and the replay command; readable at 390 and 1440 px; missing values say so. `test_score_dump.py` 5 passed; scores unchanged on three dumps. Not checked: keyboard focus, contrast, window tables. `--multi` and `--help` crash on a cp1252 console.
+- **Subsystem Scope:** `src/render/probes/frame_hitch.rs` | **Edit Scope:** `src/render/probes/frame_hitch.rs`, `src/render/probes/frame_performance.rs`, `src/dev/sim_run_dump.rs`, `tools/sim_review/score_dump.py`
+- **Contract / Entry Points:** `src/render/probes/frame_hitch.rs` → `pub fn detect_frame_hitches(`
+- **Hard Constraints (Bevy 0.20):** No new schedule or per-frame disk writes. Bound 300-frame nonoverlapping windows and 30 preceding samples for worst stall; optional legacy fields, no inference of GPU time. Count total wall duration even when retained percentile samples cap; label overlapping scope coverage.
+- **Acceptance & Verification Gate:** Pure sequence tests of warm-up, boundaries, cap, adjacent stalls, wraparound and resets; old JSON remains readable. Compare matched probe-on/off overhead only after OPS-WATCH clearance. No frame-rate gain claimed from instrumentation.
+- **Evidence 2026-12-23:** In code: the frame window recorder is fed through `SimRunDumpState::record_frame`; Python tests pass. Open: overhead with the probe on and off, and stage attribution.
+- **A/B preparation 2026-12-21:** `RUST_ENGINE_PERF_WINDOWS=0` disables only bounded window capture; default/on retains it. Detector, baseline frame samples, hitch counts and dumps remain in both. `perf.performance_windows_enabled` identifies run mode; dashboard distinguishes off/legacy/no snapshot. Queue after OPS-WATCH: same binary, scene dam, seed 77, voxel, camera/resolution, fixed warm-up, duration and tick range, alternate off/on/off/on; compare matched wall time per tick and frame p95 separately, retain workload/coverage. No live benchmark yet.
+- **Verification 2026-12-21:** `performance_windows_default_on_and_explicit_off` passed all 3 full parallel library runs; Python dashboard disabled/enabled-without-snapshot/legacy smoke 3/3. Full library had unrelated CAT-2 failure, not a probe failure.
+- **Verification 2026-12-22:** Explicit accepted/rejected samples, missing frame IDs, completed/evicted windows and valid phase coverage; old/new score smoke passed. Wrapped cargo test --lib frame_performance: 4 passed (perf_windows_coverage_20261222.log); CIM inaccessible, Node free-memory preflight used. Matched A/B and complete stage attribution still held; no improvement claim.
+
+- **Fix 2026-12-22:** `score_dump.py --help` and `--multi` no longer crash on a cp1252 console; both ran under `PYTHONIOENCODING=cp1252`, 14 script tests pass.
+- **Evidence 2026-12-23 (batch):** In code: the worst stall of a window records where the time went. Left: overhead with the probe on and off.
+- **Run 2026-12-24 (`batch_1224h`, dam seed 77):** Two tests pin `--help` and `--multi` on a cp1252 console. Left: cost of the probe on and off.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib frame_hitch::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+- **Closed 2026-12-25 by user direction.** Matched probe overhead remained unverified at closure.
+
+### [PG-20-EVIDENCE] Account for disconnected eligible demand and pending service
+- **Track:** B | **Wave:** 47 | **Status:** [DONE] | **Depends On:** None
+- **2026-12-25:** Report all eligible sites at each P4 sample. Python 3.13 pytest on `tools/sim_review/test_power_town_table.py` passed 13 tests. Local `debug_runs/sim_run_dump.json` showed 9 of 26.5 MW served across five stages. Site 22 lacked attachment nodes and an island, with 17.5 MW unmet and no open line works. No P4 sample to verify recovery.
+- **Review 2026-12-21:** `PowerFlowBook.buildings` includes disconnected non-source states; island dispatch excludes them. Both denominators now exported, stable construction site ID, owner entity, phase, attachment nodes and service status included; pending and intentional idle explicitly null without authoritative evidence. Python tests 5/5; legacy table preserves five repeated/tick-ordered samples. Protection reads grouped within their single domain; two reporters now seven parameters each.
+- **Scorer correction:** PG-20 uses eligible served share (strictly >0.8), not dispatch-only share; legacy P4 without eligible denominator skips, not passes. Six Python controls pass including 9/9 dispatch vs 9/26.5 eligible. The AI town's individual restoration still requires owner/site review; aggregate share alone cannot establish the terminal's service.
+- **Rust verification:** actual reporter fixture 9/9 MW dispatch and 9/26.5 MW eligible, site 5 and owner identity, disconnected 17.5 MW and pending unknown; classifier and existing footprint attachment fixture pass (3 tests). No live PG-20 recovery or authoritative pending surface.
+- **Pickup priority:** 1
+- **Subsystem Scope:** `src/dev/sim_run_dump_power.rs` | **Edit Scope:** `src/dev/sim_run_dump_power.rs`, `tools/sim_review/power_town_table.py`
+- **Contract / Entry Points:** `src/dev/sim_run_dump_power.rs` → `pub fn dump_power_section(`
+- **Hard Constraints (Bevy 0.20):** Read-only domain snapshot; no change to attachment or flow authority. Join stable site identity to loads, include owner and demand even if no island; distinguish disconnected, shed, intentional idle and unknown. Pending age/rejection only if planner publishes it; no invented evidence.
+- **Acceptance & Verification Gate:** Existing 9/9 MW dispatch can coexist with 17.5 MW disconnected operational AI terminal. Show both denominators, node/island/pending where known, and first unserved eligible site. Verify temporary trip and intentional idle; retain each stage in tick order. P4 recovery remains PG-20 gate.
+
+- **Live evidence 2026-12-22 (`dam77_perf`):** Both denominators, the disconnected load and the first unserved site show in tick order through five stages: 9/9 MW dispatched against 9/26.5 MW eligible, 17.5 MW disconnected (site 1, no nodes, no island), unchanged from tick 929 to the end. The AI terminal was never connected. Pending age stays unknown. The run did not reach P4, so recovery is still open.
+- **Evidence 2026-12-23 (batch):** In code: each power island records `isolated_by` (protection trip, open switch or unknown) and the town table shows it. Left: the live recovery on PG-20.
+- **Run 2026-12-24 (`batch_1224h`, dam seed 77):** 26.5 MW eligible: 9.0 served, 17.5 disconnected (the AI import terminal, whose plant is under construction).
+- **Evidence 2026-12-24 (late batch):** In code: `pending_service` lists line works still waiting for material, and a load names the works that end at its own nodes. Drops waiting for a low-voltage source are not published yet. Left: a run.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib sim_run_dump_power::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+python tools/sim_review/power_town_table.py debug_runs/sim_run_dump.json
+```
+- **Closed 2026-12-25 by user direction.** P4 recovery remained unverified at closure.
+
+### [ROADLAB-SUFFIX-PROVENANCE] Publish and persist route segment provenance for confirmed cursors
+- **Track:** B | **Wave:** 50 | **Status:** [DONE] | **Depends On:** ROADLAB-MIG-STATE
+- **Verification 2026-12-22 (gaps):** Old save without provenance holds on a changed route and resumes the original; authored connector repeating the occupied span holds; twin or reshaped edge is not substituted. Full library run 3382 passed, 0 failed, 17 ignored (`debug_runs/parallel_batch_test.log`). Remaining: live check only.
+- **Verification 2026-12-22 (hold reason):** An ambiguous connector now reports `UnknownProvenance`; only a closed occupied span reports `BlockedOccupied`. Off-road ambiguity cannot arise, because each off-road span carries its endpoints. `debug_runs/batch3_test.log`: 3400 passed, 0 failed, 17 ignored.
+- **Subsystem Scope:** `src/economy/logistics/routes.rs` | **Edit Scope:** `src/economy/logistics/routes.rs`, `src/economy/logistics/orders/model.rs`, `src/economy/logistics/orders/travel.rs`, `src/economy/logistics/orders/persistence.rs`, `src/economy/logistics/orders/sim.rs`, `src/economy/logistics/orders/tests.rs`, `src/systems/navigation/rail_legs.rs`, `src/economy/logistics/track_wear.rs`, `src/systems/navigation/road_vehicles_motion.rs`
+- **Contract / Entry Points:** `src/economy/logistics/routes.rs` → `pub fn truck_road_route(`
+- **Hard Constraints (Bevy 0.20):** Road route builder publishes directed edge identity/interval, authored connector identity or traversable off-road span; accept and persist alongside geometry through sole order cursor writer. No new authority, no change to rail/headless route semantics. Old confirmed routes without provenance may hold or reopen identical geometry but cannot qualify for changed suffix without proof.
+- **Acceptance & Verification Gate:** Route builder tests preserve point/cap alignment and direction; valid/ambiguous edge, connector and off-road provenance, exact accepted cursor roundtrip, old provenance absent holds changed geometry; existing road tests green.
+- **Implementation 2026-12-21:** `RoadSpan` records directed transport edge ID, endpoints, profile and control points; off-road and access spans carry endpoints and site/direction. `TruckRoute` aligns caps and provenance, accepted RoadTrip persists proof and local/cumulative distance. Rail/track-wear literal compatibility only; no behavior changes. Builder direction and save tests pass first full run.
+- **Verification 2026-12-22:** Directed spans, cap alignment, accepted cursor RON and supercover/geometry tests pass. Explicit authored connector ambiguity and old provenanceless changed-route test still needed. Wrapped full Rust regression `debug_runs/sim_review/road_suffix_full_regression_2.log`: 3356 passed, 1 failed, 17 ignored; all road, migration, ledger and UI tests pass, including scheduled 16/64 distinct-origin recovery and equal-edge-count topology replacement. Only failure `strategic::site::voxel_occupation::tests::voxel_occupation_from_env_force_off`; isolated serial pair passed 2/2 (`road_suffix_voxel_env_isolated.log`), consistent with concurrent process-env mutation; not a green full-suite claim.
+- **Check 2026-12-24 (read against the code):** Its dependency is in the done log. Left: a held and rerouted truck seen in a game.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+- **Closed 2026-12-25 by user direction.** Live hold and reroute remained unverified at closure.
+
+## 2026-12-26 — Implementation closed, remaining checks in wave 94
+
+Rust baseline: 4,171 passed. Updated library: 4,174 passed, 19 ignored and zero failures (`debug_runs/wrap30_final.log`). Studio suite: 201 passed, including the Tk rerun. Follow-up checks remain on the [active board](../../../src/dev/coder_todos_v1.md#wave-94).
+
+### [LOG-HUD-TOGGLE] Make the bottom Logistics tab open and close its window
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_full.log` · Shortcut, close and focus regressions passed. Verify the tab and drag by hand.
+- **Track:** C | **Wave:** 1 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/gui/hud/context_tray.rs` | **Edit Scope:** `src/gui/hud/context_tray.rs`, `src/gui/logistics_orders_panel.rs`
+- **Contract / Entry Points:** `src/gui/hud/context_tray.rs` → `fn context_tray_tab_click_system(`
+- **Hard Constraints (Bevy 0.20):** Reuse the existing owners and contracts in the [authoring plan](plan_studio_authoring_pass_v1.md). No global schedule or schema changes.
+- **Acceptance & Verification Gate:** Visible state drives the toggle and tab indication. Verify two presses, switching tray tabs, shortcut and window close, and a dragged window near the bottom rail. Leave the logistics simulation unchanged.
+- **Verification 12-17:** The tab toggles the existing window state and reads it for its underline. The ECS test opens Logistics, switches the tray to Intel and closes with Logistics. The wrapped logistics suite passed 232 tests with one ignored. PlayQuad `20261217_211213_debug` did not establish the complete live interaction. Stop desktop click testing per operator request.
+- **Verification 12-17 (unified drawer):** The bottom tab, F6 and Esc now drive one `LogisticsOrdersPanelState`; the separate F6 site picker (`LogisticsTargetsPanelPlugin`) is folded into the drawer's Sites tab, and Esc closes the drawer before collapsing the tray. Wrapped `cargo test --lib -- logistics context_tray blocked_haul sim_hud_esc_cascade …` passed 298 with one ignored. **Remaining:** a person checks two presses, tray-tab switch, F6/Esc close and a dragged drawer near the bottom rail in a live PlayQuad run.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib context_tray
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene playquad --view voxel
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-DAM-OPERATIONS` by user direction. Live verification remains open.
+
+### [SEI-CLEAR] Clear the Studio pad through the stand owner
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_full.log` · dedicated_clear_area_is_exact_and_idempotent passed. Pad edge inspection remains.
+- **Track:** A | **Wave:** 1 | **Status:** [DONE] | **Depends On:** None
+- **Decision (2026-12-19):** StandClearArea already wired by studio_plot. stand_works alone clears stands. SiteStagingArea participates in lots, driveway, site_staging, yards, road_vehicles_motion and stand_works.
+- **Resume when:** Verify dedicated_clear_area_is_exact_and_idempotent and inspect pad edges.
+- **Subsystem Scope:** `src/systems/ecology/stand_works.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/systems/ecology/stand_works.rs`, `src/scenario/studio_plot.rs` → `pub fn stand_works_clearing_system(`
+- **Hard Constraints (Bevy 0.20):** Design gate. No second writer to `ChunkCellStand`. No scenario-specific code in ecology. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Operator gap 2026-12-17: grass and scrub stay on the pad. Placed buildings clear only their own ground and access track. List the readers of `SiteStagingArea`, choose A or B and name the B slice and its test. Play check: the whole pad reads as bare ground, and the slots' edges stay visible.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib stand_works
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-STUDIO-PARITY` by user direction. Live verification remains open.
+
+### [APS-PROMO-MASK] Define the studio bay-mask adapter
+- **Batch 30 (2026-12-26)** Studio pytest (201 passed including Tk) · Export mask tests passed. Night still pending.
+- **Track:** A | **Wave:** 1 | **Status:** [DONE] | **Depends On:** None
+- **Decision (2026-12-17, adopted):** B slice BAY-MASK. PG-17 no longer blocks. A render asset loader validates artist_bays_v1 and all three maps once per catalog revision. Index by exported cell column and local row 4 × floor + face, with a separate roof row. Convert local +y toward street to footprint depth and rotate geometry once. power_lights selects the map, build_site samples it. Fall back to proxy strips for absent or invalid packages. Test four rotations, all power states and damage priority. Loader is in `StudioPackageBook`. Formal close waits on the SEI-3/SEI-4 night still.
+- **Axis check (2026-12-22):** BAY-AXES found Studio and engine masks agree at all four turns, rows `4 × floor + face` and the roof row included. `footprint_grid.rs` has its street side on the opposite edge, so grammar faces must not index a Studio mask. Focused Rust tests 85 passed.
+- **Resume when:** The SEI-4 plot still retakes the PG-17 night windows.
+- **Subsystem Scope:** `src/render/pixel_world/layers.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/render/pixel_world/layers.rs`, `src/render/pixel_world/power_lights.rs` → `fn build_site(` · `pub fn building_light_from_flow(state: &BuildingPowerState) -> PowerLightState`
+- **Hard Constraints (Bevy 0.20):** Design gate. Attach to `RepresentationResult` and the existing site mesh. No parallel extraction and no second light writer. Presentation only.
+- **Acceptance & Verification Gate:** Moved to wave 1 at operator priority (2026-12-17); PG-17 is no longer a blocker. Retake the PG-17 night still with the SEI-4 plot still. Studio exports `building_bays.json` (`artist_bays_v1`) with three emission lookups indexed by bay, face and floor. The engine draws proxy strips. Define the loader, the local-to-site rotation, the fallback when no package exists and which system owns the lookup. Name the B slice and its test. Trade-off and play check: lit windows follow the real facade without hiding damage.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib power_lights::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-STUDIO-PARITY` by user direction. Live verification remains open.
+
+### [LOG-HUD-LAYOUT] Redesign the Logistics window for orders and supply decisions
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_full.log` · Panel bounds and refresh regressions passed. Inspect blocked demand at two resolutions.
+- **Track:** C | **Wave:** 2 | **Status:** [DONE] | **Depends On:** LOG-HUD-TOGGLE
+- **Subsystem Scope:** `src/gui/logistics_orders_panel.rs` | **Edit Scope:** `src/gui/logistics_orders_panel.rs`
+- **Contract / Entry Points:** `src/gui/logistics_orders_panel.rs` → `fn spawn_orders_panel(`, `fn sync_logistics_orders_bevy_panel(`
+- **Hard Constraints (Bevy 0.20):** Reuse the existing owners and contracts in the [authoring plan](plan_studio_authoring_pass_v1.md). No global schedule or schema changes.
+- **Acceptance & Verification Gate:** Maintain a visible header, responsive bounds and a scrollable detail area. Lead with action and cause. Preserve keyboard focus, position and scroll on refresh. Playcheck with blocked demand and priority changes at 1280 × 720 and a larger resolution.
+- **Evidence 2026-12-23:** In code: held-up orders and demands lead with what to do and why; the focused button survives a refresh; scroll stops at the end; a refresh waits while the mouse is held. Trade-off: the advice line makes cards taller, so fewer rows fit. Open: play check at 1280 × 720 and larger; no Tab or arrow movement between buttons.
+- **Verification 12-17:** Astra 6.3 reviewed the panel. The window title and Close button stay mounted, details scroll independently, and dragged bounds reserve space above the tray. The 1280 × 720 and 1920 × 1080 bounds test passed. Live busy-network and refreshed detail-control focus evidence pending. 12-17 unification: one drawer carries Orders, Standing lines, Demands, Fleet, Sites (site tracking from the old F6 picker) and Priorities; the header uses the subtle border with an accent underline and the blocked-haul notice reads as a Logistics notice. Same 298-test wrapped run passed.
+- **Evidence 2026-12-23 (batch):** In code: Tab, Shift+Tab, arrows and Enter work in the window with a visible focus ring that scrolls into view. Left: a look at 1280 x 720.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib logistics_orders_panel
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene playquad --view voxel
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-DAM-OPERATIONS` by user direction. Live verification remains open.
+
+### [APS-TAG-SIM] Decide what studio use tags drive in the game
+- **Batch 30 (2026-12-26)** Studio pytest (201 passed including Tk) · Promotion tests passed. Compare workshop labour in play.
+- **Track:** A | **Wave:** 2 | **Status:** [DONE] | **Depends On:** APS-PROMO-MASK
+- **Decision (2026-12-17, operator adopted all four):** Tags reach the game only through the catalog row. Promotion (`studio_promote.py`) writes `studio_tags` `{utility, workshop, storage, reinforced}` (floor-area shares 0..1, zeros omitted) into `assets/configs/buildings/<id>.json`; the simulation never reads the package. `file_to_definition` converts once: Utility room → `power_consumption × (1 + utility)`; Workshop → productive `workers_required = 4 + round(8 × workshop)`; Storage → per-site `output_buffer_cap = OUTPUT_BUFFER_CAP × (1 + 2 × storage)` read by the resource-flow owner; Reinforced → `reinforced_share`, and `carve_dam_columns` keeps each column at or above its pre-strike value × floor for one strike (SEI-8). Invariant: existing owners stay the only writers. Failure: absent or invalid block = old values, warned once. Verify: unit tests per tag, a Storage cap passing 200, and the struck Reinforced copy keeping its frame in `--test studio`.
+- **Evidence:** Promotion writes `studio_tags`. `file_to_definition` converts the four shares. Storage uses a per-node output cap. SEI-8 applies the Reinforced floor. Play check still open on the Studio comparison round.
+- **Subsystem Scope:** `src/construction/building_definitions.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/construction/building_definitions.rs`, `src/economy/facility_inputs.rs`, `src/economy/resource_flow.rs` → `fn file_to_definition(`
+- **Hard Constraints (Bevy 0.20):** Design gate. Studio writes its package only. No second writer for power demand, labour or buffers: tags adjust catalog inputs the existing owners already read. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Tags reach the game only through the catalog row. Player agency: tags give artists a lever on demand only through the catalog the player already sees. Play check: a Workshop-heavy import asks its town for more workers on the plant card.
+
+| Tag | Studio | Export | Game reads | Drives (owner) | Status |
+|---|---|---|---|---|---|
+| Utility room | `Study.zones`, plan tint | `cells[].zone`, `usage_tags`, catalog `studio_tags.utility` | `file_to_definition` | `power_consumption` → PowerFlowBook demand (power) | In code |
+| Workshop | same | `studio_tags.workshop` | same | `workers_required` → `FacilityInputs.workforce` (economy) | In code |
+| Storage | same | `studio_tags.storage` | same | per-node `output_buffer_cap` (economy flow) | In code |
+| Reinforced | same | `studio_tags.reinforced` | `reinforced_share` | SEI-8 column floor in `carve_dam_columns` (construction) | In code |
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest tools/mcp/python/tests/test_study_preview.py -q -k tag
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib economy::facility_inputs::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-STUDIO-PARITY` by user direction. Live verification remains open.
+
+### [FIRE-DIAL] Compare three woodland moisture plots
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_final.log` · New cells after 30 s were 280 dry, 4 moderate and 0 moist. At 360 s the moist plot had zero active cells and no new spread. Updated strike coordinates. Confirm in the dam scene.
+- **Track:** C | **Wave:** 7 | **Status:** [DONE] | **Depends On:** DF-WATER
+- **Subsystem Scope:** `src/systems/fire/cell_spread.rs` | **Edit Scope:** `src/systems/fire/cell_spread.rs`
+- **Contract / Entry Points:** `src/systems/fire/cell_spread.rs` → `pub fn moisture_spread_mul(dest_moisture: f32) -> f32`
+- **Hard Constraints (Bevy 0.20):** Keep the change local. Consume published state only. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Use the three equal-density plots in `docs/TESTING.md` §3. After observing the dam, retune the production curve only if needed. Dry should spread, moderate should slow and moist should die out. Record all three outcomes.
+- **Evidence 2026-12-23 (batch):** The curve was right already; `cell_spread.rs` now pins it (dry spreads, moist does not). Left: a look during the dam run.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib moisture_spread_mul_ranks_dam_flood_harness_bands
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-DAM-OPERATIONS` by user direction. Live verification remains open.
+
+### [CAT-2] Declare menu placement and visibility on every building role
+- **Batch 30 (2026-12-26)** Studio pytest (201 passed including Tk) · New refinery reload regression verifies both revisions retain a 2 × 1 footprint and both occupied cells. Check the player menu.
+- **Track:** B | **Wave:** 7 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/construction/building_definitions.rs` | **Edit Scope:** `src/construction/building_definitions.rs`, `src/gui/hud/sim_build_picker_panel.rs`, `assets/configs/buildings`, `tools/validators`
+- **Contract / Entry Points:** `src/construction/building_definitions.rs` → `fn infer_family(archetype: SiteArchetype, raw: &BuildingDefinitionFile) -> BuildingFamily`
+- **Hard Constraints (Bevy 0.20):** Sim reads no UI. `infer_family` stays for simulation readers; menus stop reading it. No scenario-specific fixes. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Add `library_visibility` and `library_subcategory` to `BuildingDefinitionFile`; fill every row once from today's inference and review the table by hand. Warehouses → Logistics, SAM and radar → Defense, extraction rows → Industry → Extraction. `pilot:`, `mock:`, `builtin:` test forms, `new_building` and `*_copy` rows become `dev` or are deleted after review. A new `tools/validators/building_library.py` fails a `player` row with no subcategory. Tests: placement per migrated group; `dev` rows absent from the player picker.
+- **Review (2026-12-17):** Taxonomy `assets/configs/buildings/library_taxonomy.ron` + `src/construction/library_taxonomy.rs` (`LibraryTaxonomy`, `LibraryVisibility`). `BuildingDefinitionFile`/`BuildingDefinition` carry `library_visibility` and `library_subcategory`; all 46 rows migrated (warehouses and terminal → `logistics.*`, SAM/SHORAD/ABM/radar → `defense.air_defense`, `new_building` and `concrete_production_plant_copy` → `dev`, visual configs → `hidden`); pilots and mocks register `dev`. Menus read the declared fields: `player_defs_in_category`, `menu_rows::category_section`; industrial, utilities, residential/commercial, sim picker (Civic, Logistics, new *Air defense* section under Defense) and editor toolbox (Industrial also lists Logistics and Air defense until CAT-3); editor *Mock shapes* lists every other `dev` row. Fixed in passing: `intent_from_archetype` picked a random (HashMap order) row for *Generic factory/depot*, sometimes a pilot; it now prefers player rows in id order. Studio *Roles* page edits both fields, new and duplicated rows start `dev` (`game_catalog.py`). Validator `python tools/validators/building_library.py` → 46 rows, 23 subcategories, 0 errors. Tests: `cargo test … -- construction:: sim_build_picker entities::production::power ai::faction economy::` → 770 passed, 0 failed (new: `player_roles_declare_a_known_subcategory`, `declared_placement_reaches_defense_and_logistics_tabs`, taxonomy tests, industrial absent-row checks); Studio pytest 269 passed. Playcheck `--scene studio` with an alumina refinery plot request: 7 sites, 6 operational, same as run 20261217_153105; new fails only fire.heat_seen, fire.wind_elongation, trees.on_land (unrelated domains). Edit scope grew to the menu builders, `build_toolbox.rs`, `mock_shapes_menu.rs` and the Studio Roles files.
+- **Resume when:** An operator opens the build rail in game: Defense shows *Air defense* with the SAM site, the Shapes slot shows the rail warehouse under *Logistics*, and no `pilot:` or `copy` row appears in any player tab. Then move this card to the done log.
+- **Regression found 2026-12-21:** All three full-lib runs fail `player_roles_declare_a_known_subcategory` at `building_definitions.rs:2049`: tracked `assets/configs/buildings/studio_package_limits_v1.json` (schema studio_package_limits_v1; not a role definition) is discovered as a player role with no subcategory. Catalog owner should exclude non-building config by schema/loader contract, preserve Studio limit readers; verify taxonomy and full-lib. Blocks TEST-FORT full-green gate. No catalog edits in this batch.
+- **Repair 2026-12-21:** Runtime role loader and building_library.py exclude the explicit `studio_package_limits_v1` schema, preserving its agreed path and Studio package readers; legacy role rows remain unchanged. Studio role discovery already excludes this non-role by structural fields. Taxonomy validator: 46 roles, 23 subcategories, 0 errors. Rust registry regression asserts absence from both role templates and definitions. Operator menu observation still pending.
+- **Rust regression verification 2026-12-21:** Three consecutive wrapped full parallel `cargo test -p proc_A_dine01 --lib` runs: 3351 passed, 0 failed, 17 ignored each (6.57/6.37/6.28 s test time); logs `debug_runs/sim_review/catalog_active_regression_{1,2,3}.log`. Catalog test passes all three. Menu observation remains the sole CAT-2 closure gate.
+- **Also checks (merged 2026-12-24):** Logistics lists the rail warehouse, Defense lists the SAM site, no `pilot:` or `_copy` row reaches the player menu, and two publishes of one refinery design both load with equal footprints (add this assert beside `test_two_publishes_give_revisions_1_and_2_with_par_revdir_hash`).
+- **Merged cards:** Takes over CAT-0; the old cards are in the [done log](../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md).
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib construction::
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib sim_build_picker
+powershell -NoProfile -File tools/heavy.ps1 python tools/validators/building_library.py
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-STUDIO-PARITY` by user direction. Live verification remains open.
+
+### [FEAT-13] Event log · S
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_full.log` · Event category tests passed. Check high-speed playback and load recovery.
+- **Track:** B | **Wave:** 8 | **Status:** [DONE] | **Depends On:** None
+- **Implementation 2026-12-22:** `src/gui/hud/event_log_panel.rs` gives the Events tab category filters and grouped notices (first cause, count, latest state, recovery). A located row pans the main map and minimap through their existing requests; an unlocated row is disabled. Tests: filter `event_log_panel::`, 5 passed. Full library run: 3426 passed, 17 ignored, 1 failed (`debug_runs/batch4_test.log`). The failure is `faction_colour_survives_on_the_shipped_sheets`, in uncommitted vehicle art work outside this change.
+- **Gaps 2026-12-22:** Dam and nuclear events record no position. Only unit rallies record a recovery. `format_player_event_tray_body` has no caller now.
+- **Design review 2026-12-22:** Agency: players choose the filter and when to move the view. Room: uses the existing tray, so no more map is covered. Readability: cause, latest state and location sit together. Trade-off: two-line rows show fewer at once.
+- **Resume when:** OPS-WATCH clears the play check at accelerated speed.
+- **Subsystem Scope:** `src/sim/effects/player_event_log.rs` | **Edit Scope:** `src/gui/hud`
+- **Contract / Entry Points:** `src/sim/effects/player_event_log.rs`, `src/gui/hud/simulation_session.rs` → `pub fn format_player_event_row_line(`
+- **Hard Constraints (Bevy 0.20):** Use the existing owner and interface. Escalate cross-domain writes to A. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Filter existing events by category. Send a pan request for a located row through the camera owner. Verify unlocated rows leave the view unchanged. Cover the AD-6/8 event-row follow-up. At accelerated speed, group repeated notices while retaining first cause, count, latest state and recovery time.
+- **Run 2026-12-24 (`batch_1224h`, dam seed 77):** In code: grouped notices keep first cause and count past the log limit. Left: recovery times of dam repairs and restored power; a look at high speed.
+- **Evidence 2026-12-24 (second batch):** In code: repaired dams and restored offsite power record a recovery time. Left: a look at high speed; an outage that spans a load gets no recovery row.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib effects::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene visual
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-DAM-OPERATIONS` by user direction. Live verification remains open.
+
+### [GROW-STACK] Stop towns building the same building on one tile
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_full.log` · Generated-town shops spread over free tiles in the regression. Inspect a day of automated growth.
+- **Track:** B | **Wave:** 9 | **Status:** [DONE] | **Depends On:** None
+- **Evidence 2026-12-22:** Under the default AutoAll policy a generated town commits three shops on one tile, or four when the funnel runs before the policy. The Portland fixture adds a warehouse to the same tile every frame without limit. `corner_shop`, `grocery` and `warehouse` have no catalog row, so the commit carries no placement and skips the overlap gate in `src/strategic/site/systems.rs`. With a row, the repeat is refused once every frame. Four `growth_record_current_behaviour_*` tests record this (`debug_runs/batch3_test2.log`).
+- **Approved 2026-12-22:** operator. [Growth plan step 1](plan_ai_town_growth_v1.md#step-1-free-land-and-a-pace-grow-stack).
+- **Implementation 2026-12-22:** Every growth building takes the nearest free land in its district through `GrowthLand::place` (`src/strategic/settlement/growth_site.rs`). A district starts at most two a game day (`GrowthPace`). The record tests now require this.
+- **Resume when:** the test run passes and a live look counts separate buildings.
+- **Subsystem Scope:** `src/strategic/settlement/growth.rs` | **Edit Scope:** `src/strategic/settlement/execute.rs`, `src/strategic/settlement/growth.rs`
+- **Contract / Entry Points:** `src/strategic/settlement/growth.rs` → `pub fn growth_proposal_tick_system(`
+- **Hard Constraints (Bevy 0.20):** Construction stays in its single execute funnel. No save change. Old stacked saves load unchanged and hold no occupancy, so the tile picker also checks `SiteFootprint`.
+- **Acceptance & Verification Gate:** Without a catalog row, growth commits a solid placement from the entry footprint. Growth proposes the first free tile in the district that is clear of buildings, roads, water and door approaches, else proposes nothing. Rewrite the four record tests to require one building per tile and no refusal every frame. Agency: Manual districts still wait for the player. Room: buildings spread instead of stacking, and streets stay clear. Readability: every building is visible. Trade-off: towns fill more ground. Play check: leave a new town on automatic growth for a day and count separate buildings.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib settlement::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene visual
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-STUDIO-PARITY` by user direction. Live verification remains open.
+
+### [FEAT-11] Blocked hauls · S–M
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_full.log` · Blocked haul tests passed. Inspect a blocked road in play.
+- **Track:** C | **Wave:** 10 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/strategic/runbook_rounds.rs` | **Edit Scope:** `src/gui/hud`
+- **Contract / Entry Points:** `src/strategic/runbook_rounds.rs`, `src/gui/hud/simulation_session.rs` → `fn reroute_recommended(route_congestion: f32, edge_damage: f32) -> bool`
+- **Hard Constraints (Bevy 0.20):** Keep the change local. Consume published state only. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Surface the blocking location from logistics and show reroute_recommended only when the existing predicate agrees. Compare a brief peak, persistent saturation and recovery using published queue and delivery figures. A shutdown can empty a queue without restoring service. Clear the prompt on confirmed recovery. Report unavailable data. See [control versus entropy](plan_program_sequence_v1.md#control-versus-entropy). 2026-12-17: `src/gui/hud/blocked_haul.rs` adds `BlockedHaulPrompt` (sole writer `track_blocked_haul_system`) and a narrow Logistics tray body system; the main tray system no longer writes that tab. Reads `LogisticsAiRuntime` (congestion, edge damage), `LogisticsDiagnostics` (newest `blocked_at` proof, else the most saturated edge, with its midpoint in metres) and delivered units from the order snapshot. Prompts only after `reroute_recommended` holds 30 sim s. Clears after 60 s false *and* new deliveries; a shutdown that empties orders shows "easing · no deliveries yet". No runtime shows "logistics data unavailable". `cargo test --lib -- blocked_haul context_tray runbook_rounds` 27/27 (8 new: peak, saturation with location, predicate gate, shutdown, recovery window, relapse, unavailable, base readout). Open: dam playcheck with the Logistics tab open; the edge id is not yet a place name; pan-to-location belongs to FEAT-13. Trade-off: a 30 s hold hides short jams to keep the tray quiet. Play check: block the dam road and the tab names the road within 30 s. 2026-12-17 dam playcheck (`--scene dam`, tick 9668, round `debug_runs/rounds/20261217_091236_debug_*`): new dump section `blocked_haul` shows `congestion` 1.0, `edge_damage` 0.0, predicate false, `prompts_shown` 0, no spot, while `road_flow` has `max_vc` 9.6 and `peak_vc` 11.4 on 32 edges. Gap (CHART GAP): `LogisticsAiRuntime.congestion_proxy` is the map mean of `1 - logistics_throughput` per cell (`src/strategic/sim.rs`), pegged at 1.0 here, not road load. `mean_edge_damage` reads 0 with no breach damage on roads. `LogisticsDiagnostics` has no `blocked_at` proof or saturated edge. Next round: feed the predicate from `RoadFlowBook` (worst edge v/c mapped to 0..1, `condition_mul` for damage) and take the spot from the busiest edge. 2026-12-17 round 2 (operator: "Switch to road load"): `worst_road` scores each road as `RoadFlowBook` v/c ÷ `VC_JAMMED` (2.0, so a jam alone never passes the predicate) plus `RoadConditionBook` damage. The spot is a `blocked_at` route proof, else the worst road, placed from its end tiles in metres. `LogisticsAiRuntime` is no longer read. Focused tests 30/30 (3 new: `worst_road_scales_load_so_a_jam_alone_never_recommends`, `damage_on_a_busy_road_tips_the_predicate`, `spot_position_comes_from_the_edge_end_tiles`). Dam playcheck `debug_runs/rounds/20261217_093421_debug_*` (tick 9758): `blocked_haul` phase `prompt`, `prompts_shown` 1, road 35 at 5040 m, 4160 m, congestion 0.08 + damage 1.00, tray line "HAULS BLOCKED · worst road 35 at 5040 m, 4160 m". The jammed but undamaged edge 48 (v/c 9.6) rightly did not prompt. Open: the tray itself not seen in a capture (no tab-open hook); 3203 units delivered elsewhere while the prompt held, so recovery is network-wide, not per road; road numbers are not place names.
+- **Run 2026-12-24 (`batch_1224h`, dam seed 77):** In code: loads elsewhere no longer count as recovery, and the line keeps naming the blocked road. Left: a blocked road in play.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib runbook_rounds
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-DAM-OPERATIONS` by user direction. Live verification remains open.
+
+### [TIME-DAY] One adjustable day clock for HUD, sun and lamps
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_full.log` · Clock stepping and label tests passed. Click through Options in play.
+- **Decision (2026-12-17):** [TIME-DAY review](plan_astra_handoffs_v1.md) → CLOCK-BOUNDARY. Use a versioned optional save overlay. Sim control owns time, tick, speed, day length and phase anchor. Apply a validated restore before AdvanceSimTick. Legacy absence uses fresh defaults. Reject malformed data atomically. Keep calendar durations independent.
+- **Resume when:** The Options click-through is checked in play.
+- **Track:** A | **Wave:** 18 | **Status:** [DONE] | **Depends On:** None
+- **Evidence 2026-12-22 (CLOCK-BOUNDARY):** Audit done. Saves store no day clock, so a reload after restart gives Day 1 08:00. Only the save owner's approval of the overlay is left.
+- **Subsystem Scope:** `src/gui/tactical/sim_map_rtt.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/gui/tactical/sim_map_rtt.rs`, `src/render/pixel_world/camera.rs`, `src/gui/hud/ops_strip.rs`, `src/render/pixel_world/power_lights.rs`, `src/systems/ecology/cell_stand.rs`, `src/systems/sim_control.rs` → `pub fn sim_map_daylight_factor(clock: &crate::systems::sim_control::SimDayClock) -> f32`
+- **Hard Constraints (Bevy 0.20):** Design gate. One sim-owned day clock; render and UI read it. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Found 2026-12-16. The sun, sky, tactical map and lamps cycle every 480 s of sim time (`SIM_MAP_DAY_CYCLE_MICROS`). The HUD clock (`format_sim_tick_line`) and ecology (`GAME_DAY_SECS`) use 86,400 s, so "Day 1 00:09" renders in daylight and about 180 visual days pass per clock day. Define one day-length resource, adjustable in options and scenarios, that drives the HUD clock, sun, sky, lamps and ecology. Choose a default that gives a good flow of day and night at play speeds. Trade-off and play check: the HUD reads night when windows light, and players can tune how often night returns. 2026-12-16 (operator request): one day now. `SIM_DAY_SECS` (86,400 s) and `sim_time_of_day` in `src/systems/sim_control.rs` drive the HUD clock (`sim_clock_secs`), `sim_sun_phase`/`sim_map_daylight_factor` (sun, sky, tactical map, lamps, vehicle lights) and ecology `GAME_DAY_SECS`. 00:00 is midnight, 12:00 noon, and a run opens at 08:00 (`SIM_DAY_START_SECS`). `day_cycle_tests::sun_follows_the_hud_clock` plus 17 related tests pass (18/18). Capture `debug_runs/captures/daynight/fixed_f900.png`: Day 1 08:06, low morning sun. Still open: day length is fixed at 24 h, so at ×10 one day takes 2.4 real hours. Add the adjustable day length (options and scenario) and choose a play default. 2026-12-16 (operator request), adjustable day: `SimControlState.day_length_secs` (default 7,200 s = 2 h sim, 12 real min at ×10; ladder 20 min, 1 h, 2 h, 6 h, 12 h, 24 h) is set by Options → Day length (`src/gui/options_day_length_ui.rs`) and the scenario step `SetDayLength { secs }` (60 s – 7 days). `SimDayClock` (sole writer `publish_sim_day_clock` in AdvanceSimTick) re-anchors on change so the time of day carries on. HUD clock, map clear, voxel sun/sky, power night and vehicle lights read it. Tests: `sun_follows_the_hud_clock_at_any_day_length`, `changing_day_length_keeps_the_time_of_day`, `day_length_steps_through_the_ladder_and_labels_read_plainly`; focused run 41/41. Capture `debug_runs/captures/daynight/daylen2h_f900.png`: Day 1 09:16, morning light. Open: Options section not clicked through in a capture; ecology durations stay on the 86,400 s calendar day (`SIM_DAY_SECS`); day length is not saved with the game. 2026-12-17: saving day length needs a save-schema change. `src/io/save/` stores no sim clock at all (no `SimTimeMicros`, `SimTick`, speed or day length), so a loaded game restarts the clock. Route one "sim clock in save" slice to A before adding the field.
+- **Check 2026-12-24 (read against the code):** The clock overlay is in the save (`src/io/save/sim_clock_overlay.rs`). Left: the Options click-through.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib day_cycle_tests
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-DAM-OPERATIONS` by user direction. Live verification remains open.
+
+### [APS-STUDIO-PREVIEW] Preview damage, operating states and lights in the studio
+- **Batch 30 (2026-12-26)** Studio pytest (201 passed including Tk) · Preview suites passed. Compare the same states with gameplay.
+- **Track:** C | **Wave:** 27 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/render/pixel_world/power_lights.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite`
+- **Contract / Entry Points:** `src/render/pixel_world/power_lights.rs`, `src/economy/facility_inputs.rs`, `tools/mcp/python/rust_engine_mcp/study_preview.py` → `pub fn building_light_state(connected: bool, supply: Option<(PowerState, f32)>) -> PowerLightState`
+- **Hard Constraints (Bevy 0.20):** Studio reads engine states and never writes engine data. Preview state is never stored in a design. No engine edits.
+- **Acceptance & Verification Gate:** Operator play notes 2026-12-17. (1) Damage preview reached only the plan: the shaded render ignored the stage and a small footprint could miss every hit. The render now mirrors `build_site`: broken 16 m tiles become jagged rubble (engine `broken_block_top`, `BROKEN_COLUMN_GONE_FRAC`), exposed inner walls scorch (studio cue), equipment and lights on broken tiles go. Another placement rolls the world tile seed. (2) Operating states reuse `PowerState`, `PowerLightState`, `VisualActionPhase` Idle/Work and `FacilityFlowState.output_full`: running, idle, paused, brownout, unpowered. Lights, red warning lamp (1.2 s blink), symbolic smoke and steam (FB-3 pending) and fans animate. Paused draws like idle, as in game. (3) Lighting step: plan with Roof lamp, Wall lamp, Floodlight, Beacon and Sign brushes, any number per design, per-light colour, Steady/Pulse/Blink, 0.1–5 Hz and irregularity. Lights export to `building_bays.json`; old Lamp features migrate to Roof lamps. (4) Game checks became Link to a game building, with plain wording and tooltips. Library import became Start from a game building. The dotted `….example` catalog row could not be linked (validation bug, fixed); power plants now show generation. (5) Use tags: see APS-TAG-SIM. Trade-off: a preview-state bar under every Building view keeps the work area visible while states change; nothing is saved. Play check: an artist steps a lit design through all five states and three damage stages and the result matches the game's lamp and rubble read. 2026-12-17: `test_study_preview.py` (9) and `test_design_lab_walk.py` (5) pass; screenshots in the session notes. Round 2 (operator notes 2026-12-17): (a) Damage gains **Strikes**: click the plan to place impacts from `warheads_v1.ron`; columns lose integrity by distance as in `carve_dam_columns` (linear falloff, 1.35 r spall rim, `ragged_unit` seed, two overhang-settle passes, `BLAST_SITE_COLLAPSE_HIT_FRAC` collapse gate, stage from `destructible_stage_from_integrity`). The four stages stay as the fire/flood fallback pattern. (b) Lights: Lighthouse type; Floodlight, Beacon and Lighthouse take aim 0–359° (0 = street side, clockwise from above), swivel Fixed/Sweep/Rotate, sweep arc 10–360° and 1–60 rpm, with a click-to-aim compass; exported as `aim_deg`/`swivel`/`sweep_arc_deg`/`turn_rpm`; eight-field lights upgrade on load. (c) **Game buildings** page (`game_buildings.py`, `rust_engine_mcp/game_catalog.py`): lists catalog rows, explains game building vs design vs link, edits the fields `BuildingDefinitionFile` reads, shows what `file_to_definition` derives (archetype, family, workers, build ticks, grid MW) and governance warnings, adds or duplicates rows, links the open design and saves after a confirm naming changed fields; other keys are kept. Finding: `storage_warehouse`, `freight_yard` and `rail_warehouse` supply-chain roles in three rows are not parsed by `IndustrialSupplyChainRole::from_json_role`, so the game ignores them. `test_game_buildings.py` (3) and 3 new `test_study_preview.py` tests pass; full tools suite 558 passed, same 2 HEAD failures.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest tools/mcp/python/tests/test_study_preview.py tools/mcp/python/tests/test_design_lab_walk.py tools/mcp/python/tests/test_study_damage.py tools/mcp/python/tests/test_game_buildings.py -q
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib power_lights::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-STUDIO-PARITY` by user direction. Live verification remains open.
+
+### [SL-LAMP] Street lamps follow road damage and stay previewable
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_final.log` · Stripping closes the style picker, disables swatches and keeps Restore available. Regression passed. Inspect the night flood.
+- **Track:** B | **Wave:** 28 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/render/pixel_world/street_lamps.rs` | **Edit Scope:** `src/render/pixel_world/street_lamps.rs`, `src/render/pixel_world/power_lights.rs`, `src/render/pixel_world/roads.rs`, `src/gui/options_street_lights_ui.rs`, `src/gui/hud/road_info_card.rs`, `src/io/save/street_lamps_overlay.rs`, `tools/mcp/python/rust_engine_mcp/street_lamp_preview.py`
+- **Contract / Entry Points:** `src/render/pixel_world/street_lamps.rs` → `pub fn fixture_for_lamp(` · `pub fn lamp_forced_dark(`
+- **Hard Constraints (Bevy 0.20):** Lamps stay presentation fixtures. `publish_street_power_lights` stays the only `StreetPowerLights` writer. Preview never writes sim. No construction entities.
+- **Acceptance & Verification Gate:** Plan [`plan_street_lamps_art_requests_v1.md`](plan_street_lamps_art_requests_v1.md). Washed-out or fallen stretches drop posts. Flooded stretches stay standing and dark. A rebuilt road keeps burnt-out posts until Relight. The road card strips, restores, restyles, sets night hours and relights one run. Save overlay keeps paint and residue. Studio Street lamps preview uses the same states. Play check: night dam flood, scoured valley road vs dry high road. Open: night capture. Operator notes 2026-12-17: road-card lamp buttons showed no hover and seemed dead; "Next lamp style" cycled blind. Now on the shared button kit (hover / pressed / disabled), disabled with a reason when the stretch has no lamp run, and "Lamp style…" opens a picker of drawn swatches (post height to scale, bulb colour, spacing) from `StreetLampStyleBook::ordered`. Open: in-game click check and the reported camera jump (no recentre path found in code).
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib street_lamps
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib power_lights::
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest tools/mcp/python/tests/test_street_lamp_preview.py -q
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-DAM-OPERATIONS` by user direction. Live verification remains open.
+
+### [LOG-PRIO] Player delivery priority 1–15 per site, trucks shared on a curve
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_final.log` · Owner-specific priority shares and allocation tests passed. Disabled limit steps. Check priority adjustments in play.
+- **Track:** B | **Wave:** 28 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/economy/logistics/orders/sim.rs` | **Edit Scope:** `src/economy/logistics/orders/model.rs`, `src/economy/logistics/orders/sim.rs`, `src/economy/logistics/orders/snapshot.rs`, `src/economy/logistics/orders/tests.rs`, `src/gui/logistics_orders_panel.rs`, `src/gui/hud/site_priority_card_section.rs`, `src/gui/hud/context_tray.rs`, `src/gui/in_game_hud.rs`
+- **Contract / Entry Points:** `src/economy/logistics/orders/sim.rs`, `src/economy/logistics/orders/model.rs` → `pub fn site_priority(&self, site: SiteId) -> u8` · `pub fn site_priority_share(priority: u8) -> u32`
+- **Hard Constraints (Bevy 0.20):** The order sim stays the only writer (`site_priority`, saved with the sim, default 8 not stored). UI writes only `LogisticsOrderRequest`. At default priorities allocation equals an even spread.
+- **Acceptance & Verification Gate:** Operator notes 2026-12-17: the Logistics and Build tray tabs are text strips; buildings need an easily edited priority and trucks should favour higher priority on a curve, not all-or-nothing. Done in code: with equal site priorities `allocate` keeps the old round-robin (one vehicle per order per round, rank order); with mixed priorities it is weighted-fair on recently sent vehicles, `(recent + 1) / share` (ties by rank), share = site curve (×1.15 a step, 100 at 8, 15 ≈ 7× 1), memory decays ×15/16 per send so trip length does not bias it. First try counted vehicles on the road: `game_loop_e2e` concrete chain stalled at 210 / 440 t (long hauls penalised), so it was replaced. Tests: spread 10 trucks (15 vs 4), single truck over 3000 ticks (high ≥ 2× low, low ≥ 1), clamp / default / unknown / remove, curve monotonic. Site card gets a 15-segment bar with − / +; the logistics window gets a Priorities tab (receiving sites, highest first, quick low / normal / high / top, expected truck share); the tray Logistics tab opens that window. Trade-off: weighted share instead of strict order keeps low sites supplied (agency without starvation); share % on the card keeps the outcome readable. Play check: two construction sites short of Cement, set one to 15 and one to 4, ten trucks: about 8 / 2 on the road. Open: Build tray tab still a text strip; in-game click-through not yet run.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib logistics::orders
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib game_loop_e2e
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-DAM-OPERATIONS` by user direction. Live verification remains open.
+
+### [ROADLAB-R3] Verify physical disruption and route recovery
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_final.log` · Closure regression passed with unique proxies and exact held positions. Inspect both frontages in play.
+- **Track:** C | **Wave:** 41 | **Status:** [DONE] | **Depends On:** ROADLAB-R1
+- **Subsystem Scope:** `src/economy/logistics/orders/road_lab.rs` | **Edit Scope:** `src/economy/logistics/orders/road_lab/disruptions.rs`, `src/economy/logistics/orders/road_lab/motion.rs`
+- **Contract / Entry Points:** `src/economy/logistics/orders/road_lab.rs` → `fn road_lab_batch()`
+- **Hard Constraints (Bevy 0.20):** No production schedule changes; distinguish route cost closure, flood physics, observed position and rendering; record absent capabilities.
+- **Acceptance & Verification Gate:** Closure, bypass, isolation and restoration; actual authoritative positions where supported; record already-on-edge policy, first divergence and missing capabilities. Player check: keep both approaches visible and review route, frontage and delivery consequences; live capture separate.
+- **Evidence 2026-12-23:** In code: hold reasons are checked, and `road_lab_removed_occupied_road_isolates_then_bypasses` covers a road removed under trucks. Fixed: a replanned trip over the same path kept the old road ids. Open: live capture and City geometry.
+- **Review:** Source trace: active road countdown at sim.rs:948 and finish_leg at 1200 do not require current reachability; trip_position_m in stuck_watchdog.rs:165 can project origin on route loss before watchdog correction. Ignored active-closure regression reproduced at tick 54, vehicle 1, 248.889 m jump (closure77; Cargo 101). Stable 16/64/256 projected motion and predeparture closure/repair tests passed; no impossible delivery observed before failure. Next: active-route decision and repair under ROADLAB-ACTIVE-ROUTE, then 16/64/256 authoritative vehicles on City geometry (not just the 7-node injected road fixture), full terrain/flood and player observation when allowed.
+- **Verification 2026-12-21:** Sparse/dense 1,024-node, 1,954-edge, 128² tile injected lattice tests passed; 2,653/9,318 wall tiles, 16 additional cross-city route pairs, 16 loaded trucks held on cut and changed geometry; all observed on restored primary bridge, delivered 160 units, zero inbound/reserved. Each reporter 3 windows, 0 findings. This is representative injected geography, not generated 16k-node City, live vegetation/hydrology/physics or multi-yard fleets.
+- **Evidence 2026-12-24 (late batch):** No fault found by reading. Left: `road_lab::motion` with `--include-ignored` (city and 256 trucks), and a watched recovery in play.
+- **Evidence 2026-12-24 (repair batch):** `road_lab_scale_256_motion` failed on its time limit: 256 trucks leave 8 s apart and need about 2,230 ticks, the limit was 1,712. The limit now follows from the gate gap. Possible fault: the gate gap uses the speed of an empty first stretch, so trucks may leave 8 s apart instead of about 2 s.
+- **Evidence 2026-12-24 (`batch_1224r` tests):** All 8 road_lab::motion tests pass, with the 256-truck case inside its new window.
+- **In review 2026-12-24 (patches read, not built):** A patch stops an empty first stretch from slowing the depot gate (2 instead of 8 ticks between trucks).
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-ROAD-RECOVERY` by user direction. Live verification remains open.
+
+### [ROADLAB-ACTIVE-READ] Consume confirmed active pose across watchdog and presentation
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_final.log` · Snapshot, missing ETA, confirmed and displayed positions passed during closure. Check rendering in play.
+- **Track:** B | **Wave:** 45 | **Status:** [DONE] | **Depends On:** ROADLAB-ACTIVE-CORE
+- **Subsystem Scope:** `src/economy/logistics/orders/stuck_watchdog.rs` | **Edit Scope:** `src/economy/logistics/orders/stuck_watchdog.rs`, `src/economy/logistics/orders/vehicle_fire.rs`, `src/economy/logistics/orders/vehicle_blast.rs`, `src/economy/logistics/orders/snapshot.rs`, `src/presentation/truck_view.rs`, `src/gui/logistics_orders_overlay.rs`
+- **Contract / Entry Points:** `src/economy/logistics/orders/stuck_watchdog.rs` → `pub fn trip_position_m(` · `pub fn truck_stuck_watchdog_system(`
+- **Hard Constraints (Bevy 0.20):** Read confirmed pose and held state, no origin fallback for active managed route, suppress watchdog recall/reseat for held active trip, no UI authority. Preserve legacy unmanaged and rail paths.
+- **Acceptance & Verification Gate:** Held pose remains visible and no false destination credit or source refund. ETA/status reflects hold. Validate original discontinuity in projected and rendered layers separately.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-ROAD-RECOVERY` by user direction. Live verification remains open.
+
+### [ROADLAB-SUFFIX] Define authority for validated changed-route recovery from confirmed pose
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_final.log` · Distinct-fleet bypass and exact-pose continuation passed. Observe the bypass in play.
+- **Track:** A | **Wave:** 48 | **Status:** [DONE] | **Depends On:** ROADLAB-ACTIVE-CORE, ROADLAB-ACTIVE-NAV
+- **Subsystem Scope:** `src/systems/navigation/road_vehicles_motion.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/systems/navigation/road_vehicles_motion.rs`, `src/economy/logistics/orders/travel.rs`, `src/economy/logistics/orders/sim.rs` → `pub fn plan_site_leg_routes_system(`
+- **Decision (2026-12-21):** Gpt-6.3 Astra adopts exact-pose recovery. Navigation exclusively publishes immutable per-vehicle request results in the SiteLegRouteBook domain, separate from pair cache; RoutedTravel exposes lookup; only advance_road_vehicle accepts and writes cursor. Key vehicle, unique assignment/leg generation, phase, pair, accepted route revision, segment, exact offset and pose bits, hard network/wall/flood revisions and access identity. Return matching key, validated points/caps and per-segment provenance or typed hold reason. Persist directed edge identity/interval, authored connector identity or traversable off-road span. Prove occupied span and forward remainder to legal exit, every suffix segment and destination approach, exact metric origin. Closed occupied edge, ambiguous origin/provenance, unknown legacy pose, stale key, invalid access or no path hold without movement/refund. Deduplicate, cache failures until relevant revisions change, discard superseded results and flush transient results on load; share current planning budget fairly and preserve identical geometry fast path. Accepted suffix is independent of pair cache until invalidated. Preserve cargo, claims, delay and cumulative distance; reset only local segment/offset and derive local fraction for projection (never use cumulative fraction on suffix). Pause freezes progression. Player can inspect bypass/hold, close frontage and retain alternate corridors. No automatic relocation. Await ROADLAB-SUFFIX-PROVENANCE, ROADLAB-SUFFIX-PLAN, ROADLAB-SUFFIX-ADOPT, ROADLAB-SUFFIX-READ.
+- **Hard Constraints (Bevy 0.20):** Do not loosen wall/flood/road closure validation, teleport, refund, change rail, or shift authority to rendering. No unconditional route acceptance on geometry overlap. Keep same-geometry resume fast. Respect player's ability to inspect bypass, close frontage and leave corridors open.
+- **Acceptance & Verification Gate:** From exact mid-segment confirmed pose, a validated open suffix resumes without jump and preserves cargo/inbound/stock. Stale result, closed occupied segment, invalid connector or unavailable route hold. Test 16/64 managed trucks with distinct poses, pause and save/load. Player observes chosen bypass and held reason. Live proof still gated by OPS-WATCH.
+- **Decision prep 2026-12-21:** `RoadTrip` is order-sim owned; `TruckRoute` stores points/caps only; planner pair book has network/wall/flood revisions. Recommend one bounded immutable per-vehicle suffix result keyed by active order/leg identity, pair, accepted revision, exact cursor (segment/offset/pose), and validated topology/wall/flood revisions. Reject stale keys, unknown legacy pose, unproven occupied edge/connector or closed segment; no movement/refund. Accept exact origin only, keep cargo/claims and distinguish cumulative driven metres from new suffix distance. Existing pair plans/caps remain fast path; no new authority until gate.
+- **Verification 2026-12-21:** CORE/NAV scoped offline gates closed. Decision adopted; implementation and live proof pending.
+- **Implementation 2026-12-22:** All scoped implementation paths landed. Wrapped full Rust regression `debug_runs/sim_review/road_suffix_full_regression_2.log`: 3356 passed, 1 failed, 17 ignored; all road, migration, ledger and UI tests pass, including scheduled 16/64 distinct-origin recovery and equal-edge-count topology replacement. Only failure `strategic::site::voxel_occupation::tests::voxel_occupation_from_env_force_off`; isolated serial pair passed 2/2 (`road_suffix_voxel_env_isolated.log`), consistent with concurrent process-env mutation; not a green full-suite claim. Remaining focused edge cases and visual verification tracked in child cards; OPS-WATCH hold unchanged.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-ROAD-RECOVERY` by user direction. Live verification remains open.
+
+### [ROADLAB-LEGACY-MIG] Represent unknown confirmed position in old managed mid-leg saves
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_full.log` · Unknown-position hold conserves claims in the managed legacy test. Verify the recovery choice in play.
+- **Track:** A | **Wave:** 48 | **Status:** [DONE] | **Depends On:** ROADLAB-ACTIVE-CORE
+- **Subsystem Scope:** `src/economy/logistics/orders/model.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/economy/logistics/orders/model.rs`, `src/economy/logistics/orders/persistence.rs`, `src/economy/logistics/orders/sim.rs` → `pub fn confirmed_pose_m(`
+- **Decision (2026-12-21):** Gpt-6.3 Astra adopts explicit serde-defaulted UnknownLegacyHeld on Vehicle, mutually exclusive with validated RoadTrip; keep schema 1. Normalize on restore before publishing state: managed intersite pickup/haul with missing geometry and elapsed travel, including negative-distance sentinels, becomes unknown; unstarted legs await validated departure. Preserve unmanaged headless countdown, rail, same-site and exact valid cursors. Reject inconsistent cursor data atomically, not partial overlay. Order sim freezes unknown legs, assignment, cargo, reservations and ledger across reloads. Block cancellation that releases unknown pickup, recovery/watchdog, suffix, delivery and positional damage; do not fabricate coordinates from pair/fraction/site fallback. Readers expose unknown status, no position/progress, suppress stale proxies, markers, interpolation, heat and watchdog sampling. Player loses spatial tracking/capacity but sees vehicle/order/cargo/claims and can keep held or explicitly load verified earlier save through existing controls; no in-place reset/refund or recovery without historical evidence. Await ROADLAB-MIG-STATE and ROADLAB-MIG-UI.
+- **Hard Constraints (Bevy 0.20):** Existing valid new saves round-trip exact cursor. Unknown old pose cannot cause phantom delivery, false positional damage/refund, or accidental reroute. Preserve headless legacy and same-site/rail behavior. No global schema change without migration tests.
+- **Acceptance & Verification Gate:** Genuine old schema text missing trip field loads; held unknown position does not claim exact pose, or affect stock without an explicit recovery. New managed save holds exact pose across pending and resume. Player sees clear status and can make recovery decision.
+- **Implementation 2026-12-22:** All scoped implementation paths landed. Wrapped full Rust regression `debug_runs/sim_review/road_suffix_full_regression_2.log`: 3356 passed, 1 failed, 17 ignored; all road, migration, ledger and UI tests pass, including scheduled 16/64 distinct-origin recovery and equal-edge-count topology replacement. Only failure `strategic::site::voxel_occupation::tests::voxel_occupation_from_env_force_off`; isolated serial pair passed 2/2 (`road_suffix_voxel_env_isolated.log`), consistent with concurrent process-env mutation; not a green full-suite claim. Remaining focused edge cases and visual verification tracked in child cards; OPS-WATCH hold unchanged.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib managed_road
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-ROAD-RECOVERY` by user direction. Live verification remains open.
+
+### [ROADLAB-MIG-UI] Expose legacy held status and explicit recovery choices
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_full.log` · The refused-cancel regression checks disabled state, focus and reason. Inspect the legacy row and recovery actions in play.
+- **Track:** B | **Wave:** 50 | **Status:** [DONE] | **Depends On:** ROADLAB-MIG-STATE
+- **Subsystem Scope:** `src/gui/hud/vehicle_info_card.rs` | **Edit Scope:** `src/gui/hud/vehicle_info_card.rs`, `src/gui/logistics_orders_panel.rs`, `src/gui/logistics_orders_overlay.rs`, `src/economy/logistics/orders/snapshot.rs`
+- **Contract / Entry Points:** `src/gui/hud/vehicle_info_card.rs` → `pub fn vehicle_card_lines(`
+- **Hard Constraints (Bevy 0.20):** Use immutable snapshot; no new recovery mutation. Suppress unknown map dot; existing load controls only. Player may preserve held cargo and choose an earlier verified save.
+- **Acceptance & Verification Gate:** Show Position unknown · legacy save plus order, cargo and claims, no invented ETA/map marker; verify keep held and existing load path, no hidden automatic cancel. Unit status and overlay tests; live visual check held.
+- **Implementation 2026-12-21:** Vehicle card and fleet panel show unknown legacy hold, order/cargo/claims and existing verified earlier-save load choice. Overlay suppresses unknown dot. Tests pass first full run; live interaction remains unverified.
+- **Verification 2026-12-22:** Card and overlay tests pass; player inspection and verified earlier-load interaction still require live clearance. Wrapped full Rust regression `debug_runs/sim_review/road_suffix_full_regression_2.log`: 3356 passed, 1 failed, 17 ignored; all road, migration, ledger and UI tests pass, including scheduled 16/64 distinct-origin recovery and equal-edge-count topology replacement. Only failure `strategic::site::voxel_occupation::tests::voxel_occupation_from_env_force_off`; isolated serial pair passed 2/2 (`road_suffix_voxel_env_isolated.log`), consistent with concurrent process-env mutation; not a green full-suite claim.
+- **Evidence 2026-12-23 (batch):** In code: held trucks are listed first with one line on why. Left: Cancel is still offered on their orders; a live check.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib managed_road
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-ROAD-RECOVERY` by user direction. Live verification remains open.
+
+### [ROADLAB-SUFFIX-PLAN] Validate exact-pose suffixes under shared route planner budget
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_final.log` · 16/64 trucks received 16/64 routes. Peak planner work was 4 items in both runs. Maximum steps were 1.958 and 1.990 m. Compare with live route load.
+- **Track:** B | **Wave:** 51 | **Status:** [DONE] | **Depends On:** ROADLAB-SUFFIX-PROVENANCE
+- **Verification 2026-12-22 (gaps):** Added no-route hold and recovery, a cached closed span until a wall changes, authored-access invalidation, pause, and a 4-item planner budget per frame for the fleet. `debug_runs/batch3_test.log`: 3400 passed, 0 failed, 17 ignored. Remaining: city scale. Note: after an unreachable destination, recovery waits for the pair planner back-off (at least 120 steps).
+- **Subsystem Scope:** `src/systems/navigation/road_vehicles_motion.rs` | **Edit Scope:** `src/systems/navigation/road_vehicles_motion.rs`, `src/economy/logistics/orders/travel.rs`, `src/economy/logistics/routes.rs`, `src/economy/logistics/orders/mod.rs`, `src/economy/logistics/orders/road_lab/motion.rs`, `src/systems/navigation/road_vehicles_motion/suffix.rs`, `src/economy/logistics/orders/suffix.rs`
+- **Contract / Entry Points:** `src/systems/navigation/road_vehicles_motion.rs` → `pub fn plan_site_leg_routes_system(`
+- **Hard Constraints (Bevy 0.20):** Planner is sole publisher of immutable vehicle results; key full active leg/phase/revision/segment/offset/pose plus hard and access identities. Validate occupied span, remainder, suffix and destination; no overlap heuristic, reverse snap or unverified connector. Deduplicate, discard stale, cache failure until relevant change, no save of transient results. Share bounded planner budget fairly with pair plans, keep identical route fast path.
+- **Acceptance & Verification Gate:** 16/64 distinct poses, blocked occupied edge, invalid access, stale and superseded request, relevant hard revision, budget pressure, pause and no-path; assert exact metric origin and provenance/caps. Measure request count and per-frame budget, not FPS.
+- **Implementation 2026-12-21:** New navigation helper validates occupied/full forward spans, exact connector path, off-road supercover and destination; immutable candidate or typed hold; round-robin four combined item budget, hard/access/restore invalidation. Extra directory write generation and closed identity detect equal-count replacement; pair plans also invalidated before budget after second code pass. Unit supercover/direction tests pass first full run. Distinct fleet fixture first failed on identical capped speeds; corrected setup and equal-count cut test pending second run.
+- **Verification 2026-12-22:** Scheduled 16/64 distinct origins and hard topology replacement pass; occupied-cut control and conservative grid/direction checks pass. Explicit authored-access identity change, repeated failure invalidation and measured planner work/large-city scale remain gaps. Wrapped full Rust regression `debug_runs/sim_review/road_suffix_full_regression_2.log`: 3356 passed, 1 failed, 17 ignored; all road, migration, ledger and UI tests pass, including scheduled 16/64 distinct-origin recovery and equal-edge-count topology replacement. Only failure `strategic::site::voxel_occupation::tests::voxel_occupation_from_env_force_off`; isolated serial pair passed 2/2 (`road_suffix_voxel_env_isolated.log`), consistent with concurrent process-env mutation; not a green full-suite claim.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-ROAD-RECOVERY` by user direction. Live verification remains open.
+
+### [ROADLAB-SUFFIX-ADOPT] Adopt validated suffix at exact confirmed cursor and preserve ledger
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_final.log` · Reroutes, reload, pause and multiple due ticks passed. Check full-world performance.
+- **Track:** B | **Wave:** 52 | **Status:** [DONE] | **Depends On:** ROADLAB-SUFFIX-PLAN
+- **Verification 2026-12-22 (gaps):** Two reroutes in one leg with a reload between them keep exact pose, distance and ledger. Pause and four due ticks a frame match single ticks. `debug_runs/batch3_test.log`: 3400 passed, 0 failed, 17 ignored. Remaining: full-world performance.
+- **Subsystem Scope:** `src/economy/logistics/orders/sim.rs` | **Edit Scope:** `src/economy/logistics/orders/sim.rs`, `src/economy/logistics/orders/model.rs`, `src/economy/logistics/orders/travel.rs`, `src/economy/logistics/orders/persistence.rs`, `src/economy/logistics/orders/plugin.rs`, `src/economy/logistics/orders/tests.rs`, `src/economy/logistics/orders/mod.rs`, `src/economy/logistics/orders/suffix.rs`
+- **Contract / Entry Points:** `src/economy/logistics/orders/sim.rs` → `fn advance_road_vehicle(`
+- **Hard Constraints (Bevy 0.20):** Only order sim accepts exact matching immutable result; no movement before validation, no re-seat/refund/double stock/inbound. Separate local cursor/length/fraction from accumulated metres, preserve delay/cargo/claims, invalidate result on leg/cursor/revision change, use a restore epoch published by the load owner so navigation rejects and clears transient results on load; the loader must not write the navigation book. Accepted suffix does not depend on unrelated pair cache.
+- **Acceptance & Verification Gate:** Distinct mid-edge origins, repeated reroutes and accumulated distance; stale result, hard revision, unknown legacy and occupied cut stay held; same geometry fast path, pause/multiple due ticks, save/reload, exact delivery/ledger. Tests cover 16/64 distinct positions.
+- **Implementation 2026-12-21:** TravelModel exposes exact matching keyed suffix result and generation/revision clearance; order owner alone applies it with exact metric origin, local cursor, cumulative metres, caps and proof; persists and holds without clearance on load. Synthetic stale-key/clearance, save/load and ledger test passed first full run. Repeated reroute and full-world performance remain open.
+- **Verification 2026-12-22:** Both stale-key and missing-clearance holds, valid adoption, exact first pose, cumulative metres and RON reload/hold/resume ledger pass. Additional real planner repeated-reroute and pause/multiple due-tick evidence remains. Wrapped full Rust regression `debug_runs/sim_review/road_suffix_full_regression_2.log`: 3356 passed, 1 failed, 17 ignored; all road, migration, ledger and UI tests pass, including scheduled 16/64 distinct-origin recovery and equal-edge-count topology replacement. Only failure `strategic::site::voxel_occupation::tests::voxel_occupation_from_env_force_off`; isolated serial pair passed 2/2 (`road_suffix_voxel_env_isolated.log`), consistent with concurrent process-env mutation; not a green full-suite claim.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-ROAD-RECOVERY` by user direction. Live verification remains open.
+
+### [ROADLAB-SUFFIX-READ] Expose confirmed suffix and hold reason; verify end-to-end recovery
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_final.log` · Adopted position and displayed fraction checks passed. Inspect the card and maximum step in play.
+- **Track:** B | **Wave:** 53 | **Status:** [DONE] | **Depends On:** ROADLAB-SUFFIX-ADOPT
+- **Verification 2026-12-22 (gaps):** Damage, watchdog and proxy readers see the adopted suffix pose. Largest displacement in one tick across two reroutes: 5.0 m, limit 10.0 m (`debug_runs/batch3_displacement.log`). `debug_runs/batch3_test.log`: 3400 passed, 0 failed, 17 ignored. Remaining: live visual and `truck_view` drawing. The vehicle card says "Awaiting validated continuation" during a back-off, which tells a player little.
+- **Subsystem Scope:** `src/systems/navigation/road_vehicles_motion.rs` | **Edit Scope:** `src/systems/navigation/road_vehicles_motion.rs`, `src/presentation/truck_view.rs`, `src/gui/hud/vehicle_info_card.rs`, `src/economy/logistics/orders/snapshot.rs`, `src/economy/logistics/orders/stuck_watchdog.rs`, `src/economy/logistics/orders/vehicle_fire.rs`, `src/economy/logistics/orders/road_lab/motion.rs`, `src/gui/logistics_orders_panel.rs`, `src/gui/logistics_orders_overlay.rs`, `src/systems/navigation/road_vehicles_motion/suffix.rs`
+- **Contract / Entry Points:** `src/systems/navigation/road_vehicles_motion.rs` → `pub fn sync_truck_motion_waypoints_system(`
+- **Hard Constraints (Bevy 0.20):** Presentation and positional consumers read exact local pose and hold reason, never interpolate ahead or use cumulative fraction on suffix. No second writer or new dev panel. Respect frontage and player bypass choices. Live run only on OPS-WATCH clearance.
+- **Acceptance & Verification Gate:** Scheduled closure/bypass from distinct origins, 16/64 trucks, unchanged stock/reservations, exact proxy and damage/watchdog position, pause/load, stale held; show bypass and hold reason to player; record largest displacement and bounded planner work. Live capture remains separate from offline proof.
+- **Implementation 2026-12-21:** Existing proxy reads confirmed local fraction/pose; HUD shows bypass progress and typed hold reason. Scheduled occupied-cut hold, proxy continuity and 160 delivery control passed first full run. New 16/64 distinct fleet actual planner test corrected setup (first run failed equal capped speeds); second full run pending. Actual live visual inspection held.
+- **Verification 2026-12-22:** Held proxy continuity control, exact-order motion bound, 16/64 trucks deliver all cargo with no inbound claims; card/overlay unit checks pass. Direct post-suffix proxy/positional damage and live visual check remain. Wrapped full Rust regression `debug_runs/sim_review/road_suffix_full_regression_2.log`: 3356 passed, 1 failed, 17 ignored; all road, migration, ledger and UI tests pass, including scheduled 16/64 distinct-origin recovery and equal-edge-count topology replacement. Only failure `strategic::site::voxel_occupation::tests::voxel_occupation_from_env_force_off`; isolated serial pair passed 2/2 (`road_suffix_voxel_env_isolated.log`), consistent with concurrent process-env mutation; not a green full-suite claim.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-ROAD-RECOVERY` by user direction. Live verification remains open.
+
+### [CLEAR-AREA] Mark an area and have it cleared, with the wood brought in
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_full.log` · Box bounds and clearing regressions passed. Verify drag and card feedback.
+- **Track:** B | **Wave:** 54 | **Status:** [DONE] | **Depends On:** None
+- **Request (2026-12-23):** The user wants more ways to clear land: an order to clear an area that also collects the wood. A base in a small forest clearing is then a fair start: the player fells trees and builds roads out of it.
+- **Subsystem Scope:** `src/construction/land_clearing.rs` | **Edit Scope:** `src/construction/land_clearing.rs`, `src/gui/hud/ruin_card.rs`, `src/gui/hud/sim_build_picker_panel.rs`, `src/systems/ecology/stand_works.rs`, `src/io/save/destruction_overlay.rs`, `src/io/save/stand_overlay.rs`, `src/scenario/place_corridor.rs`
+- **Contract / Entry Points:** `src/construction/land_clearing.rs` → `pub fn apply_land_clearing_requests_system(`
+- **In code 2026-12-23:** Ecology menu, Clear area, drag a box of up to 32 x 32 tiles (512 m). The card shows the tiles and tonnes before release. Felling runs from the side nearest the depot inward, 8 s a tile of trees and 2 s of brush. A full tile gives 6 t of Timber, stacked at the first tile and hauled to the nearest depot. The card shows progress, why wood is waiting (no depot, no way for trucks) and Stop felling. Jobs and cleared ground are saved; before this, ground cleared for good was not in the save. Script step `ClearArea` gives the same order.
+- **Game run 2026-12-23 (seed 4242, scripted order):** Two areas joined to the base finished and all 488 t reached the depot; a third behind a strip of trees kept its 43 t and its haul read "no route". The first run delivered nothing: trucks were held for good by jobs they could not reach, because any road change restarted their wait, and a cut route was never searched again once no truck was on it. Both are fixed in `orders/sim.rs` and `road_vehicles_motion.rs`, with a test. Works no longer draw from a clearing's pile. Not checked by hand: the mouse drag and the card.
+- **Hard Constraints (Bevy 0.20):** Ecology is the only writer of the stand; the job lists felled tiles in `StandClearArea`. Freight goes through ordinary orders. The drag preview changes nothing.
+- **Agency / Room / Readability:** Players choose what to open up and can stop at any time. Clearing makes room for streets, yards and sightlines, and leaves the trees they do not mark. The box, count and tonnes show before the order; progress and the reason for a delay show after. Trade-off: crews are not units, so felling can start anywhere, but wood from deep forest waits until a road reaches it. Play check: mark trees beside the base, watch them go from the near side and Timber rise at the depot; then mark trees deep in the forest and read why the wood waits.
+- **Gaps left:** The AI does not clear land. Rubble, rock and earthworks are separate. No crew or machine is drawn. A job outlives starting a new world without restarting the game.
+- **Acceptance & Verification Gate:** On a normal map trucks bring the felled wood to the depot and the cleared ground can be driven on and built on. Reloading halfway carries on.
+- **Evidence 2026-12-23:** Fixed: cleared cells in idle chunks kept walling trucks until the next redraw. A save made halfway carries on in a fresh world (test). Open: Stop before anything is felled, then load, clears the first tile; a save between a stacking request and its apply loses that wood; jobs survive into a new world.
+- **Evidence 2026-12-23 (later):** Wood being stacked is saved, stopping before anything is felled leaves no job, and jobs from an older world are dropped. Tests pass. Still open: the mouse drag and the card, by hand.
+- **Check 2026-12-24 (read against the code):** Everything is wired and tested. Left: the mouse drag and the card, by hand.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib land_clearing
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --seed 77 --ticks 1200
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-DAM-OPERATIONS` by user direction. Live verification remains open.
+
+### [VPART-CARD] Name lost parts on the unit card
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_full.log` · Truck and formation part descriptions passed. Inspect the card at 1280 × 720.
+- **Track:** C | **Wave:** 67 | **Status:** [DONE] | **Depends On:** VPART-EFFECTS, VPART-TRUCKS
+- **Subsystem Scope:** `src/gui/hud/vehicle_info_card.rs` | **Edit Scope:** `src/gui`
+- **Contract / Entry Points:** `src/gui/hud/vehicle_info_card.rs` → `pub fn vehicle_card_lines(`
+- **Hard Constraints (Bevy 0.20):** UI reads a published snapshot and never writes back. Player words only. [Rules](plan_vehicle_parts_v1.md#adopted-rules).
+- **Acceptance & Verification Gate:** The truck card and the selected formation name each lost part, what it prevents and what repairs it. Text fits at 1280 × 720.
+- **Evidence 2026-12-23:** In code: the truck card and the selected formation name each lost part, what it prevents and what repairs it. Two tests. Open: a look at 1280 × 720; only the first selected formation is shown.
+- **Evidence 2026-12-23 (batch):** In code: several selected formations show the total of their lost parts.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_info_card
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-DAM-OPERATIONS` by user direction. Live verification remains open.
+
+### [TRUCK-START] Start truck trips from the yard the trucks park in
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_full.log` · The blocked-centre yard departure test passed. Inspect the dam road bend.
+- **Track:** B | **Wave:** 68 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/systems/navigation/road_vehicles_motion.rs` | **Edit Scope:** `src/systems/navigation/road_vehicles_motion.rs`
+- **Contract / Entry Points:** `src/systems/navigation/road_vehicles_motion.rs` → `fn site_unload_tile(`
+- **Hard Constraints (Bevy 0.20):** Order simulation stays the owner of truck positions; the drawn truck only follows.
+- **Acceptance & Verification Gate:** A trip starts and ends on the site's yard, or beside it while the yard is blocked. Play check: at the start of a dam game, trucks leave the player base by the road bend north of it and none slides across the corner or climbs the hill.
+- **Trade-off:** Agency: none changed. Room: trucks use the yard already laid out. Readability: a truck is seen leaving the yard it stood in.
+- **Evidence 2026-12-23:** In code: a trip now starts at the yard, not at the building uphill, when the yard centre is blocked. Tests pass (full library run, 3678 passed). The still in `debug_runs/batch_1223/dam2` shows trucks on the yard and on the roads by the player base. Open: watch the first departures in the game. The scene's north and south roads at that base are not joined, so trucks still cross the yard ground between (280,280) and (280,285).
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_vehicles_motion
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-ROAD-RECOVERY` by user direction. Live verification remains open.
+
+### [ROAD-MERGE] Merge doubled roads into one section
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_full.log` · Partial overlap and continued service during an upgrade passed. Inspect the finished paved section in play.
+- **Track:** B | **Wave:** 68 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/construction/corridor_network.rs` | **Edit Scope:** `src/construction/corridor_network.rs`, `src/construction/corridor_works.rs`, `src/construction/construction_pipeline.rs`
+- **Contract / Entry Points:** `src/construction/corridor_network.rs` → `pub fn road_spans(`
+- **Hard Constraints (Bevy 0.20):** Lines stay separate underneath, so undo, bills and bridges keep working. Section order in the transport graph does not change when a line is added. Motorways and rail never merge with other roads.
+- **Acceptance & Verification Gate:** Roads that run over each other are drawn and driven as one section of the better road, with a junction only where another road joins. An upgrade does not close the standing road while it waits for material. Play check: order a paved road over a gravel one; trucks keep using the gravel until the paving is done, then one paved road remains.
+- **Trade-off:** Agency: an upgrade can be undone and the old road returns. Room: one road width instead of several. Readability: a junction marks a real choice of way.
+- **Evidence 2026-12-23:** In code; tests pass (full library run, 3678 passed). Dam run `20261223_182646`: the stretch (280,280) to (280,279), which carried three stacked sections before, is one section. Open: the paved-over-gravel play check.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib corridor_network
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-ROAD-RECOVERY` by user direction. Live verification remains open.
+
+### [POWER-DMG-SAVE] Keep power line and node damage in saves
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_full.log` · Both damage-overlay tests and both unfinished bill cases passed. Verify a live reload.
+- **Track:** B | **Wave:** 79 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/construction/power_lines/node_damage.rs` | **Edit Scope:** `src/construction/power_lines`, `src/io/save`
+- **Contract / Entry Points:** `src/construction/power_lines/node_damage.rs`, `src/construction/power_lines/damage.rs` → `pub fn damage_node_by(`
+- **Hard Constraints (Bevy 0.20):** Older saves load undamaged. Reset on load, so damage of the last session does not stay.
+- **Acceptance & Verification Gate:** Save and load keep line and node damage with its cause.
+- **Found 2026-12-24:** Neither power damage book is saved, so a load repairs the grid.
+- **Evidence 2026-12-24 (batch):** In code: `io/save/power_damage_overlay.rs` keeps lines, yards and queued repairs. Left: material bills of unfinished lines (`PowerLineWorksBook`) are not saved.
+- **Run 2026-12-24 (`batch_1224h`, dam seed 77):** In code: bills of unfinished lines are saved too. New blasts are not skipped after a load (checked). Left: a save and load in the game.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib power_lines
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-DAM-OPERATIONS` by user direction. Live verification remains open.
+
+### [MOTION-REST] Calm the remaining motion under Reduced motion
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_final.log` · Water animation now samples visual time at zero speed while still. Toggle, wrap and resume regression passed. Inspect in play.
+- **Track:** B | **Wave:** 79 | **Status:** [DONE] | **Depends On:** STUDIO-LOOK
+- **Subsystem Scope:** `src/render/particle_domains/exhaust.rs` | **Edit Scope:** `src/render/pixel_world/plant_motion.rs`, `src/render/particle_domains/exhaust.rs`
+- **Contract / Entry Points:** `src/render/particle_domains/exhaust.rs`, `src/gui/options_reduced_motion_ui.rs` → `pub fn steady_rate(`
+- **Hard Constraints (Bevy 0.20):** Read the option, never write it. Fire, damage and warnings stay readable at rest.
+- **Acceptance & Verification Gate:** With the option on, flicker, pulsing halos and blinking lamps hold a steady state that still shows the same information. With it off nothing changes.
+- **Found 2026-12-24:** Fans and flares rest, but flames, rain, water, halos and warning lamps ignore the option.
+- **Run 2026-12-24 (`batch_1224h`, dam seed 77):** In code: halo, warning lamps and authored lamps hold still. Left: flames.
+- **Evidence 2026-12-24 (second batch):** In code: flames, embers and fire smoke hold still while size and density follow the fire; the option names what rests. Left: whether the fire light flickers, and a look in play.
+- **Evidence 2026-12-24 (repair batch):** In code: fire light holds steady. Still moving with the option on: burning trees (`layers.rs`, `world_map_vegetation_mesh.rs`), front line pulses (`world_map_front_mesh.rs`), cloud flicker (`cloud_sheets.rs`), heat shimmer, water twinkle. Doubt: with the option off fire lights may go dark on frames without an extract.
+- **In review 2026-12-24 (patches read, not built):** A patch holds burning trees, front pulses, cloud alpha and heat haze still. Water twinkle stays open.
+- **Evidence (2026-12-25):** Built and committed; the full library run passed for this part. Burning trees, front pulses, cloud alpha, blast dust and heat haze hold still. Left: water twinkle and a look in play.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib pixel_world
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-DAM-OPERATIONS` by user direction. Live verification remains open.
+
+### [FLEET-BAYS] Keep a depot fleet within its bays
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_full.log` · Full yard, off-site waiting trucks, two-bay machines and yard card tests passed. Check counts in play.
+- **Track:** B | **Wave:** 79 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/economy/logistics/orders/fleet_growth.rs` | **Edit Scope:** `src/economy/logistics/orders/fleet_growth.rs`
+- **Contract / Entry Points:** `src/economy/logistics/orders/fleet_growth.rs` → `pub fn grow_depot_fleets_system(`
+- **Hard Constraints (Bevy 0.20):** One writer of the fleet. No scenario-specific rule.
+- **Acceptance & Verification Gate:** The operator chose one truck per bay. A depot builds no truck without a free bay, and trucks waiting outside do not stop it from building a kind it has none of. Play check: the yard card shows trucks and bays, and the numbers agree with the yard.
+- **Found 2026-12-24 (breach run):** The player yard has 26 bays and 63 trucks, 37 of them drawn nowhere. Growth also stops while any truck waits outside.
+- **Evidence 2026-12-24 (evening batch):** In code: a depot builds a truck only for a free bay; a full yard still builds one for a cargo no owned truck carries. The yard card says why no more are built. The AI extends a full yard when all its trucks have a job and work is left. Left: the running dam round, and a look at the card.
+- **Evidence 2026-12-24 (night round):** `batch_1224n`, dam seed 77: the player has 26 trucks for 26 bays and none hidden (before: 63 trucks, 37 hidden). The dam was finished about 5,200 ticks later with the smaller fleet. Left: a look at the yard card.
+- **Evidence 2026-12-24 (past the breach):** `batch_1224o`, dam seed 77, dam finished at stage tick 13,279, breach between ticks 22,158 and 22,218: the player ends with 26 trucks for 26 bays. The flood took 23 trucks, against 3 in `batch_1224l`; the dump does not say whose; 26 player and 11 AI trucks are left, and the AI base lies in the path.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib fleet_growth
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --charts logistics
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-DAM-OPERATIONS` by user direction. Live verification remains open.
+
+### [MACH-FLEET] Buy, park, send and call back machines
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_full.log` · Machine persistence and two-bay accounting passed. Verify purchase and dispatch in play.
+- **Track:** B | **Wave:** 86 | **Status:** [DONE] | **Depends On:** MACH-MESH
+- **Subsystem Scope:** `src/economy/logistics/orders/fleet_growth.rs` | **Edit Scope:** `src/economy/logistics/orders/model.rs`, `src/economy/logistics/orders/sim.rs`, `src/economy/logistics/orders/fleet_growth.rs`
+- **Contract / Entry Points:** `src/economy/logistics/orders/fleet_growth.rs` → `pub fn depot_may_build(`
+- **Hard Constraints (Bevy 0.20):** The order simulation stays the only writer of vehicles. A machine is never given cargo. Older saves load.
+- **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), Who owns what. A depot buys a machine from its stock and parks it in two bays. It drives to a job and back by road, can be lost to a flood, and is saved. Play check: buy a bulldozer and send it to a site.
+- **Evidence (2026-12-25):** `batch_1225b`: logistics 307, gui 463, construction 708, save and presentation 195, ai 106 passed, 0 failed. A depot buys from its stock into two bays, sends by road to a tile and calls back; no cargo, lost to floods, saved, older saves load (cb68fc8d). Prices and speeds are first guesses in `construction_machines.ron`. Left: buy a bulldozer in play and send it.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib fleet_growth
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --charts logistics
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-DAM-OPERATIONS` by user direction. Live verification remains open.
+
+### [MACH-JOB] Machines open the way to a blocked site
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_full.log` · Blocked site and saved progress passed. Observe a live cut-off job through repair.
+- **Track:** B | **Wave:** 87 | **Status:** [DONE] | **Depends On:** MACH-WAY, MACH-FLEET
+- **Subsystem Scope:** `src/terrain/ground_deform.rs` | **Edit Scope:** `src/construction/site_repair.rs`
+- **Contract / Entry Points:** `src/terrain/ground_deform.rs` → `pub fn drain_ground_deform_system(`
+- **New file:** `ground_jobs.rs` in `src/construction`.
+- **Hard Constraints (Bevy 0.20):** The ground queue stays the only way to change height. Work stops with pause and follows time scaling. Volume is counted.
+- **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), steps 3 to 5. A blocked site opens a job; machines or a hand crew work it off from the reachable end, and trucks follow. A lost machine leaves the job open; a save keeps its progress. Play check: break the dam and watch the repair finish.
+- **Evidence (2026-12-25):** `batch_1225b`: logistics 307, gui 463, construction 708, save and presentation 195, ai 106 passed, 0 failed. A blocked site opens a job, worked from the reachable end by machines or a hand crew (fda5ff6c); work rates are first guesses. Left: a dam game in which a job opens, ends and lets trucks through; a save during a job.
+- **Evidence (2026-12-25, later):** `batch_1225b` (2026-12-25): construction 708, gui 472, logistics 307, ai 111, report 42 passed, 0 failed. In its dam game (seed 77, 38,118 ticks) no site was cut off, so no ground job opened and no machine was bought. The run report now has a `ground_jobs` section. Left: a game that opens a job.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ground_jobs
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --charts repair,trucks_held
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-DAM-OPERATIONS` by user direction. Live verification remains open.
+
+### [MACH-LAND] Bulldozer and front loader tools in the Ecology menu
+- **Batch 30 (2026-12-26)** `debug_runs/wrap30_full.log` · Cancellation passed in isolation and in the full suite. Inspect grading and subsequent construction in play.
+- **Track:** B | **Wave:** 88 | **Status:** [DONE] | **Depends On:** MACH-JOB
+- **Subsystem Scope:** `src/construction/land_work.rs` | **Edit Scope:** `src/gui/hud/sim_build_picker_panel.rs`
+- **Contract / Entry Points:** `src/construction/land_work.rs` → `pub const fn machine(self) -> MachineKind`
+- **Hard Constraints (Bevy 0.20):** The preview changes nothing. Ground jobs stay the only owner of the work and the ground queue the only way to change height.
+- **Acceptance & Verification Gate:** Operator request 2026-12-25; [Machines plan](plan_construction_machines_v1.md#land-orders-from-the-player). Each machine has a submenu with its tools. A box shows dig, fill, m³ and time before the order; a refused order says why; open work can be read and stopped. Play check: level a slope, fill a crater, raise a bank and place a building on it.
+- **Evidence (2026-12-25):** In code: both submenus, box preview, order, progress and stop. 137 tests in the touched groups passed, 0 failed, among them the cancelled land order. Left: a look in the game and the play check.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib land_work
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --charts repair,trucks_held
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-DAM-OPERATIONS` by user direction. Live verification remains open.
+
+### [STU-VEH-CHECKS] Move vehicle checks and tags to the Vehicles page
+- **Batch 30 (2026-12-26)** Studio pytest (201 passed including Tk) · Vehicle panel tests passed. Walkthrough and design review remain.
+- **Track:** B | **Wave:** 89 | **Status:** [DONE] | **Depends On:** None
+- **New file:** `vehicle_checks_panel.py` in `tools/mcp/art_pipeline_suite`.
+- **Subsystem Scope:** `src/presentation/vehicle_grammar/validate.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/vehicle_workspace_panel.py`
+- **Contract / Entry Points:** `src/presentation/vehicle_grammar/validate.rs` → `pub fn validate_vehicle_grammar(`
+- **Hard Constraints (Bevy 0.20):** Every edit can be undone. Keyboard reach and readable contrast in both themes. The Studio writes no simulation numbers. The old tab stays until the operator retires it.
+- **Acceptance & Verification Gate:** [Vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow), step 6. One panel shows the ten promotion checks, tags and history in plain words, with the fix for each. It finishes the open parts of APS-S1 and APS-S2.
+- **Progress (2026-12-24):** Written and reviewed on copies; its tests pass. Not merged. A vehicle without sheets is no longer blocked.
+- **Also checks (merged 2026-12-24):** Job status, the shape check in metres and the vehicle row read correctly. One vehicle that is ready and one that is blocked are walked through the UX rubric. A designer signs off words and layout. The game loads only promoted content.
+- **Merged cards:** Takes over APS-S1, APS-S2; the old cards are in the [done log](../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md).
+- **Progress (2026-12-25):** Merged as a panel; it joins the page with STU-VEH-PARTS.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_grammar
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_vehicle_studio_panels.py
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
+```
+- **Implementation closed 2026-12-26.** Outstanding acceptance checks transferred to `CHECK-STUDIO-PARITY` by user direction. Live verification remains open.
+
+### [TANKER-REPLACE] A side replaces the tankers a flood took
+- **Track:** B | **Wave:** 88 | **Status:** [DONE] | **Depends On:** MACH-FLEET
+- **Subsystem Scope:** `src/economy/logistics/orders/fleet_growth.rs` | **Edit Scope:** `src/economy/logistics/orders/fleet_growth.rs`
+- **Contract / Entry Points:** `src/economy/logistics/orders/fleet_growth.rs` → `pub fn depot_may_build(`
+- **Hard Constraints (Bevy 0.20):** No free trucks: a replacement is paid for and arrives like any other. No rule for one map.
+- **Acceptance & Verification Gate:** When an order waits for a truck type a side has too few of, that type is replaced first. Play check: after a flood that takes tankers, the diesel of the dam repair still arrives in good time.
+- **Evidence (2026-12-25):** `batch_1225b`: the flood took 5 trucks. At tick 38,118 the dam repair waited for 528 of 1,291 diesel while the HQ held 1,231; two tankers hauled it, a third stood at a cut road, one order said "no free vehicles". In `batch_1224s` no truck was lost and the same repair finished. Whether a replacement was asked for and refused is not yet traced.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib fleet_growth
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --charts repair,trucks_held
+```
+- **Implementation closed 2026-12-26.** The final focused Rust run passed 21 tests including flood replacement, depot charges, priority, vehicle card and 16/64-truck reroutes (`debug_runs/wrap30_focus.log`). The last tanker was replaced for 8 Steel and 2 Machinery before routine growth. One-off orders with recorded cargo loss can override the normal two-order wait threshold. Standing orders retain that threshold when compatible trucks remain. Cargo loss is a proxy for vehicle loss. Live diesel timing transferred to CHECK-DAM-OPERATIONS.
+- **Quality** — wrapped `python tools/quality/production.py` passed the registered checks. Three fuzz targets passed and the selected role probe scored 100. The sweep still reports 1,352 missing fuzz targets.

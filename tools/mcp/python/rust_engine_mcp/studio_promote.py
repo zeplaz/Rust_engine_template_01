@@ -882,7 +882,8 @@ def install_report(export: str | Path, catalog_id: str, *, variant: str | None =
     if destination.exists() or destination.is_symlink():
         raise FileExistsError(f"Studio package already exists at {destination}")
     if variant is not None:
-        _write_revision(data, catalog_id, package_id, 1, "", "", None, None, display_name=display_name)
+        revision = _write_revision(data, catalog_id, package_id, 1, "", "", None, None, display_name=display_name)
+        check = revision["check"]
     else:
         with tempfile.TemporaryDirectory(prefix=".promote_", dir=parent) as staging:
             package = Path(staging)/package_id
@@ -891,16 +892,13 @@ def install_report(export: str | Path, catalog_id: str, *, variant: str | None =
                 shutil.copyfile(path, package/path.name)
             (package/data["layout_name"]).write_text(json.dumps(data["layout"], indent=2), encoding="utf-8")
             write_frontage(data["layout"], package)
-            _require_game_check(package)
+            check = _require_game_check(package)
             _rename(package, destination)
     catalog_tiles = data["catalog_tiles"]
-    check_dir = destination
-    if not (check_dir / "building_bays.json").is_file():
-        check_dir = destination / "rev_1"
     return dict(package=destination,
                 studio_tags=update_catalog_tags(data["row_path"], data["shares"]) if variant is None else None,
                 extent=extent_mod.promotion_summary(data["extent"], data["notes"]), limits=data["limits"],
-                check=studio_package_check(check_dir),
+                check=check,
                 catalog_tiles=catalog_tiles,
                 fits_catalog=None if catalog_tiles is None else catalog_tiles == list(data["extent"].tiles),
                 instance_ids=data["instance_ids"],

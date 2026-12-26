@@ -463,14 +463,30 @@ fn active_closure_motion(city: Option<bool>) {
     // Read the presentation proxy after sync and its wall-time glide system, not the sim pose alone.
     let assert_proxy = |app: &mut App| {
         let world = app.world_mut();
-        let mut query = world.query::<(&TruckMotionLeg, &Waypoints)>();
-        for (leg, wp) in query.iter(world) {
-            let idx = ids.iter().position(|id| *id == leg.vehicle_id).unwrap();
-            let (pose, _) = crate::systems::navigation::point_along_polyline(
-                &wp.points, leg.draw_fraction,
-            ).expect("held proxy geometry");
-            assert!(pose.distance(before[idx]) < 0.01, "held proxy drift: {pose:?} vs {:?}", before[idx]);
+        let registry = world.resource::<LogisticsSiteRegistry>();
+        let sim = &world.resource::<LogisticsOrderSimRes>().sim;
+        let snap = build_snapshot(sim, &registry.meta, &registry.travel);
+        assert_eq!(snap.vehicles.len(), ids.len());
+        assert!(!snap.orders.is_empty() && snap.orders.iter().all(|o| o.next_eta_ticks.is_none()));
+        for row in &snap.vehicles {
+            let idx = ids.iter().position(|id| *id == row.id).unwrap();
+            assert!(row.road_held && !row.unknown_legacy_held);
+            assert_eq!(row.confirmed_pose_m, Some(before[idx].to_array()));
         }
+        let mut query = world.query::<(&TruckMotionLeg, &Waypoints)>();
+        let mut seen = std::collections::BTreeSet::new();
+        for (leg, wp) in query.iter(world) {
+            assert!(seen.insert(leg.vehicle_id), "duplicate truck proxy");
+            let idx = ids.iter().position(|id| *id == leg.vehicle_id).unwrap();
+            // Truck view samples shown_fraction after the glide, independently of the cursor.
+            for (layer, fraction) in [("confirmed", leg.draw_fraction), ("shown", leg.shown_fraction)] {
+                let (pose, _) = crate::systems::navigation::point_along_polyline(
+                    &wp.points, fraction,
+                ).expect("held proxy geometry");
+                assert!(pose.distance(before[idx]) < 0.01, "held {layer} drift: {pose:?} vs {:?}", before[idx]);
+            }
+        }
+        assert_eq!(seen.len(), ids.len(), "missing held truck proxy");
     };
     assert_proxy(&mut app);
     while ticks < 160 {
@@ -611,6 +627,8 @@ fn road_lab_exact_pose_suffix_recovery_distinct_fleet() {
         let mut previous = before;
         let mut accepted = std::collections::BTreeSet::new();
         let mut peak_work = 0;
+        let mut max_step_m = 0.0_f32;
+        let mut suffix_publications = 0;
         for _ in 0..3000 {
             let published = app.world().resource::<SiteLegRouteBook>().revision;
             let cleared = app.world().resource::<SiteLegRouteBook>().suffix_clearance.clone();
@@ -623,6 +641,7 @@ fn road_lab_exact_pose_suffix_recovery_distinct_fleet() {
                 .filter(|(id, c)| c.revision <= published && cleared.get(id) != Some(c))
                 .count() as u64;
             let work = book.revision - published + revalidated;
+            suffix_publications += book.suffix_results.values().filter(|r| r.revision > published).count();
             assert!(work <= 4, "planner did {work} items in one frame for {fleet} trucks");
             peak_work = peak_work.max(work);
             let sim = &app.world().resource::<LogisticsOrderSimRes>().sim;
@@ -630,7 +649,9 @@ fn road_lab_exact_pose_suffix_recovery_distinct_fleet() {
                 let v = &sim.vehicles[id];
                 if let Some(trip) = &v.road_trip {
                     let pose = Vec2::from_array(trip.confirmed_pose_m());
-                    assert!(pose.distance(previous[i]) <= v.speed_mps + 0.02, "suffix jumped for {id:?}");
+                    let step_m = pose.distance(previous[i]);
+                    max_step_m = max_step_m.max(step_m);
+                    assert!(step_m <= v.speed_mps + 0.02, "suffix jumped for {id:?}");
                     previous[i] = pose;
                     if trip.is_suffix { accepted.insert(*id); }
                     if (30.0..35.0).contains(&(pose.x / TILE_METRES_GAMEPLAY)) {
@@ -641,6 +662,7 @@ fn road_lab_exact_pose_suffix_recovery_distinct_fleet() {
             if awaiting_delivery(&app) == fleet as u32 * 10 { break; }
         }
         assert!(peak_work > 0, "recovery must be visible in published planner work");
+        println!("fleet={fleet} suffix_publications={suffix_publications} peak_planner_items={peak_work} max_step_m={max_step_m:.3}");
         assert_eq!(accepted.len(), fleet, "all distinct vehicles require validated recovery");
         assert_eq!(awaiting_delivery(&app), fleet as u32 * 10);
         assert_eq!(app.world().resource::<LogisticsOrderSimRes>().sim.stock.get(SITE, &cement()).inbound, 0);

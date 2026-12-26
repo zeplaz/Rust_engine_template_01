@@ -235,8 +235,10 @@ def main() -> int:
     for s in st:
         print(f"  tick={s.get('tick', 'unknown')} {s.get('stage'):<16} {service_evidence(s)}")
         print(f"    plants(type,island,owners,disp)={owners_of_plant_islands(s)}")
-        for line in site_lines(s):
-            print(f"    not_served {line}")
+        # A later final snapshot cannot establish which sites had service at P4.
+        recovery = s.get("stage") == "P4AiRecover"
+        for line in site_lines(s, include_served=recovery):
+            print(f"    {'eligible' if recovery else 'not_served'} {line}")
     if d.get("power_flow"):
         print(f"  final {service_evidence(d['power_flow'])}")
         for line in site_lines(d["power_flow"], include_served=True):

@@ -1026,7 +1026,7 @@ mod tests {
 
     /// Burns one equal-density plot through the production overlay tick (1 s sim steps, still dry
     /// weather, flat ground) from a lit 3x3 centre, and counts the other cells that ever caught.
-    fn cells_caught_in_plot(moisture: f32) -> usize {
+    fn cells_caught_in_plot(moisture: f32, steps: usize) -> (usize, usize) {
         use crate::systems::chunk_environment_persist::{
             ChunkEnvironmentDirty, ChunkEnvironmentPersistHooks,
         };
@@ -1087,7 +1087,7 @@ mod tests {
             .id();
 
         let mut caught = vec![false; n];
-        for _ in 0..30 {
+        for _ in 0..steps {
             app.world_mut().resource_mut::<SimStepClock>().steps += 1;
             app.update();
             let heat = &app.world().get::<ChunkFireOverlay>(plot).expect("overlay").heat;
@@ -1095,19 +1095,37 @@ mod tests {
                 *c |= h >= SPREAD_HEAT_MIN;
             }
         }
-        caught.iter().zip(&seeded).filter(|&(&c, &s)| c && !s).count()
+        let spread = caught.iter().zip(&seeded).filter(|&(&c, &s)| c && !s).count();
+        let remaining = app.world().get::<ChunkFireOverlay>(plot).expect("overlay")
+            .heat.iter().filter(|&&h| h >= SPREAD_HEAT_MIN).count();
+        (spread, remaining)
     }
 
     #[test]
     fn woodland_plots_spread_when_dry_crawl_when_moderate_and_die_when_moist() {
-        let dry = cells_caught_in_plot(0.14);
-        let moderate = cells_caught_in_plot(0.38);
-        let moist = cells_caught_in_plot(0.55);
+        use crate::scenario::dam_flood::{DamValleyFixture, DAM_VALLEY_FIXTURE_REL};
+
+        let text = std::fs::read_to_string(DAM_VALLEY_FIXTURE_REL).expect("authored dam valley");
+        let fixture: DamValleyFixture = ron::from_str(&text).expect("valid dam valley");
+        let moisture = |id: &str| {
+            let mut plots = fixture.woodland_fire_plots.iter().filter(|p| p.id == id);
+            let plot = plots.next().unwrap_or_else(|| panic!("missing {id} plot"));
+            assert!(plots.next().is_none(), "duplicate {id} plot");
+            plot.moisture
+        };
+        let (dry, _) = cells_caught_in_plot(moisture("dry"), 30);
+        let (moderate, _) = cells_caught_in_plot(moisture("moderate"), 30);
+        let (moist, _) = cells_caught_in_plot(moisture("moist"), 30);
+        // No spread at 30 s alone cannot distinguish a dying fire from a sustained ignition.
+        let (late_spread, active) = cells_caught_in_plot(moisture("moist"), 360);
+        println!("New cells at 30 s: dry={dry}, moderate={moderate}, moist={moist}. Moist at 360 s: new={late_spread}, active={active}");
         assert!(dry > 200, "dry plot should run, caught {dry}");
         assert!(
             moderate > 0 && moderate < dry / 4,
             "moderate plot should advance slowly, caught {moderate} (dry {dry})"
         );
         assert_eq!(moist, 0, "moist plot should not spread");
+        assert_eq!(late_spread, 0, "moist plot should not spread after the initial window");
+        assert_eq!(active, 0, "the lit centre of the moist plot should die out");
     }
 }

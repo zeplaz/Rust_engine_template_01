@@ -705,12 +705,19 @@ pub fn sync_road_lamp_card_text_system(
 /// is open.
 pub fn sync_road_lamp_controls_system(
     lamps: Res<HudRoadLampReport>,
-    pickers: Query<&Node, With<RoadLampStylePicker>>,
+    mut pickers: Query<&mut Node, With<RoadLampStylePicker>>,
     mut buttons: Query<(&RoadLampCardButton, &mut UiButton), Without<RoadLampStyleSwatch>>,
     mut swatches: Query<(&RoadLampStyleSwatch, &mut UiButton), Without<RoadLampCardButton>>,
 ) {
-    let open = pickers.iter().any(|n| n.display != Display::None);
     let none = lamps.edge.is_none();
+    let unavailable = none || lamps.removed;
+    let mut open = false;
+    for mut picker in &mut pickers {
+        if unavailable && picker.display != Display::None {
+            picker.display = Display::None;
+        }
+        open |= picker.display != Display::None;
+    }
     for (which, mut b) in &mut buttons {
         let (selected, disabled) = match which {
             RoadLampCardButton::PickStyle => (open, none || lamps.removed),
@@ -722,7 +729,7 @@ pub fn sync_road_lamp_controls_system(
         b.set(selected, disabled);
     }
     for (swatch, mut b) in &mut swatches {
-        b.set(lamps.style.as_deref() == Some(swatch.0.as_str()), none);
+        b.set(lamps.style.as_deref() == Some(swatch.0.as_str()), unavailable);
     }
 }
 
@@ -765,7 +772,7 @@ pub fn road_lamp_card_button_system(
         }
     }
     for (interaction, swatch, state) in &swatches {
-        if ui_button_fired(interaction, state) {
+        if !lamps.removed && ui_button_fired(interaction, state) {
             queue.push(StreetLampStroke::SetStyle { edge, style: swatch.0.clone() });
             set_picker(false);
         }
@@ -781,6 +788,25 @@ mod tests {
     use crate::infrastructure::RoadTier;
 
     const KIND: CorridorKind = CorridorKind::Road { tier: RoadTier::Paved, lanes: 2 };
+
+    #[test]
+    fn stripping_an_open_lamp_run_closes_the_picker_and_keeps_restore_available() {
+        let mut app = App::new();
+        app.insert_resource(HudRoadLampReport { edge: Some(7), removed: true, ..default() })
+            .add_systems(Update, sync_road_lamp_controls_system);
+        let picker = app.world_mut().spawn((RoadLampStylePicker, Node { display: Display::Flex, ..default() })).id();
+        let button = || UiButton::new(UiButtonVariant::Normal);
+        let swatch = app.world_mut().spawn((RoadLampStyleSwatch("test".into()), button())).id();
+        let restore = app.world_mut().spawn((RoadLampCardButton::Restore, button())).id();
+        app.update();
+        assert_eq!(app.world().get::<Node>(picker).unwrap().display, Display::None);
+        assert!(app.world().get::<UiButton>(swatch).unwrap().disabled);
+        assert!(!app.world().get::<UiButton>(restore).unwrap().disabled);
+        app.world_mut().resource_mut::<HudRoadLampReport>().removed = false;
+        app.update();
+        assert!(!app.world().get::<UiButton>(swatch).unwrap().disabled);
+        assert_eq!(app.world().get::<Node>(picker).unwrap().display, Display::None);
+    }
 
     /// A paved road of `owner` along z 10 with a bridge over x 13.5 → 27, its card open on the deck.
     fn card(owner: u8, fallen: bool) -> App {

@@ -10,6 +10,7 @@ Status words: **Shipped** · **In code** (waits for a play check) · **Proposed*
 
 | Keyword | Status | Read this | Code owner | Tickets |
 |:---|:---|:---|:---|:---|
+| Shared play checks for implementation batch 30 | Open | [Wave 94](coder_todos_v1.md#wave-94) | Logistics, construction, Studio | CHECK-ROAD-RECOVERY, CHECK-DAM-OPERATIONS, CHECK-STUDIO-PARITY |
 | Fuzzing, duplication, clone detection, mutation testing | In code | [Production rounds](../../tools/quality/README.md) | tools/quality, tools/sim_review/playcheck.py | Test tooling |
 | Instant pickup, Road Lab charts and HTML review | Verification pending | [Five priorities and report checks](handoff/instant_next_v1.md) | tools/sim_review/road_lab_scale.mjs | PG-20-EVIDENCE, ROADLAB-ACTIVE-ROUTE, PERF-WINDOWS, STU-SLOT-PY, ROADLAB-ORDER-SCALE |
 | Bridges look janky, cannot be crossed, bridge rework, deck, approach, abutment | Planning | [Board ticket](coder_todos_v1.md#wave-57) | `src/construction/bridges.rs` | BRIDGE-REWORK |

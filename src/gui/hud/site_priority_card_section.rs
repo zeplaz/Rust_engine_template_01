@@ -42,8 +42,11 @@ pub fn site_priority_name(p: u8) -> &'static str {
 /// Readout under the bar.
 #[must_use]
 pub fn site_priority_line(snap: &LogisticsOrdersSnapshot, site: SiteId) -> String {
-    let p = snap.site(site).map_or(SITE_PRIORITY_DEFAULT, |s| s.priority);
-    let waiting = receiving_sites(snap);
+    let Some(row) = snap.site(site) else {
+        return "Delivery priority unavailable".to_owned();
+    };
+    let p = row.priority;
+    let waiting = receiving_sites(snap, row.owner);
     let tail = if waiting.iter().any(|s| s.id == site) {
         format!(
             "about {:.0}% of trucks among {} waiting",

@@ -264,6 +264,31 @@ fn water_anim_clock_caps_fast_forward_and_stops_on_pause() {
 }
 
 #[test]
+fn water_anim_clock_rests_and_resumes_without_catching_up() {
+    use crate::gui::ReducedMotionSettings;
+    use crate::systems::sim_control::SimVisualTime;
+    let mut app = bevy::prelude::App::new();
+    let mut time = Time::<Real>::default();
+    time.advance_by(std::time::Duration::from_secs(1));
+    app.insert_resource(time)
+        .init_resource::<WaterAnimClock>()
+        .add_systems(bevy::prelude::Update, advance_water_anim_clock);
+    for (secs, enabled, expected) in [
+        (1.0, false, 0.0),
+        (2.0, false, 1.0),
+        (90.0, true, 1.0),
+        (0.0, true, 1.0),
+        (30.0, true, 1.0),
+        (30.5, false, 1.5),
+    ] {
+        app.insert_resource(SimVisualTime { secs })
+            .insert_resource(ReducedMotionSettings { enabled });
+        app.update();
+        assert_eq!(app.world().resource::<WaterAnimClock>().secs, expected);
+    }
+}
+
+#[test]
 fn sheet_and_minimap_share_the_wet_depth() {
     // The 8-bit sqrt code the sheet starts drawing at lands within a code of WET_DEPTH_M.
     let code = (WET_R * 255.0).ceil() / 255.0;

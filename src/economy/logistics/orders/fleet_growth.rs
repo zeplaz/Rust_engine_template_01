@@ -163,7 +163,8 @@ pub fn saturated_recipe<'a>(
 
 /// The recipes worth building for `owner`, most wanted first, among classes whose fleet is at least `busy_fraction` busy:
 /// one with orders waiting for a vehicle (at least `min_waiting_orders`) or short demands that
-/// lack trucks ([`demand_vehicle_deficit`]). Front (`High`+) shortage first, then most wanted.
+/// lack trucks ([`demand_vehicle_deficit`]). Restore missing service first, then front
+/// (`High`+) shortage, then most wanted.
 #[must_use]
 pub fn saturated_recipes<'a>(
     policy: &'a FleetGrowthPolicy,
@@ -172,11 +173,22 @@ pub fn saturated_recipes<'a>(
     registry: Option<&CargoKindRegistry>,
 ) -> Vec<&'a VehicleRecipe> {
     let mut waiting: BTreeMap<u8, u32> = BTreeMap::new();
+    let mut replacement = 0u8;
     for o in snap.orders.iter().filter(|o| o.owner == owner) {
-        if o.status == OrderStatus::Waiting(WaitReason::NoVehicles) {
-            *waiting
-                .entry(cargo_class_bit(registry, o.cargo.as_str()))
-                .or_default() += 1;
+        let OrderStatus::Waiting(reason @ (WaitReason::NoVehicles | WaitReason::NoCompatibleVehicle)) = o.status else {
+            continue;
+        };
+        let bit = cargo_class_bit(registry, &o.cargo);
+        if reason == WaitReason::NoVehicles {
+            *waiting.entry(bit).or_default() += 1;
+        }
+        // Losing the last carrier changes the wait reason. A run that lost its load may
+        // also be stranded while the surviving trucks work other orders. A standing
+        // line's lifetime loss count is not evidence of a shortage on its current trip.
+        if (reason == WaitReason::NoCompatibleVehicle || (!o.standing && o.lost > 0))
+            && ![o.source, o.sink].iter().all(|&id| snap.site(id).is_some_and(|s| s.role == SiteRole::Yard))
+        {
+            replacement |= bit;
         }
     }
     let deficit = demand_vehicle_deficit(snap, owner, registry);
@@ -192,7 +204,8 @@ pub fn saturated_recipes<'a>(
                 .iter()
                 .filter(|(bit, _)| r.class_mask.0 & **bit != 0)
                 .fold((0, 0), |(a, h), (_, (s, sh))| (a + s, h + sh));
-            if wait < policy.min_waiting_orders.max(1) && short == 0 {
+            let replace = replacement & r.class_mask.0 != 0;
+            if !replace && wait < policy.min_waiting_orders.max(1) && short == 0 {
                 return None;
             }
             let (total, busy) = snap
@@ -201,7 +214,7 @@ pub fn saturated_recipes<'a>(
                 .filter(|v| v.owner == owner && v.class_mask == r.class_mask)
                 .fold((0u32, 0u32), |(t, b), v| (t + 1, b + u32::from(v.order.is_some())));
             let saturated = total == 0 || busy as f32 >= policy.busy_fraction * total as f32;
-            saturated.then_some(((short_high, wait + short), r))
+            saturated.then_some(((replace, short_high, wait + short), r))
         })
         .collect();
     // Stable, then reversed: of two equally wanted the later recipe comes first.
@@ -587,9 +600,8 @@ mod tests {
     }
 
     /// The depot's one bay is taken by a box truck, a tanker is based at each of `tankers`, and
-    /// (`run`) Diesel waits at the depot for another site. Returns what is built at once and after
-    /// [`CUT_OFF_TICKS`].
-    fn built_for_tankers(tankers: &[SiteId], run: bool) -> [Option<CargoClassMask>; 2] {
+    /// (`run`) Diesel waits at the depot for another site.
+    fn tanker_depot(tankers: &[SiteId], run: bool) -> App {
         let mut sim = LogisticsOrderSimRes::default();
         for site in [HOME, SiteId(3), SiteId(9)] {
             let _ = sim.sim.apply(LogisticsOrderCommand::RegisterSite { site, name: "Site".into() });
@@ -647,6 +659,11 @@ mod tests {
         let mut yard = DepotYard::over(&[IVec2::new(10, 10), IVec2::new(14, 12)]).expect("yard");
         yard.bays.truncate(1);
         app.world_mut().spawn((LogisticsOrderSiteId(HOME), yard));
+        app
+    }
+
+    fn built_for_tankers(tankers: &[SiteId], run: bool) -> [Option<CargoClassMask>; 2] {
+        let mut app = tanker_depot(tankers, run);
         [0, CUT_OFF_TICKS].map(|later| {
             app.world_mut().resource_mut::<LogisticsOrdersSnapshotRes>().0.tick += later;
             app.update();
@@ -657,6 +674,60 @@ mod tests {
             });
             class
         })
+    }
+
+    #[test]
+    fn flood_replaces_the_last_tanker_before_routine_growth_and_charges_the_depot() {
+        use crate::economy::logistics::orders::vehicle_flood::FloodEffect;
+        let mut app = tanker_depot(&[HOME], true);
+        let mut snap = {
+            let mut res = app.world_mut().resource_mut::<LogisticsOrderSimRes>();
+            let sim = &mut res.sim;
+            let tanker = sim.vehicles.values().find(|v| v.class_mask == CargoClassMask::TANKER).unwrap().id;
+            sim.apply_vehicle_flood(&[(tanker, FloodEffect::Swept)], 1.0);
+            for (tag, on_hand) in [("Steel", 8), ("Machinery", 2)] {
+                let _ = sim.apply(LogisticsOrderCommand::SetStock { site: HOME, cargo: CargoKind::new(tag), on_hand });
+            }
+            sim.tick(&Cut);
+            build_snapshot(sim, &BTreeMap::new(), &Cut)
+        };
+        assert_eq!(snap.orders[0].status, OrderStatus::Waiting(WaitReason::NoCompatibleVehicle));
+        let depot = snap.sites.iter_mut().find(|s| s.id == HOME).unwrap();
+        depot.owner = OWNER;
+        depot.role = SiteRole::Depot;
+        snap.demands.push(short_demand("Gravel", Priority::High));
+        assert_eq!(saturated_recipe(&FleetGrowthPolicy::default(), &snap, OWNER, None).unwrap().class_mask,
+            CargoClassMask::TANKER);
+        app.world_mut().resource_mut::<LogisticsOrdersSnapshotRes>().0 = snap;
+        app.update();
+        let mut requests = app.world_mut().resource_mut::<Messages<LogisticsOrderRequest>>();
+        let mut builds: Vec<_> = requests.drain().collect();
+        assert_eq!(builds.len(), 1);
+        let mut res = app.world_mut().resource_mut::<LogisticsOrderSimRes>();
+        let sim = &mut res.sim;
+        let _ = sim.apply(builds.pop().unwrap().0);
+        assert_eq!(sim.vehicles.values().filter(|v| v.class_mask == CargoClassMask::TANKER).count(), 1);
+        for tag in ["Steel", "Machinery"] {
+            assert_eq!(sim.stock.get(HOME, &CargoKind::new(tag)).on_hand, 0);
+        }
+    }
+
+    #[test]
+    fn one_waiting_run_gets_replacement_priority_only_after_a_loss() {
+        let app = tanker_depot(&[HOME], true);
+        let mut snap = app.world().resource::<LogisticsOrdersSnapshotRes>().0.clone();
+        // The surviving tanker is working a different order.
+        let tanker = snap.vehicles.iter_mut().find(|v| v.class_mask == CargoClassMask::TANKER).unwrap();
+        tanker.order = Some(OrderId(99));
+        snap.orders[0].status = OrderStatus::Waiting(WaitReason::NoVehicles);
+        snap.orders[0].vehicles = 0;
+        snap.orders[0].in_flight = 0;
+        let policy = FleetGrowthPolicy::default();
+        assert!(saturated_recipe(&policy, &snap, OWNER, None).is_none());
+        snap.orders[0].lost = 20;
+        assert_eq!(saturated_recipe(&policy, &snap, OWNER, None).unwrap().class_mask, CargoClassMask::TANKER);
+        snap.orders[0].standing = true;
+        assert!(saturated_recipe(&policy, &snap, OWNER, None).is_none());
     }
 
     #[test]
