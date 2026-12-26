@@ -514,7 +514,6 @@ pub(crate) fn sync_pixel_world_terrain(
         return;
     }
 
-    let skirt = field.min_h - 3.0;
     let w = mask_book.width.max(field.width).max(1) as f32;
     let h = mask_book.height.max(field.height).max(1) as f32;
     if ground_handle.0 == Handle::default() {
@@ -524,7 +523,7 @@ pub(crate) fn sync_pixel_world_terrain(
             ),
             extension: super::ground_material::PixelWorldGroundExt {
                 uniform: super::ground_material::GroundMaskUniform {
-                    extent_skirt: Vec4::new(w, h, skirt, 0.0),
+                    extent: Vec4::new(w, h, 0.0, 0.0),
                 },
                 destruction_mask: mask_gpu.image.clone(),
                 // Placeholder until the scorch field exists (mask R <= 2/255 stays under the
@@ -536,7 +535,7 @@ pub(crate) fn sync_pixel_world_terrain(
         });
     }
     if let Some(mut mat) = materials.get_mut(&ground_handle.0) {
-        mat.extension.uniform.extent_skirt = Vec4::new(w, h, skirt, 0.0);
+        mat.extension.uniform.extent = Vec4::new(w, h, 0.0, 0.0);
         if state.raster != raster_image || raster_touched {
             state.raster = raster_image.clone();
             if raster_image != Handle::default() {

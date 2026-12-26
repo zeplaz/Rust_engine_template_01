@@ -7,7 +7,8 @@
 //!   ([`crate::terrain::mobility::evaluate_tile`]; cost multiplier → speed, `blocked` → wall);
 //! - stands: young/old/dead/burning woody [`ChunkCellStand`] cells are walls; shrubs slow;
 //! - slope: the dense terrain height (ground deformation included) against the profile's `max_grade`;
-//! - water: [`WaterTileProbe`] depth — a shallow ford is slow, deeper than `ford_max_m` is a wall;
+//! - water: [`WaterTileProbe`] depth — a shallow ford is slow, deeper than `ford_max_m` is a wall. A
+//!   river channel keeps its usual depth here while it is drawn down or dry;
 //! - rubble / craters: [`DebrisRouteBlockBook`] tiles (hard), plus graduated cost from
 //!   [`GroundDeltaBook`] shallow bowls / heaps (VD-6);
 //! - wetness: chunk weather soil moisture (mud) and snow cover.
@@ -325,6 +326,13 @@ struct TileSolver<'a> {
 }
 
 impl TileSolver<'_> {
+    /// Water a driver counts on at `t`: at least the river's usual depth, even while a dam holds it
+    /// back and the bed lies dry, because it comes back without warning. Ground raised by `delta` m
+    /// (fill) lifts the tile out of the channel.
+    fn crossing_depth_m(&self, t: IVec2, delta: f32) -> f32 {
+        self.water.depth_m(t).max(self.water.channel_depth_m(t) - delta.max(0.0))
+    }
+
     /// Speed multiplier of tile `t` (0 = wall) from its land tags, stand code and wetness.
     fn mul(&self, t: IVec2, tags: Option<&TagSet>, stand: u8, wet: (f32, f32)) -> f32 {
         let grade = tile_grade(self.elevation, self.w, self.h, t.x, t.y, self.range_m);
@@ -344,7 +352,7 @@ impl TileSolver<'_> {
         offroad_cell_mul_with_scar(
             cost,
             blocked,
-            self.water.depth_m(t),
+            self.crossing_depth_m(t, delta),
             self.rubble.contains(&t),
             delta,
             wet.0,
@@ -730,6 +738,45 @@ mod tests {
         assert_eq!(next_formation_step(IVec2::new(9, 3), IVec2::new(15, 3), Some(&field)), None);
         // At the ford it crosses.
         assert_eq!(next_formation_step(IVec2::new(9, 10), IVec2::new(15, 10), Some(&field)), Some(IVec2::new(10, 10)));
+    }
+
+    /// A dam holds the river back: the live bed is dry, yet trucks must still take the bridge. Fill
+    /// up to the bank makes it land; a brook shallow enough to ford stays a ford.
+    #[test]
+    fn a_river_bed_run_dry_is_still_a_wall_until_it_is_filled() {
+        use crate::systems::water::{SurfaceWaterField, WorldStaticWaterDepth};
+        let (w, h) = (8_u32, 1_u32);
+        let n = (w * h) as usize;
+        let mut live = SurfaceWaterField::default();
+        live.allocate(0, 0, w, h, vec![10.0; n], 0.0);
+        let mut usual = vec![0.0; n];
+        usual[3] = 3.5;
+        usual[5] = 0.2;
+        let mut app = App::new();
+        app.insert_resource(live)
+            .insert_resource(WorldStaticWaterDepth { width: w, height: h, depth_m: usual, stamp: 1 })
+            .add_systems(Update, |water: WaterTileProbe| {
+                assert!(water.seeded());
+                assert_eq!(water.depth_m(IVec2::new(3, 0)), 0.0, "the bed lies dry");
+                let (tuning, rubble) = (tuning(), HashSet::new());
+                let solver = TileSolver {
+                    elevation: &[0.5; 8],
+                    w: 8,
+                    h: 1,
+                    range_m: 100.0,
+                    tag_reg: None,
+                    profile: fallback_profile(),
+                    tuning: &tuning,
+                    water: &water,
+                    ground: None,
+                    rubble: &rubble,
+                };
+                let mul = |x| solver.mul(IVec2::new(x, 0), None, 0, (0.3, 0.0));
+                assert_eq!(mul(3), 0.0, "river bed");
+                assert!(mul(5) > 0.0 && mul(5) < mul(0), "brook is a slow ford");
+                assert_eq!(solver.crossing_depth_m(IVec2::new(3, 0), 3.5), 0.0, "filled to the bank");
+            });
+        app.update();
     }
 
     /// A ground edit re-solves only its own tiles (no whole-map rebuild), and the patched field

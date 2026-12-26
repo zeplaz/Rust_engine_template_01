@@ -1,7 +1,8 @@
 //! DESTROY-T2 — presentation destruction mask (CPU book + GPU Image).
 //!
 //! Downstream of occupation / demolish / blast / dam collapse. Not save authority.
-//! PixelWorld ground VS collapses columns while remesh (`CHUNKS_PER_FRAME`) lags.
+//! PixelWorld ground tints destroyed and damaged tiles from it; the ground keeps its height (craters
+//! and heaps move it through the terrain field).
 
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
@@ -16,7 +17,7 @@ use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
 pub const MASK_INTACT: u8 = 0;
 /// Damaged but still drawn (future T2.1 / overlays).
 pub const MASK_DAMAGED: u8 = 1;
-/// Destroyed — VS collapses geometry same frame.
+/// Destroyed: the building column is not drawn, the ground under it shows rubble.
 pub const MASK_DESTROYED: u8 = 2;
 
 /// CPU presentation book — writers: demolish / blast / dam collapse mark DESTROYED;
@@ -101,7 +102,7 @@ impl DestructionMaskBook {
     }
 
     /// VD-0: site commit / rebuild restores columns — clear DESTROYED (and DAMAGED) to INTACT
-    /// and queue terrain remesh so the skirt drop lifts again.
+    /// and queue a terrain remesh.
     pub fn clear_tiles(&mut self, tiles: impl IntoIterator<Item = IVec2>) {
         for t in tiles {
             let Some(i) = self.idx(t.x, t.y) else {
@@ -403,11 +404,10 @@ mod tests {
     }
 
     #[test]
-    fn destroy_t2_shader_collapses_on_mask() {
+    fn a_destroyed_tile_tints_the_ground_and_never_moves_its_merged_quads() {
         let src = include_str!("../../../assets/shaders/pixel_world/ground_mask.wesl");
-        assert!(src.contains("destruction_mask"));
-        assert!(src.contains("MASK_DESTROYED") || src.contains(">= 2u") || src.contains(">= 2."));
-        assert!(src.contains("skirt") || src.contains("position.y") || src.contains("local.y"));
+        assert!(src.contains("mask >= MASK_DESTROYED"));
+        assert!(!src.contains("@vertex"), "one lowered corner tilts a strip up to 64 tiles long");
     }
 
     #[test]

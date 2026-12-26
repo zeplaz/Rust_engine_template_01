@@ -17,7 +17,7 @@ strike → ballistics impact → BlastIntent ──► construction/blast.rs (so
    │     blast, fire FireCollapseQueue, flood StructuralCollapseQueue, player demolish, undo) → SiteDestroyed
    ├─ structural_role (corner Foundation / perimeter Column / interior Facade) → structural_cascade
    └─ casualties (blast_casualties, vehicle_blast), ground ignition
-DestructionMaskBook (u8) ─► full-image upload ("Tier 0") ─► ground_mask.wesl (DESTROYED drops ground to skirt, DAMAGED soot)
+DestructionMaskBook (u8) ─► full-image upload ("Tier 0") ─► ground_mask.wesl (DESTROYED rubble tint, DAMAGED soot; no vertex moves)
                        └─► remesh_priority chunks (T2b) ; layers.rs skips DESTROYED columns, draws integrity / stage fracs
 aftermath: rubble.rs heaps → GroundDeltaBook (roads blocked, ecology, sediment) ; blast_dust 12 s / collapse dust 6 s
 ```

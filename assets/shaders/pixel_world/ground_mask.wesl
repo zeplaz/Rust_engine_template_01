@@ -1,17 +1,17 @@
 // Bevy 0.20 WESL (imports via `import`; material group 3).
 // DESTROY-T2 — PixelWorld ground: lit StandardMaterial (bake albedo) + destruction mask.
 // Extension of StandardMaterial: bindings 0..99 are the standard material's, ours start at 100.
+// Fragment only: ground tops are merged into strips many tiles long, so moving a vertex for one
+// destroyed tile would tilt the whole strip and open a hole to the sky. The mask tints instead.
 // World XY tiles: mesh uses (x, h, -y); tile = (floor(x), floor(-z)).
 
-import bevy_pbr::render::forward_io::{Vertex, VertexOutput, FragmentOutput, decompress_vertex};
-import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_position_local_to_world, mesh_normal_local_to_world};
-import bevy_pbr::render::view_transformations::position_world_to_clip;
+import bevy_pbr::render::forward_io::{VertexOutput, FragmentOutput};
 import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
 import bevy_pbr::render::pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing};
 
 struct GroundMaskUniform {
-    /// xy = world width/height in tiles; z = skirt Y for destroyed columns; w unused
-    extent_skirt: vec4<f32>,
+    /// xy = world width/height in tiles; zw unused
+    extent: vec4<f32>,
 }
 
 @group(3) @binding(100)
@@ -51,7 +51,7 @@ fn fire_heat(tile: vec2<i32>) -> f32 {
 }
 
 fn mask_state(tile: vec2<i32>) -> f32 {
-    let extent = max(ground.extent_skirt.xy, vec2<f32>(1.0));
+    let extent = max(ground.extent.xy, vec2<f32>(1.0));
     let t = clamp(tile, vec2<i32>(0), vec2<i32>(extent) - vec2<i32>(1));
     let uv = (vec2<f32>(t) + vec2<f32>(0.5)) / extent;
     return textureSampleLevel(destruction_mask, destruction_samp, uv, 0.0).r * 255.0;
@@ -65,32 +65,6 @@ fn scar_signed(tile: vec2<i32>) -> f32 {
     let uv = (vec2<f32>(tile) + vec2<f32>(0.5)) / dims;
     // Packed: 0.5 = flat → signed −1..1
     return textureSampleLevel(ground_scar_tex, ground_scar_samp, uv, 0.0).r * 2.0 - 1.0;
-}
-
-@vertex
-fn vertex(vertex_in: Vertex) -> VertexOutput {
-    var out: VertexOutput;
-    let v = decompress_vertex(vertex_in, vertex_in.instance_index);
-    var local = v.position;
-    // Mesh space: X = tile x, Z = -tile y
-    let tile = vec2<i32>(i32(floor(local.x)), i32(floor(-local.z)));
-    if (mask_state(tile) >= MASK_DESTROYED) {
-        local.y = ground.extent_skirt.z;
-    }
-    let world_from_local = get_world_from_local(v.instance_index);
-    out.world_position = mesh_position_local_to_world(world_from_local, vec4<f32>(local, 1.0));
-    out.position = position_world_to_clip(out.world_position.xyz);
-    out.world_normal = mesh_normal_local_to_world(v.normal, v.instance_index);
-    @if(VERTEX_UVS_A) {
-        out.uv = v.uv;
-    }
-    @if(VERTEX_COLORS) {
-        out.color = v.color;
-    }
-    @if(VERTEX_OUTPUT_INSTANCE_INDEX) {
-        out.instance_index = v.instance_index;
-    }
-    return out;
 }
 
 @fragment

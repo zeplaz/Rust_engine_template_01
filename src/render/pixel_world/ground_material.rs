@@ -16,8 +16,8 @@ pub const GROUND_MASK_WGSL: &str = "shaders/pixel_world/ground_mask.wesl";
 
 #[derive(Clone, Copy, Debug, Default, ShaderType)]
 pub struct GroundMaskUniform {
-    /// xy = width/height tiles; z = skirt Y; w unused
-    pub extent_skirt: Vec4,
+    /// xy = width/height tiles; zw unused
+    pub extent: Vec4,
 }
 
 /// Destruction-mask extension (bindings 100+; 0..99 belong to [`StandardMaterial`]).
@@ -40,10 +40,6 @@ pub struct PixelWorldGroundExt {
 }
 
 impl MaterialExtension for PixelWorldGroundExt {
-    fn vertex_shader() -> ShaderRef {
-        GROUND_MASK_WGSL.into()
-    }
-
     fn fragment_shader() -> ShaderRef {
         GROUND_MASK_WGSL.into()
     }

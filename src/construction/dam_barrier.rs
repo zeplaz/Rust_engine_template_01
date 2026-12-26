@@ -579,18 +579,20 @@ pub fn powerhouse_integrity_after_flood(integrity: f32, depth_m: f32, dt_s: f32)
 }
 
 /// Breach / overtopping water pouring over a hydro dam's toe batters its powerhouse (the
-/// powerhouse is open to the water: the flood runs over it, not around it).
+/// powerhouse is open to the water: the flood runs over it, not around it). A dam still being built
+/// has no hall to lose yet.
 pub fn flood_damage_dam_powerhouse_system(
     water: crate::systems::water::WaterTileProbe,
     clock: Res<crate::systems::sim_control::SimStepClock>,
-    mut dams: Query<(&mut DamBody, &SiteFootprint)>,
+    mut dams: Query<(&mut DamBody, &SiteFootprint, Option<&ConstructionSite>)>,
 ) {
     if !water.seeded() || clock.due == 0 {
         return;
     }
     let dt_s = clock.step_micros.saturating_mul(u64::from(clock.due)) as f32 * 1e-6;
-    for (mut body, fp) in &mut dams {
-        if !body.powerhouse || body.powerhouse_integrity_01 <= 0.0 {
+    for (mut body, fp, site) in &mut dams {
+        let building = site.is_some_and(|s| !s.phase.is_built());
+        if building || !body.powerhouse || body.powerhouse_integrity_01 <= 0.0 {
             continue;
         }
         let depth = dam_powerhouse_tiles(&fp.tiles, body.downstream).into_iter().map(|t| water.depth_m(t)).fold(0.0_f32, f32::max);
@@ -1127,14 +1129,18 @@ mod tests {
         app.insert_resource(water)
             .insert_resource(clock)
             .add_systems(Update, flood_damage_dam_powerhouse_system);
-        let dam = app
-            .world_mut()
-            .spawn((
-                DamBody { powerhouse: true, ..default() },
-                SiteFootprint { tiles: vec![IVec2::new(2, 2)], layer: crate::strategic::LayerType::Surface },
-            ))
-            .id();
+        let footprint = SiteFootprint { tiles: vec![IVec2::new(2, 2)], layer: crate::strategic::LayerType::Surface };
+        let dam = app.world_mut().spawn((DamBody { powerhouse: true, ..default() }, footprint.clone())).id();
+        let rising = ConstructionSite {
+            site_id: 1,
+            owner: Entity::PLACEHOLDER,
+            archetype: SiteArchetype::Dam,
+            phase: crate::strategic::SiteConstructionPhase::UnderConstruction,
+            operational_readiness: 0.0,
+        };
+        let unbuilt = app.world_mut().spawn((DamBody { powerhouse: true, ..default() }, footprint, rising)).id();
         app.update();
+        assert_eq!(app.world().get::<DamBody>(unbuilt).unwrap().powerhouse_integrity_01, 1.0, "no hall there yet");
         let body = app.world().get::<DamBody>(dam).unwrap();
         let lost = 1.0 - body.powerhouse_integrity_01;
         assert!(lost > 0.0);
