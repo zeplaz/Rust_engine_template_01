@@ -54,9 +54,80 @@ pub(crate) struct ShownLook {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BodyPart {
     Hull,
-    Axle(u32),
+    Axle(u32, bool),
+    Missile(u8),
     Turret,
     Gun,
+}
+
+/// One pitch of shoe movement, shared by both sides and all vehicles of a kind.
+struct Belt {
+    frames: Vec<Handle<Mesh>>,
+    pitch: f32,
+    offset: f32,
+    face: f32,
+}
+
+// Top run travels towards +X. The lower run cancels forward motion at the ground.
+fn belt_point(straight: f32, radius: f32, distance: f32) -> (Vec2, Vec2) {
+    let half = straight + TAU * 0.5 * radius;
+    let s = distance.rem_euclid(2. * half);
+    let sign = if s < half { 1. } else { -1. };
+    let u = s % half;
+    let (sin, cos) = ((u - straight).max(0.) / radius).sin_cos();
+    (sign * Vec2::new(u.min(straight) - straight * 0.5 + radius * sin, radius * cos),
+     sign * Vec2::new(cos, -sin))
+}
+
+impl Belt {
+    fn phase(&self, metres: f32) -> usize {
+        ((metres.rem_euclid(self.pitch) / self.pitch * self.frames.len() as f32).round() as usize) % self.frames.len()
+    }
+
+    fn new(m: &VehicleVoxelMesh, meshes: &mut Assets<Mesh>) -> Self {
+        let t = m.tracks.as_ref().unwrap();
+        let group = m.group(MovingPart::Track { left: true }).unwrap();
+        let face = m.positions[group.vertices.clone()].iter().map(|p| p[2].abs()).fold(0., f32::max) + 0.003;
+        let radius = t.height_m * 0.5;
+        let straight = (t.run_length_m - t.height_m).max(0.);
+        let length = 2. * straight + TAU * radius;
+        let count = (length / 0.22).round().clamp(8., 256.) as usize;
+        let pitch = length / count as f32;
+        let frames = (0..16).map(|frame| {
+            let mut buf = MeshBuf::default();
+            for i in 0..count {
+                let (p, dir) = belt_point(straight, radius, (i as f32 + frame as f32 / 16.) * pitch);
+                let a = dir * pitch.min(radius) * 0.31;
+                let b = dir.perp() * radius * 0.16;
+                let c = p + Vec2::Y * group.pivot.y;
+                let corners = [c-a, c-a-b, c+a-b, c+a].map(|v| {
+                    Vec3::new(v.x, v.y.clamp(m.ground_contact_y, m.ground_contact_y + t.height_m), 0.)
+                });
+                buf.quad(corners, Vec3::Z, [Vec2::ZERO; 4],
+                         [0.17, 0.16, 0.13, 1.]);
+            }
+            // An evenly spaced bolt pattern repeats at the same phase boundary as the shoes.
+            let wheels = t.road_wheels.max(1);
+            let span = t.run_length_m * 0.8;
+            let step = span / (wheels - 1).max(1) as f32;
+            let diameter = (t.height_m * 0.72).min(step * 0.93);
+            let bolts = (TAU * diameter * 0.5 / pitch).round().max(3.);
+            for i in 0..wheels {
+                let x = if wheels == 1 { 0. } else { i as f32 * step - span * 0.5 };
+                let hub = Vec2::new(x, m.ground_contact_y + t.height_m * 0.43);
+                for j in 0..bolts as usize {
+                    let d = Vec2::from_angle(TAU * (j as f32 - frame as f32 / 16.) / bolts);
+                    let c = hub + d * diameter * 0.18;
+                    let a = d * diameter * 0.045;
+                    let b = a.perp();
+                    buf.quad([c-a-b, c+a-b, c+a+b, c-a+b].map(|v| v.extend(0.)), Vec3::Z,
+                             [Vec2::ZERO; 4], [0.028, 0.032, 0.025, 1.]);
+                }
+            }
+            meshes.add(buf.into_mesh())
+        }).collect();
+        Self { frames, pitch, offset: t.track_width_m, face }
+    }
 }
 
 /// Meshes and measures shared by every member of one kind, faction and visible damage.
@@ -67,6 +138,7 @@ struct BodyLook {
 
 /// What one drawn body shows now. The simulation never reads it.
 struct Body {
+    refitted: bool,
     root: Entity,
     parts: Vec<(BodyPart, Entity)>,
     /// Damage its meshes show.
@@ -77,19 +149,23 @@ struct Body {
     turret: f32,
     pitch: f32,
     rolled_m: f32,
+    turned: f32,
+    shoes: [Option<(Entity, usize)>; 2],
     fired_s: f32,
 }
 
 #[derive(Default)]
 pub(crate) struct MilitaryLayerState {
-    looks: HashMap<(UnitKind, u8, DamageLook), BodyLook>,
+    looks: HashMap<(UnitKind, bool, u8, DamageLook), BodyLook>,
+    belts: HashMap<(UnitKind, bool), Belt>,
     bodies: HashMap<Entity, Body>,
     material: Option<Handle<StandardMaterial>>,
 }
 
 /// What the 3D view reads to place bodies.
 #[derive(SystemParam)]
-pub(crate) struct MilitaryViewCtx<'w> {
+pub(crate) struct MilitaryViewCtx<'w, 's> {
+    magazines: Query<'w, 's, &'static crate::combat::MissilePackage>,
     mode: Option<Res<'w, WorldPresentationMode>>,
     cam: Res<'w, PixelWorldCameraFrame>,
     field: Res<'w, PixelWorldTerrainField>,
@@ -114,12 +190,14 @@ fn split_body(mesh: &VehicleVoxelMesh, slot: u8) -> Vec<(BodyPart, MeshBuf)> {
     let mut owner = vec![BodyPart::Hull; mesh.positions.len()];
     for g in &mesh.groups {
         let part = match g.part {
-            MovingPart::Wheel { axle, .. } => BodyPart::Axle(axle),
+            MovingPart::Wheel { axle, left } => BodyPart::Axle(axle, left),
             MovingPart::Turret => BodyPart::Turret,
             MovingPart::Gun => BodyPart::Gun,
             MovingPart::Track { .. } => BodyPart::Hull,
             // Drawn at rest; those on the house still turn with it.
-            MovingPart::Implement(_) if g.joint.is_some_and(|j| j.on_house) => BodyPart::Turret,
+            MovingPart::Implement(_) if g.joint.is_some_and(|j| j.on_house) => {
+                g.joint.and_then(|j| j.rack_slot).map_or(BodyPart::Turret, BodyPart::Missile)
+            }
             MovingPart::Implement(_) => BodyPart::Hull,
         };
         owner[g.vertices.clone()].fill(part);
@@ -201,14 +279,14 @@ fn part_transform(part: BodyPart, mesh: Option<&VehicleVoxelMesh>, body: &Body, 
     let yaw = body.hull - body.turret;
     match part {
         BodyPart::Hull => Transform::IDENTITY,
-        BodyPart::Turret => mesh.part_pose(MovingPart::Turret, yaw, 0.0),
+        BodyPart::Turret | BodyPart::Missile(_) => mesh.part_pose(MovingPart::Turret, yaw, 0.0),
         BodyPart::Gun => {
             let back = if firing { recoil_m(body.fired_s) } else { 0.0 };
             mesh.part_pose(MovingPart::Gun, yaw, body.pitch) * Transform::from_xyz(-back, 0.0, 0.0)
         }
-        BodyPart::Axle(axle) => mesh.group(MovingPart::Wheel { axle, left: true }).map_or(Transform::IDENTITY, |g| {
+        BodyPart::Axle(axle, left) => mesh.group(MovingPart::Wheel { axle, left }).map_or(Transform::IDENTITY, |g| {
             let hub = Vec3::new(g.pivot.x, g.pivot.y, 0.0);
-            let turn = Quat::from_rotation_z(-body.rolled_m / (g.pivot.y - mesh.ground_contact_y).max(0.1));
+            let turn = Quat::from_rotation_z(-(body.rolled_m - body.turned * g.pivot.z) / (g.pivot.y - mesh.ground_contact_y).max(0.1));
             Transform::from_translation(hub - turn * hub).with_rotation(turn)
         }),
     }
@@ -259,7 +337,7 @@ pub(crate) fn sync_pixel_world_military(
             })
         })
         .clone();
-    let dt = ctx.time.delta_secs();
+    let dt = if ctx.clock.as_deref().is_some_and(|c| c.dt_s <= 0.) { 0. } else { ctx.time.delta_secs() };
     let sim_dt = ctx.clock.as_deref().map_or(0.0, |c| c.dt_s);
     let across = 1.0 / TILE_METRES_GAMEPLAY.max(1e-3);
     let up = ctx.field.units_per_metre.max(1e-4);
@@ -271,10 +349,21 @@ pub(crate) fn sync_pixel_world_military(
         }
         let lost = damage.map_or(LostParts::default(), |d| d.lost);
         let shows = DamageLook::from(lost).mesh_key();
-        let mesh = body_family(f.kind, &ctx.roles).and_then(|id| ctx.catalog.get(id, VehicleMeshState::Empty));
+        let mesh = body_family(f.kind, &ctx.roles).and_then(|id| {
+            if f.refitted {
+                if let Some(m) = ctx.catalog.get(&format!("{id}_refit"), VehicleMeshState::Empty) {
+                    return Some(m);
+                }
+            }
+            ctx.catalog.get(id, VehicleMeshState::Empty)
+        });
+        if state.bodies.get(&e).is_some_and(|b| b.refitted != f.refitted) {
+            let old = state.bodies.remove(&e).unwrap();
+            commands.entity(old.root).try_despawn();
+        }
         let look = state
             .looks
-            .entry((f.kind, f.faction_slot, shows))
+            .entry((f.kind, f.refitted, f.faction_slot, shows))
             .or_insert_with(|| body_look(f.kind, f.faction_slot, shows, mesh, &mut meshes));
         let goal = member.tile.as_vec2() + Vec2::splat(0.5);
         let heading = bearing_of(member_heading(f, member, damage)).unwrap_or(0.0).rem_euclid(TAU);
@@ -303,6 +392,7 @@ pub(crate) fn sync_pixel_world_military(
                 (*part, id)
             });
             Body {
+                refitted: f.refitted,
                 parts: parts.collect(),
                 root,
                 damage: shows,
@@ -311,6 +401,8 @@ pub(crate) fn sync_pixel_world_military(
                 turret: wanted_bearing(f, member, damage, heading).rem_euclid(TAU),
                 pitch,
                 rolled_m: 0.0,
+                turned: 0.0,
+                shoes: [None; 2],
                 // Members do not all fire at once.
                 fired_s: (e.to_bits() % 7) as f32 * SHOT_EVERY_S / 7.0,
             }
@@ -324,12 +416,46 @@ pub(crate) fn sync_pixel_world_military(
             }
         }
 
+        let grow = body_edge_tiles(look.length_m, px) / (look.length_m * across);
+        let previous = body.hull;
         let before = body.pos;
         let gap = goal - body.pos;
         body.pos = if gap.length() > JUMP_TILES { goal } else { body.pos + gap * (1.0 - (-FOLLOW_PER_S * dt).exp()) };
         let moved = body.pos - before;
         body.hull = turn_toward(body.hull, heading, HULL_TURN_RAD_PER_S * dt);
-        body.rolled_m += moved.dot(Vec2::new(body.hull.sin(), body.hull.cos())) * TILE_METRES_GAMEPLAY;
+        if gap.length() <= JUMP_TILES {
+            let delta = body.hull - previous;
+            let turn = delta.sin().atan2(delta.cos());
+            let mid = previous + turn * 0.5;
+            body.rolled_m += moved.dot(Vec2::new(mid.sin(), mid.cos())) / (across * grow);
+            body.turned += turn;
+        }
+        if let Some(m) = mesh.filter(|m| m.tracks.is_some() && m.group(MovingPart::Track { left: true }).is_some()) {
+            let belt = state.belts.entry((f.kind, f.refitted)).or_insert_with(|| Belt::new(m, &mut meshes));
+            for (i, broken) in [shows.left, shows.right].into_iter().enumerate() {
+                let shoe = &mut body.shoes[i];
+                if broken {
+                    if let Some((id, _)) = shoe.take() { commands.entity(id).try_despawn(); }
+                    continue;
+                }
+                let sign = if i == 0 { -1. } else { 1. };
+                let phase = belt.phase(body.rolled_m - sign * belt.offset * body.turned);
+                match shoe {
+                    Some((id, old)) if *old != phase => {
+                        commands.entity(*id).insert(Mesh3d(belt.frames[phase].clone()));
+                        *old = phase;
+                    }
+                    None => {
+                        let id = commands.spawn((
+                            Mesh3d(belt.frames[phase].clone()), MeshMaterial3d(material.clone()),
+                            Transform::from_xyz(0., 0., sign * belt.face), layer(), Pickable::IGNORE, ChildOf(body.root),
+                        )).id();
+                        *shoe = Some((id, phase));
+                    }
+                    _ => {}
+                }
+            }
+        }
         let step = TURN_RAD_PER_S * sim_dt;
         body.turret = if lost.has(VehiclePart::Turret) {
             body.hull
@@ -341,7 +467,6 @@ pub(crate) fn sync_pixel_world_military(
 
         let base = ctx.road.deck_height_at(body.pos).unwrap_or_else(|| road_height_at(&ctx.field, body.pos));
         // Small on screen, a body keeps a readable size but never fills its neighbour's tile.
-        let grow = body_edge_tiles(look.length_m, px) / (look.length_m * across);
         let contact = mesh.map_or(0.0, |m| m.ground_contact_y);
         let root = Transform {
             translation: p3(body.pos.x, body.pos.y, base - contact * up * grow),
@@ -357,7 +482,18 @@ pub(crate) fn sync_pixel_world_military(
         };
         put(body.root, root);
         for (part, id) in &body.parts {
-            put(*id, part_transform(*part, mesh, body, firing));
+            let mut pose = part_transform(*part, mesh, body, firing);
+            if let BodyPart::Missile(index) = *part {
+                let rounds = ctx.magazines.get(member.formation)
+                    .map_or(0, |pkg| pkg.count(crate::combat::MissileClass::SamShort));
+                // Interleave the two vehicles so a launch removes exactly one round.
+                let ordinal = u32::from(index) * u32::from(crate::combat::member_count_for_kind(f.kind))
+                    + u32::from(member.slot_id);
+                if ordinal >= rounds {
+                    pose.scale = Vec3::ZERO;
+                }
+            }
+            put(*id, pose);
         }
     }
 }
@@ -369,6 +505,18 @@ mod tests {
     use crate::combat::{slot_offset_for, OverwatchRole};
     use crate::presentation::vehicle_grammar::load_vehicle_grammar_registry;
     use crate::presentation::vehicle_voxel_mesher::bake_vehicle_voxel_meshes;
+
+    #[test]
+    fn endless_belt_reverses_at_ground_and_closes_without_a_jump() {
+        let half = 4. + FRAC_PI_2;
+        for s in [0., 0.3, 2., 4., 4.8] {
+            let (p, d) = belt_point(4., 0.5, s);
+            let (q, e) = belt_point(4., 0.5, s - half);
+            assert!((p + q).length() < 1e-5 && (d + e).length() < 1e-5);
+            assert!((belt_point(4., 0.5, s + half * 2.).0 - p).length() < 1e-5);
+        }
+        assert_eq!(belt_point(4., 0.5, half + 1.).1, Vec2::NEG_X);
+    }
 
     const KINDS: [UnitKind; 7] = [
         UnitKind::Infantry,
@@ -429,6 +577,21 @@ mod tests {
         let mut q = app.world_mut().query_filtered::<Has<Mesh3d>, With<MilitaryBody>>();
         let rows: Vec<bool> = q.iter(app.world()).collect();
         (rows.iter().filter(|m| !**m).count(), rows.iter().filter(|m| **m).count())
+    }
+
+    #[test]
+    fn mobile_rack_shows_exactly_the_rounds_left_after_fire_and_resupply() {
+        use crate::combat::{MissileClass, MissilePackage};
+        let (mut app, f) = app(UnitKind::AirDefense);
+        for n in [8, 7, 3, 0, 0, 2, 8] {
+            app.world_mut().entity_mut(f).insert(MissilePackage::with_count(MissileClass::SamShort, n));
+            tick(&mut app, 0.1);
+            let w = app.world_mut();
+            let visible = w.query_filtered::<&Transform, (With<MilitaryBody>, With<Mesh3d>)>()
+                .iter(w).filter(|t| t.scale != Vec3::ZERO).count();
+            // Two tracked vehicles, each with a hull, turret and gun.
+            assert_eq!(visible, 6 + n as usize);
+        }
     }
 
     #[test]
@@ -579,14 +742,17 @@ mod tests {
             hull: 0.0,
             turret: 0.0,
             pitch: 0.0,
+            refitted: false,
             rolled_m: radius * FRAC_PI_2,
+            turned: 0.0,
+            shoes: [None; 2],
             fired_s: 0.0,
         };
-        let pose = part_transform(BodyPart::Axle(0), Some(mesh), &body, false);
+        let pose = part_transform(BodyPart::Axle(0, true), Some(mesh), &body, false);
         assert!((pose.transform_point(hub) - hub).length() < 1e-4, "the hub stays put");
         let top = pose.transform_point(hub + Vec3::Y * radius);
         assert!((top - (hub + Vec3::X * radius)).length() < 1e-3, "a quarter turn forward: {top}");
         body.rolled_m = 0.0;
-        assert_eq!(part_transform(BodyPart::Axle(0), Some(mesh), &body, false), Transform::IDENTITY);
+        assert_eq!(part_transform(BodyPart::Axle(0, true), Some(mesh), &body, false), Transform::IDENTITY);
     }
 }

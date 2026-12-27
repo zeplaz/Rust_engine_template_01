@@ -45,6 +45,7 @@ pub trait TopUpPackage {
     type Kind: TopUpKind;
     fn count(&self, kind: Self::Kind) -> u32;
     fn bump(&mut self, kind: Self::Kind);
+    fn accepts_kind(&self, _kind: Self::Kind) -> bool { true }
 }
 
 impl TopUpPackage for DronePackage {
@@ -64,6 +65,7 @@ impl TopUpPackage for DronePackage {
 
 impl TopUpPackage for MissilePackage {
     type Kind = MissileClass;
+    fn accepts_kind(&self, kind: MissileClass) -> bool { self.accepts(kind) }
     fn count(&self, kind: MissileClass) -> u32 {
         MissilePackage::count(self, kind)
     }
@@ -94,6 +96,7 @@ pub fn refill_packages_sink<P, F>(
             continue;
         };
         for &kind in P::Kind::all() {
+            if !pkg.accepts_kind(kind) { continue; }
             let (toe_count, lines) = toe_row(kind);
             while pkg.count(kind) < toe_count {
                 if !pool.try_consume_bom_unit(slot, &lines, requests) {

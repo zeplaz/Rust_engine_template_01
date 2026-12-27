@@ -98,6 +98,27 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
     serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Recognize the pre-manifest numeric-only layout for diagnostics, not publication.
+/// An indexed revision or partially present art is still subject to normal manifest
+/// verification. This does not change the simulation profile or art fallback policy.
+pub fn is_legacy_numeric_only_revision(dir: &Path, n: u32) -> bool {
+    if n == 0 || dir.join("revisions.json").exists() || !dir.join("building_bays.json").is_file() {
+        return false;
+    }
+    let revision = dir.join(format!("rev_{n}"));
+    let Ok(mut entries) = fs::read_dir(&revision) else { return false };
+    let Some(Ok(entry)) = entries.next() else { return false };
+    if entry.file_name() != "sim_profile.json" || !entry.file_type().is_ok_and(|ty| ty.is_file())
+        || entries.next().is_some()
+    {
+        return false;
+    }
+    let Ok(profile) = read_json::<serde_json::Value>(&entry.path()) else { return false };
+    profile.get("schema").and_then(|v| v.as_str()) == Some("sim_profile_v1")
+        && profile.get("equipment_power").and_then(|v| v.as_f64()).is_some_and(|v| v.is_finite() && v >= 0.0)
+        && profile.get("equipment_workers").and_then(|v| v.as_u64()).is_some_and(|v| u32::try_from(v).is_ok())
+}
+
 /// Parse the variant-level `revisions.json` rows (an empty map when the file is absent).
 pub fn revision_records(dir: &Path) -> Result<BTreeMap<u32, RevisionRecord>, String> {
     let path = dir.join("revisions.json");

@@ -10,7 +10,7 @@
   "footprint": {
     "min_bays_per_axis": 2,
     "bays_per_tile": 4,
-    "max_total_bays": 4096
+    "max_total_bays": 65536
   },
   "masks": {
     "rule": "row-major, cells 0 or 1, at least one occupied"

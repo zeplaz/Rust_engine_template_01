@@ -690,6 +690,7 @@ enum Field {
     DugIn,
     Order,
     Parts,
+    Equipment,
     Notice,
 }
 
@@ -700,6 +701,7 @@ pub struct ReadoutValue(Field);
 pub enum ReadoutButton {
     Hold,
     Fortify,
+    Refit,
     Clear,
 }
 
@@ -789,6 +791,7 @@ fn formation_damage_lines(
 /// The combat surfaces the readout reads (one domain: formations and their vehicles).
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct FormationReadoutSources<'w, 's> {
+    research: Option<Res<'w, crate::research::ResearchCapabilityBook>>,
     formations: Query<'w, 's, (Entity, &'static Formation)>,
     conditions: Query<'w, 's, &'static FormationCondition>,
     members: Query<'w, 's, (&'static FormationMember, Option<&'static MemberDamage>)>,
@@ -877,6 +880,22 @@ pub fn sync_front_selection_panel(
     if let Some((e, f)) = selected.primary().and_then(|e| sources.formations.get(e).ok()) {
         let parts = if selected.0.len() > 1 { sources.selection_text(&selected.0) } else { sources.damage_text(e, f.kind) };
         texts.insert(Field::Parts, parts);
+        use crate::combat::formation::REFIT;
+        let message = match sources.research.as_deref() {
+            _ if f.kind == UnitKind::Infantry => String::new(),
+            _ if f.refitted => "Modernized · engine, optics, armor, gun".into(),
+            Some(b) if b.unlocked_for(PLAYER_SLOT, REFIT) => {
+                if f.can_refit() { "Refit available for primary formation" } else { "Hold out of combat to refit" }.into()
+            }
+            Some(b) => match b.faction(PLAYER_SLOT).filter(|fac| fac.active.is_some()) {
+                Some(fac) if fac.active.as_deref() == Some(REFIT) =>
+                    format!("Vehicle research {:.0} / {:.0}", fac.progress_points, b.catalog_get(REFIT).map_or(0., |d| d.cost)),
+                Some(_) => "Other research underway".into(),
+                None => "Refit starts vehicle research".into(),
+            },
+            None => String::new(),
+        };
+        texts.insert(Field::Equipment, message);
     }
     if roots.is_empty() {
         let (Some(palette), Some(mono)) = style else { return };
@@ -911,11 +930,13 @@ pub fn sync_front_selection_panel(
                 spawn_label_row(root, &kit, label, "-", ReadoutValue(field));
             }
             spawn_note(root, &kit, "", false, ReadoutValue(Field::Parts));
+            spawn_note(root, &kit, "", false, ReadoutValue(Field::Equipment));
             spawn_note(root, &kit, "", true, ReadoutValue(Field::Notice));
             root.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(4.0), ..default() }).with_children(|row| {
                 for (label, tip, which) in [
                     ("Hold", "Hold position (hotkey in Options -> Key bindings)", ReadoutButton::Hold),
                     ("Dig in", "Fortify the theater this formation stands in", ReadoutButton::Fortify),
+                    ("Refit", "Research, then refit the primary vehicle formation while stationary outside combat. +10% speed and firepower, improved optics, 10% less direct fire damage.", ReadoutButton::Refit),
                     ("Clear", "Deselect", ReadoutButton::Clear),
                 ] {
                     spawn_button(row, &kit, label, UiButton::new(UiButtonVariant::Normal), which)
@@ -940,7 +961,11 @@ pub fn front_panel_buttons_system(
     mut selected: ResMut<SelectedFormation>,
     mut queue: ResMut<DeploymentOrderQueue>,
     mut fb: ResMut<FrontOrderFeedback>,
+    research: (Option<Res<crate::research::ResearchCapabilityBook>>, Option<ResMut<crate::research::ResearchCommandQueue>>),
+    mut refits: Option<ResMut<crate::combat::formation::RefitOrders>>,
 ) {
+    use crate::combat::formation::REFIT;
+    let (book, mut requests) = research;
     for (interaction, button, which) in &interactions {
         if !ui_button_fired(interaction, button) {
             continue;
@@ -948,6 +973,16 @@ pub fn front_panel_buttons_system(
         match which {
             ReadoutButton::Hold => hold_selected(&selected, &formations, &mut queue, &mut fb),
             ReadoutButton::Fortify => fortify_selected(&selected, &formations, &theaters, &mut queue, &mut fb),
+            ReadoutButton::Refit => {
+                let Some((e, f)) = selected.primary().and_then(|e| formations.get(e).ok()) else { continue };
+                if f.faction_slot != PLAYER_SLOT || f.refitted || f.kind == UnitKind::Infantry { continue; }
+                let Some(b) = book.as_deref() else { continue };
+                if b.unlocked_for(PLAYER_SLOT, REFIT) {
+                    if let Some(q) = refits.as_mut().filter(|_| f.can_refit()) { q.0.push((PLAYER_SLOT, e)); }
+                } else if b.faction(PLAYER_SLOT).is_none_or(|fac| fac.active.is_none()) {
+                    if let Some(q) = requests.as_mut() { q.focus(PLAYER_SLOT, REFIT); }
+                }
+            }
             ReadoutButton::Clear => selected.set(Vec::new()),
         }
     }

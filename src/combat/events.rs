@@ -149,6 +149,7 @@ mod tests {
             posture: Posture::Hold,
             dug_in: 0.0,
             visibility_scale: 1.0,
+            refitted: false,
             firepower_mul: 1.0,
             fire_exposure: 0.0,
         }

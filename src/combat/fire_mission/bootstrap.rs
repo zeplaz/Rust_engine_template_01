@@ -30,7 +30,7 @@ pub fn ensure_fire_capable_platforms_system(
         (Without<FireCapable>, With<ConstructionSite>),
     >,
     missile_forms: Query<
-        (Entity, Option<&FormationId>),
+        (Entity, Option<&FormationId>, &MissilePackage),
         (
             With<Formation>,
             With<MissilePackage>,
@@ -72,7 +72,8 @@ pub fn ensure_fire_capable_platforms_system(
         }
     }
 
-    for (entity, id) in missile_forms.iter() {
+    for (entity, id, package) in missile_forms.iter() {
+        if package.mobile_aa { continue; }
         commands
             .entity(entity)
             .insert(FireCapable::missile_tel(formation_callsign("TEL-", entity, id)));

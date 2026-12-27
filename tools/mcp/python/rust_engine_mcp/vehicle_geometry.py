@@ -103,6 +103,8 @@ def _implement_parts(g: dict[str, Any]) -> list[dict]:
     """One baked box per implement part, its node at the implement's posed pivot."""
     out = []
     for row in g.get("implements") or []:
+        if row["name"] == "cargo_load":  # The interchange model represents the empty state.
+            continue
         if row.get("parent") == HOUSE or on_house(g, row["name"]):
             if "turret" not in g["state_rules"]["empty"]["parts"]:
                 continue
@@ -170,7 +172,7 @@ def _wheel_parts(wheels: dict[str, Any], ground: float) -> list[dict]:
         _part(
             f"wheel_{axle}_{side}",
             wheels.get("color_slot", "body"),
-            [start + wheels["axle_spacing_m"] * axle, ground + radius, sign * wheels["track_width_m"]],
+            [start + wheels["axle_spacing_m"] * (2 * wheels.get("middle_fraction", .5) if axles == 3 and axle == 1 else axle), ground + radius, sign * wheels["track_width_m"]],
             mesh,
         )
         for axle in range(axles)
@@ -194,9 +196,9 @@ def _track_parts(tracks: dict[str, Any], ground: float, belt_width: float) -> li
             _part(
                 f"road_wheel_{i}_{side}",
                 slot,
-                [-span * 0.5 + step * i, ground + height * 0.35, z],
+                [-span * 0.5 + step * i if count > 1 else 0., ground + height * 0.43, z],
                 # Proud of the belt by 2 cm a side, so they show.
-                _cylinder(height * 0.275, belt_width + 0.04),
+                _cylinder(min(height * .36, step * .465 if count > 1 else height * .36), belt_width + 0.04),
             )
             for i in range(count)
         ]

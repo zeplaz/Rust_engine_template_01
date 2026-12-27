@@ -14,6 +14,7 @@ mod build_toolbox;
 mod building_catalog;
 pub mod building_definitions;
 pub mod studio_equipment_blast;
+pub mod studio_equipment_parts;
 pub mod studio_equipment_repair;
 pub mod studio_equipment_state;
 pub mod studio_estimate;
@@ -427,6 +428,7 @@ impl Plugin for BuildPlanningPlugin {
         let owner = app.world_mut().spawn_empty().id();
 
         way_in::add_way_in(app);
+        studio_equipment_parts::insert_equipment_components(app);
         app.insert_resource(BuildCommandActor(owner))
             .add_plugins(SiteStageTickPlugin)
             .add_plugins(ConstructionBlastPlugin)

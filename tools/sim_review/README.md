@@ -5,6 +5,11 @@ One dump. One matrix. One dashboard.
 Playcheck also keeps each run's dump + matrix as `debug_runs/rounds/<time>_<build>_{dump,matrix}.json`
 (the shared files are overwritten by the next run, from any session).
 
+A successful capture requires a fresh screenshot, a fresh valid dump at the requested tick,
+and the requested minimum elapsed time. Memory guard, early process exit, timeout or panic
+returns a nonzero exit code and records the outcome in `playcheck_summary.md`; partial diagnostics
+are retained, but incomplete multi-seed runs are not aggregated.
+
 **Operator command catalog (all scenes, DamFlood first):** [`docs/TESTING.md`](../../docs/TESTING.md).
 
 ```powershell

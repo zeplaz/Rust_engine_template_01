@@ -121,7 +121,8 @@ def test_every_vehicle_draws_every_state_and_angle(page):
     for family in page.families:
         page.open(family)
         assert page.message.cget("text") == "" and page.sheet_error == "", family
-        assert bool(page.rows) is not family.startswith(("train_", "dozer_", "excavator_", "loader_", "grader_")), family  # no sheets yet
+        no_sheet = family.endswith("_refit") or family.startswith(("train_", "dozer_", "excavator_", "loader_", "grader_"))
+        assert bool(page.rows) is not no_sheet, family  # 3D-only refits and machines
         quads = {}
         for shown, state in ve.STATES.items():
             page.state.set(shown)
@@ -129,6 +130,27 @@ def test_every_vehicle_draws_every_state_and_angle(page):
             assert page.photos, (family, state)
             quads[state] = len(vd.mesh(page.doc.value, state))
         assert quads["night_full"] - quads["full"] == quads["night"] - quads["empty"], family
+
+
+def test_equipment_dialog_applies_one_undoable_swap(page):
+    page.open("aa_01")
+    page.update()
+    before = vd.to_ron(page.doc.value)
+    page.equipment()
+    page.update()
+    win = next(w for w in page.winfo_children() if isinstance(w, tk.Toplevel) and w.title() == "Vehicle equipment")
+    frame = win.winfo_children()[0]
+    widgets = frame.winfo_children()
+    options = [w for w in widgets if w.winfo_class() == "TCombobox"]
+    options[0].set("8 wheels")
+    options[2].set("Radar")
+    next(w for w in widgets if w.winfo_class() == "TButton" and w.cget("text") == "Apply to draft").invoke()
+    page.update()
+    assert page.doc.value["wheels"]["count"] == 8 and not page.doc.value.get("tracks")
+    assert "kit_sensor_radar" in vd.to_ron(page.doc.value)
+    page.travel(False)
+    page.update()
+    assert vd.to_ron(page.doc.value) == before
 
 
 def test_typing_a_size_edits_the_vehicle_and_undo_returns(page):

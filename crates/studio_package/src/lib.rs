@@ -23,9 +23,9 @@ pub use frontage::{
     AccessPadKind, AccessService, AuthoredAccess, AuthoredDoor, AuthoredPad, AuthoredRoute,
     AuthoredTie, Cell, Frontage,
 };
-pub use limits::{FootprintLimits, Limits, MaskLimits};
+pub use limits::{FootprintLimits, Limits, MaskLimits, DEFAULT_MAX_TOTAL_BAYS, LIMITS_FILE};
 pub use manifest::{
-    revision_dirs, revision_files, revision_hash, revision_records, verify_revision, Manifest,
+    is_legacy_numeric_only_revision, revision_dirs, revision_files, revision_hash, revision_records, verify_revision, Manifest,
     RevisionRecord,
 };
 pub use rights::Rights;

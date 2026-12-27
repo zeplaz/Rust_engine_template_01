@@ -1,0 +1,592 @@
+{
+  "schema": "artist_bays_v1",
+  "bay_m": 4,
+  "storey_m": 3,
+  "tile_m": 16,
+  "origin": "local upper left, +x right, +y toward street, before site rotation",
+  "width": 8,
+  "depth": 8,
+  "cells": [
+    {
+      "x": 0,
+      "y": 5,
+      "floors": 1,
+      "column": 0,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        0,
+        1
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 0,
+      "y": 6,
+      "floors": 1,
+      "column": 1,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        0,
+        2
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 0,
+      "y": 7,
+      "floors": 1,
+      "column": 2,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        0,
+        3
+      ],
+      "zone": null,
+      "feature": "Door",
+      "prop_hint": null,
+      "entrance_face": 1,
+      "door_hint": "door_concrete_service_1u"
+    },
+    {
+      "x": 1,
+      "y": 5,
+      "floors": 1,
+      "column": 3,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        1,
+        1
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 1,
+      "y": 6,
+      "floors": 1,
+      "column": 4,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        1,
+        2
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 1,
+      "y": 7,
+      "floors": 1,
+      "column": 5,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        1,
+        3
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 2,
+      "y": 5,
+      "floors": 1,
+      "column": 6,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        2,
+        1
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 2,
+      "y": 6,
+      "floors": 1,
+      "column": 7,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        2,
+        2
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 2,
+      "y": 7,
+      "floors": 1,
+      "column": 8,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        2,
+        3
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 3,
+      "y": 5,
+      "floors": 1,
+      "column": 9,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        3,
+        1
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 3,
+      "y": 6,
+      "floors": 1,
+      "column": 10,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        3,
+        2
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 3,
+      "y": 7,
+      "floors": 1,
+      "column": 11,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        3,
+        3
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 4,
+      "y": 5,
+      "floors": 1,
+      "column": 12,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        0,
+        1
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 4,
+      "y": 6,
+      "floors": 1,
+      "column": 13,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        0,
+        2
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 4,
+      "y": 7,
+      "floors": 1,
+      "column": 14,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        0,
+        3
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 5,
+      "y": 5,
+      "floors": 1,
+      "column": 15,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        1,
+        1
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 5,
+      "y": 6,
+      "floors": 1,
+      "column": 16,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        1,
+        2
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 5,
+      "y": 7,
+      "floors": 1,
+      "column": 17,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        1,
+        3
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 6,
+      "y": 5,
+      "floors": 1,
+      "column": 18,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        2,
+        1
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 6,
+      "y": 6,
+      "floors": 1,
+      "column": 19,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        2,
+        2
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 6,
+      "y": 7,
+      "floors": 1,
+      "column": 20,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        2,
+        3
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 7,
+      "y": 5,
+      "floors": 1,
+      "column": 21,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        3,
+        1
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 7,
+      "y": 6,
+      "floors": 1,
+      "column": 22,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        3,
+        2
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 7,
+      "y": 7,
+      "floors": 1,
+      "column": 23,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        3,
+        3
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    }
+  ],
+  "inactive": [],
+  "entrance_review": {
+    "module": "door_concrete_service_1u",
+    "count": 1,
+    "span": 1,
+    "blocked": [],
+    "available": true,
+    "primary": null,
+    "street": [
+      [
+        0,
+        7
+      ]
+    ],
+    "job": "door_concrete_service_1u_production_run001",
+    "spans": [
+      {
+        "anchor": [
+          0,
+          7
+        ],
+        "cells": [
+          [
+            0,
+            7
+          ]
+        ]
+      }
+    ]
+  },
+  "power_review": {
+    "catalog_id": "gas_turbine_cc",
+    "load_mw": 0.0,
+    "transformer_share": null,
+    "markers": [],
+    "warnings": [
+      "gas_turbine_cc is grid equipment (gas), not a load."
+    ],
+    "generation_mw": 500.0
+  },
+  "lights": [],
+  "outlets": [
+    {
+      "outlet_id": "gt_stack_07_03_stack",
+      "kind": "stack_smoke",
+      "local_m": [
+        30.0,
+        35.0,
+        14.0
+      ],
+      "particles_per_s": 5.0,
+      "color_srgba": [
+        0.34,
+        0.35,
+        0.37,
+        1.0
+      ]
+    }
+  ],
+  "equipment": [
+    {
+      "instance_id": "eq002",
+      "piece_id": "turbine_enclosure",
+      "x": 3,
+      "y": 0,
+      "turn": 3,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "eq001",
+      "piece_id": "hrsg",
+      "x": 0,
+      "y": 2,
+      "turn": 3,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "eq003",
+      "piece_id": "gt_stack",
+      "x": 7,
+      "y": 3,
+      "turn": 3,
+      "variant": null,
+      "material": null
+    }
+  ],
+  "connectors": [],
+  "equipment_review": [],
+  "kit_summary": {
+    "recipe": {
+      "Catalog": "gas_turbine_cc"
+    },
+    "missing": [],
+    "present": [
+      "gas_turbine",
+      "heat_recovery",
+      "stack"
+    ],
+    "optional": []
+  },
+  "usage_tags": {},
+  "emission": {
+    "maps": {
+      "powered": "emission_powered.png",
+      "brownout": "emission_brownout.png",
+      "off": "emission_off.png"
+    },
+    "channels": [
+      "windows",
+      "roof lamps",
+      "entrances"
+    ],
+    "row": "4 * floor + face",
+    "faces": [
+      "east",
+      "south",
+      "west",
+      "north"
+    ],
+    "lamp_row": 4,
+    "column": "cells[].column",
+    "color_space": "linear"
+  }
+}

@@ -515,10 +515,9 @@ mod tests {
         assert!(aim.x > 0.0);
     }
 
-    #[test]
-    fn debris_is_fraction_of_warhead_and_grows_with_alt() {
+    fn test_threat() -> BallisticFlight {
         let class = FlightClass::CruiseSubsonic;
-        let mut threat = BallisticFlight {
+        BallisticFlight {
             id: 7,
             origin: Vec2::ZERO,
             target: Vec2::ZERO,
@@ -541,7 +540,56 @@ mod tests {
             interceptor: None,
             is_decoy: false,
             manoeuvre_amp_m: 0.0,
-        };
+        }
+    }
+
+    #[test]
+    fn mobile_aa_spends_the_last_round_and_waits_for_supply() {
+        use crate::combat::{Formation, UnitKind};
+        let mut app = App::new();
+        app.init_resource::<SimStepClock>()
+            .init_resource::<AirTrackBook>()
+            .init_resource::<BallisticFlightBook>()
+            .init_resource::<EngagementBook>()
+            .init_resource::<FlightLaunchQueue>()
+            .init_resource::<FlightGuideQueue>()
+            .init_resource::<FlightKillQueue>()
+            .add_systems(Update, (super::super::sites::sync_mobile_air_defense, step_engagement_system).chain());
+        let mut pkg = MissilePackage::with_count(MissileClass::SamShort, 1);
+        pkg.mobile_aa = true;
+        let w = app.world_mut();
+        let id = w.spawn((Formation::new(0, UnitKind::AirDefense, IVec2::ZERO), pkg)).id();
+        w.resource_mut::<SimStepClock>().due = 1;
+        for n in 0..2 {
+            let mut threat = test_threat();
+            threat.id = 7 + n;
+            w.resource_mut::<AirTrackBook>().tracks.push(AirTrack {
+                id: n, flight_id: threat.id, faction_slot: 1, owner_faction: 0,
+                pos_m: Vec2::new(3500.0, 0.0), alt_m: 500.0, vel_xz: Vec2::NEG_X,
+                class_guess: threat.class, quality: TrackQuality::Engage, last_update_step: 0,
+                dwell: 5, from_ew: false, from_fc: true, is_decoy_suspect: false,
+            });
+            w.resource_mut::<BallisticFlightBook>().flights.push(threat);
+        }
+        for _ in 0..6 { app.update(); }
+        let w = app.world_mut();
+        assert_eq!(w.resource::<FlightLaunchQueue>().pending.len(), 1);
+        assert_eq!(w.get::<SiteMagazine>(id).unwrap().rounds, 0);
+        let pkg = w.get::<MissilePackage>(id).unwrap();
+        assert_eq!(pkg.count(MissileClass::SamShort), 0);
+        assert!(!pkg.accepts(MissileClass::GenericCruise));
+        let saved = ron::to_string(pkg).unwrap();
+        let mut restored: MissilePackage = ron::from_str(&saved).unwrap();
+        assert!(restored.mobile_aa && restored.count(MissileClass::SamShort) == 0);
+        restored.counts[MissileClass::SamShort.index()] = 1;
+        w.entity_mut(id).insert(restored);
+        app.update();
+        assert_eq!(app.world().resource::<FlightLaunchQueue>().pending.len(), 2);
+    }
+
+    #[test]
+    fn debris_is_fraction_of_warhead_and_grows_with_alt() {
+        let mut threat = test_threat();
         let low = intercept_debris_intent(&threat);
         assert!((low.radius_m - 40.0 * DEBRIS_RADIUS_FRAC).abs() < 1e-3);
         assert!((low.damage - 80.0 * DEBRIS_DAMAGE_FRAC).abs() < 1e-3);

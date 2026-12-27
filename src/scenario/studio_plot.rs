@@ -41,7 +41,7 @@ use crate::construction::driveway::road_reservation_conflict;
 use crate::construction::{ConstructionPlanQueue, CorridorNetwork};
 use crate::economy::resource_flow::{resource_type_from_tag, ResourceFlowNode};
 use crate::engine::test_harness::ActiveTestScene;
-use crate::entities::production::power::PowerPlant;
+use crate::entities::production::power::{BuildingPowerState, PowerFlowBook, PowerPlant, PowerPlantType};
 use crate::infrastructure::{RoadTier, VoltageClass};
 use crate::render::pixel_world::power_lights::{BuildingPowerLights, PowerLightState};
 use crate::strategic::{
@@ -58,6 +58,43 @@ use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 /// Plot side in 16 m tiles (1 km²): the smallest world the generator accepts.
 pub const PLOT_SIDE: u32 = 64;
+/// Largest pad the plot grows to for a big design (4 km a side).
+pub const PLOT_SIDE_MAX: u32 = 256;
+
+/// Pad side for a design: [`PLOT_SIDE`] when the two rows fit it, else the smallest chunk-aligned
+/// side that holds both rows and their feeds in the better orientation, up to [`PLOT_SIDE_MAX`].
+/// Mirrored by `game_test.pad_side` in the Studio.
+#[must_use]
+pub fn pad_side_for(footprint: (u32, u32), quarter_turns: u8, clearance: u32) -> u32 {
+    let fit = plot_pad_fit(footprint, PLOT_SIDE, quarter_turns, clearance);
+    if fit.overflow == (0, 0) {
+        return PLOT_SIDE;
+    }
+    let need = |(w, d): (u32, u32)| {
+        let gap = SLOT_GAP_TILES.saturating_add(clearance);
+        let width = w.saturating_mul(3).saturating_add(gap.saturating_mul(2)).saturating_add(2 * FEED_MARGIN_TILES);
+        width.max(d.saturating_mul(2).saturating_add(gap))
+    };
+    let side = need(fit.rotated).min(need(swap_axes(fit.rotated, true)));
+    side.div_ceil(32).saturating_mul(32).clamp(PLOT_SIDE, PLOT_SIDE_MAX)
+}
+
+/// This launch's pad side, read once from the Studio's plot request ([`STUDIO_PLOT_ENV`]).
+/// The world generator and every plot system use the same value.
+#[must_use]
+pub fn plot_side() -> u32 {
+    static SIDE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *SIDE.get_or_init(|| {
+        std::env::var(STUDIO_PLOT_ENV)
+            .ok()
+            .and_then(|path| {
+                let path = path.trim().to_owned();
+                let text = std::fs::read_to_string(&path).ok()?;
+                ingest_studio_plot(&text, std::path::Path::new(&path))
+            })
+            .map_or(PLOT_SIDE, |p| pad_side_for(p.footprint, p.quarter_turns, p.approach_clearance))
+    })
+}
 /// Gap between slots in the row, in tiles.
 pub const SLOT_GAP_TILES: u32 = 3;
 /// Pad height above the world water line, so no plot cell reads as sea or lake.
@@ -67,6 +104,14 @@ pub const STUDIO_PLOT_ENV: &str = "RUST_ENGINE_STUDIO_PLOT";
 const FEED_MARGIN_TILES: u32 = 8;
 const FEED_START_SPEED: f32 = 1000.0;
 const FEED_START_TIMEOUT_STEPS: u64 = 1200;
+
+#[derive(Clone, Copy, Debug)]
+struct PlotGridLink {
+    slot: PlotSlot,
+    source: BuildSiteTile,
+    load: BuildSiteTile,
+    producer_test: bool,
+}
 /// Every neighbouring slot or feed must sit at least this many blast radii from the strike centre.
 pub const STRIKE_CLEARANCE_FACTOR: f32 = 1.35;
 
@@ -90,12 +135,15 @@ impl PlotSlot {
         [Self::UnderConstruction, Self::Idle, Self::Brownout],
     ];
 
-    fn feed(self) -> Option<&'static str> {
-        match self {
-            Self::Served => Some("gas_turbine_cc"),
-            Self::Brownout => Some("wind_turbine_class_iii"),
-            _ => None,
-        }
+    /// Power source that feeds this slot. `linked` is the catalog row under test: a design never
+    /// feeds itself, because its draft replaces that row's art and would not fit the stock feed.
+    fn feed(self, linked: Option<&str>) -> Option<&'static str> {
+        let (source, spare) = match self {
+            Self::Served => ("gas_turbine_cc", "utilities_coal_plant"),
+            Self::Brownout => ("wind_turbine_class_iii", "gas_turbine_cc"),
+            _ => return None,
+        };
+        Some(if linked == Some(source) { spare } else { source })
     }
 
     #[must_use]
@@ -172,7 +220,7 @@ pub struct StudioPlotScene {
     pub stamp: u64,
     pub sites_seeded: bool,
     pub view_armed: bool,
-    feed_origins: Vec<BuildSiteTile>,
+    feed_links: Vec<PlotGridLink>,
     /// Feed startup finished (or timed out); the strike waits for it.
     feeds_settled: bool,
     strike: Option<StudioPlotStrike>,
@@ -246,7 +294,7 @@ pub fn package_tile_mask(
     let (bw, bd) = (dim("width")?, dim("depth")?);
     // ART-TILE-LIMIT: the fixed 64-bay-per-axis cap is gone; the shared total-bay budget is the
     // only size ceiling. Apply it before the tile mask is allocated.
-    if u64::from(bw).saturating_mul(u64::from(bd)) > studio_package::FootprintLimits::default().max_total_bays {
+    if u64::from(bw).saturating_mul(u64::from(bd)) > studio_package::Limits::shared().footprint.max_total_bays {
         return None;
     }
     let (w, d) = (bw.div_ceil(4), bd.div_ceil(4));
@@ -495,7 +543,7 @@ pub fn ingest_studio_plot(
         roads: file
             .roads
             .filter(|r| r.adjacent_legal || r.disconnected || r.blocked_crossing),
-        approach_clearance: file.approach_clearance.unwrap_or_default().min(PLOT_SIDE),
+        approach_clearance: file.approach_clearance.unwrap_or_default().min(PLOT_SIDE_MAX),
         stock: file.stock,
     })
 }
@@ -610,8 +658,9 @@ pub fn note_plot_stamp_system(
             plot.stamp = e.stamp;
             // Keep the pad as a dedicated ecology marker.  It is deliberately not a
             // SiteStagingArea: the latter participates in construction placement.
-            let tiles = (0..PLOT_SIDE)
-                .flat_map(|z| (0..PLOT_SIDE).map(move |x| IVec2::new(x as i32, z as i32)))
+            let side = plot_side();
+            let tiles = (0..side)
+                .flat_map(|z| (0..side).map(move |x| IVec2::new(x as i32, z as i32)))
                 .collect();
             commands.spawn(crate::systems::ecology::stand_works::StandClearArea { tiles });
             info!(target: "studio_plot", "flat pad landed, stamp={}", e.stamp);
@@ -675,7 +724,7 @@ pub fn seed_studio_plot_sites_system(
     let rotated = plot.quarter_turns % 2 != 0;
     let footprint = swap_axes(plot.footprint, rotated);
     let (w, d) = footprint;
-    let slots = plot_slots_with_clearance(footprint, PLOT_SIDE, plot.approach_clearance);
+    let slots = plot_slots_with_clearance(footprint, plot_side(), plot.approach_clearance);
     plot.placements = slots
         .iter()
         .filter(|(slot, _)| *slot != PlotSlot::Design)
@@ -704,7 +753,7 @@ pub fn seed_studio_plot_sites_system(
     if slots.len() <= 1 {
         let fit = plot_pad_fit(
             plot.footprint,
-            PLOT_SIDE,
+            plot_side(),
             plot.quarter_turns,
             plot.approach_clearance,
         );
@@ -753,7 +802,15 @@ pub fn seed_studio_plot_sites_system(
             None,
         );
         // Bring the line to an occupied tile on the feed-facing side of the copy.
-        if let Some(source) = slot.feed().and_then(|id| registry.get(id)) {
+        // Producers need real demand, not another generator. Brownout is a
+        // consumer-only lamp comparison; leave the producer's other copy unconnected.
+        let producer = def.site_archetype == crate::strategic::SiteArchetype::PowerPlant;
+        let peer_id = if producer {
+            (slot == PlotSlot::Served).then_some("logistics_storage_warehouse")
+        } else {
+            slot.feed(catalog_id.split('.').next())
+        };
+        if let Some(source) = peer_id.and_then(|id| registry.get(id)) {
             if let Some((tile, _)) = placement.weights.iter().max_by_key(|(tile, _)| {
                 if transposed {
                     (tile.y, -tile.x)
@@ -770,7 +827,7 @@ pub fn seed_studio_plot_sites_system(
                 let turn = u8::from(transposed);
                 let (sw, sd) =
                     swap_axes((source.footprint.width, source.footprint.depth), transposed);
-                if x + sw <= PLOT_SIDE && z + sd <= PLOT_SIDE {
+                if x + sw <= plot_side() && z + sd <= plot_side() {
                     commit.write(crate::strategic::CommitConstructionSiteEvent {
                         site_id: crate::strategic::SiteId::UNASSIGNED,
                         owner,
@@ -809,7 +866,12 @@ pub fn seed_studio_plot_sites_system(
                         voltage: VoltageClass::High,
                         source: PowerLineSource::Prebuilt,
                     });
-                    plot.feed_origins.push(source_origin);
+                    let (source, load) = if producer {
+                        (origin, source_origin)
+                    } else {
+                        (source_origin, origin)
+                    };
+                    plot.feed_links.push(PlotGridLink { slot, source, load, producer_test: producer });
                 } else {
                     warn!(target: "studio_plot", "no room for {} feed at ({x}, {z})", slot.label());
                 }
@@ -940,17 +1002,55 @@ enum FeedStartup {
     Finished,
 }
 
-/// Run normal generation dispatch at scenario speed until the feeds come online.
+#[derive(Debug, PartialEq, Eq)]
+enum FeedReadiness {
+    Missing,
+    Disconnected,
+    NoDemand,
+    WaitingForOffer,
+    VariableZeroOffer,
+    Available,
+}
+
+fn feed_readiness(
+    plant: Option<&PowerPlant>,
+    source: Option<&BuildingPowerState>,
+    load: Option<&BuildingPowerState>,
+) -> FeedReadiness {
+    let (Some(plant), Some(source), Some(load)) = (plant, source, load) else {
+        return FeedReadiness::Missing;
+    };
+    if !source.source || load.source || source.island.is_none() || source.island != load.island {
+        return FeedReadiness::Disconnected;
+    }
+    if !load.demand_mw.is_finite() || load.demand_mw <= 0.0 {
+        return FeedReadiness::NoDemand;
+    }
+    if plant.current_output.is_finite() && plant.current_output > 0.0 {
+        return FeedReadiness::Available;
+    }
+    if matches!(plant.plant_type, PowerPlantType::Wind | PowerPlantType::Solar)
+        && plant.status == crate::entities::types::OperationalStatus::Operational
+        && plant.current_output == 0.0
+    {
+        return FeedReadiness::VariableZeroOffer;
+    }
+    FeedReadiness::WaitingForOffer
+}
+
+/// Run normal dispatch until the actual source and load share an island and the
+/// plant can offer power, or a weather-dependent operational source offers zero.
 fn start_studio_plot_feeds_system(
     mut plot: ResMut<StudioPlotScene>,
     mut sim: ResMut<SimControlState>,
     steps: Res<SimStepClock>,
-    plants: Query<(&crate::strategic::PlannedSite, &PowerPlant)>,
+    sites: Query<(Entity, &crate::strategic::PlannedSite, Option<&PowerPlant>)>,
     mut startup: Local<FeedStartup>,
     mut clock: ResMut<crate::systems::sim_control::TimeOfDayRequest>,
+    flow: Option<Res<PowerFlowBook>>,
 ) {
     match *startup {
-        FeedStartup::Pending if !sim.paused && sim.speed > 0.0 && !plot.feed_origins.is_empty() => {
+        FeedStartup::Pending if !sim.paused && sim.speed > 0.0 && !plot.feed_links.is_empty() => {
             *startup = FeedStartup::Accelerated {
                 previous_speed: sim.speed,
                 first_step: steps.steps,
@@ -977,19 +1077,40 @@ fn start_studio_plot_feeds_system(
                 plot.feeds_settled = true;
                 return;
             }
-            let ready = plot.feed_origins.iter().all(|origin| {
-                plants
-                    .iter()
-                    .any(|(site, plant)| site.origin == *origin && plant.current_output > 0.0)
-            });
+            let mut ready = true;
             let expired = steps.steps.saturating_sub(first_step) >= FEED_START_TIMEOUT_STEPS;
+            let mut observations = Vec::new();
+            for link in &plot.feed_links {
+                let source = sites.iter().find(|(_, site, plant)| site.origin == link.source && plant.is_some());
+                let load = sites.iter().find(|(_, site, plant)| site.origin == link.load && plant.is_none());
+                let plant = source.and_then(|(_, _, plant)| plant);
+                let source_flow = source.and_then(|(id, _, _)| flow.as_ref()?.building(id));
+                let load_flow = load.and_then(|(id, _, _)| flow.as_ref()?.building(id));
+                let state = feed_readiness(plant, source_flow, load_flow);
+                ready &= matches!(state, FeedReadiness::Available | FeedReadiness::VariableZeroOffer);
+                if link.producer_test && state == FeedReadiness::Available {
+                    ready &= source_flow.is_some_and(|p| p.dispatched_mw > 0.0)
+                        && load_flow.is_some_and(|p| p.served_mw > 0.0);
+                }
+                observations.push((link, state, plant, source_flow, load_flow));
+            }
             if ready || expired {
+                for (link, state, plant, source, load) in observations {
+                    info!(target: "studio_plot",
+                        "slot {}: grid readiness={state:?} producer={} available_mw={:.6} demand_mw={:.6} served_mw={:.6} dispatched_mw={:.6} shed={}",
+                        link.slot.label(), link.producer_test,
+                        plant.map_or(0.0, |p| p.current_output),
+                        load.map_or(0.0, |p| p.demand_mw),
+                        load.map_or(0.0, |p| p.served_mw),
+                        source.map_or(0.0, |p| p.dispatched_mw),
+                        load.is_some_and(|p| p.shed));
+                }
                 sim.speed = previous_speed;
                 restore_requested_time(&mut *clock);
                 *startup = FeedStartup::Finished;
                 plot.feeds_settled = true;
                 if ready {
-                    info!(target: "studio_plot", "grid feeds have started");
+                    info!(target: "studio_plot", "grid feed readiness settled; see available and served MW");
                 } else {
                     warn!(target: "studio_plot", "grid feeds did not all start within {FEED_START_TIMEOUT_STEPS} simulation steps");
                 }
@@ -1020,7 +1141,7 @@ pub fn strike_target(
     footprint: (u32, u32),
     copy: Option<usize>,
 ) -> Result<(usize, PlotSlot, BuildSiteTile), String> {
-    let slots = plot_slots(footprint, PLOT_SIDE);
+    let slots = plot_slots(footprint, plot_side());
     let index = copy
         .or_else(|| {
             slots
@@ -1065,7 +1186,7 @@ fn slot_neighbours(
     footprint: (u32, u32),
     target: BuildSiteTile,
 ) -> impl Iterator<Item = (BuildSiteTile, (u32, u32))> {
-    plot_slots(footprint, PLOT_SIDE)
+    plot_slots(footprint, plot_side())
         .into_iter()
         .filter(move |(_, origin)| *origin != target)
         .map(move |(_, origin)| (origin, footprint))
@@ -1085,7 +1206,7 @@ fn strike_studio_plot_copy_system(
     let Some(strike) = plot.strike.clone() else {
         return;
     };
-    if !plot.feed_origins.is_empty() && !plot.feeds_settled {
+    if !plot.feed_links.is_empty() && !plot.feeds_settled {
         return;
     }
     let Some(catalog_id) = plot.catalog_id.clone() else {
@@ -1191,7 +1312,7 @@ pub struct StudioPlotRoadCases {
 pub fn studio_plot_road_cases() -> StudioPlotRoadCases {
     let m = FEED_MARGIN_TILES as f32;
     let lo = m + 0.5;
-    let hi = PLOT_SIDE as f32 - m - 0.5;
+    let hi = plot_side() as f32 - m - 0.5;
     StudioPlotRoadCases {
         adjacent_legal: [Vec2::new(lo, lo), Vec2::new(lo, hi)],
         disconnected: [Vec2::new(hi, hi), Vec2::new(hi - 6.0, hi)],
@@ -1241,7 +1362,7 @@ fn seed_studio_plot_roads_system(
     let cases = studio_plot_road_cases();
     let kind = CorridorToolKind::Road(RoadTier::Gravel);
     let network = roads.as_deref().cloned().unwrap_or_default();
-    let map = UVec2::splat(PLOT_SIDE);
+    let map = UVec2::splat(plot_side());
 
     if config.adjacent_legal {
         let checks = check_corridor_path(
@@ -1300,13 +1421,12 @@ fn log_studio_plot_power_system(
     plot: Res<StudioPlotScene>,
     sites: Query<(Entity, &crate::strategic::PlannedSite)>,
     lights: Option<Res<BuildingPowerLights>>,
-    registry: Res<BuildingDefinitionRegistry>,
     mut previous: Local<Vec<(Entity, Option<PowerLightState>)>>,
 ) {
     let Some(lights) = lights else { return };
     let footprint = swap_axes(plot.footprint, plot.quarter_turns % 2 != 0);
-    for (slot, origin) in plot_slots_with_clearance(footprint, PLOT_SIDE, plot.approach_clearance) {
-        let Some((entity, planned)) = sites.iter().find(|(_, site)| {
+    for (slot, origin) in plot_slots_with_clearance(footprint, plot_side(), plot.approach_clearance) {
+        let Some((entity, _)) = sites.iter().find(|(_, site)| {
             site.origin == origin && site.catalog_id.as_ref() == plot.catalog_id.as_ref()
         }) else {
             continue;
@@ -1320,17 +1440,9 @@ fn log_studio_plot_power_system(
         if previous.contains(&entry) {
             continue;
         }
-        if slot == PlotSlot::Brownout
-            && previous.iter().all(|(id, _)| *id != entity)
-            && crate::entities::production::power::systems::resolve_overload_shed_rank(
-                &registry,
-                Some(planned),
-                None,
-            )
-            .is_some()
-        {
-            warn!(target: "studio_plot", "the grid sheds this catalog row before it can show a brownout");
-        }
+        // Shed eligibility is not an observed trip or shortage. The feed readiness
+        // observer reports the actual PowerFlowBook shed flag; this system only
+        // reports the presentation owner's lamp (including an absent lamp).
         previous.retain(|(id, _)| *id != entity);
         previous.push(entry);
         let label = state.map_or("no lamp", |s| s.label());
@@ -1362,7 +1474,7 @@ pub fn arm_studio_plot_view_system(
     strip.active = ToolContext::Industry;
     settings.show_occupation_tiles = true;
     let footprint = swap_axes(plot.footprint, plot.quarter_turns % 2 != 0);
-    let Some(origin) = plot_slots_with_clearance(footprint, PLOT_SIDE, plot.approach_clearance)
+    let Some(origin) = plot_slots_with_clearance(footprint, plot_side(), plot.approach_clearance)
         .first()
         .map(|(_, o)| *o)
     else {
@@ -1464,18 +1576,13 @@ impl Plugin for StudioPlotPlugin {
                     .run_if(studio_plot_active),
             )
             .add_systems(Update, stock_studio_plot_copies_system.run_if(studio_plot_active))
+            // Observe the completed simulation update, including the authoritative power
+            // flow. Submit a strike for the next Update rather than adding a reverse
+            // dependency from power flow into the blast executor's simulation pipeline.
             .add_systems(
-                Update,
-                start_studio_plot_feeds_system
-                    .after(seed_studio_plot_sites_system)
-                    .after(SimControlSystemSet::AdvanceSimTick)
-                    .run_if(studio_plot_active),
-            )
-            .add_systems(
-                Update,
-                strike_studio_plot_copy_system
-                    .after(start_studio_plot_feeds_system)
-                    .before(crate::construction::execute_blast_intents_system)
+                PostUpdate,
+                (start_studio_plot_feeds_system, strike_studio_plot_copy_system)
+                    .chain()
                     .run_if(studio_plot_active),
             );
     }
@@ -1544,7 +1651,7 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(StudioPlotScene {
             requested_time: Some(17 * 3600),
-            feed_origins: vec![BuildSiteTile { x: 1, z: 1 }],
+            feed_links: vec![PlotGridLink { slot: PlotSlot::Served, source: BuildSiteTile { x: 1, z: 1 }, load: BuildSiteTile { x: 2, z: 1 }, producer_test: false }],
             ..Default::default()
         })
         .init_resource::<SimControlState>()
@@ -1573,6 +1680,62 @@ mod tests {
             Some(17 * 3600),
             "fast-forward must not leave the clock past the requested dusk"
         );
+    }
+
+    #[test]
+    fn readiness_distinguishes_connected_zero_offer_from_missing_or_unready() {
+        use crate::entities::types::OperationalStatus;
+        let mut wind = PowerPlant {
+            definition_id: String::new(), plant_type: PowerPlantType::Wind,
+            max_output: 4.0, current_output: 0.0, status: OperationalStatus::Operational,
+            efficiency: 1.0, fuel_cover: 1.0,
+        };
+        let source = BuildingPowerState { island: Some(1), demand_mw: 0.0, served_mw: 0.0,
+            source: true, dispatched_mw: 0.0, shed: false };
+        let mut load = BuildingPowerState { island: Some(1), demand_mw: 12.0, served_mw: 0.0,
+            source: false, dispatched_mw: 0.0, shed: false };
+        assert_eq!(feed_readiness(Some(&wind), Some(&source), Some(&load)), FeedReadiness::VariableZeroOffer);
+        assert_eq!(feed_readiness(None, Some(&source), Some(&load)), FeedReadiness::Missing);
+        load.island = None;
+        assert_eq!(feed_readiness(Some(&wind), Some(&source), Some(&load)), FeedReadiness::Disconnected);
+        load.island = Some(1);
+        wind.status = OperationalStatus::Standby;
+        assert_eq!(feed_readiness(Some(&wind), Some(&source), Some(&load)), FeedReadiness::WaitingForOffer);
+        wind.status = OperationalStatus::Operational;
+        wind.plant_type = PowerPlantType::Gas;
+        assert_eq!(feed_readiness(Some(&wind), Some(&source), Some(&load)), FeedReadiness::WaitingForOffer);
+        wind.current_output = 3.0;
+        load.shed = true;
+        assert_eq!(feed_readiness(Some(&wind), Some(&source), Some(&load)), FeedReadiness::Available);
+        load.demand_mw = 0.0;
+        assert_eq!(feed_readiness(Some(&wind), Some(&source), Some(&load)), FeedReadiness::NoDemand);
+    }
+
+    #[test]
+    fn producer_plot_commits_one_real_load_not_two_other_generators() {
+        use crate::construction::building_definitions::{default_buildings_dir, load_building_definitions_from_dir};
+        use crate::strategic::CommitConstructionSiteEvent;
+        let mut app = App::new();
+        app.insert_resource(StudioPlotScene {
+            stamp: 1, catalog_id: Some("gas_turbine_cc".into()), footprint: REFINERY,
+            ..Default::default()
+        })
+        .insert_resource(load_building_definitions_from_dir(default_buildings_dir()))
+        .init_resource::<crate::systems::sim_control::TimeOfDayRequest>()
+        .add_message::<CommitConstructionSiteEvent>()
+        .add_message::<PowerLineRequest>()
+        .add_systems(Update, seed_studio_plot_sites_system);
+        app.update();
+        let commits: Vec<_> = app.world_mut().resource_mut::<Messages<CommitConstructionSiteEvent>>().drain().collect();
+        let lines: Vec<_> = app.world_mut().resource_mut::<Messages<PowerLineRequest>>().drain().collect();
+        assert_eq!(commits.len(), 6);
+        assert_eq!(lines.len(), 1);
+        let links = &app.world().resource::<StudioPlotScene>().feed_links;
+        assert_eq!(links.len(), 1);
+        assert!(links[0].producer_test);
+        assert_eq!(links[0].slot, PlotSlot::Served);
+        assert_eq!(commits.iter().find(|c| c.origin == links[0].source).unwrap().catalog_id.as_deref(), Some("gas_turbine_cc"));
+        assert_eq!(commits.iter().find(|c| c.origin == links[0].load).unwrap().catalog_id.as_deref(), Some("logistics_storage_warehouse"));
     }
 
     #[test]
@@ -1982,7 +2145,7 @@ mod tests {
         assert!(pending(&app).is_empty(), "copy not built yet");
         app.world_mut()
             .resource_mut::<StudioPlotScene>()
-            .feed_origins = vec![BuildSiteTile { x: 1, z: 1 }];
+            .feed_links = vec![PlotGridLink { slot: PlotSlot::Served, source: BuildSiteTile { x: 1, z: 1 }, load: BuildSiteTile { x: 2, z: 1 }, producer_test: false }];
         let mut sites = app.world_mut().query::<&mut ConstructionSite>();
         for mut site in sites.iter_mut(app.world_mut()) {
             site.phase = SiteConstructionPhase::Operational;
@@ -2021,7 +2184,7 @@ mod tests {
         let feeds: Vec<_> = PlotSlot::ROWS
             .into_iter()
             .flatten()
-            .filter_map(|slot| slot.feed().map(|source| (slot, source)))
+            .filter_map(|slot| slot.feed(None).map(|source| (slot, source)))
             .collect();
         assert_eq!(
             feeds,
@@ -2082,8 +2245,9 @@ mod tests {
 
     #[test]
     fn package_tile_mask_rejects_over_budget_packages() {
-        // 65 x 64 = 4160 bays exceeds the 4096-bay shared budget.
-        let bays = serde_json::json!({"width": 65, "depth": 64, "cells": []});
+        // One column of 64 bays past the shared budget, whatever the limits file sets it to.
+        let budget = studio_package::Limits::shared().footprint.max_total_bays;
+        let bays = serde_json::json!({"width": budget / 64 + 1, "depth": 64, "cells": []});
         let specs = std::collections::HashMap::new();
         assert!(package_tile_mask(&bays, &specs).is_none());
     }
@@ -2335,5 +2499,25 @@ mod tests {
         let adj: HashSet<_> = corridor_tiles(&cases.adjacent_legal).into_iter().collect();
         let dis = corridor_tiles(&cases.disconnected);
         assert!(dis.iter().all(|t| !adj.contains(t)));
+    }
+
+    #[test]
+    fn a_design_is_never_fed_by_its_own_catalog_row() {
+        assert_eq!(PlotSlot::Served.feed(Some("gas_turbine_cc")), Some("utilities_coal_plant"));
+        assert_eq!(PlotSlot::Brownout.feed(Some("wind_turbine_class_iii")), Some("gas_turbine_cc"));
+        assert_eq!(PlotSlot::Served.feed(Some("aluminum_smelter1")), Some("gas_turbine_cc"));
+        assert_eq!(PlotSlot::Built.feed(Some("gas_turbine_cc")), None);
+    }
+
+    #[test]
+    fn pad_grows_only_for_designs_the_small_pad_cannot_hold() {
+        assert_eq!(pad_side_for((2, 2), 0, 0), PLOT_SIDE);
+        assert_eq!(pad_side_for((18, 12), 0, 0), PLOT_SIDE);
+        for footprint in [(54, 29), (63, 40), (75, 35), (23, 15)] {
+            let side = pad_side_for(footprint, 0, 0);
+            assert!(side > PLOT_SIDE && side <= PLOT_SIDE_MAX && side % 32 == 0, "{footprint:?} {side}");
+            assert_eq!(plot_slots(footprint, side).len(), 6, "{footprint:?} on {side}");
+        }
+        assert_eq!(pad_side_for((400, 400), 0, 0), PLOT_SIDE_MAX);
     }
 }

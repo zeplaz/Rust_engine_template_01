@@ -3,12 +3,15 @@ import {execFileSync,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {draft} from './agent.mjs';
 import {noteDraft,noteResult} from './routing.mjs';
-import {mutate} from './mutation.mjs';
+import {mutate,studioLeafSnapshotMatches} from './mutation.mjs';
 import {uncovered} from './coverage.mjs';
+import {compareMutation,mutationLane,mutationPlan} from './mutation_queue.mjs';
+import {harnessCommand,verifyHarness} from './harness.mjs';
 
 const [action='status',count='1',prefix='']=process.argv.slice(2);
-if(!['status','prepare','fuzz','mutate','retry','round'].includes(action)||!Number.isSafeInteger(+count)||+count<1)
-  throw Error('sweep.mjs status|prepare|fuzz|mutate|retry|round [file count] [path prefix]');
+if(!['status','plan-mutation','prepare','fuzz','mutate','retry','recheck-mutation','round'].includes(action)||!Number.isSafeInteger(+count)||+count<1)
+  throw Error('sweep.mjs status|plan-mutation|prepare|fuzz|mutate|retry|recheck-mutation|round [file count] [path prefix]');
+if(action==='recheck-mutation'&&!prefix) throw Error('Explicit path prefix required to recheck measured mutations.');
 const out='debug_runs/quality/sweep';
 fs.mkdirSync(out,{recursive:true});
 const read=p=>fs.readFileSync(p,'utf8');
@@ -25,6 +28,13 @@ const inventory=files.map(file=>{
   const eligible=/^(src|crates\/[^/]+\/src|experiments\/[^/]+\/src)\//.test(file);
   const state=old.key===key?old:{file,key,fuzz:target?'pending':eligible?'missing':'outside-scope',mutation:eligible?'pending':'outside-scope',
     ...(old.repair?{repair:old.repair}:{})};
+  if(state.result?.scopeMode==='isolated-studio-leaf' &&
+      !studioLeafSnapshotMatches(process.cwd(),state.result.artifactDir)) {
+    state.previousMutation=state.result;
+    delete state.result;
+    delete state.prepared;
+    state.mutation='pending';
+  }
   if(coverage.has(file)){
     const next=coverage.get(file);
     if(JSON.stringify(next)!==JSON.stringify(state.coverage)) delete state.prepared;
@@ -38,37 +48,58 @@ function save({dir,state}){
   fs.renameSync(dir+'/result.tmp',dir+'/result.json');
 }
 function fuzz(target,dir) {
-  const args=target.probe?['node','tools/quality/round.mjs']:
-    ['cargo','test','-p',target.package,target.filter,'--','--nocapture'];
+  const args=harnessCommand(target);
+  const start=performance.now();
   const r=spawnSync(args[0],args.slice(1),{encoding:'utf8',maxBuffer:16<<20});
   if(r.error) throw r.error;
   const log=r.stdout+r.stderr;
   fs.writeFileSync(dir+'/fuzz.log',log);
   if(r.status!==0) throw Error(log.slice(-6000)||'Harness process failed');
-  if(!/\b[1-9]\d* passed/.test(log)) throw Error('No passing test matched the registered filter.\n'+log.slice(-2000));
+  verifyHarness(target,r.stdout,r.stderr);
+  fs.writeFileSync(dir+'/fuzz-timing.json',JSON.stringify({command:args,elapsedSeconds:(performance.now()-start)/1000},null,2));
   if(target.probe) return JSON.parse(read('debug_runs/quality/round.json')).score;
 }
 async function prepare({file,dir,state,target}){
-  state.prepared=await draft(file,state,dir,harnessFor(target));
+  // Historical checkpoint coverage is not evidence for this preparation.
+  const feedback={...state};
+  if(!coverage.has(file)) delete feedback.coverage;
+  state.prepared=await draft(file,feedback,dir,harnessFor(target));
   if(state.prepared!=='prompt') noteDraft(state);
   if(state.prepared==='cases') state.cases=JSON.parse(read(dir+'/cases.json'));
   else delete state.cases;
 }
 const harnessFor=t=>t?.probe?read('tools/quality/roles.rs'):t?read(t.harness):'';
+const plan=mutationPlan(inventory.map(r=>r.state),prefix);
+if(action==='mutate' && plan.pending>0 && !plan.pilotMeasured && (+count!==1 || mutationLane(plan.queue[0])!==0))
+  throw Error('Run one Studio package mutation pilot and review its evidence before expanding scope.');
 const queue=inventory.filter(({file,state:s})=>file.startsWith(prefix)&&({
-  status:false,round:!!targets[file],
+  status:false,'plan-mutation':false,round:!!targets[file],
   prepare:(!s.prepared||(process.env.QUALITY_MODEL&&s.prepared==='prompt'))&&
-    (s.fuzz!=='pass'||s.mutation==='failed'||s.coverage?.uncovered.length)&&s.mutation!=='outside-scope',
+    (s.fuzz!=='pass'||s.mutation==='failed'||coverage.get(file)?.uncovered.length)&&s.mutation!=='outside-scope',
   fuzz:s.fuzz==='pending',mutate:s.mutation==='pending',
+  'recheck-mutation':['pass','failed','empty','error'].includes(s.mutation),
   retry:['failed','error','empty'].includes(s.mutation)||['failed','error'].includes(s.fuzz)
-})[action]).sort((a,b)=>!!a.state.prepared-!!b.state.prepared||(b.state.coverage?.uncovered.length??0)-(a.state.coverage?.uncovered.length??0))
+})[action]).sort((a,b)=>action==='mutate'?compareMutation(a.state,b.state):!!a.state.prepared-!!b.state.prepared||
+  (coverage.get(b.file)?.uncovered.length??0)-(coverage.get(a.file)?.uncovered.length??0)||
+  (a.file<b.file?-1:a.file>b.file?1:0))
   .slice(0,action==='round'?Infinity:+count);
+if(action==='mutate'&&queue.length) {
+  // Missing tooling is a run-level blocker, not a failed source checkpoint.
+  const installed=spawnSync('cargo',['mutants','--version'],{encoding:'utf8'});
+  if(installed.status!==0) throw Error('cargo-mutants unavailable; install it before advancing the mutation queue.');
+}
 for(const row of queue){
   const {file,dir,state:s,target}=row;
   fs.mkdirSync(dir,{recursive:true});
   console.log(action,file,dir);
   try {
-    if(action==='retry'){
+    if(action==='recheck-mutation'){
+      if(s.result) s.previousMutation=s.result;
+      delete s.result;
+      s.mutation='pending';
+      delete s.mutationError;
+      delete s.prepared;
+    } else if(action==='retry'){
       if(s.fuzz!=='pass'&&target) s.fuzz='pending';
       if(s.mutation!=='pass'&&s.mutation!=='outside-scope') s.mutation='pending';
       delete s.prepared;
@@ -117,6 +148,9 @@ for(const row of queue){
 }
 const rows=inventory.map(({state,dir})=>({...state,dir}));
 fs.writeFileSync(out+'/index.json',JSON.stringify(rows,null,2));
+const currentPlan=mutationPlan(rows,prefix);
+fs.writeFileSync(out+'/mutation-plan.json',JSON.stringify(currentPlan,null,2));
+if(action==='plan-mutation') console.log(JSON.stringify({...currentPlan,queue:currentPlan.queue.slice(0,+count)},null,2));
 const summary={};
 for(const field of ['fuzz','mutation']) {
   summary[field]=Object.fromEntries(Object.entries(Object.groupBy(rows,r=>r[field])).map(([k,v])=>[k,v.length]));

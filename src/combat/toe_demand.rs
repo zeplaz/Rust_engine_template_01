@@ -76,6 +76,7 @@ pub fn publish_toe_cargo_demands_system(
     let mut missile_total = 0u32;
     for (f, p) in missiles.iter() {
         for class in MissileClass::ALL {
+            if !p.accepts(class) { continue; }
             let row = toe.missile(class);
             let have = p.count(class);
             if have >= row.toe_count {

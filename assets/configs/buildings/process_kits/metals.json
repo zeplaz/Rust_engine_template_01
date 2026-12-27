@@ -428,6 +428,683 @@
       "trim_material": "steel_grating_01"
     },
     {
+      "piece_id": "potroom_hall",
+      "families": [
+        "metals"
+      ],
+      "footprint_bays": [
+        24,
+        5
+      ],
+      "game_height_m": 13.0,
+      "reference_size_m": [
+        137.0,
+        28.0,
+        18.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Box": {
+                "w": 96.0,
+                "d": 18.0,
+                "h": 11.0
+              }
+            },
+            "offset_m": [
+              48.0,
+              10.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 92.0,
+                "d": 4.0,
+                "h": 13.0
+              }
+            },
+            "offset_m": [
+              48.0,
+              10.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "power",
+          "kind": "Power",
+          "local_m": [
+            0.0,
+            10.0,
+            9.0
+          ],
+          "facing": "West"
+        },
+        {
+          "id": "alumina",
+          "kind": "Conveyor",
+          "local_m": [
+            48.0,
+            0.0,
+            9.0
+          ],
+          "facing": "South"
+        },
+        {
+          "id": "metal",
+          "kind": "Conveyor",
+          "local_m": [
+            96.0,
+            10.0,
+            2.0
+          ],
+          "facing": "East"
+        }
+      ],
+      "outlets": [
+        {
+          "outlet_id": "roof_0",
+          "kind": "vent_heat",
+          "local_m": [
+            12.0,
+            10.0,
+            13.0
+          ],
+          "particles_per_s": 3.0
+        },
+        {
+          "outlet_id": "roof_1",
+          "kind": "vent_heat",
+          "local_m": [
+            36.0,
+            10.0,
+            13.0
+          ],
+          "particles_per_s": 3.0
+        },
+        {
+          "outlet_id": "roof_2",
+          "kind": "vent_heat",
+          "local_m": [
+            60.0,
+            10.0,
+            13.0
+          ],
+          "particles_per_s": 3.0
+        },
+        {
+          "outlet_id": "roof_3",
+          "kind": "vent_heat",
+          "local_m": [
+            84.0,
+            10.0,
+            13.0
+          ],
+          "particles_per_s": 3.0
+        }
+      ],
+      "lights": [],
+      "damage": "Building",
+      "mount": "Ground",
+      "material": "steel_panel_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "casting_house",
+      "families": [
+        "metals"
+      ],
+      "footprint_bays": [
+        21,
+        10
+      ],
+      "game_height_m": 13.0,
+      "reference_size_m": [
+        120.0,
+        60.0,
+        18.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Box": {
+                "w": 82.0,
+                "d": 38.0,
+                "h": 12.0
+              }
+            },
+            "offset_m": [
+              42.0,
+              20.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Stack": {
+                "d": 2.4,
+                "h": 13.0
+              }
+            },
+            "offset_m": [
+              10.0,
+              6.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Stack": {
+                "d": 2.4,
+                "h": 13.0
+              }
+            },
+            "offset_m": [
+              30.0,
+              6.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "metal",
+          "kind": "Conveyor",
+          "local_m": [
+            0.0,
+            20.0,
+            2.0
+          ],
+          "facing": "West"
+        },
+        {
+          "id": "power",
+          "kind": "Power",
+          "local_m": [
+            42.0,
+            0.0,
+            8.0
+          ],
+          "facing": "South"
+        },
+        {
+          "id": "product",
+          "kind": "Rail",
+          "local_m": [
+            84.0,
+            20.0,
+            1.0
+          ],
+          "facing": "East"
+        }
+      ],
+      "outlets": [
+        {
+          "outlet_id": "furnace_0",
+          "kind": "vent_heat",
+          "local_m": [
+            10.0,
+            6.0,
+            13.0
+          ],
+          "particles_per_s": 3.0
+        },
+        {
+          "outlet_id": "furnace_1",
+          "kind": "vent_heat",
+          "local_m": [
+            30.0,
+            6.0,
+            13.0
+          ],
+          "particles_per_s": 3.0
+        }
+      ],
+      "lights": [],
+      "damage": "Building",
+      "mount": "Ground",
+      "material": "steel_panel_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "anode_plant",
+      "families": [
+        "metals"
+      ],
+      "footprint_bays": [
+        24,
+        10
+      ],
+      "game_height_m": 28.0,
+      "reference_size_m": [
+        137.0,
+        57.0,
+        40.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Box": {
+                "w": 70.0,
+                "d": 38.0,
+                "h": 14.0
+              }
+            },
+            "offset_m": [
+              36.0,
+              20.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 20.0,
+                "d": 20.0,
+                "h": 22.0
+              }
+            },
+            "offset_m": [
+              84.0,
+              14.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Stack": {
+                "d": 3.0,
+                "h": 28.0
+              }
+            },
+            "offset_m": [
+              84.0,
+              34.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "coke",
+          "kind": "Conveyor",
+          "local_m": [
+            96.0,
+            14.0,
+            6.0
+          ],
+          "facing": "East"
+        },
+        {
+          "id": "anodes",
+          "kind": "Conveyor",
+          "local_m": [
+            0.0,
+            20.0,
+            2.0
+          ],
+          "facing": "West"
+        },
+        {
+          "id": "power",
+          "kind": "Power",
+          "local_m": [
+            36.0,
+            40.0,
+            8.0
+          ],
+          "facing": "North"
+        }
+      ],
+      "outlets": [
+        {
+          "outlet_id": "bake_stack",
+          "kind": "vent_heat",
+          "local_m": [
+            84.0,
+            34.0,
+            28.0
+          ],
+          "particles_per_s": 4.0
+        }
+      ],
+      "lights": [],
+      "damage": "Building",
+      "mount": "Ground",
+      "material": "steel_panel_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "gas_treatment_centre",
+      "families": [
+        "metals"
+      ],
+      "footprint_bays": [
+        7,
+        5
+      ],
+      "game_height_m": 42.0,
+      "reference_size_m": [
+        40.0,
+        28.0,
+        60.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Box": {
+                "w": 16.0,
+                "d": 16.0,
+                "h": 18.0
+              }
+            },
+            "offset_m": [
+              9.0,
+              10.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 5.0,
+                "h": 22.0,
+                "platforms": 2
+              }
+            },
+            "offset_m": [
+              21.0,
+              6.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Stack": {
+                "d": 3.0,
+                "h": 42.0
+              }
+            },
+            "offset_m": [
+              24.0,
+              15.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "fume_in",
+          "kind": "Pipe",
+          "local_m": [
+            0.0,
+            10.0,
+            10.0
+          ],
+          "facing": "West"
+        },
+        {
+          "id": "alumina_out",
+          "kind": "Conveyor",
+          "local_m": [
+            9.0,
+            0.0,
+            6.0
+          ],
+          "facing": "South"
+        },
+        {
+          "id": "power",
+          "kind": "Power",
+          "local_m": [
+            28.0,
+            10.0,
+            4.0
+          ],
+          "facing": "East"
+        }
+      ],
+      "outlets": [
+        {
+          "outlet_id": "stack",
+          "kind": "vent_heat",
+          "local_m": [
+            24.0,
+            15.0,
+            42.0
+          ],
+          "particles_per_s": 4.0
+        }
+      ],
+      "lights": [],
+      "damage": "OpenFrame",
+      "mount": "Ground",
+      "material": "steel_panel_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "alumina_silo",
+      "families": [
+        "metals"
+      ],
+      "footprint_bays": [
+        6,
+        6
+      ],
+      "game_height_m": 32.0,
+      "reference_size_m": [
+        30.0,
+        30.0,
+        45.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Column": {
+                "d": 18.0,
+                "h": 30.0,
+                "platforms": 1
+              }
+            },
+            "offset_m": [
+              12.0,
+              12.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 4.0,
+                "d": 4.0,
+                "h": 32.0
+              }
+            },
+            "offset_m": [
+              12.0,
+              12.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "fill",
+          "kind": "Conveyor",
+          "local_m": [
+            12.0,
+            12.0,
+            32.0
+          ],
+          "facing": "Up"
+        },
+        {
+          "id": "draw",
+          "kind": "Conveyor",
+          "local_m": [
+            12.0,
+            0.0,
+            2.0
+          ],
+          "facing": "South"
+        }
+      ],
+      "outlets": [],
+      "lights": [],
+      "damage": "Tank",
+      "mount": "Ground",
+      "material": "concrete_shell_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "rectifier_substation",
+      "families": [
+        "metals",
+        "power"
+      ],
+      "footprint_bays": [
+        21,
+        10
+      ],
+      "game_height_m": 12.0,
+      "reference_size_m": [
+        120.0,
+        60.0,
+        17.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Lattice": {
+                "w": 44.0,
+                "d": 36.0,
+                "h": 12.0
+              }
+            },
+            "offset_m": [
+              24.0,
+              20.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 30.0,
+                "d": 12.0,
+                "h": 8.0
+              }
+            },
+            "offset_m": [
+              66.0,
+              10.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 6.0,
+                "d": 5.0,
+                "h": 5.0
+              }
+            },
+            "offset_m": [
+              54.0,
+              28.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 6.0,
+                "d": 5.0,
+                "h": 5.0
+              }
+            },
+            "offset_m": [
+              64.0,
+              28.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 6.0,
+                "d": 5.0,
+                "h": 5.0
+              }
+            },
+            "offset_m": [
+              74.0,
+              28.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "grid",
+          "kind": "Power",
+          "local_m": [
+            0.0,
+            20.0,
+            10.0
+          ],
+          "facing": "West"
+        },
+        {
+          "id": "dc_a",
+          "kind": "Power",
+          "local_m": [
+            84.0,
+            10.0,
+            6.0
+          ],
+          "facing": "East"
+        },
+        {
+          "id": "dc_b",
+          "kind": "Power",
+          "local_m": [
+            84.0,
+            30.0,
+            6.0
+          ],
+          "facing": "East"
+        }
+      ],
+      "outlets": [],
+      "lights": [],
+      "damage": "OpenFrame",
+      "mount": "Ground",
+      "material": "steel_grating_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
       "piece_id": "blast_furnace",
       "families": [
         "metals"
@@ -757,6 +1434,1198 @@
       "mount": "Ground",
       "material": "steel_panel_01",
       "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "blast_furnace_large",
+      "families": [
+        "metals"
+      ],
+      "footprint_bays": [
+        9,
+        9
+      ],
+      "game_height_m": 78.0,
+      "reference_size_m": [
+        50.0,
+        50.0,
+        110.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Lattice": {
+                "w": 30.0,
+                "d": 30.0,
+                "h": 62.0
+              }
+            },
+            "offset_m": [
+              18.0,
+              18.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 14.0,
+                "h": 70.0,
+                "platforms": 4
+              }
+            },
+            "offset_m": [
+              18.0,
+              18.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Stack": {
+                "d": 4.0,
+                "h": 78.0
+              }
+            },
+            "offset_m": [
+              30.0,
+              8.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "ore",
+          "kind": "Conveyor",
+          "local_m": [
+            18.0,
+            0.0,
+            30.0
+          ],
+          "facing": "South"
+        },
+        {
+          "id": "blast",
+          "kind": "Pipe",
+          "local_m": [
+            0.0,
+            18.0,
+            10.0
+          ],
+          "facing": "West"
+        },
+        {
+          "id": "iron",
+          "kind": "Rail",
+          "local_m": [
+            36.0,
+            18.0,
+            2.0
+          ],
+          "facing": "East"
+        }
+      ],
+      "outlets": [
+        {
+          "outlet_id": "top",
+          "kind": "vent_heat",
+          "local_m": [
+            30.0,
+            8.0,
+            78.0
+          ],
+          "particles_per_s": 4.0
+        }
+      ],
+      "lights": [],
+      "damage": "PressureVessel",
+      "mount": "Ground",
+      "material": "steel_panel_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "stove_row",
+      "families": [
+        "metals"
+      ],
+      "footprint_bays": [
+        3,
+        11
+      ],
+      "game_height_m": 36.0,
+      "reference_size_m": [
+        15.0,
+        60.0,
+        50.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Column": {
+                "d": 9.0,
+                "h": 32.0,
+                "platforms": 1
+              }
+            },
+            "offset_m": [
+              6.0,
+              6.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 9.0,
+                "h": 32.0,
+                "platforms": 1
+              }
+            },
+            "offset_m": [
+              6.0,
+              17.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 9.0,
+                "h": 32.0,
+                "platforms": 1
+              }
+            },
+            "offset_m": [
+              6.0,
+              28.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Stack": {
+                "d": 3.0,
+                "h": 36.0
+              }
+            },
+            "offset_m": [
+              6.0,
+              39.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "blast",
+          "kind": "Pipe",
+          "local_m": [
+            12.0,
+            22.0,
+            10.0
+          ],
+          "facing": "East"
+        },
+        {
+          "id": "gas",
+          "kind": "Pipe",
+          "local_m": [
+            0.0,
+            22.0,
+            6.0
+          ],
+          "facing": "West"
+        }
+      ],
+      "outlets": [
+        {
+          "outlet_id": "chimney",
+          "kind": "vent_heat",
+          "local_m": [
+            6.0,
+            39.0,
+            36.0
+          ],
+          "particles_per_s": 4.0
+        }
+      ],
+      "lights": [],
+      "damage": "PressureVessel",
+      "mount": "Ground",
+      "material": "steel_panel_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "coke_battery",
+      "families": [
+        "metals"
+      ],
+      "footprint_bays": [
+        3,
+        24
+      ],
+      "game_height_m": 56.0,
+      "reference_size_m": [
+        16.0,
+        137.0,
+        80.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Box": {
+                "w": 10.0,
+                "d": 88.0,
+                "h": 9.0
+              }
+            },
+            "offset_m": [
+              6.0,
+              45.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Stack": {
+                "d": 3.5,
+                "h": 56.0
+              }
+            },
+            "offset_m": [
+              6.0,
+              93.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "coal",
+          "kind": "Conveyor",
+          "local_m": [
+            6.0,
+            0.0,
+            9.0
+          ],
+          "facing": "South"
+        },
+        {
+          "id": "coke",
+          "kind": "Rail",
+          "local_m": [
+            12.0,
+            45.0,
+            2.0
+          ],
+          "facing": "East"
+        },
+        {
+          "id": "gas",
+          "kind": "Pipe",
+          "local_m": [
+            0.0,
+            45.0,
+            6.0
+          ],
+          "facing": "West"
+        }
+      ],
+      "outlets": [
+        {
+          "outlet_id": "stack",
+          "kind": "vent_heat",
+          "local_m": [
+            6.0,
+            93.0,
+            56.0
+          ],
+          "particles_per_s": 4.0
+        }
+      ],
+      "lights": [],
+      "damage": "Building",
+      "mount": "Ground",
+      "material": "concrete_shell_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "sinter_plant",
+      "families": [
+        "metals"
+      ],
+      "footprint_bays": [
+        11,
+        21
+      ],
+      "game_height_m": 42.0,
+      "reference_size_m": [
+        60.0,
+        120.0,
+        60.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Box": {
+                "w": 40.0,
+                "d": 60.0,
+                "h": 24.0
+              }
+            },
+            "offset_m": [
+              22.0,
+              32.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 20.0,
+                "d": 16.0,
+                "h": 16.0
+              }
+            },
+            "offset_m": [
+              22.0,
+              72.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Stack": {
+                "d": 4.0,
+                "h": 42.0
+              }
+            },
+            "offset_m": [
+              36.0,
+              78.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "ore",
+          "kind": "Conveyor",
+          "local_m": [
+            22.0,
+            0.0,
+            8.0
+          ],
+          "facing": "South"
+        },
+        {
+          "id": "sinter",
+          "kind": "Conveyor",
+          "local_m": [
+            22.0,
+            84.0,
+            8.0
+          ],
+          "facing": "North"
+        }
+      ],
+      "outlets": [
+        {
+          "outlet_id": "stack",
+          "kind": "vent_heat",
+          "local_m": [
+            36.0,
+            78.0,
+            42.0
+          ],
+          "particles_per_s": 4.0
+        }
+      ],
+      "lights": [],
+      "damage": "Building",
+      "mount": "Ground",
+      "material": "steel_panel_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "steel_shop",
+      "families": [
+        "metals"
+      ],
+      "footprint_bays": [
+        11,
+        24
+      ],
+      "game_height_m": 49.0,
+      "reference_size_m": [
+        60.0,
+        137.0,
+        70.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Box": {
+                "w": 42.0,
+                "d": 92.0,
+                "h": 36.0
+              }
+            },
+            "offset_m": [
+              22.0,
+              48.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 20.0,
+                "d": 30.0,
+                "h": 49.0
+              }
+            },
+            "offset_m": [
+              22.0,
+              30.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "iron",
+          "kind": "Rail",
+          "local_m": [
+            0.0,
+            48.0,
+            2.0
+          ],
+          "facing": "West"
+        },
+        {
+          "id": "steel",
+          "kind": "Rail",
+          "local_m": [
+            44.0,
+            48.0,
+            2.0
+          ],
+          "facing": "East"
+        },
+        {
+          "id": "power",
+          "kind": "Power",
+          "local_m": [
+            22.0,
+            0.0,
+            10.0
+          ],
+          "facing": "South"
+        }
+      ],
+      "outlets": [
+        {
+          "outlet_id": "roof",
+          "kind": "vent_heat",
+          "local_m": [
+            22.0,
+            30.0,
+            49.0
+          ],
+          "particles_per_s": 4.0
+        }
+      ],
+      "lights": [],
+      "damage": "Building",
+      "mount": "Ground",
+      "material": "steel_panel_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "rolling_mill_hall",
+      "families": [
+        "metals"
+      ],
+      "footprint_bays": [
+        24,
+        8
+      ],
+      "game_height_m": 14.0,
+      "reference_size_m": [
+        137.0,
+        46.0,
+        20.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Box": {
+                "w": 96.0,
+                "d": 30.0,
+                "h": 12.0
+              }
+            },
+            "offset_m": [
+              48.0,
+              16.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 90.0,
+                "d": 6.0,
+                "h": 14.0
+              }
+            },
+            "offset_m": [
+              48.0,
+              16.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "steel_in",
+          "kind": "Rail",
+          "local_m": [
+            0.0,
+            16.0,
+            2.0
+          ],
+          "facing": "West"
+        },
+        {
+          "id": "product",
+          "kind": "Rail",
+          "local_m": [
+            96.0,
+            16.0,
+            2.0
+          ],
+          "facing": "East"
+        },
+        {
+          "id": "power",
+          "kind": "Power",
+          "local_m": [
+            48.0,
+            0.0,
+            8.0
+          ],
+          "facing": "South"
+        }
+      ],
+      "outlets": [],
+      "lights": [],
+      "damage": "Building",
+      "mount": "Ground",
+      "material": "steel_panel_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "stock_yard",
+      "families": [
+        "metals"
+      ],
+      "footprint_bays": [
+        24,
+        12
+      ],
+      "game_height_m": 10.0,
+      "reference_size_m": [
+        137.0,
+        69.0,
+        14.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Cone": {
+                "d": 40.0,
+                "h": 10.0,
+                "top_d": 2.0
+              }
+            },
+            "offset_m": [
+              24.0,
+              22.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Cone": {
+                "d": 40.0,
+                "h": 10.0,
+                "top_d": 2.0
+              }
+            },
+            "offset_m": [
+              72.0,
+              22.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Lattice": {
+                "w": 90.0,
+                "d": 3.0,
+                "h": 8.0
+              }
+            },
+            "offset_m": [
+              48.0,
+              45.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "in",
+          "kind": "Conveyor",
+          "local_m": [
+            0.0,
+            22.0,
+            3.0
+          ],
+          "facing": "West"
+        },
+        {
+          "id": "out",
+          "kind": "Conveyor",
+          "local_m": [
+            96.0,
+            22.0,
+            3.0
+          ],
+          "facing": "East"
+        }
+      ],
+      "outlets": [],
+      "lights": [],
+      "damage": "OpenFrame",
+      "mount": "Ground",
+      "material": "concrete_shell_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "digester_train",
+      "families": [
+        "metals"
+      ],
+      "footprint_bays": [
+        6,
+        20
+      ],
+      "game_height_m": 28.0,
+      "reference_size_m": [
+        34.0,
+        114.0,
+        40.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Column": {
+                "d": 8.0,
+                "h": 28.0,
+                "platforms": 1
+              }
+            },
+            "offset_m": [
+              12.0,
+              8.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 8.0,
+                "h": 28.0,
+                "platforms": 1
+              }
+            },
+            "offset_m": [
+              12.0,
+              20.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 8.0,
+                "h": 28.0,
+                "platforms": 1
+              }
+            },
+            "offset_m": [
+              12.0,
+              32.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 8.0,
+                "h": 28.0,
+                "platforms": 1
+              }
+            },
+            "offset_m": [
+              12.0,
+              44.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 8.0,
+                "h": 28.0,
+                "platforms": 1
+              }
+            },
+            "offset_m": [
+              12.0,
+              56.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 8.0,
+                "h": 28.0,
+                "platforms": 1
+              }
+            },
+            "offset_m": [
+              12.0,
+              68.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 6.0,
+                "d": 70.0,
+                "h": 6.0
+              }
+            },
+            "offset_m": [
+              4.0,
+              40.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "bauxite",
+          "kind": "Conveyor",
+          "local_m": [
+            12.0,
+            0.0,
+            6.0
+          ],
+          "facing": "South"
+        },
+        {
+          "id": "liquor",
+          "kind": "Pipe",
+          "local_m": [
+            24.0,
+            40.0,
+            6.0
+          ],
+          "facing": "East"
+        },
+        {
+          "id": "steam",
+          "kind": "Pipe",
+          "local_m": [
+            0.0,
+            40.0,
+            4.0
+          ],
+          "facing": "West"
+        }
+      ],
+      "outlets": [],
+      "lights": [],
+      "damage": "PressureVessel",
+      "mount": "Ground",
+      "material": "steel_panel_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "thickener_tank",
+      "families": [
+        "metals"
+      ],
+      "footprint_bays": [
+        11,
+        11
+      ],
+      "game_height_m": 8.0,
+      "reference_size_m": [
+        60.0,
+        60.0,
+        11.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Column": {
+                "d": 42.0,
+                "h": 7.0,
+                "platforms": 0
+              }
+            },
+            "offset_m": [
+              22.0,
+              22.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 44.0,
+                "d": 2.0,
+                "h": 8.0
+              }
+            },
+            "offset_m": [
+              22.0,
+              22.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "slurry",
+          "kind": "Pipe",
+          "local_m": [
+            0.0,
+            22.0,
+            4.0
+          ],
+          "facing": "West"
+        },
+        {
+          "id": "liquor",
+          "kind": "Pipe",
+          "local_m": [
+            44.0,
+            22.0,
+            4.0
+          ],
+          "facing": "East"
+        }
+      ],
+      "outlets": [],
+      "lights": [],
+      "damage": "Tank",
+      "mount": "Ground",
+      "material": "concrete_shell_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "precipitator_row",
+      "families": [
+        "metals"
+      ],
+      "footprint_bays": [
+        6,
+        24
+      ],
+      "game_height_m": 28.0,
+      "reference_size_m": [
+        34.0,
+        137.0,
+        40.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Column": {
+                "d": 10.0,
+                "h": 28.0,
+                "platforms": 1
+              }
+            },
+            "offset_m": [
+              12.0,
+              8.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 10.0,
+                "h": 28.0,
+                "platforms": 1
+              }
+            },
+            "offset_m": [
+              12.0,
+              21.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 10.0,
+                "h": 28.0,
+                "platforms": 1
+              }
+            },
+            "offset_m": [
+              12.0,
+              34.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 10.0,
+                "h": 28.0,
+                "platforms": 1
+              }
+            },
+            "offset_m": [
+              12.0,
+              47.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 10.0,
+                "h": 28.0,
+                "platforms": 1
+              }
+            },
+            "offset_m": [
+              12.0,
+              60.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 10.0,
+                "h": 28.0,
+                "platforms": 1
+              }
+            },
+            "offset_m": [
+              12.0,
+              73.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 10.0,
+                "h": 28.0,
+                "platforms": 1
+              }
+            },
+            "offset_m": [
+              12.0,
+              86.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "liquor",
+          "kind": "Pipe",
+          "local_m": [
+            0.0,
+            48.0,
+            6.0
+          ],
+          "facing": "West"
+        },
+        {
+          "id": "hydrate",
+          "kind": "Conveyor",
+          "local_m": [
+            24.0,
+            48.0,
+            4.0
+          ],
+          "facing": "East"
+        }
+      ],
+      "outlets": [],
+      "lights": [],
+      "damage": "Tank",
+      "mount": "Ground",
+      "material": "steel_panel_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "calciner_unit",
+      "families": [
+        "metals"
+      ],
+      "footprint_bays": [
+        6,
+        10
+      ],
+      "game_height_m": 49.0,
+      "reference_size_m": [
+        34.0,
+        57.0,
+        70.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Lattice": {
+                "w": 16.0,
+                "d": 16.0,
+                "h": 40.0
+              }
+            },
+            "offset_m": [
+              12.0,
+              12.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 7.0,
+                "h": 45.0,
+                "platforms": 3
+              }
+            },
+            "offset_m": [
+              12.0,
+              12.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Stack": {
+                "d": 3.0,
+                "h": 49.0
+              }
+            },
+            "offset_m": [
+              12.0,
+              32.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "hydrate",
+          "kind": "Conveyor",
+          "local_m": [
+            0.0,
+            12.0,
+            6.0
+          ],
+          "facing": "West"
+        },
+        {
+          "id": "alumina",
+          "kind": "Conveyor",
+          "local_m": [
+            24.0,
+            12.0,
+            6.0
+          ],
+          "facing": "East"
+        },
+        {
+          "id": "fuel",
+          "kind": "Pipe",
+          "local_m": [
+            12.0,
+            40.0,
+            3.0
+          ],
+          "facing": "North"
+        }
+      ],
+      "outlets": [
+        {
+          "outlet_id": "stack",
+          "kind": "vent_heat",
+          "local_m": [
+            12.0,
+            32.0,
+            49.0
+          ],
+          "particles_per_s": 4.0
+        }
+      ],
+      "lights": [],
+      "damage": "PressureVessel",
+      "mount": "Ground",
+      "material": "steel_panel_01",
+      "trim_material": "steel_grating_01"
     }
   ],
   "recipes": [
@@ -768,18 +2637,21 @@
         {
           "name": "digestion",
           "pieces": [
+            "digester_train",
             "digester_row"
           ]
         },
         {
           "name": "settling",
           "pieces": [
+            "thickener_tank",
             "settling_tank"
           ]
         },
         {
           "name": "calcining",
           "pieces": [
+            "calciner_unit",
             "calciner"
           ]
         }
@@ -788,8 +2660,15 @@
         {
           "name": "storage",
           "pieces": [
+            "alumina_silo",
             "silo_pair",
             "prop_tank"
+          ]
+        },
+        {
+          "name": "precipitation",
+          "pieces": [
+            "precipitator_row"
           ]
         }
       ],
@@ -809,26 +2688,42 @@
         {
           "name": "potline",
           "pieces": [
+            "potroom_hall",
             "potline_hall"
           ]
         },
         {
           "name": "power",
           "pieces": [
+            "rectifier_substation",
             "rectifier_yard"
           ]
         }
       ],
       "optional": [
         {
+          "name": "casting",
+          "pieces": [
+            "casting_house"
+          ]
+        },
+        {
+          "name": "anodes",
+          "pieces": [
+            "anode_plant"
+          ]
+        },
+        {
           "name": "fume_treatment",
           "pieces": [
+            "gas_treatment_centre",
             "scrubber_tower"
           ]
         },
         {
           "name": "storage",
           "pieces": [
+            "alumina_silo",
             "silo_pair"
           ]
         }
@@ -847,18 +2742,21 @@
         {
           "name": "ironmaking",
           "pieces": [
+            "blast_furnace_large",
             "blast_furnace"
           ]
         },
         {
           "name": "stoves",
           "pieces": [
+            "stove_row",
             "hot_blast_stoves"
           ]
         },
         {
           "name": "steelmaking",
           "pieces": [
+            "steel_shop",
             "converter_shop"
           ]
         }
@@ -867,7 +2765,26 @@
         {
           "name": "coking",
           "pieces": [
+            "coke_battery",
             "coke_ovens"
+          ]
+        },
+        {
+          "name": "sintering",
+          "pieces": [
+            "sinter_plant"
+          ]
+        },
+        {
+          "name": "rolling",
+          "pieces": [
+            "rolling_mill_hall"
+          ]
+        },
+        {
+          "name": "stock",
+          "pieces": [
+            "stock_yard"
           ]
         },
         {

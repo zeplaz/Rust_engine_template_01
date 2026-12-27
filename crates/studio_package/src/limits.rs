@@ -2,6 +2,14 @@
 
 use serde::Deserialize;
 use std::path::Path;
+use std::sync::OnceLock;
+
+/// Where the limits file lives, relative to the repository root (the game's working directory).
+pub const LIMITS_FILE: &str = "assets/configs/buildings/studio_package_limits_v1.json";
+
+/// Total bays a package may span when the limits file is absent. A test holds it equal to the
+/// shipped file, which is the one source (SCALE-LIMIT). 65 536 bays is 1024 m by 1024 m.
+pub const DEFAULT_MAX_TOTAL_BAYS: u64 = 65536;
 
 /// Bounds on the playable tile mask (four bays per tile, no fixed per-axis ceiling; a total bay
 /// budget guards allocation).
@@ -15,7 +23,7 @@ pub struct FootprintLimits {
 
 impl Default for FootprintLimits {
     fn default() -> Self {
-        Self { min_bays_per_axis: 2, bays_per_tile: 4, max_total_bays: 4096 }
+        Self { min_bays_per_axis: 2, bays_per_tile: 4, max_total_bays: DEFAULT_MAX_TOTAL_BAYS }
     }
 }
 
@@ -80,6 +88,14 @@ impl Limits {
     #[must_use]
     pub fn load_or_default(path: &Path) -> Self {
         Self::load(path).unwrap_or_default()
+    }
+
+    /// The limits every reader in one process shares: the limits file, read once, or the defaults
+    /// when it is absent. Estimate, plot and package load all take their budget from here.
+    #[must_use]
+    pub fn shared() -> &'static Self {
+        static SHARED: OnceLock<Limits> = OnceLock::new();
+        SHARED.get_or_init(|| Self::load_or_default(Path::new(LIMITS_FILE)))
     }
 }
 

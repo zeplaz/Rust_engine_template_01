@@ -1,6 +1,7 @@
 (
     schema_version: 2,
     capabilities: [
+        (id: "vehicle.refit", label: "Vehicle modernization", domain: "vehicle", prerequisites: [], cost: 60.0, time_steps: 60),
         (id: "comms.fiber_ops", label: "Fiber-optic C2", domain: "comms", prerequisites: [], cost: 30.0, time_steps: 30),
         (id: "comms.link_hardening", label: "Link weather hardening", domain: "comms", prerequisites: [], cost: 25.0, time_steps: 25),
         (id: "sat.downlink_basic", label: "Satellite downlink (basic)", domain: "sat", prerequisites: [], cost: 40.0, time_steps: 40),

@@ -561,10 +561,7 @@ impl StudioPackage {
         // Limits, verdicts and the footprint budget come from the leaf crate's single validator
         // (PAR-SCHEMA): the fixed 6-tile / 24-bay caps are gone, and the storeys / schema /
         // light-pool / spot-slot / footprint-budget checks all live in `studio_package::check_bays`.
-        let limits = studio_pkg::Limits::load_or_default(Path::new(
-            "assets/configs/buildings/studio_package_limits_v1.json",
-        ));
-        let report = studio_pkg::check_bays(&bays, &limits);
+        let report = studio_pkg::check_bays(&bays, studio_pkg::Limits::shared());
         if !report.ok {
             let v = &report.verdicts[0];
             return Err(format!("{}: {}", v.id, v.reason));
@@ -782,8 +779,14 @@ fn resolve_id_revisions(
             }));
             continue;
         }
+        // A pre-manifest root plan plus an exclusively numeric revision is not a
+        // published art package. Preserve the existing invalid/fallback semantics,
+        // but identify the retained historical data rather than a broken manifest.
+        let legacy_numeric_only = !flat && row.is_none() && studio_pkg::is_legacy_numeric_only_revision(dir, n);
         let result = if flat {
             StudioPackage::load(dir).map(|(p, tex, signs)| (p, tex, signs, None))
+        } else if legacy_numeric_only {
+            Err("numeric-only legacy revision; no published art".to_owned())
         } else if status != "published" {
             Err(format!("unknown revision status {status}"))
         } else {
@@ -859,7 +862,11 @@ fn resolve_id_revisions(
                 out.packages.insert(n, package);
             }
             Err(reason) => {
-                warn!("Studio {id} revision {n}: {reason}");
+                if legacy_numeric_only {
+                    info!("Studio {id} revision {n}: {reason}");
+                } else {
+                    warn!("Studio {id} revision {n}: {reason}");
+                }
                 out.summaries.push(serde_json::json!({"n":n,"status":"invalid","reason":reason}));
                 if out.report.get("revision").is_none() {
                     out.report["reason"] = serde_json::json!(reason);
@@ -1274,6 +1281,24 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn numeric_only_legacy_revision_remains_unavailable_for_art() {
+        let dir = temp_dir("numeric-only-art");
+        let id = "fixture";
+        write_package_files(&dir, 1);
+        let revision = dir.join("rev_1");
+        std::fs::create_dir(&revision).unwrap();
+        std::fs::write(revision.join("sim_profile.json"),
+            b"{\"schema\":\"sim_profile_v1\",\"equipment_power\":39.0,\"equipment_workers\":24}").unwrap();
+        let (files, records, flat) = revision_plan(&dir).unwrap();
+        let resolved = resolve_id_revisions(&dir, id, &files, records, flat, None, None, &mut BTreeMap::new());
+        assert!(resolved.packages.is_empty());
+        assert_eq!(resolved.unavailable[&1].status, "invalid");
+        assert_eq!(resolved.report["reason"], "numeric-only legacy revision; no published art");
+        assert_eq!(resolved.summaries[0]["status"], "invalid");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A minimal 1x1 package (no `manifest.json`): `building_bays.json` plus the three emission

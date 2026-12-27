@@ -3,7 +3,7 @@
   "family_id": "ifv_01",
   "status": "staged",
   "bake_source": "vehicle_grammar_v1",
-  "grammar_sha256": "0569ca888da911e5d6ae3587fec6a8ae63eb6174627e908f712fc7dc851c99b0",
+  "grammar_sha256": "d8c40f962ee93ab1a1a31fd84b1fc8b41e62cc8cb35530f90cdcd53fe2cd5df1",
   "seed": 12002,
   "size_vs_grammar": 1.0,
   "sheets": [
@@ -12,14 +12,14 @@
       "load": "empty",
       "lighting": "midday",
       "file": "tile_map_ifv_01_hull_midday.png",
-      "sha256": "e84f38824def969b87572966964f50f2c104edefba063da74a79d6cc8043b254"
+      "sha256": "e16b7e57b071c693c370654a3232c78b45513fb350d4e3ff2c4e5c62d8c4568d"
     },
     {
       "variant": "empty_night",
       "load": "empty",
       "lighting": "night",
       "file": "tile_map_ifv_01_hull_night.png",
-      "sha256": "5d9af74e07943691f5c7fef2770acd5ba6d76eae8ebe0a0e9821e82de477ae04"
+      "sha256": "16ac6f309d50df0c466ba2c89930e46416c4042172e6a18d770557294be8c0d0"
     }
   ],
   "grid": {
@@ -41,17 +41,17 @@
       "cell_order": "row_major",
       "unused_cells": []
     },
-    "forward": 0.0119,
+    "forward": 0.03571,
     "sheets": [
       {
         "lighting": "midday",
         "file": "tile_map_ifv_01_turret_midday.png",
-        "sha256": "0be8f61cef7aae0f4e833b4b871a957f5ab27cd4a4326bc41b3e01fbc0e2b2cd"
+        "sha256": "f299532b404929f35bc12e65a40b3ac8aa883e5ad67c191fd79cfb0eb731770b"
       },
       {
         "lighting": "night",
         "file": "tile_map_ifv_01_turret_night.png",
-        "sha256": "809fda336bb19cc83321d872f51cee178a3f880db63667ee9fdaf821c3dd2941"
+        "sha256": "28cea9c5494a30b070ba9bbb36d85a0415805437e1c74fde444965bbc66582c4"
       }
     ]
   }

@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::construction::{ConstructionVisualRequests, StudioMassingOverride};
 use crate::gui::WorldPresentationMode;
@@ -56,6 +56,18 @@ fn track(s: &mut PresentationDumpSeries, key: &'static str, v: f64) {
     s.series.entry(key).or_default().push(v);
 }
 
+fn column_counts(columns: &[crate::construction::VoxelColumnRequest]) -> (usize, u64, u64) {
+    (
+        columns.len(),
+        columns
+            .iter()
+            .map(|c| u64::from(c.floors))
+            .max()
+            .unwrap_or(0),
+        columns.iter().map(|c| u64::from(c.floors)).sum(),
+    )
+}
+
 pub fn sample_presentation_series(
     mut s: ResMut<PresentationDumpSeries>,
     requests: Option<Res<ConstructionVisualRequests>>,
@@ -75,20 +87,19 @@ pub fn sample_presentation_series(
     s.pixel_world_active = pixel_world_active;
     s.pixel_px_per_tile = pixel.as_ref().map(|p| p.px_per_tile).unwrap_or(0.0);
 
-    let (cols, floors_max, floors_sum, footprint_tiles) =
-        requests.as_ref().map_or((0, 0, 0, 0), |req| {
-            let cols = req.massing_columns.len();
-            let floors_max = req
-                .massing_columns
-                .iter()
-                .map(|c| u64::from(c.floors))
-                .max()
-                .unwrap_or(0);
-            let floors_sum: u64 = req.massing_columns.iter().map(|c| u64::from(c.floors)).sum();
-            let footprint_tiles = req.footprint_tiles.len();
-            (cols, floors_max, floors_sum, footprint_tiles)
-        });
-
+    let (cols, floors_max, floors_sum) = requests
+        .as_ref()
+        .map_or((0, 0, 0), |req| column_counts(&req.massing_columns));
+    let footprint_tiles = requests.as_ref().map_or(0, |req| req.footprint_tiles.len());
+    // The display request is LOD-adjusted. Record the loaded reference separately,
+    // so a wide overview cannot be mistaken for lost authored storeys.
+    let (source_cols, source_max, source_sum) = studio
+        .as_ref()
+        .and_then(|st| st.columns.as_deref())
+        .map_or((0, 0, 0), column_counts);
+    track(&mut s, "massing_source_columns", source_cols as f64);
+    track(&mut s, "massing_source_floors_max", source_max as f64);
+    track(&mut s, "massing_source_floors_sum", source_sum as f64);
     track(&mut s, "massing_columns", cols as f64);
     track(&mut s, "massing_floors_max", floors_max as f64);
     track(&mut s, "massing_floors_sum", floors_sum as f64);
@@ -134,6 +145,18 @@ pub fn presentation_json(s: Option<&PresentationDumpSeries>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loaded_reference_counts_keep_storeys_before_display_lod() {
+        let cols = [3, 1].map(|floors| crate::construction::VoxelColumnRequest {
+            tile: IVec2::ZERO,
+            floors,
+            color_kind: crate::construction::FootprintTileColorKind::Valid,
+            weight: 1.0,
+        });
+        assert_eq!(column_counts(&cols), (2, 3, 4));
+        assert_eq!(column_counts(&[]), (0, 0, 0));
+    }
 
     #[test]
     fn presentation_block_has_no_green_verdict() {

@@ -96,6 +96,7 @@ impl Plugin for AirDefensePlugin {
                     (
                         invalidate_radar_los_cache_system,
                         ensure_air_defense_sites_system,
+                        sites::sync_mobile_air_defense,
                         sync_air_defense_site_power_system,
                         drain_air_defense_site_commands_system,
                         tick_air_attack_planner_system,

@@ -2,12 +2,32 @@
   "src/render/pixel_world/finish_response.rs": {
     "package": "proc_A_dine01",
     "filter": "quality_fuzz_finish_response",
+    "testName": "render::pixel_world::studio_package::finish_response::tests::quality_fuzz_finish_response",
+    "testTarget": {"kind":"lib"},
     "harness": "src/render/pixel_world/finish_response.rs"
   },
-  "src/construction/supply_chain_role.rs": {"probe": "roles"},
+  "src/construction/supply_chain_role.rs": {
+    "probe": "roles"
+  },
   "crates/studio_package/src/bays.rs": {
     "package": "studio_package",
     "filter": "quality_fuzz_bay_labels",
+    "testName": "quality_fuzz_bay_labels",
+    "testTarget": {"kind":"integration","name":"quality_fuzz"},
+    "harness": "crates/studio_package/tests/quality_fuzz.rs"
+  },
+  "crates/studio_package/src/check.rs": {
+    "package": "studio_package",
+    "filter": "quality_fuzz_package_bounds",
+    "testName": "quality_fuzz_package_bounds",
+    "testTarget": {"kind":"integration","name":"quality_fuzz"},
+    "harness": "crates/studio_package/tests/quality_fuzz.rs"
+  },
+  "crates/studio_package/src/manifest.rs": {
+    "package": "studio_package",
+    "filter": "quality_fuzz_revision_manifest",
+    "testName": "quality_fuzz_revision_manifest",
+    "testTarget": {"kind":"integration","name":"quality_fuzz"},
     "harness": "crates/studio_package/tests/quality_fuzz.rs"
   }
 }

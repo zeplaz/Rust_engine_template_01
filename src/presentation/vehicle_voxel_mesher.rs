@@ -35,6 +35,8 @@ pub struct ImplementJoint {
     pub parent: Option<u8>,
     /// It, or what it hangs on, sits on the turret part.
     pub on_house: bool,
+    /// Studio missile_N fittings map to removable visual rounds on the turret.
+    pub rack_slot: Option<u8>,
     pub pivot: Vec3,
     pub rest: f32,
     pub range: [f32; 2],
@@ -60,7 +62,7 @@ const THROWN_TRACK_THICK_M: f32 = 0.1;
 const THROWN_TRACK_OUT_M: f32 = 0.5;
 /// Sides of a tyre, and of the smaller road wheels and gun barrels. Multiples of four, so a wheel has
 /// a corner right at the bottom and stands on the ground.
-const TYRE_SIDES: usize = 12;
+const TYRE_SIDES: usize = 20;
 const SMALL_ROUND_SIDES: usize = 8;
 /// Steps in each round end of a track belt, and the vertices the whole belt makes.
 const BELT_END_STEPS: usize = 4;
@@ -121,6 +123,7 @@ impl From<&TruckDamage> for DamageLook {
 #[derive(Clone, Debug)]
 pub struct VehicleVoxelMesh {
     pub family_id: String,
+    pub tracks: Option<super::vehicle_grammar::TracksSpec>,
     pub state: VehicleMeshState,
     pub seed: u64,
     pub positions: Vec<[f32; 3]>,
@@ -563,6 +566,11 @@ fn emit_box_part(
     accum.solid_box(center, size, color, bend);
 }
 
+fn rubber(mut paint: [f32; 4]) -> [f32; 4] {
+    for c in &mut paint[..3] { *c *= 0.52; }
+    paint
+}
+
 fn emit_wheels(
     accum: &mut MeshAccum,
     grammar: &VehicleGrammar,
@@ -580,13 +588,27 @@ fn emit_wheels(
     let span = w.axle_spacing_m * (axles.saturating_sub(1) as f32).max(0.0);
     let start_x = -span * 0.5;
     for i in 0..axles {
-        let x = start_x + w.axle_spacing_m * i as f32;
+        let x = if axles == 3 && i == 1 {
+            start_x + span * w.middle_fraction.unwrap_or(0.5)
+        } else {
+            start_x + w.axle_spacing_m * i as f32
+        };
         for side in [-1.0_f32, 1.0] {
             // Not snapped to the voxel size: that would lift small wheels off the ground.
             let center = Vec3::new(x, y, side * w.track_width_m);
             let size = Vec3::new(w.diameter_m, w.diameter_m, radius * 0.7);
             let from = accum.positions.len();
-            accum.solid_prism(center, size, color, bend * 0.5, Vec3::Z, &profile);
+            accum.solid_prism(center, size, rubber(color), bend * 0.5, Vec3::Z, &profile);
+            // A recessed-looking rim, raised centre and offset lug rotate as one wheel.
+            let rim = slot_color(grammar, ColorSlot::Body, palette);
+            for (offset, diameter, width, paint) in [
+                (Vec3::ZERO, 1.28, 0.76, rim),
+                (Vec3::ZERO, 0.56, 0.82, color),
+                (Vec3::Y * radius * 0.45, 0.17, 0.84, rubber(color)),
+            ] {
+                let dims = Vec3::new(diameter, diameter, width) * radius;
+                accum.solid_prism(center + offset, dims, paint, bend * 0.5, Vec3::Z, &round_profile(8));
+            }
             accum.moving(MovingPart::Wheel { axle: i, left: side < 0.0 }, from, center);
         }
     }
@@ -609,10 +631,10 @@ fn emit_tracks(
         let center = Vec3::new(0.0, y, side * t.track_width_m);
         let size = Vec3::new(t.run_length_m, t.height_m, res.max(0.2));
         let from = accum.positions.len();
-        accum.solid_prism(center, size, color, bend * 0.4, Vec3::Z, &belt);
+        accum.solid_prism(center, size, rubber(color), bend * 0.4, Vec3::Z, &belt);
         let wheels = t.road_wheels.max(1);
         let span = t.run_length_m * 0.8;
-        let start = -span * 0.5;
+        let start = if wheels > 1 { -span * 0.5 } else { 0.0 };
         let step = if wheels > 1 {
             span / (wheels - 1) as f32
         } else {
@@ -620,9 +642,12 @@ fn emit_tracks(
         };
         for i in 0..wheels {
             let x = start + step * i as f32;
-            let wc = Vec3::new(x, grammar.ground_contact_y + t.height_m * 0.35, side * t.track_width_m);
-            let ws = Vec3::new(t.height_m * 0.55, t.height_m * 0.55, size.z + ROAD_WHEEL_PROUD_M);
+            let wc = Vec3::new(x, grammar.ground_contact_y + t.height_m * 0.43, side * t.track_width_m);
+            let diameter = (t.height_m * 0.72).min(if wheels > 1 { step * 0.93 } else { t.height_m });
+            let ws = Vec3::new(diameter, diameter, size.z + ROAD_WHEEL_PROUD_M);
             accum.solid_prism(wc, ws, color, 0.0, Vec3::Z, &wheel);
+            let hub = Vec3::new(diameter * 0.53, diameter * 0.53, ws.z + 0.025);
+            accum.solid_prism(wc, hub, slot_color(grammar, ColorSlot::Body, palette), 0.0, Vec3::Z, &wheel);
         }
         accum.moving(MovingPart::Track { left: side < 0.0 }, from, center);
     }
@@ -632,6 +657,13 @@ fn emit_cargo(accum: &mut MeshAccum, grammar: &VehicleGrammar, res: f32, palette
     let Some(bed) = grammar.socket(SocketName::CargoBed) else {
         return;
     };
+    // A Studio-authored load replaces the generic crate only in cargo-bearing states.
+    if let Some(load) = grammar.implements.iter().find(|imp| imp.name == "cargo_load") {
+        for part in &load.parts {
+            emit_box_part(accum, grammar, part, res, 0., palette);
+        }
+        return;
+    }
     let color = slot_color(grammar, ColorSlot::Cargo, palette);
     let center = snap3(
         Vec3::from_array(bed.translation_m) + Vec3::new(0.0, 0.35, 0.0),
@@ -700,7 +732,7 @@ fn emit_implements(
         let rest = imp.rest_deg.to_radians();
         let turn = above * turn_about(pivot, Quat::from_rotation_z(rest));
         done.push((turn, on_house));
-        if on_house && !house {
+        if (on_house && !house) || imp.name == "cargo_load" {
             continue;
         }
         let from = accum.positions.len();
@@ -716,6 +748,7 @@ fn emit_implements(
             vertices: from..accum.positions.len(),
             pivot: above.transform_point(pivot),
             joint: Some(ImplementJoint {
+                rack_slot: imp.name.strip_prefix("missile_").and_then(|s| s.parse().ok()),
                 parent: parent.map(|p| p as u8),
                 on_house,
                 pivot,
@@ -853,6 +886,7 @@ pub fn mesh_vehicle_state(grammar: &VehicleGrammar, state: VehicleMeshState) -> 
 
     let mut mesh = VehicleVoxelMesh {
         family_id: grammar.family_id.clone(),
+        tracks: grammar.tracks.clone(),
         state,
         seed: grammar.seed,
         positions: accum.positions,
@@ -1096,7 +1130,14 @@ mod tests {
             let tip = gun.vertices.clone().map(|i| positions[i][2]).fold(f32::MAX, f32::min);
             assert!(tip < turret.pivot.z - reach * 0.8, "{id}: the gun stayed behind at {tip}");
             for i in 0..positions.len() {
-                if !turret.vertices.contains(&i) && !gun.vertices.contains(&i) {
+                let carried = mesh.groups.iter().any(|g| {
+                    g.joint.is_some_and(|j| j.on_house) && g.vertices.contains(&i)
+                });
+                if carried {
+                    let p = Vec3::from_array(mesh.positions[i]) - turret.pivot;
+                    let expected = turret.pivot + Vec3::new(p.z, p.y, -p.x);
+                    assert!(expected.distance(Vec3::from_array(positions[i])) < 1e-3, "{id}: detached fitting");
+                } else if !turret.vertices.contains(&i) && !gun.vertices.contains(&i) {
                     assert_eq!(positions[i], mesh.positions[i], "{id}: the hull moved");
                 }
                 assert!((Vec3::from_array(normals[i]).length() - 1.0).abs() < 1e-3, "{id}");
@@ -1121,7 +1162,9 @@ mod tests {
                 let (MovingPart::Wheel { .. }, Some(w)) = (group.part, &g.wheels) else { continue };
                 seen += 1;
                 let points = || group.vertices.clone().map(|i| Vec3::from_array(mesh.positions[i]));
-                for p in points() {
+                let tread = prism_quads(TYRE_SIDES) * 4;
+                assert!(group.vertices.len() > tread);
+                for p in points().take(tread) {
                     let r = (p - group.pivot).truncate().length();
                     assert!((r - w.diameter_m * 0.5).abs() < 1e-3, "{id}: {r}");
                 }
@@ -1387,7 +1430,18 @@ mod tests {
         let registry = load_vehicle_grammar_registry();
         for id in REQUIRED_FAMILIES {
             let mesh = mesh_vehicle_state(registry.get(id).expect(id), VehicleMeshState::Empty);
-            assert!(mesh.groups.iter().all(|g| g.joint.is_none()), "{id}");
+            let grammar = registry.get(id).expect(id);
+            // Cargo is emitted only when loaded and does not own a moving joint.
+            let fittings: Vec<_> = grammar.implements.iter().filter(|i| i.name != "cargo_load").collect();
+            if let Some(load) = grammar.implements.iter().find(|i| i.name == "cargo_load") {
+                let full = mesh_vehicle_state(grammar, VehicleMeshState::Full);
+                assert_eq!(full.positions.len() - mesh.positions.len(), load.parts.len() * 24, "{id}");
+            }
+            let joints: Vec<_> = mesh.groups.iter().filter_map(|g| g.joint).collect();
+            assert_eq!(joints.len(), fittings.len(), "{id}");
+            for (joint, fitting) in joints.iter().zip(fittings) {
+                assert_eq!(joint.on_house, fitting.parent.as_deref() == Some(HOUSE_PARENT), "{id}");
+            }
         }
     }
 
@@ -1413,10 +1467,10 @@ mod tests {
         }, "parts");
         refused(&|g| {
             let mut extra = g.implements[0].clone();
-            for i in 0..6 {
+            for i in 0..10 {
                 extra.name = format!("extra{i}");
                 g.implements.push(extra.clone());
             }
-        }, "at most 8");
+        }, "at most 12");
     }
 }

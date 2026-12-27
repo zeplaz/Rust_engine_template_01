@@ -336,6 +336,454 @@
       "mount": "Ground",
       "material": "concrete_shell_01",
       "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "kiln_line",
+      "families": [
+        "cement"
+      ],
+      "footprint_bays": [
+        3,
+        16
+      ],
+      "game_height_m": 9.0,
+      "reference_size_m": [
+        17.0,
+        91.0,
+        13.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Drum": {
+                "d": 4.5,
+                "l": 60.0,
+                "axis": "Y",
+                "lift_m": 4.0
+              }
+            },
+            "offset_m": [
+              6.0,
+              32.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 6.0,
+                "d": 4.0,
+                "h": 4.0
+              }
+            },
+            "offset_m": [
+              6.0,
+              6.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 6.0,
+                "d": 4.0,
+                "h": 4.0
+              }
+            },
+            "offset_m": [
+              6.0,
+              58.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "feed",
+          "kind": "Conveyor",
+          "local_m": [
+            6.0,
+            0.0,
+            6.0
+          ],
+          "facing": "South"
+        },
+        {
+          "id": "clinker",
+          "kind": "Conveyor",
+          "local_m": [
+            6.0,
+            64.0,
+            3.0
+          ],
+          "facing": "North"
+        },
+        {
+          "id": "fuel",
+          "kind": "Pipe",
+          "local_m": [
+            12.0,
+            60.0,
+            5.0
+          ],
+          "facing": "East"
+        }
+      ],
+      "outlets": [],
+      "lights": [],
+      "damage": "PressureVessel",
+      "mount": "Ground",
+      "material": "steel_panel_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "preheater_tower_large",
+      "families": [
+        "cement"
+      ],
+      "footprint_bays": [
+        5,
+        5
+      ],
+      "game_height_m": 72.0,
+      "reference_size_m": [
+        26.0,
+        26.0,
+        103.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Lattice": {
+                "w": 18.0,
+                "d": 18.0,
+                "h": 66.0
+              }
+            },
+            "offset_m": [
+              10.0,
+              10.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 7.0,
+                "h": 72.0,
+                "platforms": 5
+              }
+            },
+            "offset_m": [
+              10.0,
+              10.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "meal",
+          "kind": "Conveyor",
+          "local_m": [
+            0.0,
+            10.0,
+            40.0
+          ],
+          "facing": "West"
+        },
+        {
+          "id": "kiln",
+          "kind": "Conveyor",
+          "local_m": [
+            10.0,
+            20.0,
+            8.0
+          ],
+          "facing": "North"
+        }
+      ],
+      "outlets": [
+        {
+          "outlet_id": "top",
+          "kind": "vent_heat",
+          "local_m": [
+            10.0,
+            10.0,
+            72.0
+          ],
+          "particles_per_s": 4.0
+        }
+      ],
+      "lights": [],
+      "damage": "OpenFrame",
+      "mount": "Ground",
+      "material": "steel_panel_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "raw_mill_house",
+      "families": [
+        "cement"
+      ],
+      "footprint_bays": [
+        9,
+        7
+      ],
+      "game_height_m": 28.0,
+      "reference_size_m": [
+        50.0,
+        40.0,
+        40.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Box": {
+                "w": 34.0,
+                "d": 26.0,
+                "h": 28.0
+              }
+            },
+            "offset_m": [
+              18.0,
+              14.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "stone",
+          "kind": "Conveyor",
+          "local_m": [
+            0.0,
+            14.0,
+            6.0
+          ],
+          "facing": "West"
+        },
+        {
+          "id": "meal",
+          "kind": "Conveyor",
+          "local_m": [
+            36.0,
+            14.0,
+            20.0
+          ],
+          "facing": "East"
+        }
+      ],
+      "outlets": [],
+      "lights": [],
+      "damage": "Building",
+      "mount": "Ground",
+      "material": "concrete_shell_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "clinker_store",
+      "families": [
+        "cement"
+      ],
+      "footprint_bays": [
+        11,
+        11
+      ],
+      "game_height_m": 30.0,
+      "reference_size_m": [
+        60.0,
+        60.0,
+        43.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Column": {
+                "d": 40.0,
+                "h": 18.0,
+                "platforms": 0
+              }
+            },
+            "offset_m": [
+              22.0,
+              22.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Dome": {
+                "d": 40.0,
+                "h": 12.0
+              }
+            },
+            "offset_m": [
+              22.0,
+              22.0,
+              18.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "fill",
+          "kind": "Conveyor",
+          "local_m": [
+            22.0,
+            22.0,
+            30.0
+          ],
+          "facing": "Up"
+        },
+        {
+          "id": "draw",
+          "kind": "Conveyor",
+          "local_m": [
+            22.0,
+            0.0,
+            2.0
+          ],
+          "facing": "South"
+        }
+      ],
+      "outlets": [],
+      "lights": [],
+      "damage": "Tank",
+      "mount": "Ground",
+      "material": "concrete_shell_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "cement_silo_row",
+      "families": [
+        "cement"
+      ],
+      "footprint_bays": [
+        4,
+        16
+      ],
+      "game_height_m": 39.0,
+      "reference_size_m": [
+        23.0,
+        91.0,
+        56.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Column": {
+                "d": 10.5,
+                "h": 39.0,
+                "platforms": 1
+              }
+            },
+            "offset_m": [
+              8.0,
+              7.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 10.5,
+                "h": 39.0,
+                "platforms": 1
+              }
+            },
+            "offset_m": [
+              8.0,
+              19.5,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 10.5,
+                "h": 39.0,
+                "platforms": 1
+              }
+            },
+            "offset_m": [
+              8.0,
+              32.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 10.5,
+                "h": 39.0,
+                "platforms": 1
+              }
+            },
+            "offset_m": [
+              8.0,
+              44.5,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 10.5,
+                "h": 39.0,
+                "platforms": 1
+              }
+            },
+            "offset_m": [
+              8.0,
+              57.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "fill",
+          "kind": "Conveyor",
+          "local_m": [
+            8.0,
+            32.0,
+            39.0
+          ],
+          "facing": "Up"
+        },
+        {
+          "id": "load",
+          "kind": "Rail",
+          "local_m": [
+            16.0,
+            32.0,
+            1.0
+          ],
+          "facing": "East"
+        }
+      ],
+      "outlets": [],
+      "lights": [],
+      "damage": "Tank",
+      "mount": "Ground",
+      "material": "concrete_shell_01",
+      "trim_material": "steel_grating_01"
     }
   ],
   "recipes": [
@@ -347,23 +795,38 @@
         {
           "name": "kiln",
           "pieces": [
+            "kiln_line",
             "rotary_kiln"
           ]
         },
         {
           "name": "preheater",
           "pieces": [
+            "preheater_tower_large",
             "preheater_tower"
           ]
         },
         {
           "name": "storage",
           "pieces": [
+            "cement_silo_row",
             "silo_pair"
           ]
         }
       ],
       "optional": [
+        {
+          "name": "raw_mill",
+          "pieces": [
+            "raw_mill_house"
+          ]
+        },
+        {
+          "name": "clinker",
+          "pieces": [
+            "clinker_store"
+          ]
+        },
         {
           "name": "cooler",
           "pieces": [

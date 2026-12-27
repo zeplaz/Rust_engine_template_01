@@ -219,7 +219,7 @@ def test_the_page_paints_a_part_opens_its_material_and_back_returns(shelf, lab, 
     box.set(next(v for v in box.cget("values") if v.lower().replace(" ", "_").startswith(PID)))
     box.event_generate("<<ComboboxSelected>>")
     page.update()
-    assert page.doc.value["material_links"] == {"trim": PID}  # the cab is painted with the trim colour
+    assert page.doc.value["material_links"] == {page.doc.value["cab"]["color_slot"]: PID}
     assert "Open material" in texts()
     Image.new("RGB", (32, 32), (255, 0, 0)).save(mt.texture_dir(PID) / "albedo.png")
     page.build_fields()

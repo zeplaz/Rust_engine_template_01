@@ -45,10 +45,23 @@ def staging() -> Path:
     return repo_root() / "assets/staging/vehicle_sheets"
 
 
+def _aims(data: dict, part: str) -> bool:
+    return part in TURRET or part.startswith(vd.IMPLEMENT) and vd.on_house(data, part[len(vd.IMPLEMENT):])
+
+
 def fit(data: dict) -> float:
     """1.0, or the shrink that keeps a long barrel inside its cell at every angle."""
     size = data["proportions"]
-    reach = max(float(np.hypot(p[:, 0], p[:, 2]).max()) for p, *_rest in vd.mesh(data, "night"))
+    pivot = (data.get("turret") or {}).get("pivot_m", (0, 0, 0))
+    offset = np.hypot(pivot[0], pivot[2])
+    reach = 0.0
+    for p, _, _, part in vd.mesh(data, "night"):
+        if _aims(data, part):
+            # A rear pivot swings the muzzle farther out when aiming backwards.
+            radius = offset + float(np.hypot(p[:, 0] - pivot[0], p[:, 2] - pivot[2]).max())
+        else:
+            radius = float(np.hypot(p[:, 0], p[:, 2]).max())
+        reach = max(reach, radius)
     return min(1.0, .49 * max(size["length_m"], size["width_m"]) * PAD / reach)
 
 
@@ -62,7 +75,9 @@ def shaded(data: dict, state: str) -> list[tuple]:
     quads = vd.mesh(data, state)
     if not state.startswith("night"):
         return quads
-    return [(p, n, c if part == "lights" else [v * NIGHT for v in c[:3]], part) for p, n, c, part in quads]
+    # Small dark fittings otherwise obscure the faction wash on split night sheets.
+    level = .46 if data["family_id"] in MILITARY else NIGHT
+    return [(p, n, c if part == "lights" else [v * level for v in c[:3]], part) for p, n, c, part in quads]
 
 
 def sheet(data: dict, state: str, layer: str = "whole") -> Image.Image:
@@ -71,15 +86,11 @@ def sheet(data: dict, state: str, layer: str = "whole") -> Image.Image:
     A turret cell has the turret's pivot in its middle, so the game can lay any aim over any hull.
     """
     size, quads, grid = data["proportions"], shaded(data, state), dict(columns=COLUMNS, rows=ROWS, tile_px=TILE, facings=FACINGS)
-    def aims(part: str) -> bool:
-        """The turret, its gun and the implements the upper body carries."""
-        return part in TURRET or part.startswith(vd.IMPLEMENT) and vd.on_house(data, part[len(vd.IMPLEMENT):])
-
     if layer == "hull":
-        quads = [q for q in quads if not aims(q[3])]
+        quads = [q for q in quads if not _aims(data, q[3])]
     elif layer == "turret":
         pivot = data["turret"]["pivot_m"]
-        quads = [(p - np.array([pivot[0], 0, pivot[2]], p.dtype), n, c, part) for p, n, c, part in quads if aims(part)]
+        quads = [(p - np.array([pivot[0], 0, pivot[2]], p.dtype), n, c, part) for p, n, c, part in quads if _aims(data, part)]
         grid = AIMS
     tile, columns = grid["tile_px"], grid["columns"]
     scale = tile / (max(size["length_m"], size["width_m"]) * PAD) * fit(data)

@@ -177,7 +177,9 @@ def test_copy_takes_children_and_stops_at_the_limit(doc):
     assert by["stick_2"]["parts"] == by["stick"]["parts"] and names(doc)[-1] == "stick"
     one_step(doc, vt.copy, vt.Ref("box", "stick", 0))
     vt.copy(doc, ARM)
-    refused(doc, "at most 8", vt.copy, ARM)
+    for _ in range(2):
+        vt.copy(doc, ARM)
+    refused(doc, "at most 12", vt.copy, ARM)
     refused(doc, "one chassis", vt.copy, vt.Ref("part", "chassis"))
     assert vt.refusal(doc, "copy", ARM) and not vt.refusal(doc, "remove", ARM)
 

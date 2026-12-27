@@ -8,7 +8,8 @@ from rust_engine_mcp import vehicle_geometry as vg
 from rust_engine_mcp.paths import repo_root
 
 MACHINES = ("dozer_01", "excavator_01", "loader_01", "grader_01")
-PLAIN = "aa_01 bus_01 civ_truck_01 ifv_01 mbt_01 recon_01 spg_01 train_engine_01 train_wagon_01 ural_01".split()
+MILITARY = "aa_01 ifv_01 mbt_01 recon_01 spg_01".split()
+PLAIN = "bus_01 train_engine_01 train_wagon_01".split()
 
 
 def load(family):
@@ -24,6 +25,42 @@ def boxes(quads):
         six = quads[i:i + 6]
         points = np.concatenate([q[0] for q in six]).astype(float)
         yield six, points
+
+
+@pytest.mark.parametrize("family", MILITARY)
+def test_military_fittings_follow_their_parent_and_leave_the_wreck(family):
+    data = load(family)
+    assert vd.to_ron(data) == (vd.grammar_dir() / f"{family}.ron").read_text(encoding="utf-8")
+    assert not vd.VehicleDocument.open(family).problems()
+    rest = vd.mesh(data, "empty")
+    turned = vd.pose(data, rest, np.pi / 2)
+    wreck = vd.mesh(data, "wreck")
+    for row in data["implements"]:
+        name = row["name"]
+        assert np.array_equal(of(rest, name), of(turned, name)) == (row.get("parent") != "house")
+        assert not any(q[3] == vd.IMPLEMENT + name for q in wreck)
+    if family == "aa_01":
+        assert {r["name"] for r in data["implements"] if r["name"].startswith("missile_")} == {
+            f"missile_{i}" for i in range(4)
+        }
+
+
+@pytest.mark.parametrize("family", ["ural_01", "civ_truck_01"])
+def test_truck_shapes_follow_the_original_sprite_silhouettes(family):
+    data = load(family)
+    assert vd.to_ron(data) == (vd.grammar_dir() / f"{family}.ron").read_text(encoding="utf-8")
+    fittings = {r["name"] for r in data["implements"]}
+    assert {"bonnet", "grille", "cab_glass"} <= fittings
+    assert not any(q[3].startswith(vd.IMPLEMENT) for q in vd.mesh(data, "wreck"))
+    wheels = data["wheels"]
+    if family == "ural_01":
+        assert {"canvas", "hoops", "sideboards"} <= fittings
+        assert wheels["count"] == 6 and wheels["middle_fraction"] < .35
+    else:
+        assert {"pickup_box", "bed_ribs", "cargo_load"} <= fittings
+        assert wheels["count"] == 4
+        assert not any(q[3] == "cargo" for q in vd.mesh(data, "empty"))
+        assert sum(q[3] == "cargo" for q in vd.mesh(data, "full")) > 6
 
 
 @pytest.mark.parametrize("family", PLAIN)

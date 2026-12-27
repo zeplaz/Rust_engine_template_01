@@ -1,0 +1,527 @@
+[
+ {
+  "building": "gas_turbine_cc",
+  "exit": 0,
+  "secs": 37.9,
+  "slots": 6,
+  "folder": "debug_runs\\studio_game_test\\s1_gas_turbine_cc",
+  "capture": "C:\\dev\\github\\Rust_engine_template_01\\debug_runs\\studio_game_test\\s1_gas_turbine_cc\\game_capture.png",
+  "findings": [
+   {
+    "status": "Reads",
+    "name": "Power \u00b7 built",
+    "detail": "Studio plot reports PowerLightState=no lamp"
+   },
+   {
+    "status": "Partly",
+    "name": "Power \u00b7 served",
+    "detail": "Studio plot reports PowerLightState=no lamp"
+   },
+   {
+    "status": "Reads",
+    "name": "Power \u00b7 under construction",
+    "detail": "Studio plot reports PowerLightState=no lamp"
+   },
+   {
+    "status": "Reads",
+    "name": "Power \u00b7 idle",
+    "detail": "Studio plot reports PowerLightState=no lamp"
+   },
+   {
+    "status": "Partly",
+    "name": "Power \u00b7 brownout",
+    "detail": "Studio plot reports PowerLightState=no lamp"
+   },
+   {
+    "status": "Partly",
+    "name": "Engine warning",
+    "detail": "Studio variant industrial_fuel_refinery.pk7_twin_hc has no thumbnail; using a plain card"
+   },
+   {
+    "status": "Partly",
+    "name": "Engine warning",
+    "detail": "Studio industrial_fuel_refinery.pk7_twin_hc revision 1: assets/buildings/studio\\industrial_fuel_refinery.pk7_twin_hc\\rev_1\\manifest.json: The system cannot find the file specified. (os error 2) (\u00d73)"
+   },
+   {
+    "status": "Partly",
+    "name": "Engine warning",
+    "detail": "system{name=\"proc_A_dine01::scenario::studio_plot::seed_studio_plot_sites_system\"}: studio_plot: gas_turbine_cc may not present a consumer lamp in every slot"
+   },
+   {
+    "status": "Partly",
+    "name": "Engine warning",
+    "detail": "system{name=\"proc_A_dine01::scenario::studio_plot::log_studio_plot_power_system\"}: studio_plot: the grid sheds this catalog row before it can show a brownout"
+   },
+   {
+    "status": "Partly",
+    "name": "Engine warning",
+    "detail": "system{name=\"proc_A_dine01::scenario::studio_plot::start_studio_plot_feeds_system\"}: studio_plot: grid feeds did not all start within 1200 simulation steps"
+   },
+   {
+    "status": "Reads",
+    "name": "Height",
+    "detail": "gas_turbine_cc package bay mesh loaded; authored package has up to 2 storeys. Reference massing matches 18 columns; rendered package height is not independently measured."
+   },
+   {
+    "status": "Reads",
+    "name": "Bay detail",
+    "detail": "gas_turbine_cc \u00b7 read"
+   },
+   {
+    "status": "Reads",
+    "name": "Emission masks",
+    "detail": "gas_turbine_cc \u00b7 read"
+   },
+   {
+    "status": "Reads",
+    "name": "Albedo",
+    "detail": "gas_turbine_cc \u00b7 read"
+   },
+   {
+    "status": "Reads",
+    "name": "Lights",
+    "detail": "gas_turbine_cc \u00b7 read"
+   },
+   {
+    "status": "Reads",
+    "name": "Door appearance",
+    "detail": "gas_turbine_cc \u00b7 read"
+   },
+   {
+    "status": "Not in engine yet",
+    "name": "Use tags",
+    "detail": "gas_turbine_cc \u00b7 ignored"
+   },
+   {
+    "status": "Reads",
+    "name": "Painted equipment",
+    "detail": "gas_turbine_cc \u00b7 read"
+   },
+   {
+    "status": "Reads",
+    "name": "Emitter anchors",
+    "detail": "gas_turbine_cc \u00b7 read"
+   },
+   {
+    "status": "Reads",
+    "name": "Studio placement",
+    "detail": "The built copy: site 1 matches: starting tile (12, 26), design variant gas_turbine_cc, design revision 1, turned 0 degrees, not mirrored"
+   },
+   {
+    "status": "Reads",
+    "name": "Studio placement",
+    "detail": "The served copy: site 3 matches: starting tile (12, 41), design variant gas_turbine_cc, design revision 1, turned 0 degrees, not mirrored"
+   },
+   {
+    "status": "Reads",
+    "name": "Studio placement",
+    "detail": "The under construction copy: site 4 matches: starting tile (33, 11), design variant gas_turbine_cc, design revision 1, turned 0 degrees, not mirrored"
+   },
+   {
+    "status": "Reads",
+    "name": "Studio placement",
+    "detail": "The idle copy: site 5 matches: starting tile (33, 26), design variant gas_turbine_cc, design revision 1, turned 0 degrees, not mirrored"
+   },
+   {
+    "status": "Reads",
+    "name": "Studio placement",
+    "detail": "The brownout copy: site 7 matches: starting tile (33, 41), design variant gas_turbine_cc, design revision 1, turned 0 degrees, not mirrored"
+   },
+   {
+    "status": "Reads",
+    "name": "Process equipment",
+    "detail": "4 exported \u00b7 0 rejected before export \u00b7 4 loaded \u00b7 0 skipped by engine"
+   },
+   {
+    "status": "Reads",
+    "name": "Clock",
+    "detail": "Game clock reads 12:03 on day 1; the run asked for 12:00 (3 min of running since)"
+   }
+  ]
+ },
+ {
+  "building": "aluminum_smelter1",
+  "exit": 0,
+  "secs": 36.4,
+  "slots": 6,
+  "folder": "debug_runs\\studio_game_test\\s1_aluminum_smelter1",
+  "capture": "C:\\dev\\github\\Rust_engine_template_01\\debug_runs\\studio_game_test\\s1_aluminum_smelter1\\game_capture.png",
+  "findings": [
+   {
+    "status": "Reads",
+    "name": "Power \u00b7 built",
+    "detail": "Studio plot reports PowerLightState=unpowered"
+   },
+   {
+    "status": "Reads",
+    "name": "Power \u00b7 served",
+    "detail": "Studio plot reports PowerLightState=powered"
+   },
+   {
+    "status": "Reads",
+    "name": "Power \u00b7 under construction",
+    "detail": "Studio plot reports PowerLightState=no lamp"
+   },
+   {
+    "status": "Reads",
+    "name": "Power \u00b7 idle",
+    "detail": "Studio plot reports PowerLightState=unpowered"
+   },
+   {
+    "status": "Partly",
+    "name": "Power \u00b7 brownout",
+    "detail": "Studio plot reports PowerLightState=unpowered"
+   },
+   {
+    "status": "Partly",
+    "name": "Engine warning",
+    "detail": "Studio variant industrial_fuel_refinery.pk7_twin_hc has no thumbnail; using a plain card"
+   },
+   {
+    "status": "Partly",
+    "name": "Engine warning",
+    "detail": "Studio industrial_fuel_refinery.pk7_twin_hc revision 1: assets/buildings/studio\\industrial_fuel_refinery.pk7_twin_hc\\rev_1\\manifest.json: The system cannot find the file specified. (os error 2) (\u00d73)"
+   },
+   {
+    "status": "Partly",
+    "name": "Engine warning",
+    "detail": "system{name=\"proc_A_dine01::scenario::studio_plot::log_studio_plot_power_system\"}: studio_plot: the grid sheds this catalog row before it can show a brownout"
+   },
+   {
+    "status": "Reads",
+    "name": "Height",
+    "detail": "aluminum_smelter1 package bay mesh loaded; authored package has up to 2 storeys. Reference massing matches 69 columns; rendered package height is not independently measured."
+   },
+   {
+    "status": "Reads",
+    "name": "Bay detail",
+    "detail": "aluminum_smelter1 \u00b7 read"
+   },
+   {
+    "status": "Reads",
+    "name": "Emission masks",
+    "detail": "aluminum_smelter1 \u00b7 read"
+   },
+   {
+    "status": "Reads",
+    "name": "Albedo",
+    "detail": "aluminum_smelter1 \u00b7 read"
+   },
+   {
+    "status": "Reads",
+    "name": "Lights",
+    "detail": "aluminum_smelter1 \u00b7 read"
+   },
+   {
+    "status": "Reads",
+    "name": "Door appearance",
+    "detail": "aluminum_smelter1 \u00b7 read"
+   },
+   {
+    "status": "Not in engine yet",
+    "name": "Use tags",
+    "detail": "aluminum_smelter1 \u00b7 ignored"
+   },
+   {
+    "status": "Reads",
+    "name": "Painted equipment",
+    "detail": "aluminum_smelter1 \u00b7 read"
+   },
+   {
+    "status": "Reads",
+    "name": "Emitter anchors",
+    "detail": "aluminum_smelter1 \u00b7 read"
+   },
+   {
+    "status": "Reads",
+    "name": "Studio placement",
+    "detail": "The built copy: site 1 matches: starting tile (8, 49), design variant aluminum_smelter1, design revision 1, turned 0 degrees, not mirrored"
+   },
+   {
+    "status": "Reads",
+    "name": "Studio placement",
+    "detail": "The served copy: site 3 matches: starting tile (8, 81), design variant aluminum_smelter1, design revision 1, turned 0 degrees, not mirrored"
+   },
+   {
+    "status": "Reads",
+    "name": "Studio placement",
+    "detail": "The under construction copy: site 4 matches: starting tile (65, 17), design variant aluminum_smelter1, design revision 1, turned 0 degrees, not mirrored"
+   },
+   {
+    "status": "Reads",
+    "name": "Studio placement",
+    "detail": "The idle copy: site 5 matches: starting tile (65, 49), design variant aluminum_smelter1, design revision 1, turned 0 degrees, not mirrored"
+   },
+   {
+    "status": "Reads",
+    "name": "Studio placement",
+    "detail": "The brownout copy: site 7 matches: starting tile (65, 81), design variant aluminum_smelter1, design revision 1, turned 0 degrees, not mirrored"
+   },
+   {
+    "status": "Reads",
+    "name": "Process equipment",
+    "detail": "23 exported \u00b7 0 rejected before export \u00b7 23 loaded \u00b7 0 skipped by engine"
+   },
+   {
+    "status": "Reads",
+    "name": "Clock",
+    "detail": "Game clock reads 12:03 on day 2; the run asked for 12:00 (3 min of running since)"
+   }
+  ]
+ },
+ {
+  "building": "industrial_fuel_refinery",
+  "exit": 0,
+  "secs": 38.2,
+  "slots": 6,
+  "folder": "debug_runs\\studio_game_test\\s1_industrial_fuel_refinery",
+  "capture": "C:\\dev\\github\\Rust_engine_template_01\\debug_runs\\studio_game_test\\s1_industrial_fuel_refinery\\game_capture.png",
+  "findings": [
+   {
+    "status": "Reads",
+    "name": "Power \u00b7 built",
+    "detail": "Studio plot reports PowerLightState=unpowered"
+   },
+   {
+    "status": "Reads",
+    "name": "Power \u00b7 served",
+    "detail": "Studio plot reports PowerLightState=powered"
+   },
+   {
+    "status": "Reads",
+    "name": "Power \u00b7 under construction",
+    "detail": "Studio plot reports PowerLightState=no lamp"
+   },
+   {
+    "status": "Reads",
+    "name": "Power \u00b7 idle",
+    "detail": "Studio plot reports PowerLightState=unpowered"
+   },
+   {
+    "status": "Partly",
+    "name": "Power \u00b7 brownout",
+    "detail": "Studio plot reports PowerLightState=unpowered"
+   },
+   {
+    "status": "Partly",
+    "name": "Engine warning",
+    "detail": "Studio variant industrial_fuel_refinery.pk7_twin_hc has no thumbnail; using a plain card"
+   },
+   {
+    "status": "Partly",
+    "name": "Engine warning",
+    "detail": "Studio industrial_fuel_refinery.pk7_twin_hc revision 1: assets/buildings/studio\\industrial_fuel_refinery.pk7_twin_hc\\rev_1\\manifest.json: The system cannot find the file specified. (os error 2) (\u00d73)"
+   },
+   {
+    "status": "Partly",
+    "name": "Engine warning",
+    "detail": "system{name=\"proc_A_dine01::scenario::studio_plot::start_studio_plot_feeds_system\"}: studio_plot: grid feeds did not all start within 1200 simulation steps"
+   },
+   {
+    "status": "Reads",
+    "name": "Height",
+    "detail": "industrial_fuel_refinery package bay mesh loaded; authored package has up to 3 storeys. Reference massing matches 60 columns; rendered package height is not independently measured."
+   },
+   {
+    "status": "Reads",
+    "name": "Bay detail",
+    "detail": "industrial_fuel_refinery \u00b7 read"
+   },
+   {
+    "status": "Reads",
+    "name": "Emission masks",
+    "detail": "industrial_fuel_refinery \u00b7 read"
+   },
+   {
+    "status": "Reads",
+    "name": "Albedo",
+    "detail": "industrial_fuel_refinery \u00b7 read"
+   },
+   {
+    "status": "Reads",
+    "name": "Lights",
+    "detail": "industrial_fuel_refinery \u00b7 read"
+   },
+   {
+    "status": "Reads",
+    "name": "Door appearance",
+    "detail": "industrial_fuel_refinery \u00b7 read"
+   },
+   {
+    "status": "Not in engine yet",
+    "name": "Use tags",
+    "detail": "industrial_fuel_refinery \u00b7 ignored"
+   },
+   {
+    "status": "Reads",
+    "name": "Painted equipment",
+    "detail": "industrial_fuel_refinery \u00b7 read"
+   },
+   {
+    "status": "Reads",
+    "name": "Emitter anchors",
+    "detail": "industrial_fuel_refinery \u00b7 read"
+   },
+   {
+    "status": "Reads",
+    "name": "Studio placement",
+    "detail": "The built copy: site 1 matches: starting tile (15, 60), design variant industrial_fuel_refinery, design revision 1, turned 0 degrees, not mirrored"
+   },
+   {
+    "status": "Reads",
+    "name": "Studio placement",
+    "detail": "The served copy: site 3 matches: starting tile (15, 103), design variant industrial_fuel_refinery, design revision 1, turned 0 degrees, not mirrored"
+   },
+   {
+    "status": "Reads",
+    "name": "Studio placement",
+    "detail": "The under construction copy: site 4 matches: starting tile (81, 17), design variant industrial_fuel_refinery, design revision 1, turned 0 degrees, not mirrored"
+   },
+   {
+    "status": "Reads",
+    "name": "Studio placement",
+    "detail": "The idle copy: site 5 matches: starting tile (81, 60), design variant industrial_fuel_refinery, design revision 1, turned 0 degrees, not mirrored"
+   },
+   {
+    "status": "Reads",
+    "name": "Studio placement",
+    "detail": "The brownout copy: site 7 matches: starting tile (81, 103), design variant industrial_fuel_refinery, design revision 1, turned 0 degrees, not mirrored"
+   },
+   {
+    "status": "Reads",
+    "name": "Process equipment",
+    "detail": "32 exported \u00b7 0 rejected before export \u00b7 32 loaded \u00b7 0 skipped by engine"
+   },
+   {
+    "status": "Reads",
+    "name": "Clock",
+    "detail": "Game clock reads 12:03 on day 2; the run asked for 12:00 (3 min of running since)"
+   }
+  ]
+ },
+ {
+  "building": "industrial_steel_mill",
+  "exit": 0,
+  "secs": 42.3,
+  "slots": 6,
+  "folder": "debug_runs\\studio_game_test\\s1_industrial_steel_mill",
+  "capture": "C:\\dev\\github\\Rust_engine_template_01\\debug_runs\\studio_game_test\\s1_industrial_steel_mill\\game_capture.png",
+  "findings": [
+   {
+    "status": "Reads",
+    "name": "Power \u00b7 built",
+    "detail": "Studio plot reports PowerLightState=unpowered"
+   },
+   {
+    "status": "Reads",
+    "name": "Power \u00b7 served",
+    "detail": "Studio plot reports PowerLightState=powered"
+   },
+   {
+    "status": "Reads",
+    "name": "Power \u00b7 under construction",
+    "detail": "Studio plot reports PowerLightState=no lamp"
+   },
+   {
+    "status": "Reads",
+    "name": "Power \u00b7 idle",
+    "detail": "Studio plot reports PowerLightState=unpowered"
+   },
+   {
+    "status": "Reads",
+    "name": "Power \u00b7 brownout",
+    "detail": "Studio plot reports PowerLightState=short"
+   },
+   {
+    "status": "Partly",
+    "name": "Engine warning",
+    "detail": "Studio variant industrial_fuel_refinery.pk7_twin_hc has no thumbnail; using a plain card"
+   },
+   {
+    "status": "Partly",
+    "name": "Engine warning",
+    "detail": "Studio industrial_fuel_refinery.pk7_twin_hc revision 1: assets/buildings/studio\\industrial_fuel_refinery.pk7_twin_hc\\rev_1\\manifest.json: The system cannot find the file specified. (os error 2) (\u00d73)"
+   },
+   {
+    "status": "Reads",
+    "name": "Height",
+    "detail": "industrial_steel_mill package bay mesh loaded; authored package has up to 3 storeys. Reference massing matches 64 columns; rendered package height is not independently measured."
+   },
+   {
+    "status": "Reads",
+    "name": "Bay detail",
+    "detail": "industrial_steel_mill \u00b7 read"
+   },
+   {
+    "status": "Reads",
+    "name": "Emission masks",
+    "detail": "industrial_steel_mill \u00b7 read"
+   },
+   {
+    "status": "Reads",
+    "name": "Albedo",
+    "detail": "industrial_steel_mill \u00b7 read"
+   },
+   {
+    "status": "Reads",
+    "name": "Lights",
+    "detail": "industrial_steel_mill \u00b7 read"
+   },
+   {
+    "status": "Reads",
+    "name": "Door appearance",
+    "detail": "industrial_steel_mill \u00b7 read"
+   },
+   {
+    "status": "Not in engine yet",
+    "name": "Use tags",
+    "detail": "industrial_steel_mill \u00b7 ignored"
+   },
+   {
+    "status": "Reads",
+    "name": "Painted equipment",
+    "detail": "industrial_steel_mill \u00b7 read"
+   },
+   {
+    "status": "Reads",
+    "name": "Emitter anchors",
+    "detail": "industrial_steel_mill \u00b7 read"
+   },
+   {
+    "status": "Reads",
+    "name": "Studio placement",
+    "detail": "The built copy: site 1 matches: starting tile (3, 62), design variant industrial_steel_mill, design revision 1, turned 0 degrees, not mirrored"
+   },
+   {
+    "status": "Reads",
+    "name": "Studio placement",
+    "detail": "The served copy: site 3 matches: starting tile (3, 100), design variant industrial_steel_mill, design revision 1, turned 0 degrees, not mirrored"
+   },
+   {
+    "status": "Reads",
+    "name": "Studio placement",
+    "detail": "The under construction copy: site 4 matches: starting tile (81, 24), design variant industrial_steel_mill, design revision 1, turned 0 degrees, not mirrored"
+   },
+   {
+    "status": "Reads",
+    "name": "Studio placement",
+    "detail": "The idle copy: site 5 matches: starting tile (81, 62), design variant industrial_steel_mill, design revision 1, turned 0 degrees, not mirrored"
+   },
+   {
+    "status": "Reads",
+    "name": "Studio placement",
+    "detail": "The brownout copy: site 7 matches: starting tile (81, 100), design variant industrial_steel_mill, design revision 1, turned 0 degrees, not mirrored"
+   },
+   {
+    "status": "Reads",
+    "name": "Process equipment",
+    "detail": "30 exported \u00b7 0 rejected before export \u00b7 30 loaded \u00b7 0 skipped by engine"
+   },
+   {
+    "status": "Reads",
+    "name": "Clock",
+    "detail": "Game clock reads 12:04 on day 2; the run asked for 12:00 (4 min of running since)"
+   }
+  ]
+ }
+]

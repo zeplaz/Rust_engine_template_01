@@ -1122,7 +1122,11 @@ fn read_studio_variant(
     if !raw.thumbnail.as_deref().is_some_and(|name| {
         Path::new(name).file_name().is_some_and(|file| file == name) && package.join(name).is_file()
     }) {
-        warn!("Studio variant {} has no thumbnail; using a plain card", def.id);
+        if studio_package::is_legacy_numeric_only_revision(package, 1) {
+            info!("Studio variant {}: numeric-only legacy revision has no published thumbnail; using a plain card", def.id);
+        } else {
+            warn!("Studio variant {} has no thumbnail; using a plain card", def.id);
+        }
     }
     let instances = super::studio_equipment_state::parse_equipment_instances(&layout)?;
     Ok((def, instances))

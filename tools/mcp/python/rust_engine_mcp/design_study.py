@@ -37,8 +37,17 @@ class StudyAccess:
     pads: tuple = ()  # (id, kind, cells)
     reserved_open: tuple = ()
 
-# studio_package_limits_v1.json: 4096 bays in total and at least 2 on each side.
-MAX_LOT_BAYS = 4096
+# studio_package_limits_v1.json: the total bay budget, and at least 2 bays on each side.
+def _lot_limit() -> int:
+    """Total bays from the limits file (the one source, SCALE-LIMIT); the fallback mirrors it."""
+    try:
+        path = repo_root() / "assets/configs/buildings/studio_package_limits_v1.json"
+        return int(json.loads(path.read_text(encoding="utf-8"))["footprint"]["max_total_bays"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return 65536
+
+
+MAX_LOT_BAYS = _lot_limit()
 MAX_AXIS_BAYS = MAX_LOT_BAYS // 2
 
 
@@ -339,6 +348,11 @@ def plan_image(study):
     result = Image.new("RGB", (640, 560), "#131d29")
     draw = ImageDraw.Draw(result)
     pitch = min(560//study.width, 480//study.depth)
+    # Lots past about 190 m a side: bays shrink below 3 px, so draw them as a fractional grid
+    # with no gap and no per-bay lettering (SCALE-LIMIT). Smaller lots draw exactly as before.
+    small = pitch < 3
+    if small:
+        pitch = min(560/study.width, 480/study.depth)
     heights = study.heights()
     features = resolved_features(heights, asdict(study))
     doors = entrance_sides(heights, asdict(study))
@@ -349,6 +363,9 @@ def plan_image(study):
             i,j = 40+x*pitch,40+y*pitch
             h = heights.get((x,y),0)
             fill = (31,68+h*8,112+h*8) if h else YARD_PLAN.get(yard.get((x,y)),"#263746")
+            if small:
+                draw.rectangle((int(i),int(j),max(int(i),int(i+pitch)-1),max(int(j),int(j+pitch)-1)),fill=fill)
+                continue
             draw.rectangle((i,j,i+pitch-2,j+pitch-2),fill=fill)
             if not h:
                 continue

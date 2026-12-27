@@ -195,6 +195,9 @@ pub struct WheelsSpec {
     pub count: u32,
     pub diameter_m: f32,
     pub axle_spacing_m: f32,
+    /// For three axles, middle axle position as a fraction of rear-to-front span.
+    #[serde(default)]
+    pub middle_fraction: Option<f32>,
     pub track_width_m: f32,
     #[serde(default = "default_body_slot")]
     pub color_slot: ColorSlot,

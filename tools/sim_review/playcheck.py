@@ -95,13 +95,23 @@ def build(release: bool, spans: bool = False) -> None:
     say("build ok")
 
 
-def dump_tick(since: float) -> int:
+def dump_tick(since: float) -> int | None:
     try:
         if _DUMP.stat().st_mtime < since:
-            return 0
-        return int(json.loads(_DUMP.read_text(encoding="utf-8")).get("tick") or 0)
-    except (OSError, ValueError):
-        return 0
+            return None
+        return int(json.loads(_DUMP.read_text(encoding="utf-8"))["tick"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def capture_ready(capture: Path, started: float, ticks: int, min_secs: int) -> bool:
+    try:
+        if capture.stat().st_mtime <= started + 1 or time.time() - started < min_secs:
+            return False
+    except OSError:
+        return False
+    tick = dump_tick(started)
+    return tick is not None and tick >= ticks
 
 
 # Freeze guard (12-05, 12-06, 12-09: the 16 GB PC hard-froze during game runs, no crash dump).
@@ -147,7 +157,7 @@ def run_game(
     min_secs: int,
     capture_view: str | None,
     scenario: str | None = None,
-) -> list[str]:
+) -> tuple[list[str], str]:
     env = dict(os.environ)
     # DamFlood isolation seed is fixed in harness (77); don't let a random WORLD_GEN_SEED fight it.
     # AD-9 `dam_flood_ad_*` scenarios intentionally vary seeds for band capture.
@@ -195,6 +205,7 @@ def run_game(
         say(f"game started pid={proc.pid}; waiting for capture (limit {secs}s), log {log_path}")
         _mem_log(f"{time.strftime('%Y-%m-%d %H:%M:%S')} start pid={proc.pid} scene={scene} scenario={scenario}")
         last_note = started
+        outcome = "time limit reached before capture requirements"
         try:
             while time.time() - started < secs:
                 m = _mem_sample(proc.pid)
@@ -206,16 +217,18 @@ def run_game(
                         why = f"free={free:.2f}GB < {_MIN_FREE_GB}" if free < _MIN_FREE_GB else f"game_private={priv:.2f}GB > {_MAX_GAME_GB}"
                         say(f"MEMORY GUARD: stopping game pid={proc.pid} ({why})")
                         _mem_log(f"{time.strftime('%H:%M:%S')} GUARD STOP pid={proc.pid} {why}")
+                        outcome = f"memory guard: {why}"
                         break
                 if time.time() - last_note > 30:
                     last_note = time.time()
                     say(f"  {int(time.time() - started)}s, log {log_path.stat().st_size // 1024} KiB")
                 if proc.poll() is not None:
+                    outcome = f"game exited early ({proc.returncode})"
                     break
                 # Captured this run AND the dump reached the requested sim tick: done.
-                if (capture.exists() and capture.stat().st_mtime > started + 1 and dump_tick(started) >= ticks
-                        and time.time() - started >= min_secs):
+                if capture_ready(capture, started, ticks, min_secs):
                     time.sleep(3)
+                    outcome = "complete"
                     break
                 time.sleep(2)
         finally:
@@ -224,7 +237,7 @@ def run_game(
                 proc.kill()
                 proc.wait(timeout=30)
     text = log_path.read_text(encoding="utf-8", errors="replace")
-    return [_ANSI.sub("", l) for l in text.splitlines()]
+    return [_ANSI.sub("", l) for l in text.splitlines()], outcome
 
 
 def summarise_log(lines: list[str]) -> dict:
@@ -412,12 +425,12 @@ def run_one(
     min_secs: int,
     capture_view: str | None,
     scenario: str | None = None,
-) -> tuple[list[str], list[str]]:
+) -> tuple[list[str], list[str], str]:
     t0 = time.time()
     _drop_stale_dump()
-    lines = run_game(exe, seed, frame, secs, scene, ticks, min_secs, capture_view, scenario)
+    lines, outcome = run_game(exe, seed, frame, secs, scene, ticks, min_secs, capture_view, scenario)
     scored = score(t0)
-    return lines, scored
+    return lines, scored, outcome
 
 
 def save_run_artifacts(folder: Path, started: float) -> None:
@@ -511,12 +524,12 @@ def main() -> None:
         t0 = time.time()
         # Drop stale dump so an early capture / crash cannot score a previous run.
         _drop_stale_dump()
-        lines = run_game(
+        lines, outcome = run_game(
             exe, seeds[0], frame, a.secs, a.scene, a.ticks, min_secs, capture_view, a.scenario
         )
         s = summarise_log(lines)
         scored = score(t0)
-        if a.charts:
+        if a.charts and outcome == "complete":
             scored += render_charts(_DUMP, f"{a.scene}_{seeds[0]}" + ("_release" if a.release else ""), a.charts)
 
         md = [
@@ -526,6 +539,7 @@ def main() -> None:
             "",
         ]
         md.append(f"panics: {len(s['panics'])}")
+        md.append(f"capture outcome: {outcome}")
         md += [f"  {p[:200]}" for p in s["panics"][:5]]
         perf = {}
         try:
@@ -550,21 +564,30 @@ def main() -> None:
         if a.artifact_dir:
             save_run_artifacts(a.artifact_dir, t0)
         print(text)
+        if outcome != "complete" or s["panics"]:
+            raise SystemExit(1)
         return
 
     # Multi-seed: build once above; each run uses --no-build semantics and keeps dump_<seed>.json.
     say(f"multi-seed N={n_seeds}: {seeds}")
     summaries: list[str] = [
         f"# playcheck multi-seed N={n_seeds} base={a.seed}",
-        "Verdict: a change is real only if |mean_after − mean_before| > 2 × max(stderr_before, stderr_after).",
+        "Verdict: a change is real only if |mean_after - mean_before| > 2 * max(stderr_before, stderr_after).",
         "",
     ]
     for seed in seeds:
         say(f"seed {seed}")
-        lines, scored = run_one(
+        lines, scored, outcome = run_one(
             exe, seed, frame, a.secs, a.scene, a.ticks, min_secs, capture_view, a.scenario
         )
         s = summarise_log(lines)
+        if outcome != "complete" or s["panics"]:
+            summaries += [f"## seed {seed}", f"capture outcome: {outcome}",
+                          f"panics: {len(s['panics'])}", *scored]
+            text = "\n".join(summaries)
+            (_OUT / "playcheck_summary.md").write_text(text, encoding="utf-8")
+            print(text)
+            raise SystemExit(1)
         if _DUMP.exists():
             dest = _OUT / f"dump_{seed}.json"
             shutil.copy2(_DUMP, dest)

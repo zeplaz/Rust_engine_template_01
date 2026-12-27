@@ -346,9 +346,25 @@ def _variant_library(extent, package_id, catalog_id, display_name, layout, place
     return library
 
 
-def profile_document(layout, shares):
-    """PAR-PIN rule 1: the revision's simulation inputs (use-tag shares + frontage), not results."""
-    return dict(schema="sim_profile_v1", **shares, frontage=frontage_dict(layout))
+def equipment_numbers(layout, catalog_id="") -> dict:
+    """Power, workers and capacity of the installed units, as ``apply_sim_profile`` reads them.
+
+    Summed from the kit numbers by the same rule the Studio shows (``installed_profile``), so the
+    published figures equal the ones on screen. No units: zero power, zero workers, no capacity.
+    """
+    from .study_operations import installed_profile
+
+    rows = [(r["x"], r["y"], r["piece_id"]) for r in layout.get("equipment") or ()]
+    totals = installed_profile(catalog_id, rows) if rows else {}
+    return dict(equipment_power=float(totals.get("equipment_power", 0.0)),
+                equipment_workers=int(totals.get("equipment_workers", 0)),
+                installed_capacity_per_tick=totals.get("installed_capacity_per_tick"))
+
+
+def profile_document(layout, shares, catalog_id=""):
+    """PAR-PIN rule 1: the revision's simulation inputs (use-tag shares, frontage, unit numbers)."""
+    return dict(schema="sim_profile_v1", **shares, frontage=frontage_dict(layout),
+                **equipment_numbers(layout, catalog_id))
 
 
 def canonical_json(obj) -> bytes:
@@ -553,7 +569,7 @@ def _migrate_flat(package_id: str, *, now=None) -> bool:
                 path.unlink()
         return False
     layout = json.loads(layout_path.read_text(encoding="utf-8"))
-    profile = profile_document(layout, catalog_tag_shares(layout))
+    profile = profile_document(layout, catalog_tag_shares(layout), extent_mod.variant_base_id(package_id))
     with _staging() as stage:
         staged = stage / "rev_1"
         staged.mkdir()
@@ -673,7 +689,7 @@ def _write_revision(data, catalog_id, package_id, revision, parent_sha256, autho
             shutil.copyfile(path, rev / path.name)
         (rev / data["layout_name"]).write_text(json.dumps(layout, indent=2), encoding="utf-8")
         check = _require_game_check(rev)
-        profile = profile_document(layout, data["shares"])
+        profile = profile_document(layout, data["shares"], catalog_id)
         (rev / "sim_profile.json").write_bytes(canonical_json(profile))
         sha256 = revision_hash(rev)
         manifest = _manifest(package_id, revision, sha256, parent_sha256, author,

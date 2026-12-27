@@ -53,6 +53,7 @@ pub struct Combatant {
     pub visibility_scale: f32,
     /// D1: firepower scale from drone mission mods / FPV package (default 1.0).
     pub firepower_mul: f32,
+    pub refitted: bool,
     /// FIRE-ENTITY-1: heat × unit susceptibility (0 = none). Applied as env attrition in resolve.
     pub fire_exposure: f32,
     /// Share of its guns that can fire at any target, from lost vehicle parts (1.0 = all).
@@ -135,7 +136,7 @@ pub fn resolve_step(
         if a.strength <= 0.0 {
             continue;
         }
-        let range_m = b.unit(a.kind).range_m * a.visibility_scale.clamp(0.35, 1.0);
+        let range_m = b.unit(a.kind).range_m * (a.visibility_scale + if a.refitted { 0.1 } else { 0. }).clamp(0.35, 1.0);
         let mut best: Option<(usize, f32)> = None;
         for (j, t) in units.iter().enumerate() {
             if j == i || t.strength <= 0.0 || !hostility.hostile(a.slot, t.slot) {
@@ -174,7 +175,7 @@ pub fn resolve_step(
             * lerp(c.min_morale_factor, 1.0, a.morale)
             * (1.0 - cover)
             * dt;
-        loss[j] += l;
+        loss[j] += l * if t.refitted { 0.9 } else { 1.0 };
         if d < hit_dist[j] {
             hit_dist[j] = d;
             out[j].hit_from = Some(a.tile);
@@ -359,7 +360,8 @@ pub fn combat_resolve_system(
                 posture: f.posture,
                 dug_in: f.dug_in,
                 visibility_scale: vis,
-                firepower_mul,
+                refitted: f.refitted,
+                firepower_mul: firepower_mul * if f.refitted { 1.1 } else { 1.0 },
                 fire_exposure,
                 fire_share: condition.fire,
                 fixed_guns: condition.fixed_guns,
@@ -446,6 +448,7 @@ mod tests {
             posture: Posture::Hold,
             dug_in: 0.0,
             visibility_scale: 1.0,
+            refitted: false,
             firepower_mul: 1.0,
             fire_share: 1.0,
             fixed_guns: Vec::new(),

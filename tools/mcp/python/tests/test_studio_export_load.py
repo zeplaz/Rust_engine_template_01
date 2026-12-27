@@ -232,7 +232,6 @@ def test_hand_made_folder_without_numbers_is_left_alone(studio):
     assert _files(root) == before
 
 
-@pytest.mark.xfail(strict=True, reason="STU-EXPORT fault 1: who writes equipment numbers is undecided")
 def test_published_profile_has_every_equipment_number_the_game_reads(studio):
     root, source = studio
     _publish(source)

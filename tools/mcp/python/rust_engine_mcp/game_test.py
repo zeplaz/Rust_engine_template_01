@@ -33,9 +33,11 @@ from . import study_export_extent
 
 # Engine limits mirrored from src/construction/voxel_massing.rs (checked by tests).
 MASSING_FLOORS_MAX = 4
+MASSING_MIN_PX_PER_TILE = 24.0
 # Studio test plot (src/scenario/studio_plot.rs). The engine moves the massing onto its first slot.
 SCENE = "studio"
 PLOT_SIDE = 64
+PLOT_SIDE_MAX = 256
 PLOT_ENV = "RUST_ENGINE_STUDIO_PLOT"
 MASSING_ENV = "RUST_ENGINE_STUDIO_MASSING"
 CAPTURE_FRAME = 300
@@ -111,10 +113,27 @@ def expected_plot_placement(package, tiles, quarter_turns):
     return dict(quarter_turns=geometry["turns"], occupied_tiles=geometry["tiles"])
 
 
-def plot_slots(footprint, side=PLOT_SIDE, clearance=0):
-    """Slot origins (x, z) in the order used by studio_plot::plot_slots."""
+def pad_side(footprint, clearance=0):
+    """Pad side the game gives this slot footprint (studio_plot::pad_side_for)."""
     w, d = max(1, footprint[0]), max(1, footprint[1])
-    gap = SLOT_GAP_TILES + max(0, min(side, clearance))
+    gap = SLOT_GAP_TILES + max(0, clearance)
+
+    def need(w, d):
+        return max(3 * w + 2 * gap + 2 * FEED_MARGIN_TILES, 2 * d + gap)
+
+    if any(3 * a + 2 * gap + 2 * FEED_MARGIN_TILES <= PLOT_SIDE and 2 * b + gap <= PLOT_SIDE
+           for a, b in ((w, d), (d, w))):
+        return PLOT_SIDE
+    side = min(need(w, d), need(d, w))
+    return max(PLOT_SIDE, min(PLOT_SIDE_MAX, -(-side // 32) * 32))
+
+
+def plot_slots(footprint, side=None, clearance=0):
+    """Slot origins (x, z) in the order used by studio_plot::plot_slots."""
+    if side is None:
+        side = pad_side(footprint, clearance)
+    w, d = max(1, footprint[0]), max(1, footprint[1])
+    gap = SLOT_GAP_TILES + max(0, min(PLOT_SIDE_MAX, clearance))
     for transposed in (False, True):
         slot_w, slot_d = (d, w) if transposed else (w, d)
         width = 3 * slot_w + 2 * gap
@@ -436,24 +455,59 @@ def log_problems(text):
     return counted(errors), counted(warnings)
 
 
-_PLOT_POWER = re.compile(r"slot\s+([^:]+):\s+PowerLightState=([A-Za-z_]+)")
+_PLOT_POWER = re.compile(r"slot\s+([^:]+):\s+PowerLightState=(no lamp|[A-Za-z_]+)")
+_PLOT_GRID = re.compile(
+    r"slot\s+([^:]+):\s+grid readiness=(\w+) producer=(true|false) "
+    r"available_mw=([\d.eE+-]+) demand_mw=([\d.eE+-]+) served_mw=([\d.eE+-]+) "
+    r"dispatched_mw=([\d.eE+-]+) shed=(true|false)"
+)
 _PLOT_STRIKE = re.compile(r"strike\s+warhead=([^\s]+).*?slot\s+(\d+)\s+\(([^)]+)\).*?radius=([0-9.]+)\s+m", re.I)
 
 
 def plot_diagnostics(text):
     """Extract plot-owned evidence from the info log; absent lines remain unknown."""
     power = {}
+    grid = {}
     strike = None
     for raw in text.splitlines():
         line = _ANSI.sub("", raw)
         match = _PLOT_POWER.search(line)
         if match:
             power[match.group(1).strip()] = match.group(2)
+        match = _PLOT_GRID.search(line)
+        if match:
+            slot, readiness, producer, available, demand, served, dispatched, shed = match.groups()
+            grid[slot.strip()] = dict(readiness=readiness, producer=producer == "true",
+                                      available_mw=float(available), demand_mw=float(demand),
+                                      served_mw=float(served), dispatched_mw=float(dispatched),
+                                      shed=shed == "true")
         match = _PLOT_STRIKE.search(line)
         if match:
             strike = dict(warhead=match.group(1), slot=int(match.group(2)),
                           label=match.group(3), radius_m=float(match.group(4)))
-    return dict(power=power, strike=strike)
+    return dict(power=power, strike=strike, grid=grid)
+
+
+def grid_finding(slot, evidence):
+    """Startup observation: availability is not service, and a producer needs actual dispatch."""
+    available, demand, served, dispatched = (evidence[k] for k in
+        ("available_mw", "demand_mw", "served_mw", "dispatched_mw"))
+    readiness = evidence["readiness"]
+    if readiness not in ("Available", "VariableZeroOffer"):
+        status, label = PARTLY, readiness
+    elif evidence["shed"]:
+        status, label = PARTLY, "load shed"
+    elif evidence["producer"]:
+        status = READS if dispatched > 0 and served > 0 and demand > 0 else PARTLY
+        label = "producer dispatch observed" if status == READS else "producer dispatch not proven"
+    elif demand > 0 and served >= demand - 1e-6:
+        status, label = (PARTLY, "fully served (not brownout)") if slot == "brownout" else (READS, "fully served")
+    elif served > 0 and slot == "brownout":
+        status, label = READS, "partial supply"
+    else:
+        status, label = PARTLY, "no supply" if served == 0 else "partial supply"
+    return dict(status=status, name=f"Grid startup - {slot}",
+                detail=f"{label}; {available:g} MW available, {served:g}/{demand:g} MW served, {dispatched:g} MW dispatched")
 
 
 def clock_text(secs):
@@ -767,25 +821,35 @@ def dump_findings(data, expected, folder):
 
     bay_mesh = package.get("cells") == "read" and package.get("package") != "fallback"
     storeys = (authored_storeys(folder) or expected.get("floors_max")) if bay_mesh else None
+    raw_keys = ("columns", "floors_max", "floors_sum")
+    raw = {k: pres.get(f"massing_source_{k}", {}).get("max") for k in raw_keys}
+    raw_present = raw["columns"] is not None and raw["floors_max"] is not None
+    zoom = pres.get("pixel_px_per_tile")
+    collapsed = isinstance(zoom, (int, float)) and 0 < zoom < MASSING_MIN_PX_PER_TILE and got["floors_max"] == 1
+    # Compare the loaded reference, not the zoom-adjusted display geometry.
+    measured = raw if raw_present else got
     if not got["studio_override"]:
         findings.append(dict(status=ERROR, name="Design not loaded",
                              detail="The engine ignored the design's massing file (studio override stayed off)"))
-    elif got["columns"] != expected["columns"]:
+    elif measured["columns"] != expected["columns"]:
         findings.append(dict(status=ERROR, name="Height",
-                             detail=f"Engine built {int(got['columns'])} columns; the design has {expected['columns']}"))
-    elif got["floors_max"] != expected["floors_max"]:
+                             detail=f"Engine built {int(measured['columns'])} columns; the design has {expected['columns']}"))
+    elif not raw_present and collapsed and expected["floors_max"] > 1:
+        findings.append(dict(status=NOT_IN_DUMP, name="Height",
+                             detail="Overview LOD collapses reference columns to one floor; this capture has no pre-LOD height measurement"))
+    elif measured["floors_max"] != expected["floors_max"]:
         findings.append(dict(status=ERROR, name="Height",
-                             detail=f"Engine's tallest column is {int(got['floors_max'])} floors; "
+                             detail=f"Engine's tallest reference column is {int(measured['floors_max'])} floors; "
                                     f"the design asks for {expected['floors_max']}"))
+    elif raw_present and raw["floors_sum"] is not None and "floors_sum" in expected and raw["floors_sum"] != expected["floors_sum"]:
+        findings.append(dict(status=ERROR, name="Height", detail=f"Loaded reference floor sum {int(raw['floors_sum'])} differs from authored {expected['floors_sum']}"))
     elif bay_mesh and not matched:
         findings.append(dict(status=NOT_IN_DUMP, name="Height",
-                             detail=f"{catalog_id} reports package bay cells, but no committed placement "
-                                    f"measured the bay mesh"))
+                             detail=f"{catalog_id} reports package bay cells, but no committed placement measured the bay mesh"))
     elif storeys:
         findings.append(dict(status=READS, name="Height",
-                             detail=f"{catalog_id} is drawn by the package bay mesh per 4 m bay, up to "
-                                    f"{storeys} storeys as authored; the reference massing loaded all "
-                                    f"{expected['columns']} columns"))
+                             detail=f"{catalog_id} package bay mesh loaded; authored package has up to {storeys} storeys. "
+                                    f"Reference massing matches {expected['columns']} columns; rendered package height is not independently measured."))
     else:
         findings.append(dict(status=READS, name="Height",
                              detail=f"The reference massing has {expected['columns']} columns, up to "
@@ -884,7 +948,7 @@ def read_run(folder, expected, run_log):
     root = repo_root()
     findings = []
     extra = dict(package_storeys=None, clock=None, clock_requested=None, package_fields={},
-                 plot_power={}, plot_strike=None)
+                 plot_power={}, plot_strike=None, plot_grid={})
     text = run_log or ""
     isolated = expected.get("isolated", False)
     game_log = folder/"game.log" if isolated else root/"debug_runs"/"sim_review"/"playcheck_run.log"
@@ -896,8 +960,16 @@ def read_run(folder, expected, run_log):
     diagnostics = plot_diagnostics(text)
     extra["plot_power"] = diagnostics["power"]
     extra["plot_strike"] = diagnostics["strike"]
+    extra["plot_grid"] = diagnostics["grid"]
+    for slot, evidence in diagnostics["grid"].items():
+        findings.append(grid_finding(slot, evidence))
     for slot, state in diagnostics["power"].items():
-        findings.append(dict(status=READS, name=f"Power · {slot}",
+        status = READS
+        if slot == "served" and state != "powered":
+            status = PARTLY if state == "no lamp" else ERROR
+        elif slot == "brownout" and state != "short":
+            status = PARTLY  # load shedding or no consumer lamp is not an observed brownout
+        findings.append(dict(status=status, name=f"Power · {slot}",
                              detail=f"Studio plot reports PowerLightState={state}"))
     if diagnostics["strike"] is not None:
         strike = diagnostics["strike"]

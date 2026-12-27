@@ -1,0 +1,309 @@
+"""BLD-HEADLESS: draft, check and publish a list of buildings from one command.
+
+``draft`` lays out each building's equipment from its kit recipe with the Studio's own seeded
+generator, writes the same export the Studio writes, runs the Studio's publish checks and the
+game's package check, and records one report row per building. Nothing under
+``assets/buildings`` is touched. ``promote`` publishes the drafts a report passed, through the
+Studio's own ``publish``, and needs a named sign-off.
+
+Same list, seed and lot sizes give the same files. A building that fails is skipped whole and
+reported; the others continue.
+
+    python -m rust_engine_mcp.studio_batch draft --seed 1 --out assets/staging/building_batch/b1 ID [ID ...]
+    python -m rust_engine_mcp.studio_batch promote assets/staging/building_batch/b1 --variant b1 --sign-off NAME
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import shutil
+import tempfile
+import time
+from dataclasses import replace
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+from . import plant_plans, studio_promote, study_equipment
+from .design_study import Study, write_study
+from .paths import repo_root
+from .study_variants import generate_design
+
+# Lot sizes tried in order, in bays (4 m). The first one that fits every required unit is used.
+LOTS = ((8, 8), (12, 8), (12, 12), (16, 12), (16, 16))
+SEED_TRIES = 8
+MAP_SIZE = 512
+REPORT = "report.json"
+SHEET = "review_sheet.png"
+HISTORIC_REFINERY = "industrial_fuel_refinery.pk7_twin_hc"
+HISTORIC_VARIANT = "pk7_twin_hc_successor"
+
+
+def historical_refinery_design():
+    """Read the retained historical fixture; preserve its unit roster, not its missing art."""
+    root = repo_root() / "assets/buildings/studio" / HISTORIC_REFINERY
+    layout_bytes = (root / "building_bays.json").read_bytes()
+    profile_bytes = (root / "rev_1/sim_profile.json").read_bytes()
+    layout, profile = json.loads(layout_bytes), json.loads(profile_bytes)
+    width, depth = layout["width"] + 4, layout["depth"] + 4
+    # Preserve relative process-yard arrangement; add room at the edges and a street hall.
+    hall = {(x, y) for x in range(width - 6, width - 2) for y in range(depth - 3, depth)}
+    study = Study(catalog_id="industrial_fuel_refinery", width=width, depth=depth, shape="Block",
+                  floors=1, facade="Workshop", door="Factory", primary_door=(width - 5, depth - 1),
+                  edits=tuple((x, y, 0) for y in range(depth) for x in range(width) if (x, y) not in hall),
+                  equipment=tuple((r["x"] + 2, r["y"] + 2, r["piece_id"], r["turn"])
+                                  for r in layout["equipment"]))
+    provenance = dict(package=HISTORIC_REFINERY, revision=1,
+                      layout_sha256=hashlib.sha256(layout_bytes).hexdigest(),
+                      profile_sha256=hashlib.sha256(profile_bytes).hexdigest(),
+                      original_lot=[layout["width"], layout["depth"]], numeric_reference=profile)
+    return study, provenance
+
+
+def _role(catalog_id: str) -> dict:
+    path = repo_root() / "assets/configs/buildings" / f"{catalog_id}.json"
+    if not path.is_file():
+        raise ValueError(f"Unknown building catalog row {catalog_id!r}")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def street_front(study):
+    """Turn a generated plant half a turn: buildings on the street row, process yard behind.
+
+    The generator leaves the yard on the street side, but the game reads street doors only on the
+    last package row and publish refuses equipment in front of it. Only a fresh generated design
+    is turned; anything painted by hand is returned unchanged.
+    """
+    if not study.equipment or any((study.features, study.zones, study.lights, study.yard, study.locks,
+                                   study.wall_finishes, study.connectors, study.doors, study.access)):
+        return study
+    heights = study.heights()
+    if max(y for _, y in heights) >= max(r[1] for r in study.equipment):
+        return study
+    pieces = study_equipment.library()[1]
+    w, d = study.width, study.depth
+    edits = tuple((w - 1 - x, d - 1 - y, heights.get((x, y), 0)) for y in range(d) for x in range(w))
+    equipment = []
+    for x, y, pid, turn in study.equipment:
+        pw, pd = study_equipment.footprint(pieces[pid], turn)
+        equipment.append((w - x - pw, d - y - pd, pid, (turn + 2) % 4))
+    return replace(study, shape="Block", shape_name="", floors=max(heights.values()), edits=edits,
+                   equipment=tuple(sorted(equipment)), equipment_ids=(), finishes=(), instance_finishes=(),
+                   primary_door=None)
+
+
+def design(catalog_id: str, seed: int, lots=LOTS):
+    """An authored site plan when the plant has one (SCALE-PLANTS); otherwise the first complete
+    generated layout: smallest lot, then lowest seed offset. None when nothing fits."""
+    if plant_plans.has_plan(catalog_id):
+        study = plant_plans.study(catalog_id)
+        problems = study_equipment.review(study)
+        if problems:
+            raise ValueError(f"site plan: {problems[0]['piece_id']} at bay {problems[0]['x']},{problems[0]['y']}: "
+                             f"{problems[0]['reason']}")
+        missing = study_equipment.summary(study)["missing"]
+        if missing:
+            raise ValueError(f"site plan lacks a required stage: {missing[0]}")
+        return study, seed
+    if study_equipment.recipe_for(catalog_id, study_equipment.family_for(catalog_id)) is None:
+        raise ValueError("no equipment recipe for this building; it needs a kit first")
+    for width, depth in lots:
+        for offset in range(SEED_TRIES):
+            study = street_front(generate_design(Study(catalog_id=catalog_id, width=width, depth=depth),
+                                                 seed + offset))
+            if not study_equipment.review(study) and not study_equipment.summary(study)["missing"]:
+                return study, seed + offset
+    return None
+
+
+def _game_check(data) -> dict | None:
+    """The game's package check on the files a revision would hold (as ``_write_revision`` lays them)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        rev = Path(tmp) / "rev"
+        rev.mkdir()
+        for path in data["files"]:
+            shutil.copyfile(path, rev / path.name)
+        (rev / data["layout_name"]).write_text(json.dumps(data["layout"], indent=2), encoding="utf-8")
+        return studio_promote._require_game_check(rev)
+
+
+def _draft_folder(out: Path, catalog_id: str) -> Path:
+    # The ID comes from CLI or a report; never let it redirect staging cleanup or publication.
+    if not isinstance(catalog_id, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", catalog_id):
+        raise ValueError("Invalid building catalog ID")
+    root = out.resolve()
+    folder = root / f"study_{catalog_id}"
+    if folder.resolve() != folder or folder.is_symlink():
+        raise ValueError("Draft folder must be a direct, non-linked child of the batch folder")
+    return folder
+
+
+def _checked_game(data) -> dict:
+    check = _game_check(data)
+    if check is None:
+        raise ValueError("Game package checker unavailable; build studio_package_check before drafting or promoting")
+    return check
+
+
+def draft_one(catalog_id: str, seed: int, out: Path, variant: str, lots=LOTS) -> dict:
+    started = time.perf_counter()
+    row = dict(building=catalog_id, ok=False, seed=seed)
+    folder = None
+    try:
+        folder = _draft_folder(out, catalog_id)
+        role = _role(catalog_id)
+        if variant == HISTORIC_VARIANT and catalog_id == "industrial_fuel_refinery":
+            historic, provenance = historical_refinery_design()
+            problems = study_equipment.review(historic)
+            if problems or study_equipment.summary(historic)["missing"]:
+                raise ValueError(f"Historical successor does not fit current kit: {problems}")
+            found = historic, seed
+            row["historical_reference"] = provenance
+        else:
+            found = design(catalog_id, seed, lots)
+        if found is None:
+            raise ValueError("no lot size up to 64 m by 64 m fits every required unit")
+        study, used = found
+        if folder.exists():
+            shutil.rmtree(folder)
+        folder.mkdir(parents=True)
+        write_study(study, MAP_SIZE, folder, "Building")
+        data = studio_promote._prepare_export(folder, catalog_id, variant)
+        check = _checked_game(data)
+        numbers = studio_promote.equipment_numbers(data["layout"], catalog_id)
+        utility = float(data["shares"].get("utility", 0.0))
+        row.update(
+            ok=True, seed_used=used, lot_bays=[study.width, study.depth],
+            lot_m=[study.width * 4, study.depth * 4], tiles=list(data["extent"].tiles),
+            layout="historical successor" if "historical_reference" in row else
+                   "site plan" if plant_plans.has_plan(catalog_id) else "generated",
+            pieces=[r["piece_id"] for r in data["layout"].get("equipment", ())],
+            studio_check="passed",
+            game_check="passed",
+            role_power=role.get("power_consumption"),
+            # Same rule as `studio_power_consumption`: lit share adds to the untagged role power.
+            published_power=round(float(role.get("power_consumption") or 0.0) * (1.0 + utility)
+                                  + numbers["equipment_power"], 3),
+            equipment_workers=numbers["equipment_workers"],
+            installed_capacity_per_tick=numbers["installed_capacity_per_tick"],
+            shares=data["shares"], display_name=role.get("asset_name") or catalog_id,
+            bytes=sum(p.stat().st_size for p in folder.iterdir() if p.is_file()),
+        )
+        if "historical_reference" in row:
+            profile = row["historical_reference"]["numeric_reference"]
+            row["equipment_power"] = numbers["equipment_power"]
+            row["reference_delta"] = {
+                key: numbers[key] - profile[key] for key in ("equipment_power", "equipment_workers")
+            }
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        row["failure"] = str(error)
+        if folder is not None and folder.exists():
+            shutil.rmtree(folder)
+    row["seconds"] = round(time.perf_counter() - started, 2)
+    return row
+
+
+def review_sheet(out: Path, rows) -> Path | None:
+    """One picture of every passed draft, labelled, for the sign-off."""
+    good = [r for r in rows if r["ok"]]
+    if not good:
+        return None
+    cell, label, cols = 384, 44, min(4, len(good))
+    lines = -(-len(good) // cols)
+    sheet = Image.new("RGB", (cols * cell, lines * (cell + label)), (24, 26, 30))
+    pen = ImageDraw.Draw(sheet)
+    for index, row in enumerate(good):
+        x, y = (index % cols) * cell, (index // cols) * (cell + label)
+        picture = Image.open(out / f"study_{row['building']}" / "building.png").convert("RGB")
+        picture.thumbnail((cell, cell))
+        sheet.paste(picture, (x + (cell - picture.width) // 2, y + (cell - picture.height) // 2))
+        pen.text((x + 8, y + cell + 4), row["building"], fill=(235, 235, 235))
+        pen.text((x + 8, y + cell + 22),
+                 f"{row['lot_m'][0]} m x {row['lot_m'][1]} m, {len(row['pieces'])} units, power {row['published_power']}",
+                 fill=(170, 175, 185))
+    path = out / SHEET
+    sheet.save(path)
+    return path
+
+
+def draft(ids, seed: int, out: Path, variant: str, lots=LOTS) -> dict:
+    out.mkdir(parents=True, exist_ok=True)
+    rows = [draft_one(catalog_id, seed, out, variant, lots) for catalog_id in dict.fromkeys(ids)]
+    report = dict(schema="studio_batch_v1", seed=seed, variant=variant, rows=rows)
+    stable = json.loads(json.dumps(report))
+    for row in stable["rows"]:
+        row.pop("seconds", None)
+    (out / REPORT).write_text(json.dumps(stable, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    review_sheet(out, rows)
+    return report
+
+
+def promote(out: Path, variant: str, sign_off: str) -> list[dict]:
+    """Publish every passed draft as ``<building>.<variant>`` through the Studio's own publish."""
+    if not sign_off.strip():
+        raise ValueError("Promotion needs a named sign-off")
+    report = json.loads((out / REPORT).read_text(encoding="utf-8"))
+    if any("historical_reference" in row for row in report["rows"]) and variant != HISTORIC_VARIANT:
+        raise ValueError("Historical successor must keep its separate variant ID")
+    if variant == "pk7_twin_hc" and any(row["building"] == "industrial_fuel_refinery" for row in report["rows"]):
+        raise ValueError("The historical refinery fixture is retained; publish a separate variant")
+    results = []
+    for row in report["rows"]:
+        if not row["ok"]:
+            continue
+        try:
+            folder = _draft_folder(out, row["building"])
+            if row.get("game_check") != "passed":
+                raise ValueError("Draft has no passing game package check; draft it again before promotion")
+            # The reviewed bytes may have changed. Reuse the exact Studio preparation/check on disk.
+            _checked_game(studio_promote._prepare_export(folder, row["building"], variant))
+            done = studio_promote.publish(folder, row["building"], mode="variant",
+                                          variant=variant, author=sign_off.strip(),
+                                          display_name=row.get("display_name", ""))
+            results.append(dict(building=row["building"], ok=True, package=done["package"],
+                                revision=done["revision"], profile=done["profile"],
+                                game_check="passed" if done.get("check") is not None else "not run"))
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            results.append(dict(building=row["building"], ok=False, failure=str(error)))
+    return results
+
+
+def _print(rows) -> None:
+    for row in rows:
+        if row["ok"] and "pieces" in row:
+            print(f"ok    {row['building']}: {row['lot_m'][0]} m x {row['lot_m'][1]} m, "
+                  f"{len(row['pieces'])} units, power {row['role_power']} -> {row['published_power']}, "
+                  f"game check {row['game_check']}, {row['seconds']} s")
+        elif row["ok"]:
+            print(f"ok    {row['building']}: {row['package']} revision {row['revision']} "
+                  f"profile {row['profile']}, game check {row['game_check']}")
+        else:
+            print(f"skip  {row['building']}: {row['failure']}")
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    one = sub.add_parser("draft", help="lay out, export and check a list of buildings")
+    one.add_argument("ids", nargs="+", help="Building catalog row IDs")
+    one.add_argument("--seed", type=int, default=1)
+    one.add_argument("--variant", default="b1", help="Variant suffix the drafts are checked as")
+    one.add_argument("--out", type=Path, required=True, help="Batch folder (drafts, report, review sheet)")
+    two = sub.add_parser("promote", help="publish the drafts a report passed")
+    two.add_argument("out", type=Path, help="Batch folder written by draft")
+    two.add_argument("--variant", default=None, help="Variant suffix (default: the one drafted)")
+    two.add_argument("--sign-off", required=True, help="Who approved this batch")
+    args = parser.parse_args(argv)
+    if args.command == "draft":
+        rows = draft(args.ids, args.seed, args.out, args.variant)["rows"]
+    else:
+        variant = args.variant or json.loads((args.out / REPORT).read_text(encoding="utf-8"))["variant"]
+        rows = promote(args.out, variant, args.sign_off)
+    _print(rows)
+    return 0 if all(row["ok"] for row in rows) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

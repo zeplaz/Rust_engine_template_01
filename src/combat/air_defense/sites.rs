@@ -255,6 +255,37 @@ pub fn ensure_air_defense_sites_system(
     }
 }
 
+/// Mirror saved mobile stock before engagement. Never issue rounds here.
+pub(super) fn sync_mobile_air_defense(
+    mut commands: Commands,
+    mut units: Query<(Entity, &crate::combat::Formation, &MissilePackage,
+        Option<(&mut Transform, &mut InterceptorSite, &mut SiteMagazine, &mut RadarSite)>)>,
+) {
+    let kind = InterceptorKind::SamShort;
+    for (id, f, package, existing) in &mut units {
+        if !package.mobile_aa || f.kind != crate::combat::UnitKind::AirDefense { continue; }
+        let pos = (f.tile.as_vec2() + Vec2::splat(0.5)) * TILE_METRES_GAMEPLAY;
+        let origin = Vec3::new(pos.x, 0.0, pos.y);
+        let rounds = package.count(kind.missile_class());
+        let active = f.strength > 0.0;
+        if let Some((mut xf, mut site, mut mag, mut radar)) = existing {
+            xf.translation = origin;
+            mag.rounds = rounds;
+            site.powered = active;
+            radar.powered = active;
+            site.faction_slot = f.faction_slot;
+            radar.faction_slot = f.faction_slot;
+        } else if active {
+            commands.entity(id).insert((
+                Transform::from_translation(origin),
+                InterceptorSite::new(kind, f.faction_slot),
+                SiteMagazine { kind, rounds },
+                RadarSite::fire_control(f.faction_slot, kind),
+            ));
+        }
+    }
+}
+
 fn site_origin_m(
     planned: Option<&PlannedSite>,
     footprint: Option<&SiteFootprint>,

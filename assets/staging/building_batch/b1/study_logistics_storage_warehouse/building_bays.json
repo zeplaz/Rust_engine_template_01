@@ -1,0 +1,286 @@
+{
+  "schema": "artist_bays_v1",
+  "bay_m": 4,
+  "storey_m": 3,
+  "tile_m": 16,
+  "origin": "local upper left, +x right, +y toward street, before site rotation",
+  "width": 8,
+  "depth": 8,
+  "cells": [
+    {
+      "x": 0,
+      "y": 0,
+      "floors": 1,
+      "column": 0,
+      "local_tile": [
+        0,
+        0
+      ],
+      "bay_in_tile": [
+        0,
+        0
+      ],
+      "zone": null,
+      "feature": "Smokestack",
+      "prop_hint": "stack_chimney_1u",
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "floors": 1,
+      "column": 1,
+      "local_tile": [
+        0,
+        0
+      ],
+      "bay_in_tile": [
+        1,
+        0
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 2,
+      "y": 0,
+      "floors": 1,
+      "column": 2,
+      "local_tile": [
+        0,
+        0
+      ],
+      "bay_in_tile": [
+        2,
+        0
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 3,
+      "y": 0,
+      "floors": 1,
+      "column": 3,
+      "local_tile": [
+        0,
+        0
+      ],
+      "bay_in_tile": [
+        3,
+        0
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 3,
+      "y": 1,
+      "floors": 1,
+      "column": 4,
+      "local_tile": [
+        0,
+        0
+      ],
+      "bay_in_tile": [
+        3,
+        1
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 3,
+      "y": 2,
+      "floors": 1,
+      "column": 5,
+      "local_tile": [
+        0,
+        0
+      ],
+      "bay_in_tile": [
+        3,
+        2
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 3,
+      "y": 3,
+      "floors": 1,
+      "column": 6,
+      "local_tile": [
+        0,
+        0
+      ],
+      "bay_in_tile": [
+        3,
+        3
+      ],
+      "zone": null,
+      "feature": "Door",
+      "prop_hint": null,
+      "entrance_face": 1,
+      "door_hint": "door_warehouse"
+    },
+    {
+      "x": 4,
+      "y": 0,
+      "floors": 1,
+      "column": 7,
+      "local_tile": [
+        1,
+        0
+      ],
+      "bay_in_tile": [
+        0,
+        0
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 5,
+      "y": 0,
+      "floors": 1,
+      "column": 8,
+      "local_tile": [
+        1,
+        0
+      ],
+      "bay_in_tile": [
+        1,
+        0
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 6,
+      "y": 0,
+      "floors": 1,
+      "column": 9,
+      "local_tile": [
+        1,
+        0
+      ],
+      "bay_in_tile": [
+        2,
+        0
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 7,
+      "y": 0,
+      "floors": 1,
+      "column": 10,
+      "local_tile": [
+        1,
+        0
+      ],
+      "bay_in_tile": [
+        3,
+        0
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    }
+  ],
+  "inactive": [],
+  "entrance_review": {
+    "module": "door_warehouse",
+    "count": 1,
+    "span": 2,
+    "blocked": [
+      [
+        3,
+        3
+      ]
+    ],
+    "available": true,
+    "primary": null,
+    "street": [
+      [
+        3,
+        3
+      ]
+    ],
+    "job": "door_warehouse_production_run001",
+    "spans": []
+  },
+  "power_review": {
+    "catalog_id": "logistics_storage_warehouse",
+    "load_mw": 3.0,
+    "transformer_share": 0.3,
+    "markers": [],
+    "warnings": [],
+    "generation_mw": 0.0
+  },
+  "lights": [],
+  "outlets": [],
+  "equipment": [],
+  "connectors": [],
+  "equipment_review": [],
+  "kit_summary": {
+    "recipe": {
+      "Catalog": "logistics_storage_warehouse"
+    },
+    "missing": [],
+    "present": [],
+    "optional": []
+  },
+  "usage_tags": {},
+  "emission": {
+    "maps": {
+      "powered": "emission_powered.png",
+      "brownout": "emission_brownout.png",
+      "off": "emission_off.png"
+    },
+    "channels": [
+      "windows",
+      "roof lamps",
+      "entrances"
+    ],
+    "row": "4 * floor + face",
+    "faces": [
+      "east",
+      "south",
+      "west",
+      "north"
+    ],
+    "lamp_row": 4,
+    "column": "cells[].column",
+    "color_space": "linear"
+  }
+}

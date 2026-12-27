@@ -95,3 +95,40 @@ AD-11) so those are built in the new style.
 
 Play UI only (AGENTS): no dev / debug panels or toggles in play builds. UI reads snapshots, never writes sim. Narrow
 systems: the strip publishes from one snapshot per domain (weather, power, alerts) rather than one system reading all.
+
+## 4. Production and library widgets
+
+Added 2026-12-26 with PROD-MODEL (model, line, run, batch). These are the parts the production interface is built from. Each is one shared widget in `gui/style/`, used wherever it appears; the layout is set by PROD-LIB-UX and the data comes from the line summary of PROD-LINES. Entries follow the [catalogue entry standard](plan_studio_editors_v1.md#every-catalogue-entry).
+
+| Widget | Where it appears | Shows | Signifier before input | Result or blocked state |
+|---|---|---|---|---|
+| **Library card** | Build library, run picker | Picture at play size, name, cost, time, what it needs | Whole card is one button with a focus ring; pinned and recent marked by a shape | Selected card keeps its mark. A disabled card says the one thing missing. |
+| **Model entry** | Run picker | A library card plus fit chips, cost and time per unit, last batch quality | Same as the library card; quality as a word and a figure | Unresearched or unavailable models stay listed, disabled, with the reason. |
+| **Fit chips** | Model entry, run order, unit card | One small labelled chip per upgrade part carried | Chips that can be toggled look like toggles; fixed ones are plain labels | A part not yet researched is shown crossed with "needs research". |
+| **Run order** | Run picker, after a model is chosen | Model, fit, count, doctrine, expected cost, time and quality | Count by stepper and typed number; doctrine as three labelled choices with their effect in words | Confirm sends one request. Missing inputs are listed before confirming, not after. |
+| **Line row** | Plant card | Line number, model picture and name, progress, rate per day, last batch quality | A chevron opens its queue; an empty line reads "Idle: choose a model" as a button | Paused shows the reason ("waiting for steel"). Retooling shows time left and makes nothing. |
+| **Run queue** | Under a line row | Runs in order with count and state | Drag grip and move-up, move-down keys; a cancel mark per run | A started run can be stopped, not reordered. "Repeats" is shown on the last run when nothing follows. |
+| **Batch badge** | Line row, delivery notice, unit card | Batch number, model, quality as word and figure | Plain label; a link when a batch record can be opened | Poor, average and good differ by word and shape as well as colour. |
+| **Unit batch line** | Formation card | "From batch 14 · good" and the fit | Plain text beside the existing strength lines | A breakdown caused by a poor batch says so. |
+| **Line mode switch** | Line row | Build or Retrofit, with the retool time a change costs | Two labelled choices; the cost is shown before confirming | A line with a run in progress says what will be lost or finished first. |
+| **Retrofit order** | Run picker, when the line is in retrofit mode | Model, parts to fit as fit chips, hulls from stock or recalled from a named formation, count, parts needed and time | Source as two labelled choices; a formation is picked from a list or the map | Missing parts are listed before confirming. A formation in a fight is listed, disabled, with the reason. |
+| **Hulls away line** | Formation card | "6 hulls at Plant 2 for retrofit · back in 3 days" | Plain text with a link to the plant; a cancel button | Cancel returns hulls unfitted. Strength shown counts only hulls present. |
+| **Lines summary chip** | Top strip or tray, where plants are listed | "3 of 4 lines running" | Same pill family as the other strip values | Opens the first idle or paused line. Words drop before raw numbers show. |
+
+Rules for all of them:
+
+- Keyboard and pointer reach every action. A run can be ordered without the pointer.
+- Nothing here writes the simulation; every action is a request, shown as pending until the owner answers.
+- At 1280 × 720 with 150 percent text the plant card scrolls its lines; it does not grow over the work area.
+- A line that needs the player (idle, paused, retool done) is findable from the strip without opening every plant.
+
+| Id | Slice | Size | Accept |
+|:---|:---|:---|:---|
+| **UI-8** | **Library card as one shared widget**, used by the build library first (no new look), then by the run picker | S | Build library looks and behaves as before; one widget definition |
+| **UI-9** | **Plant card lines section**: line rows, queue, pause and retool states, from the published line summary | M | After PROD-LINES. Step goals from PLAY-UI-FLOW |
+| **UI-10** | **Run picker**: model entries, fit chips, run order | M | After PROD-LIB-UX. Order a run in the step goal it sets, by keyboard |
+| **UI-11** | **Batch badge and unit batch line** on delivery notices and formation cards | S | After PROD-BATCH |
+| **UI-13** | **Retrofit**: line mode switch, retrofit order, hulls away line | M | After VUP-RETROFIT slice 3. Recall, fit and return by keyboard |
+| **UI-12** | **Lines summary chip** in the strip or tray | S | After UI-9 |
+
+Order: UI-8 → UI-9 → UI-10 → UI-11 / UI-12. Cards are opened from the PROD-LIB-UX result.

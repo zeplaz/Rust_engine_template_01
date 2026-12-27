@@ -1,0 +1,62 @@
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import playcheck
+
+
+class CaptureOutcomeTests(unittest.TestCase):
+    def run_main(self, outcome, seeds=1):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            exe = root / "game.exe"
+            exe.touch()
+            args = ["playcheck", "--exe", str(exe), "--seeds", str(seeds)]
+            with (patch.object(sys, "argv", args),
+                  patch.object(playcheck, "_OUT", root),
+                  patch.object(playcheck, "_DUMP", root / "dump.json"),
+                  patch.object(playcheck, "subprocess") as subprocess,
+                  patch.object(playcheck, "run_game", return_value=([], outcome)) as game,
+                  patch.object(playcheck, "score", return_value=["no evidence"]),
+                  patch.object(playcheck, "capture_notes", return_value=[])):
+                subprocess.run.return_value.returncode = 0
+                if outcome == "complete":
+                    playcheck.main()
+                else:
+                    with self.assertRaises(SystemExit) as error:
+                        playcheck.main()
+                    self.assertEqual(error.exception.code, 1)
+                self.assertEqual(game.call_count, 1)
+                self.assertIn(f"capture outcome: {outcome}",
+                              (root / "playcheck_summary.md").read_text(encoding="utf-8"))
+
+    def test_guard_is_failure_and_keeps_summary(self):
+        self.run_main("memory guard: game_private=8.72GB > 8")
+
+    def test_multi_seed_stops_before_aggregation_on_timeout(self):
+        self.run_main("time limit reached before capture requirements", seeds=3)
+
+    def test_completed_capture_succeeds(self):
+        self.run_main("complete")
+
+    def test_fresh_capture_requires_a_valid_dump_even_at_tick_zero(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            capture, dump = root / "capture.png", root / "dump.json"
+            started = time.time() - 2
+            capture.touch()
+            with patch.object(playcheck, "_DUMP", dump):
+                self.assertFalse(playcheck.capture_ready(capture, started, 0, 0))
+                dump.write_text("{}", encoding="utf-8")
+                self.assertFalse(playcheck.capture_ready(capture, started, 0, 0))
+                dump.write_text('{"tick": 0}', encoding="utf-8")
+                self.assertTrue(playcheck.capture_ready(capture, started, 0, 0))
+                self.assertFalse(playcheck.capture_ready(capture, started, 1, 0))
+                self.assertFalse(playcheck.capture_ready(capture, started, 0, 100))
+
+
+if __name__ == "__main__":
+    unittest.main()

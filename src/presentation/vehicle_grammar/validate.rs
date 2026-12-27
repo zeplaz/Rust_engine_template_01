@@ -8,7 +8,7 @@ use super::types::{
     HOUSE_PARENT,
 };
 
-const MAX_IMPLEMENTS: usize = 8;
+const MAX_IMPLEMENTS: usize = 12;
 const MAX_IMPLEMENT_PARTS: usize = 12;
 
 pub const GRAMMARS_DIR: &str = "assets/configs/vehicles/grammar";
@@ -54,6 +54,11 @@ pub fn load_vehicle_grammar_from_path(path: &Path) -> Result<VehicleGrammar, Str
 }
 
 pub fn validate_vehicle_grammar(grammar: &VehicleGrammar) -> Result<(), String> {
+    if let Some(f) = grammar.wheels.as_ref().and_then(|w| w.middle_fraction) {
+        if !(f > 0. && f < 1.) {
+            return Err("middle_fraction must be between zero and one".into());
+        }
+    }
     if grammar.schema_version != 1 {
         return Err(format!(
             "schema_version must be 1, got {}",

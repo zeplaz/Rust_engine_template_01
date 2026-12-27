@@ -57,6 +57,33 @@ fn valid_package_passes() {
 }
 
 #[test]
+fn numeric_only_legacy_revision_is_diagnostic_not_published_art() {
+    let dir = temp_dir("numeric-only");
+    write_package(&dir, &layout(4, 4, &[(0, 0, 1)]));
+    let revision = dir.join("rev_1");
+    std::fs::create_dir(&revision).unwrap();
+    let profile = revision.join("sim_profile.json");
+    let valid = json!({"schema":"sim_profile_v1", "equipment_power":39.0, "equipment_workers":24});
+    std::fs::write(&profile, valid.to_string()).unwrap();
+    assert!(studio_package::is_legacy_numeric_only_revision(&dir, 1));
+    assert!(studio_package::verify_revision(&revision, "fixture", 1, None).is_err());
+    assert!(!studio_package::is_legacy_numeric_only_revision(&dir, 0));
+    assert!(!studio_package::is_legacy_numeric_only_revision(&dir, 2));
+    std::fs::write(revision.join("albedo.png"), b"damaged art").unwrap();
+    assert!(!studio_package::is_legacy_numeric_only_revision(&dir, 1));
+    std::fs::remove_file(revision.join("albedo.png")).unwrap();
+    std::fs::write(dir.join("revisions.json"), b"[]").unwrap();
+    assert!(!studio_package::is_legacy_numeric_only_revision(&dir, 1));
+    std::fs::remove_file(dir.join("revisions.json")).unwrap();
+    std::fs::write(&profile, b"{}").unwrap();
+    assert!(!studio_package::is_legacy_numeric_only_revision(&dir, 1));
+    std::fs::write(&profile, valid.to_string()).unwrap();
+    std::fs::remove_file(dir.join("building_bays.json")).unwrap();
+    assert!(!studio_package::is_legacy_numeric_only_revision(&dir, 1));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn ordered_pins_round_trip_and_reject_stale_or_ambiguous_instances() {
     let mut package = layout(8, 8, &[(0, 0, 1)]);
     package["equipment"] = json!([
@@ -85,6 +112,92 @@ fn ordered_pins_round_trip_and_reject_stale_or_ambiguous_instances() {
     for invalid in [duplicate, stale, malformed] {
         assert_eq!(ids_of(&check_bays(&invalid, &limits).verdicts), vec![ids::CONNECTOR_PINS]);
     }
+}
+
+#[test]
+fn individual_layout_constants_and_bay_fields_are_enforced() {
+    let limits = Limits::default();
+    let valid = layout(4, 4, &[(0, 0, 1), (1, 0, 1)]);
+    for field in ["bay_m", "storey_m", "tile_m"] {
+        let mut bad = valid.clone();
+        bad[field] = json!(999);
+        assert_eq!(ids_of(&check_bays(&bad, &limits).verdicts), vec![ids::SCHEMA_VERSION], "{field}");
+    }
+    for axis in ["width", "depth"] {
+        let mut bad = layout(4, 4, &[(0, 0, 1)]);
+        bad[axis] = json!(1);
+        assert_eq!(ids_of(&check_bays(&bad, &limits).verdicts), vec![ids::FOOTPRINT], "{axis}");
+    }
+    for (field, value) in [
+        ("column", json!(7)), ("x", json!(4)), ("y", json!(4)),
+        ("bay_in_tile", json!([3, 3])), ("entrance_face", json!(4)),
+    ] {
+        let mut bad = valid.clone();
+        bad["cells"][0][field] = value;
+        assert_eq!(ids_of(&check_bays(&bad, &limits).verdicts), vec![ids::MASKS], "{field}");
+    }
+    let mut duplicate = valid.clone();
+    duplicate["cells"][1] = duplicate["cells"][0].clone();
+    duplicate["cells"][1]["column"] = json!(1);
+    assert_eq!(ids_of(&check_bays(&duplicate, &limits).verdicts), vec![ids::MASKS]);
+    let mut edge = valid;
+    edge["cells"][0]["entrance_face"] = json!(3);
+    assert!(check_bays(&edge, &limits).ok);
+}
+
+#[test]
+fn each_connector_placement_error_and_exact_light_budget_are_enforced() {
+    let limits = Limits::default();
+    let mut package = layout(4, 4, &[(0, 0, 1)]);
+    package["equipment"] = json!([
+        {"instance_id":"a","piece_id":"reactor","x":1,"y":1,"turn":1},
+        {"instance_id":"b","piece_id":"tank","x":2,"y":1,"turn":0}
+    ]);
+    let connector = json!({"kind":"PipeRun","tier":1,"points":[[1.0, 1.0], [2.0, 1.0]],"pins":[
+        {"instance_id":"a","piece_id":"reactor","port_id":"out"},
+        {"instance_id":"b","piece_id":"tank","port_id":"feed"}
+    ]});
+    package["connectors"] = json!([connector.clone()]);
+    assert!(check_bays(&package, &limits).ok);
+    for field in ["x", "y", "turn"] {
+        let mut bad = package.clone();
+        bad["equipment"][0][field] = json!(4);
+        assert_eq!(ids_of(&check_bays(&bad, &limits).verdicts), vec![ids::CONNECTOR_PINS], "{field}");
+    }
+    let mut bad = package.clone();
+    bad["connectors"][0]["tier"] = json!(8);
+    assert_eq!(ids_of(&check_bays(&bad, &limits).verdicts), vec![ids::CONNECTOR_PINS]);
+    let mut rows = vec![json!({"kind":"Cable","points":[[0,0],[1,1]]}); 200];
+    rows.push(connector);
+    package["connectors"] = json!(rows);
+    assert_eq!(ids_of(&check_bays(&package, &limits).verdicts), vec![ids::CONNECTOR_PINS]);
+    let mut lights = layout(4, 4, &[(0, 0, 1)]);
+    let mut pool = vec![json!({}); limits.light_pool as usize];
+    for light in pool.iter_mut().take(limits.spot_slots as usize) {
+        *light = json!({"aim_deg":90});
+    }
+    lights["lights"] = json!(pool);
+    assert!(check_bays(&lights, &limits).ok);
+}
+
+#[test]
+fn revision_directory_discovery_requires_positive_canonical_directories() {
+    let dir = temp_dir("revision-dirs");
+    for name in ["rev_0", "rev_1", "rev_2"] {
+        std::fs::create_dir(dir.join(name)).unwrap();
+    }
+    let revisions = studio_package::revision_dirs(&dir).unwrap();
+    assert_eq!(revisions, [(1, dir.join("rev_1")), (2, dir.join("rev_2"))].into());
+    std::fs::create_dir(dir.join("rev_01")).unwrap();
+    assert!(studio_package::revision_dirs(&dir).is_err());
+    std::fs::remove_dir(dir.join("rev_01")).unwrap();
+    std::fs::write(dir.join("rev_3"), b"not a directory").unwrap();
+    assert!(studio_package::revision_dirs(&dir).is_err());
+    std::fs::remove_file(dir.join("rev_3")).unwrap();
+    for name in ["rev_0", "rev_1", "rev_2"] {
+        std::fs::remove_dir(dir.join(name)).unwrap();
+    }
+    std::fs::remove_dir(dir).unwrap();
 }
 
 #[test]
@@ -173,27 +286,27 @@ fn old_save_small_package_round_trips() {
 
 #[test]
 fn over_budget_dense_and_sparse_reject_with_same_id() {
-    // Dense: 65 x 65 = 4225 bays (> 4096 budget) with many built cells.
+    // Dense: 257 x 257 = 66 049 bays (> 65 536 budget) with many built cells.
     let dir_dense = temp_dir("dense");
     let mut dense: Vec<(u32, u32, u32)> = Vec::new();
-    for x in 0..65u32 {
-        for y in 0..65u32 {
+    for x in 0..257u32 {
+        for y in 0..257u32 {
             dense.push((x, y, 1));
         }
     }
-    let dense_v = check(&dir_dense, &layout(65, 65, &dense));
+    let dense_v = check(&dir_dense, &layout(257, 257, &dense));
     assert_eq!(ids_of(&dense_v), vec![ids::FOOTPRINT], "dense: {dense_v:?}");
 
-    // Sparse: 129 x 33 = 4257 bays (> 4096) with only a few built cells.
+    // Sparse: 513 x 129 = 66 177 bays (> 65 536) with only a few built cells.
     let dir_sparse = temp_dir("sparse");
     let mut sparse: Vec<(u32, u32, u32)> = Vec::new();
-    for x in (0..129u32).step_by(4) {
-        for y in (0..33u32).step_by(4) {
+    for x in (0..513u32).step_by(4) {
+        for y in (0..129u32).step_by(4) {
             sparse.push((x, y, 2));
         }
     }
-    assert!(sparse.len() < 129 * 33, "sparse should build far fewer than the extent");
-    let sparse_v = check(&dir_sparse, &layout(129, 33, &sparse));
+    assert!(sparse.len() < 513 * 129, "sparse should build far fewer than the extent");
+    let sparse_v = check(&dir_sparse, &layout(513, 129, &sparse));
     assert_eq!(ids_of(&sparse_v), vec![ids::FOOTPRINT], "sparse: {sparse_v:?}");
 
     std::fs::remove_dir_all(&dir_dense).unwrap();
@@ -212,5 +325,8 @@ fn limits_file_fixture_loads_in_rust() {
     assert_eq!(limits.spot_shadowed, 2);
     assert_eq!(limits.footprint.min_bays_per_axis, 2);
     assert_eq!(limits.footprint.bays_per_tile, 4);
+    // SCALE-LIMIT: the file is the one source; the built-in default only mirrors it.
+    assert_eq!(limits.footprint.max_total_bays, studio_package::DEFAULT_MAX_TOTAL_BAYS);
+    assert_eq!(limits, Limits::default());
     assert_eq!(limits.accepted_schemas, vec!["artist_bays_v1".to_string()]);
 }

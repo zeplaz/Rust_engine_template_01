@@ -14,7 +14,7 @@ pub struct CheckReport {
 }
 
 fn dim(value: Option<&Value>) -> Option<u32> {
-    value.and_then(Value::as_u64).map(|n| n as u32)
+    value.and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok())
 }
 
 /// Check ordered connector identities and geometry without loading the kit library.

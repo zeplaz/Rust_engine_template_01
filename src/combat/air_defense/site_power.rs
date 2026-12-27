@@ -64,7 +64,7 @@ pub fn sync_air_defense_site_power_system(
             Option<&UtilityConnection>,
             Option<&mut SiteBackupPower>,
         ),
-        Or<(With<RadarSite>, With<InterceptorSite>)>,
+        (Or<(With<RadarSite>, With<InterceptorSite>)>, Without<crate::combat::Formation>),
     >,
 ) {
     let modelled = utility.as_deref().is_some_and(|u| !u.nodes.is_empty());

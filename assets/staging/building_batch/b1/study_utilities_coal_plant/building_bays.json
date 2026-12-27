@@ -1,0 +1,376 @@
+{
+  "schema": "artist_bays_v1",
+  "bay_m": 4,
+  "storey_m": 3,
+  "tile_m": 16,
+  "origin": "local upper left, +x right, +y toward street, before site rotation",
+  "width": 8,
+  "depth": 8,
+  "cells": [
+    {
+      "x": 0,
+      "y": 7,
+      "floors": 1,
+      "column": 0,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        0,
+        3
+      ],
+      "zone": null,
+      "feature": "Door",
+      "prop_hint": null,
+      "entrance_face": 1,
+      "door_hint": "door_factory"
+    },
+    {
+      "x": 1,
+      "y": 7,
+      "floors": 1,
+      "column": 1,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        1,
+        3
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 2,
+      "y": 7,
+      "floors": 1,
+      "column": 2,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        2,
+        3
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 3,
+      "y": 7,
+      "floors": 1,
+      "column": 3,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        3,
+        3
+      ],
+      "zone": null,
+      "feature": "Transformer",
+      "prop_hint": "prop_transformer",
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 4,
+      "y": 7,
+      "floors": 1,
+      "column": 4,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        0,
+        3
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 5,
+      "y": 7,
+      "floors": 1,
+      "column": 5,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        1,
+        3
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 6,
+      "y": 7,
+      "floors": 1,
+      "column": 6,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        2,
+        3
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 7,
+      "y": 7,
+      "floors": 1,
+      "column": 7,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        3,
+        3
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    }
+  ],
+  "inactive": [],
+  "entrance_review": {
+    "module": "door_factory",
+    "count": 1,
+    "span": 2,
+    "blocked": [],
+    "available": true,
+    "primary": null,
+    "street": [
+      [
+        0,
+        7
+      ]
+    ],
+    "job": "door_factory_production_run001",
+    "spans": [
+      {
+        "anchor": [
+          0,
+          7
+        ],
+        "cells": [
+          [
+            1,
+            7
+          ],
+          [
+            0,
+            7
+          ]
+        ]
+      }
+    ]
+  },
+  "power_review": {
+    "catalog_id": "utilities_coal_plant",
+    "load_mw": 0.0,
+    "transformer_share": null,
+    "markers": [],
+    "warnings": [
+      "utilities_coal_plant is grid equipment (power_plant), not a load."
+    ],
+    "generation_mw": 650.0
+  },
+  "lights": [],
+  "outlets": [
+    {
+      "outlet_id": "cooling_cells_00_00_fan_0",
+      "kind": "cooling_vapour",
+      "local_m": [
+        2.5,
+        12.0,
+        4.0
+      ],
+      "particles_per_s": 6.0,
+      "color_srgba": [
+        0.9,
+        0.92,
+        0.95,
+        1.0
+      ]
+    },
+    {
+      "outlet_id": "cooling_cells_00_00_fan_1",
+      "kind": "cooling_vapour",
+      "local_m": [
+        6.2,
+        12.0,
+        4.0
+      ],
+      "particles_per_s": 6.0,
+      "color_srgba": [
+        0.9,
+        0.92,
+        0.95,
+        1.0
+      ]
+    },
+    {
+      "outlet_id": "cooling_cells_00_00_fan_2",
+      "kind": "cooling_vapour",
+      "local_m": [
+        9.8,
+        12.0,
+        4.0
+      ],
+      "particles_per_s": 6.0,
+      "color_srgba": [
+        0.9,
+        0.92,
+        0.95,
+        1.0
+      ]
+    },
+    {
+      "outlet_id": "cooling_cells_00_00_fan_3",
+      "kind": "cooling_vapour",
+      "local_m": [
+        13.5,
+        12.0,
+        4.0
+      ],
+      "particles_per_s": 6.0,
+      "color_srgba": [
+        0.9,
+        0.92,
+        0.95,
+        1.0
+      ]
+    },
+    {
+      "outlet_id": "coal_stack_06_06_stack",
+      "kind": "stack_smoke",
+      "local_m": [
+        26.0,
+        70.0,
+        26.0
+      ],
+      "particles_per_s": 12.0,
+      "color_srgba": [
+        0.34,
+        0.35,
+        0.37,
+        1.0
+      ]
+    }
+  ],
+  "equipment": [
+    {
+      "instance_id": "eq001",
+      "piece_id": "cooling_cells",
+      "x": 0,
+      "y": 0,
+      "turn": 3,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "eq004",
+      "piece_id": "coal_yard",
+      "x": 4,
+      "y": 1,
+      "turn": 2,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "eq002",
+      "piece_id": "boiler_house",
+      "x": 0,
+      "y": 2,
+      "turn": 3,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "eq003",
+      "piece_id": "turbine_hall",
+      "x": 0,
+      "y": 5,
+      "turn": 3,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "eq005",
+      "piece_id": "coal_stack",
+      "x": 6,
+      "y": 6,
+      "turn": 3,
+      "variant": null,
+      "material": null
+    }
+  ],
+  "connectors": [],
+  "equipment_review": [],
+  "kit_summary": {
+    "recipe": {
+      "Catalog": "utilities_coal_plant"
+    },
+    "missing": [],
+    "present": [
+      "boiler",
+      "turbine",
+      "stack",
+      "fuel",
+      "cooling"
+    ],
+    "optional": []
+  },
+  "usage_tags": {},
+  "emission": {
+    "maps": {
+      "powered": "emission_powered.png",
+      "brownout": "emission_brownout.png",
+      "off": "emission_off.png"
+    },
+    "channels": [
+      "windows",
+      "roof lamps",
+      "entrances"
+    ],
+    "row": "4 * floor + face",
+    "faces": [
+      "east",
+      "south",
+      "west",
+      "north"
+    ],
+    "lamp_row": 4,
+    "column": "cells[].column",
+    "color_space": "linear"
+  }
+}

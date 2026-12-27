@@ -135,13 +135,13 @@ def test_study_constructs_plans_beyond_24_bays():
 def test_over_budget_draft_fails_export_visibly_without_clipping():
     from rust_engine_mcp.study_export_extent import study_limits
 
-    study = lab.Study(shape="Block", width=65, depth=64)
+    study = lab.Study(shape="Block", width=1025, depth=64)
     report = study_limits(study)
     assert not report["ok"]
-    assert "4096-bay budget" in report["reason"]
+    assert "65536-bay budget" in report["reason"]
     # Nothing clips or loses draft space: the authored size and full footprint stay.
-    assert (study.width, study.depth) == (65, 64)
-    assert len(study.heights()) == 65 * 64
+    assert (study.width, study.depth) == (1025, 64)
+    assert len(study.heights()) == 1025 * 64
 
 
 def test_details_are_kept_past_bay_24_on_a_wide_lot():
@@ -153,4 +153,4 @@ def test_details_are_kept_past_bay_24_on_a_wide_lot():
                   equipment=((*at, "cdu_column", 0),))
     assert study.locks == (at,)
     with pytest.raises(ValueError, match="bay lock"):
-        Study(locks=((2048, 0),))
+        Study(locks=((32768, 0),))

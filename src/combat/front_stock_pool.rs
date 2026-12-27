@@ -308,6 +308,40 @@ mod tests {
     }
 
     #[test]
+    fn mobile_aa_reloads_only_from_matching_components_and_side() {
+        use crate::combat::{CapabilityToeRegistry, Formation, MissileClass, MissilePackage, UnitKind};
+        let mut app = App::new();
+        app.init_resource::<SimStepClock>()
+            .init_resource::<CapabilityToeRegistry>()
+            .init_resource::<FrontStockPoolFrame>()
+            .init_resource::<crate::combat::personnel_supply::PersonnelRestockBook>()
+            .add_message::<LogisticsOrderRequest>()
+            .add_systems(Update, crate::combat::toe_refill::refill_toe_from_front_system);
+        let w = app.world_mut();
+        w.resource_mut::<SimStepClock>().due = 1;
+        let id = w.spawn((Formation::new(0, UnitKind::AirDefense, IVec2::ZERO),
+            MissilePackage { mobile_aa: true, ..default() })).id();
+        let supply = |w: &mut World, side: u8, tag: &str, on_hand: u32| {
+            w.resource_mut::<FrontStockPoolFrame>().pool.available.insert(
+                (side, tag.into()), vec![FrontStockSiteRow { site: SiteId(1), on_hand }]);
+        };
+        supply(w, 0, "missile_body", 10);
+        supply(w, 1, "missile_seeker", 10);
+        app.update();
+        assert_eq!(app.world().get::<MissilePackage>(id).unwrap().counts, [0; 4]);
+        supply(app.world_mut(), 0, "missile_seeker", 2);
+        app.update();
+        app.update();
+        let w = app.world();
+        let package = w.get::<MissilePackage>(id).unwrap();
+        assert_eq!(package.count(MissileClass::SamShort), 2);
+        assert_eq!(package.counts.iter().sum::<u32>(), 2);
+        let pool = &w.resource::<FrontStockPoolFrame>().pool;
+        assert_eq!(pool.sites_for(0, "missile_body")[0].on_hand, 8);
+        assert_eq!(pool.sites_for(1, "missile_seeker")[0].on_hand, 10);
+    }
+
+    #[test]
     fn cs1_pool_try_consume_decrements_chosen_site() {
         use bevy::ecs::system::SystemState;
         use crate::economy::logistics::orders::LogisticsOrderRequest;

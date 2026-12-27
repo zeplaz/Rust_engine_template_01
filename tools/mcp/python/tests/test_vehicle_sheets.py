@@ -61,7 +61,7 @@ def test_hull_and_turret_line_up_at_every_heading_and_aim(family):
             layered |= np.roll(cell, (down, right), (0, 1))
             yaw = -(aim / 16 - hull / 8) * math.tau
             spin = np.array([[math.cos(yaw), 0, math.sin(yaw)], [0, 1, 0], [-math.sin(yaw), 0, math.cos(yaw)]])
-            quads = [((p - pivot) @ spin.T + pivot, np.asarray(n) @ spin.T, c, part) if part in vs.TURRET else (p, n, c, part)
+            quads = [((p - pivot) @ spin.T + pivot, np.asarray(n) @ spin.T, c, part) if (part in vs.TURRET or part.startswith(vd.IMPLEMENT) and vd.on_house(data, part[len(vd.IMPLEMENT):])) else (p, n, c, part)
                      for p, n, c, part in vd.mesh(data, "empty")]
             whole = vd.render(vd.project(quads, hull), (256, 256), middle, scale)[0][..., 3] > 128
             assert (layered != whole).sum() < whole.sum() * .03, f"{family}: hull {hull}, aim {aim}"

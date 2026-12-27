@@ -1,0 +1,356 @@
+// EQ-RULES: components of an equipment piece (EQ-PARTS roles: Body, Drive, Controls, Connection, Support).
+// Organised by kit family, refinery first; each BLD-RUN batch adds its family below. A piece kind
+// left out keeps whole-piece health. Nothing reads this table yet.
+//
+// FIRST-PASS DESIGN VALUES, set by plain rules for the operator to look over:
+//   box_m      metres in the piece's own unrotated frame, origin at the footprint corner (4 m bays),
+//              z up from the piece base. Boxes follow the kit silhouette; a Connection is a 1 m cube
+//              at its port, moved inside the piece where the port sits on an edge.
+//   toughness  damage divisor, 1.0 = takes damage as the whole piece does today.
+//              Body by kit damage class: PressureVessel 1.5, OpenFrame 1.2, Building 1.0, Tank 0.7.
+//              Support 2.0, Drive 0.8, Connection 0.6, Controls 0.5.
+//   share      part of the piece's health; a piece's shares sum to 1.
+//              Drive 0.15, Controls 0.10, Support 0.10, Connections 0.15 split evenly, Body the rest.
+//   repair_s   seconds to rebuild from lost: install_labour x 600 s x share, at least 60 s.
+//   bill       material for a rebuild from lost: install_cost x 0.75 x share (the existing full
+//              repair total), as Steel for Body, Support and Connection, as Machinery for Drive and
+//              Controls. Pieces with no install numbers in the kit use cost 4 and labour 1.
+// A Connection is named as its port in the kit; every port has exactly one.
+(
+    // Health permille under which a component counts as lost.
+    lost_below: 250,
+    families: [
+    (
+        family: "refinery",
+        pieces: [
+        // Column on its skirt, reflux pump skid at grade under the condenser.
+        (
+            piece_id: "cdu_column",
+            components: [
+                (role: Body, box_m: (min: (1.5, 2.5, 2.0), max: (4.5, 5.5, 40.0)), toughness: 1.5, share: 0.5, repair_s: 3600.0, bill: (steel: 15.0, machinery: 0.0)),
+                (role: Drive, box_m: (min: (5.5, 2.0, 0.0), max: (7.5, 6.0, 2.0)), toughness: 0.8, share: 0.15, repair_s: 1080.0, bill: (steel: 0.0, machinery: 4.5)),
+                (role: Controls, box_m: (min: (0.5, 6.0, 0.0), max: (2.5, 7.5, 2.5)), toughness: 0.5, share: 0.1, repair_s: 720.0, bill: (steel: 0.0, machinery: 3.0)),
+                (role: Support, box_m: (min: (1.5, 2.5, 0.0), max: (4.5, 5.5, 2.0)), toughness: 2.0, share: 0.1, repair_s: 720.0, bill: (steel: 3.0, machinery: 0.0)),
+                (role: Connection, name: "feed", box_m: (min: (0.0, 3.5, 1.5), max: (1.0, 4.5, 2.5)), toughness: 0.6, share: 0.05, repair_s: 360.0, bill: (steel: 1.5, machinery: 0.0)),
+                (role: Connection, name: "overhead", box_m: (min: (7.0, 3.5, 9.5), max: (8.0, 4.5, 10.5)), toughness: 0.6, share: 0.05, repair_s: 360.0, bill: (steel: 1.5, machinery: 0.0)),
+                (role: Connection, name: "products", box_m: (min: (3.5, 0.0, 2.5), max: (4.5, 1.0, 3.5)), toughness: 0.6, share: 0.05, repair_s: 360.0, bill: (steel: 1.5, machinery: 0.0)),
+            ],
+        ),
+        // Column on its skirt, vacuum pump skid beside it.
+        (
+            piece_id: "vdu_column",
+            components: [
+                (role: Body, box_m: (min: (1.5, 1.5, 2.0), max: (6.5, 6.5, 28.0)), toughness: 1.5, share: 0.5, repair_s: 2400.0, bill: (steel: 11.25, machinery: 0.0)),
+                (role: Drive, box_m: (min: (6.5, 0.5, 0.0), max: (7.5, 2.5, 2.0)), toughness: 0.8, share: 0.15, repair_s: 720.0, bill: (steel: 0.0, machinery: 3.375)),
+                (role: Controls, box_m: (min: (0.2, 6.5, 0.0), max: (1.4, 7.8, 2.5)), toughness: 0.5, share: 0.1, repair_s: 480.0, bill: (steel: 0.0, machinery: 2.25)),
+                (role: Support, box_m: (min: (1.5, 1.5, 0.0), max: (6.5, 6.5, 2.0)), toughness: 2.0, share: 0.1, repair_s: 480.0, bill: (steel: 2.25, machinery: 0.0)),
+                (role: Connection, name: "feed", box_m: (min: (0.0, 3.5, 1.5), max: (1.0, 4.5, 2.5)), toughness: 0.6, share: 0.075, repair_s: 360.0, bill: (steel: 1.688, machinery: 0.0)),
+                (role: Connection, name: "products", box_m: (min: (7.0, 3.5, 2.5), max: (8.0, 4.5, 3.5)), toughness: 0.6, share: 0.075, repair_s: 360.0, bill: (steel: 1.688, machinery: 0.0)),
+            ],
+        ),
+        // Firebox on its slab; the stack and draught fan are the drive.
+        (
+            piece_id: "fired_heater",
+            components: [
+                (role: Body, box_m: (min: (0.5, 0.0, 1.0), max: (7.5, 10.0, 16.0)), toughness: 1.0, share: 0.5, repair_s: 1200.0, bill: (steel: 5.625, machinery: 0.0)),
+                (role: Drive, box_m: (min: (3.2, 10.0, 0.0), max: (4.8, 11.6, 35.0)), toughness: 0.8, share: 0.15, repair_s: 360.0, bill: (steel: 0.0, machinery: 1.688)),
+                (role: Controls, box_m: (min: (0.5, 10.2, 0.0), max: (2.5, 11.8, 2.5)), toughness: 0.5, share: 0.1, repair_s: 240.0, bill: (steel: 0.0, machinery: 1.125)),
+                (role: Support, box_m: (min: (0.5, 0.0, 0.0), max: (7.5, 10.0, 1.0)), toughness: 2.0, share: 0.1, repair_s: 240.0, bill: (steel: 1.125, machinery: 0.0)),
+                (role: Connection, name: "in", box_m: (min: (0.0, 3.5, 1.5), max: (1.0, 4.5, 2.5)), toughness: 0.6, share: 0.075, repair_s: 180.0, bill: (steel: 0.844, machinery: 0.0)),
+                (role: Connection, name: "out", box_m: (min: (7.0, 3.5, 1.5), max: (8.0, 4.5, 2.5)), toughness: 0.6, share: 0.075, repair_s: 180.0, bill: (steel: 0.844, machinery: 0.0)),
+            ],
+        ),
+        // Reactor row on skirts; the compressor shed is the drive.
+        (
+            piece_id: "hydrocracker",
+            components: [
+                (role: Body, box_m: (min: (1.8, 1.8, 1.5), max: (4.2, 12.2, 26.0)), toughness: 1.5, share: 0.5, repair_s: 3600.0, bill: (steel: 18.75, machinery: 0.0)),
+                (role: Drive, box_m: (min: (6.5, 10.5, 0.0), max: (11.5, 15.5, 7.0)), toughness: 0.8, share: 0.15, repair_s: 1080.0, bill: (steel: 0.0, machinery: 5.625)),
+                (role: Controls, box_m: (min: (9.5, 1.0, 0.0), max: (11.5, 3.0, 2.5)), toughness: 0.5, share: 0.1, repair_s: 720.0, bill: (steel: 0.0, machinery: 3.75)),
+                (role: Support, box_m: (min: (1.8, 1.8, 0.0), max: (4.2, 12.2, 1.5)), toughness: 2.0, share: 0.1, repair_s: 720.0, bill: (steel: 3.75, machinery: 0.0)),
+                (role: Connection, name: "feed", box_m: (min: (0.0, 7.5, 2.5), max: (1.0, 8.5, 3.5)), toughness: 0.6, share: 0.05, repair_s: 360.0, bill: (steel: 1.875, machinery: 0.0)),
+                (role: Connection, name: "products", box_m: (min: (11.0, 7.5, 2.5), max: (12.0, 8.5, 3.5)), toughness: 0.6, share: 0.05, repair_s: 360.0, bill: (steel: 1.875, machinery: 0.0)),
+                (role: Connection, name: "hydrogen", box_m: (min: (5.5, 15.0, 2.5), max: (6.5, 16.0, 3.5)), toughness: 0.6, share: 0.05, repair_s: 360.0, bill: (steel: 1.875, machinery: 0.0)),
+            ],
+        ),
+        // Reactor and regenerator in the structure; air blower and flue stack are the drive.
+        (
+            piece_id: "fcc_unit",
+            components: [
+                (role: Body, box_m: (min: (3.0, 3.0, 4.0), max: (13.0, 13.0, 46.0)), toughness: 1.5, share: 0.5, repair_s: 3600.0, bill: (steel: 18.75, machinery: 0.0)),
+                (role: Drive, box_m: (min: (13.1, 13.1, 0.0), max: (14.9, 14.9, 50.0)), toughness: 0.8, share: 0.15, repair_s: 1080.0, bill: (steel: 0.0, machinery: 5.625)),
+                (role: Controls, box_m: (min: (0.5, 0.5, 0.0), max: (2.5, 2.5, 2.5)), toughness: 0.5, share: 0.1, repair_s: 720.0, bill: (steel: 0.0, machinery: 3.75)),
+                (role: Support, box_m: (min: (3.0, 3.0, 0.0), max: (13.0, 13.0, 4.0)), toughness: 2.0, share: 0.1, repair_s: 720.0, bill: (steel: 3.75, machinery: 0.0)),
+                (role: Connection, name: "feed", box_m: (min: (0.0, 7.5, 2.5), max: (1.0, 8.5, 3.5)), toughness: 0.6, share: 0.075, repair_s: 540.0, bill: (steel: 2.813, machinery: 0.0)),
+                (role: Connection, name: "products", box_m: (min: (15.0, 7.5, 2.5), max: (16.0, 8.5, 3.5)), toughness: 0.6, share: 0.075, repair_s: 540.0, bill: (steel: 2.813, machinery: 0.0)),
+            ],
+        ),
+        // Reactor row on skirts; the heater beside it is the drive.
+        (
+            piece_id: "reformer",
+            components: [
+                (role: Body, box_m: (min: (1.4, 0.9, 1.0), max: (3.6, 13.6, 16.0)), toughness: 1.5, share: 0.5, repair_s: 2400.0, bill: (steel: 11.25, machinery: 0.0)),
+                (role: Drive, box_m: (min: (4.25, 1.0, 0.0), max: (7.75, 15.0, 12.0)), toughness: 0.8, share: 0.15, repair_s: 720.0, bill: (steel: 0.0, machinery: 3.375)),
+                (role: Controls, box_m: (min: (1.4, 14.0, 0.0), max: (3.4, 15.6, 2.5)), toughness: 0.5, share: 0.1, repair_s: 480.0, bill: (steel: 0.0, machinery: 2.25)),
+                (role: Support, box_m: (min: (1.4, 0.9, 0.0), max: (3.6, 13.6, 1.0)), toughness: 2.0, share: 0.1, repair_s: 480.0, bill: (steel: 2.25, machinery: 0.0)),
+                (role: Connection, name: "feed", box_m: (min: (0.0, 7.5, 1.5), max: (1.0, 8.5, 2.5)), toughness: 0.6, share: 0.075, repair_s: 360.0, bill: (steel: 1.688, machinery: 0.0)),
+                (role: Connection, name: "products", box_m: (min: (7.0, 7.5, 1.5), max: (8.0, 8.5, 2.5)), toughness: 0.6, share: 0.075, repair_s: 360.0, bill: (steel: 1.688, machinery: 0.0)),
+            ],
+        ),
+        // Two reactors on skirts, recycle compressor skid at grade.
+        (
+            piece_id: "hydrotreater",
+            components: [
+                (role: Body, box_m: (min: (1.8, 1.8, 1.5), max: (4.2, 9.2, 20.0)), toughness: 1.5, share: 0.5, repair_s: 1800.0, bill: (steel: 9.375, machinery: 0.0)),
+                (role: Drive, box_m: (min: (5.5, 1.0, 0.0), max: (7.5, 3.5, 2.5)), toughness: 0.8, share: 0.15, repair_s: 540.0, bill: (steel: 0.0, machinery: 2.813)),
+                (role: Controls, box_m: (min: (1.8, 9.8, 0.0), max: (3.8, 11.4, 2.5)), toughness: 0.5, share: 0.1, repair_s: 360.0, bill: (steel: 0.0, machinery: 1.875)),
+                (role: Support, box_m: (min: (1.8, 1.8, 0.0), max: (4.2, 9.2, 1.5)), toughness: 2.0, share: 0.1, repair_s: 360.0, bill: (steel: 1.875, machinery: 0.0)),
+                (role: Connection, name: "feed", box_m: (min: (0.0, 5.5, 1.5), max: (1.0, 6.5, 2.5)), toughness: 0.6, share: 0.075, repair_s: 270.0, bill: (steel: 1.406, machinery: 0.0)),
+                (role: Connection, name: "products", box_m: (min: (7.0, 5.5, 1.5), max: (8.0, 6.5, 2.5)), toughness: 0.6, share: 0.075, repair_s: 270.0, bill: (steel: 1.406, machinery: 0.0)),
+            ],
+        ),
+        // Drum pair on the tall frame; the cutting derrick above is the drive.
+        (
+            piece_id: "delayed_coker",
+            components: [
+                (role: Body, box_m: (min: (1.5, 4.0, 30.0), max: (10.5, 8.0, 44.0)), toughness: 1.2, share: 0.5, repair_s: 3000.0, bill: (steel: 15.0, machinery: 0.0)),
+                (role: Drive, box_m: (min: (4.5, 4.5, 44.0), max: (7.5, 7.5, 60.0)), toughness: 0.8, share: 0.15, repair_s: 900.0, bill: (steel: 0.0, machinery: 4.5)),
+                (role: Controls, box_m: (min: (0.5, 0.5, 0.0), max: (2.5, 2.5, 2.5)), toughness: 0.5, share: 0.1, repair_s: 600.0, bill: (steel: 0.0, machinery: 3.0)),
+                (role: Support, box_m: (min: (1.0, 3.0, 0.0), max: (11.0, 9.0, 30.0)), toughness: 2.0, share: 0.1, repair_s: 600.0, bill: (steel: 3.0, machinery: 0.0)),
+                (role: Connection, name: "feed", box_m: (min: (0.0, 5.5, 2.5), max: (1.0, 6.5, 3.5)), toughness: 0.6, share: 0.075, repair_s: 450.0, bill: (steel: 2.25, machinery: 0.0)),
+                (role: Connection, name: "coke", box_m: (min: (5.5, 0.0, 0.5), max: (6.5, 1.0, 1.5)), toughness: 0.6, share: 0.075, repair_s: 450.0, bill: (steel: 2.25, machinery: 0.0)),
+            ],
+        ),
+        // Reaction furnace building; incinerator stack and blower are the drive.
+        (
+            piece_id: "sulfur_recovery",
+            components: [
+                (role: Body, box_m: (min: (1.0, 0.5, 1.0), max: (7.0, 5.5, 8.0)), toughness: 1.0, share: 0.5, repair_s: 1500.0, bill: (steel: 7.5, machinery: 0.0)),
+                (role: Drive, box_m: (min: (5.9, 5.9, 0.0), max: (7.1, 7.1, 40.0)), toughness: 0.8, share: 0.15, repair_s: 450.0, bill: (steel: 0.0, machinery: 2.25)),
+                (role: Controls, box_m: (min: (1.0, 6.0, 0.0), max: (3.0, 7.6, 2.5)), toughness: 0.5, share: 0.1, repair_s: 300.0, bill: (steel: 0.0, machinery: 1.5)),
+                (role: Support, box_m: (min: (1.0, 0.5, 0.0), max: (7.0, 5.5, 1.0)), toughness: 2.0, share: 0.1, repair_s: 300.0, bill: (steel: 1.5, machinery: 0.0)),
+                (role: Connection, name: "acid_gas", box_m: (min: (0.0, 2.5, 1.5), max: (1.0, 3.5, 2.5)), toughness: 0.6, share: 0.15, repair_s: 450.0, bill: (steel: 2.25, machinery: 0.0)),
+            ],
+        ),
+        // Tank shell on its bunded pad, gauge cabinet at the corner. No drive.
+        (
+            piece_id: "crude_tank_floating",
+            components: [
+                (role: Body, box_m: (min: (1.0, 1.0, 1.0), max: (11.0, 11.0, 10.0)), toughness: 0.7, share: 0.65, repair_s: 1170.0, bill: (steel: 7.312, machinery: 0.0)),
+                (role: Controls, box_m: (min: (0.0, 0.0, 1.0), max: (1.0, 1.5, 3.0)), toughness: 0.5, share: 0.1, repair_s: 180.0, bill: (steel: 0.0, machinery: 1.125)),
+                (role: Support, box_m: (min: (0.0, 0.0, 0.0), max: (12.0, 12.0, 1.0)), toughness: 2.0, share: 0.1, repair_s: 180.0, bill: (steel: 1.125, machinery: 0.0)),
+                (role: Connection, name: "fill", box_m: (min: (0.0, 5.5, 0.5), max: (1.0, 6.5, 1.5)), toughness: 0.6, share: 0.075, repair_s: 135.0, bill: (steel: 0.844, machinery: 0.0)),
+                (role: Connection, name: "draw", box_m: (min: (11.0, 5.5, 0.5), max: (12.0, 6.5, 1.5)), toughness: 0.6, share: 0.075, repair_s: 135.0, bill: (steel: 0.844, machinery: 0.0)),
+            ],
+        ),
+        // Four tanks on the bunded pad, gauge cabinet at the south edge. No drive.
+        (
+            piece_id: "product_tank_pen",
+            components: [
+                (role: Body, box_m: (min: (0.5, 0.5, 1.0), max: (11.5, 11.5, 8.5)), toughness: 0.7, share: 0.65, repair_s: 1170.0, bill: (steel: 7.312, machinery: 0.0)),
+                (role: Controls, box_m: (min: (5.5, 0.0, 1.0), max: (6.5, 0.5, 2.5)), toughness: 0.5, share: 0.1, repair_s: 180.0, bill: (steel: 0.0, machinery: 1.125)),
+                (role: Support, box_m: (min: (0.0, 0.0, 0.0), max: (12.0, 12.0, 1.0)), toughness: 2.0, share: 0.1, repair_s: 180.0, bill: (steel: 1.125, machinery: 0.0)),
+                (role: Connection, name: "fill", box_m: (min: (0.0, 5.5, 0.5), max: (1.0, 6.5, 1.5)), toughness: 0.6, share: 0.075, repair_s: 135.0, bill: (steel: 0.844, machinery: 0.0)),
+                (role: Connection, name: "draw", box_m: (min: (11.0, 5.5, 0.5), max: (12.0, 6.5, 1.5)), toughness: 0.6, share: 0.075, repair_s: 135.0, bill: (steel: 0.844, machinery: 0.0)),
+            ],
+        ),
+        // Loading arms and deck on the gantry legs, loading pumps and panel at grade.
+        (
+            piece_id: "loading_rack",
+            components: [
+                (role: Body, box_m: (min: (1.0, 1.0, 4.0), max: (7.0, 15.0, 8.0)), toughness: 1.2, share: 0.5, repair_s: 900.0, bill: (steel: 3.75, machinery: 0.0)),
+                (role: Drive, box_m: (min: (0.0, 1.0, 0.0), max: (1.0, 3.0, 2.0)), toughness: 0.8, share: 0.15, repair_s: 270.0, bill: (steel: 0.0, machinery: 1.125)),
+                (role: Controls, box_m: (min: (0.0, 13.0, 0.0), max: (1.0, 15.0, 2.5)), toughness: 0.5, share: 0.1, repair_s: 180.0, bill: (steel: 0.0, machinery: 0.75)),
+                (role: Support, box_m: (min: (1.0, 1.0, 0.0), max: (7.0, 15.0, 4.0)), toughness: 2.0, share: 0.1, repair_s: 180.0, bill: (steel: 0.75, machinery: 0.0)),
+                (role: Connection, name: "product", box_m: (min: (0.0, 7.5, 5.5), max: (1.0, 8.5, 6.5)), toughness: 0.6, share: 0.075, repair_s: 135.0, bill: (steel: 0.563, machinery: 0.0)),
+                (role: Connection, name: "rail", box_m: (min: (7.0, 7.5, 0.0), max: (8.0, 8.5, 1.0)), toughness: 0.6, share: 0.075, repair_s: 135.0, bill: (steel: 0.563, machinery: 0.0)),
+            ],
+        ),
+        // Shell and floating roof on a ring foundation, gauge panel at the edge.
+        (
+            piece_id: "crude_tank_large",
+            components: [
+                (role: Body, box_m: (min: (1.0, 1.0, 1.0), max: (43.0, 43.0, 13.0)), toughness: 0.7, share: 0.65, repair_s: 2340.0, bill: (steel: 14.625, machinery: 0.0)),
+                (role: Controls, box_m: (min: (0.0, 41.0, 0.0), max: (1.0, 43.0, 2.5)), toughness: 0.5, share: 0.1, repair_s: 360.0, bill: (steel: 0.0, machinery: 2.25)),
+                (role: Support, box_m: (min: (1.0, 1.0, 0.0), max: (43.0, 43.0, 1.0)), toughness: 2.0, share: 0.1, repair_s: 360.0, bill: (steel: 2.25, machinery: 0.0)),
+                (role: Connection, name: "fill", box_m: (min: (0.0, 21.5, 1.5), max: (1.0, 22.5, 2.5)), toughness: 0.6, share: 0.075, repair_s: 270.0, bill: (steel: 1.688, machinery: 0.0)),
+                (role: Connection, name: "draw", box_m: (min: (43.0, 21.5, 1.5), max: (44.0, 22.5, 2.5)), toughness: 0.6, share: 0.075, repair_s: 270.0, bill: (steel: 1.688, machinery: 0.0)),
+            ],
+        ),
+        // Shell and roof on a ring foundation, gauge panel at the edge.
+        (
+            piece_id: "product_tank_large",
+            components: [
+                (role: Body, box_m: (min: (1.0, 1.0, 1.0), max: (35.0, 35.0, 11.0)), toughness: 0.7, share: 0.65, repair_s: 1950.0, bill: (steel: 11.7, machinery: 0.0)),
+                (role: Controls, box_m: (min: (0.0, 33.0, 0.0), max: (1.0, 35.0, 2.5)), toughness: 0.5, share: 0.1, repair_s: 300.0, bill: (steel: 0.0, machinery: 1.8)),
+                (role: Support, box_m: (min: (1.0, 1.0, 0.0), max: (35.0, 35.0, 1.0)), toughness: 2.0, share: 0.1, repair_s: 300.0, bill: (steel: 1.8, machinery: 0.0)),
+                (role: Connection, name: "fill", box_m: (min: (0.0, 17.5, 1.5), max: (1.0, 18.5, 2.5)), toughness: 0.6, share: 0.075, repair_s: 225.0, bill: (steel: 1.35, machinery: 0.0)),
+                (role: Connection, name: "draw", box_m: (min: (35.0, 17.5, 1.5), max: (36.0, 18.5, 2.5)), toughness: 0.6, share: 0.075, repair_s: 225.0, bill: (steel: 1.35, machinery: 0.0)),
+            ],
+        ),
+        // Reactors and separators over their plinths, recycle compressor in its house, panel at grade.
+        (
+            piece_id: "hydrocracker_block",
+            components: [
+                (role: Body, box_m: (min: (1.0, 1.0, 2.0), max: (27.0, 43.0, 23.0)), toughness: 1.5, share: 0.5, repair_s: 3600.0, bill: (steel: 18.75, machinery: 0.0)),
+                (role: Drive, box_m: (min: (0.0, 1.0, 0.0), max: (1.0, 3.0, 2.0)), toughness: 0.8, share: 0.15, repair_s: 1080.0, bill: (steel: 0.0, machinery: 5.625)),
+                (role: Controls, box_m: (min: (0.0, 41.0, 0.0), max: (1.0, 43.0, 2.5)), toughness: 0.5, share: 0.1, repair_s: 720.0, bill: (steel: 0.0, machinery: 3.75)),
+                (role: Support, box_m: (min: (1.0, 1.0, 0.0), max: (27.0, 43.0, 2.0)), toughness: 2.0, share: 0.1, repair_s: 720.0, bill: (steel: 3.75, machinery: 0.0)),
+                (role: Connection, name: "feed", box_m: (min: (0.0, 13.5, 3.5), max: (1.0, 14.5, 4.5)), toughness: 0.6, share: 0.05, repair_s: 360.0, bill: (steel: 1.875, machinery: 0.0)),
+                (role: Connection, name: "products", box_m: (min: (27.0, 13.5, 3.5), max: (28.0, 14.5, 4.5)), toughness: 0.6, share: 0.05, repair_s: 360.0, bill: (steel: 1.875, machinery: 0.0)),
+                (role: Connection, name: "hydrogen", box_m: (min: (13.5, 43.0, 3.5), max: (14.5, 44.0, 4.5)), toughness: 0.6, share: 0.05, repair_s: 360.0, bill: (steel: 1.875, machinery: 0.0)),
+            ],
+        ),
+        // Tube bundles on the frame, fan drives under them, panel at grade.
+        (
+            piece_id: "cooling_cell_bank",
+            components: [
+                (role: Body, box_m: (min: (1.0, 1.0, 7.0), max: (11.0, 27.0, 10.0)), toughness: 1.2, share: 0.5, repair_s: 900.0, bill: (steel: 4.5, machinery: 0.0)),
+                (role: Drive, box_m: (min: (0.0, 1.0, 0.0), max: (1.0, 3.0, 2.0)), toughness: 0.8, share: 0.15, repair_s: 270.0, bill: (steel: 0.0, machinery: 1.35)),
+                (role: Controls, box_m: (min: (0.0, 25.0, 0.0), max: (1.0, 27.0, 2.5)), toughness: 0.5, share: 0.1, repair_s: 180.0, bill: (steel: 0.0, machinery: 0.9)),
+                (role: Support, box_m: (min: (1.0, 1.0, 0.0), max: (11.0, 27.0, 7.0)), toughness: 2.0, share: 0.1, repair_s: 180.0, bill: (steel: 0.9, machinery: 0.0)),
+                (role: Connection, name: "in", box_m: (min: (0.0, 13.5, 5.5), max: (1.0, 14.5, 6.5)), toughness: 0.6, share: 0.075, repair_s: 135.0, bill: (steel: 0.675, machinery: 0.0)),
+                (role: Connection, name: "out", box_m: (min: (11.0, 13.5, 5.5), max: (12.0, 14.5, 6.5)), toughness: 0.6, share: 0.075, repair_s: 135.0, bill: (steel: 0.675, machinery: 0.0)),
+            ],
+        ),
+        // Riser and tip above the guyed frame, ignition panel at grade.
+        (
+            piece_id: "flare_tall",
+            components: [
+                (role: Body, box_m: (min: (1.0, 1.0, 22.0), max: (7.0, 7.0, 63.0)), toughness: 1.2, share: 0.65, repair_s: 1170.0, bill: (steel: 5.85, machinery: 0.0)),
+                (role: Controls, box_m: (min: (0.0, 5.0, 0.0), max: (1.0, 7.0, 2.5)), toughness: 0.5, share: 0.1, repair_s: 180.0, bill: (steel: 0.0, machinery: 0.9)),
+                (role: Support, box_m: (min: (1.0, 1.0, 0.0), max: (7.0, 7.0, 22.0)), toughness: 2.0, share: 0.1, repair_s: 180.0, bill: (steel: 0.9, machinery: 0.0)),
+                (role: Connection, name: "gas", box_m: (min: (0.0, 3.5, 1.5), max: (1.0, 4.5, 2.5)), toughness: 0.6, share: 0.15, repair_s: 270.0, bill: (steel: 1.35, machinery: 0.0)),
+            ],
+        ),
+        // Loading arms and deck on the gantry legs, pumps and panel at grade.
+        (
+            piece_id: "loading_gantry",
+            components: [
+                (role: Body, box_m: (min: (1.0, 1.0, 4.0), max: (11.0, 79.0, 8.0)), toughness: 1.2, share: 0.5, repair_s: 1200.0, bill: (steel: 5.25, machinery: 0.0)),
+                (role: Drive, box_m: (min: (0.0, 1.0, 0.0), max: (1.0, 3.0, 2.0)), toughness: 0.8, share: 0.15, repair_s: 360.0, bill: (steel: 0.0, machinery: 1.575)),
+                (role: Controls, box_m: (min: (0.0, 77.0, 0.0), max: (1.0, 79.0, 2.5)), toughness: 0.5, share: 0.1, repair_s: 240.0, bill: (steel: 0.0, machinery: 1.05)),
+                (role: Support, box_m: (min: (1.0, 1.0, 0.0), max: (11.0, 79.0, 4.0)), toughness: 2.0, share: 0.1, repair_s: 240.0, bill: (steel: 1.05, machinery: 0.0)),
+                (role: Connection, name: "product", box_m: (min: (0.0, 39.5, 4.5), max: (1.0, 40.5, 5.5)), toughness: 0.6, share: 0.075, repair_s: 180.0, bill: (steel: 0.787, machinery: 0.0)),
+                (role: Connection, name: "rail", box_m: (min: (11.0, 39.5, 0.5), max: (12.0, 40.5, 1.5)), toughness: 0.6, share: 0.075, repair_s: 180.0, bill: (steel: 0.787, machinery: 0.0)),
+            ],
+        ),
+        ],
+    ),
+    // Shared pieces (kit family "common").
+    (
+        family: "common",
+        pieces: [
+        // Vent hood on its curb.
+        (
+            piece_id: "prop_vent",
+            components: [
+                (role: Body, box_m: (min: (1.4, 1.4, 0.2), max: (2.6, 2.6, 1.4)), toughness: 1.0, share: 0.9, repair_s: 540.0, bill: (steel: 2.7, machinery: 0.0)),
+                (role: Support, box_m: (min: (1.4, 1.4, 0.0), max: (2.6, 2.6, 0.2)), toughness: 2.0, share: 0.1, repair_s: 60.0, bill: (steel: 0.3, machinery: 0.0)),
+            ],
+        ),
+        // Chimney on its base.
+        (
+            piece_id: "stack_chimney_1u",
+            components: [
+                (role: Body, box_m: (min: (1.4, 1.4, 1.0), max: (2.6, 2.6, 8.0)), toughness: 1.0, share: 0.9, repair_s: 540.0, bill: (steel: 2.7, machinery: 0.0)),
+                (role: Support, box_m: (min: (1.4, 1.4, 0.0), max: (2.6, 2.6, 1.0)), toughness: 2.0, share: 0.1, repair_s: 60.0, bill: (steel: 0.3, machinery: 0.0)),
+            ],
+        ),
+        // Small tank on its ring.
+        (
+            piece_id: "prop_tank",
+            components: [
+                (role: Body, box_m: (min: (0.7, 0.7, 0.3), max: (3.3, 3.3, 3.0)), toughness: 0.7, share: 0.75, repair_s: 450.0, bill: (steel: 2.25, machinery: 0.0)),
+                (role: Support, box_m: (min: (0.7, 0.7, 0.0), max: (3.3, 3.3, 0.3)), toughness: 2.0, share: 0.1, repair_s: 60.0, bill: (steel: 0.3, machinery: 0.0)),
+                (role: Connection, name: "out", box_m: (min: (1.5, 0.1, 0.0), max: (2.5, 1.1, 1.0)), toughness: 0.6, share: 0.15, repair_s: 90.0, bill: (steel: 0.45, machinery: 0.0)),
+            ],
+        ),
+        // Transformer tank on its plinth, tap-changer cabinet on the side.
+        (
+            piece_id: "prop_transformer",
+            components: [
+                (role: Body, box_m: (min: (0.8, 1.1, 0.2), max: (3.2, 2.9, 2.6)), toughness: 1.0, share: 0.65, repair_s: 390.0, bill: (steel: 1.95, machinery: 0.0)),
+                (role: Controls, box_m: (min: (3.2, 1.5, 0.2), max: (3.6, 2.5, 1.6)), toughness: 0.5, share: 0.1, repair_s: 60.0, bill: (steel: 0.0, machinery: 0.3)),
+                (role: Support, box_m: (min: (0.8, 1.1, 0.0), max: (3.2, 2.9, 0.2)), toughness: 2.0, share: 0.1, repair_s: 60.0, bill: (steel: 0.3, machinery: 0.0)),
+                (role: Connection, name: "feed", box_m: (min: (1.5, 1.5, 1.6), max: (2.5, 2.5, 2.6)), toughness: 0.6, share: 0.15, repair_s: 90.0, bill: (steel: 0.45, machinery: 0.0)),
+            ],
+        ),
+        // Roof unit on its rails.
+        (
+            piece_id: "prop_ac",
+            components: [
+                (role: Body, box_m: (min: (1.3, 1.5, 0.1), max: (2.7, 2.5, 1.0)), toughness: 1.0, share: 0.9, repair_s: 540.0, bill: (steel: 2.7, machinery: 0.0)),
+                (role: Support, box_m: (min: (1.3, 1.5, 0.0), max: (2.7, 2.5, 0.1)), toughness: 2.0, share: 0.1, repair_s: 60.0, bill: (steel: 0.3, machinery: 0.0)),
+            ],
+        ),
+        // Alternator end is the body, engine end with its exhaust the drive.
+        (
+            piece_id: "backup_generator_diesel",
+            components: [
+                (role: Body, box_m: (min: (0.6, 0.7, 0.3), max: (3.4, 4.0, 3.0)), toughness: 0.7, share: 0.5, repair_s: 900.0, bill: (steel: 4.5, machinery: 0.0)),
+                (role: Drive, box_m: (min: (0.6, 4.0, 0.3), max: (3.4, 7.3, 5.0)), toughness: 0.8, share: 0.15, repair_s: 270.0, bill: (steel: 0.0, machinery: 1.35)),
+                (role: Controls, box_m: (min: (0.0, 1.0, 0.3), max: (0.6, 2.5, 2.0)), toughness: 0.5, share: 0.1, repair_s: 180.0, bill: (steel: 0.0, machinery: 0.9)),
+                (role: Support, box_m: (min: (0.6, 0.7, 0.0), max: (3.4, 7.3, 0.3)), toughness: 2.0, share: 0.1, repair_s: 180.0, bill: (steel: 0.9, machinery: 0.0)),
+                (role: Connection, name: "feed", box_m: (min: (1.5, 1.5, 0.5), max: (2.5, 2.5, 1.5)), toughness: 0.6, share: 0.15, repair_s: 270.0, bill: (steel: 1.35, machinery: 0.0)),
+            ],
+        ),
+        // Alternator and intake are the body, turbine and exhaust stack the drive.
+        (
+            piece_id: "backup_generator_gas",
+            components: [
+                (role: Body, box_m: (min: (1.8, 1.5, 0.4), max: (6.2, 6.0, 6.0)), toughness: 1.5, share: 0.5, repair_s: 2400.0, bill: (steel: 11.25, machinery: 0.0)),
+                (role: Drive, box_m: (min: (1.8, 6.0, 0.4), max: (6.2, 11.9, 9.0)), toughness: 0.8, share: 0.15, repair_s: 720.0, bill: (steel: 0.0, machinery: 3.375)),
+                (role: Controls, box_m: (min: (0.4, 1.5, 0.0), max: (1.8, 3.5, 2.5)), toughness: 0.5, share: 0.1, repair_s: 480.0, bill: (steel: 0.0, machinery: 2.25)),
+                (role: Support, box_m: (min: (1.8, 1.5, 0.0), max: (6.2, 10.5, 0.4)), toughness: 2.0, share: 0.1, repair_s: 480.0, bill: (steel: 2.25, machinery: 0.0)),
+                (role: Connection, name: "feed", box_m: (min: (1.5, 1.5, 0.5), max: (2.5, 2.5, 1.5)), toughness: 0.6, share: 0.15, repair_s: 720.0, bill: (steel: 3.375, machinery: 0.0)),
+            ],
+        ),
+        // Panel rows on posts, inverter cabinet at the corner. No drive.
+        (
+            piece_id: "backup_solar_array",
+            components: [
+                (role: Body, box_m: (min: (1.0, 0.9, 1.2), max: (15.0, 15.5, 1.6)), toughness: 1.2, share: 0.65, repair_s: 1950.0, bill: (steel: 8.775, machinery: 0.0)),
+                (role: Controls, box_m: (min: (0.0, 0.0, 0.0), max: (1.0, 0.9, 1.2)), toughness: 0.5, share: 0.1, repair_s: 300.0, bill: (steel: 0.0, machinery: 1.35)),
+                (role: Support, box_m: (min: (2.0, 0.9, 0.0), max: (14.0, 15.5, 1.2)), toughness: 2.0, share: 0.1, repair_s: 300.0, bill: (steel: 1.35, machinery: 0.0)),
+                (role: Connection, name: "feed", box_m: (min: (1.5, 1.5, 0.5), max: (2.5, 2.5, 1.5)), toughness: 0.6, share: 0.15, repair_s: 450.0, bill: (steel: 2.025, machinery: 0.0)),
+            ],
+        ),
+        // Cell casing over the basin; the fan row on top is the drive.
+        (
+            piece_id: "cooling_cells",
+            components: [
+                (role: Body, box_m: (min: (0.5, 0.5, 1.0), max: (7.5, 15.5, 9.0)), toughness: 1.0, share: 0.5, repair_s: 900.0, bill: (steel: 3.75, machinery: 0.0)),
+                (role: Drive, box_m: (min: (2.5, 1.0, 9.0), max: (5.5, 15.0, 12.0)), toughness: 0.8, share: 0.15, repair_s: 270.0, bill: (steel: 0.0, machinery: 1.125)),
+                (role: Controls, box_m: (min: (7.5, 0.5, 0.0), max: (8.0, 2.5, 2.5)), toughness: 0.5, share: 0.1, repair_s: 180.0, bill: (steel: 0.0, machinery: 0.75)),
+                (role: Support, box_m: (min: (0.5, 0.5, 0.0), max: (7.5, 15.5, 1.0)), toughness: 2.0, share: 0.1, repair_s: 180.0, bill: (steel: 0.75, machinery: 0.0)),
+                (role: Connection, name: "supply", box_m: (min: (0.0, 7.5, 1.5), max: (1.0, 8.5, 2.5)), toughness: 0.6, share: 0.075, repair_s: 135.0, bill: (steel: 0.563, machinery: 0.0)),
+                (role: Connection, name: "return", box_m: (min: (7.0, 7.5, 1.5), max: (8.0, 8.5, 2.5)), toughness: 0.6, share: 0.075, repair_s: 135.0, bill: (steel: 0.563, machinery: 0.0)),
+            ],
+        ),
+        // Riser on its base, pilot igniter panel at the corner. No drive.
+        (
+            piece_id: "flare_stack",
+            components: [
+                (role: Body, box_m: (min: (1.6, 1.6, 2.0), max: (2.4, 2.4, 45.0)), toughness: 1.2, share: 0.65, repair_s: 780.0, bill: (steel: 3.9, machinery: 0.0)),
+                (role: Controls, box_m: (min: (3.0, 3.0, 0.0), max: (3.8, 3.8, 2.0)), toughness: 0.5, share: 0.1, repair_s: 120.0, bill: (steel: 0.0, machinery: 0.6)),
+                (role: Support, box_m: (min: (1.0, 1.0, 0.0), max: (3.0, 3.0, 2.0)), toughness: 2.0, share: 0.1, repair_s: 120.0, bill: (steel: 0.6, machinery: 0.0)),
+                (role: Connection, name: "relief", box_m: (min: (1.5, 1.5, 0.5), max: (2.5, 2.5, 1.5)), toughness: 0.6, share: 0.15, repair_s: 180.0, bill: (steel: 0.9, machinery: 0.0)),
+            ],
+        ),
+        // Pump end is the body, motor end the drive, panel at the north door.
+        (
+            piece_id: "pump_house",
+            components: [
+                (role: Body, box_m: (min: (0.25, 0.5, 0.3), max: (3.75, 4.0, 4.0)), toughness: 1.0, share: 0.5, repair_s: 300.0, bill: (steel: 1.5, machinery: 0.0)),
+                (role: Drive, box_m: (min: (0.25, 4.0, 0.3), max: (3.75, 7.5, 4.0)), toughness: 0.8, share: 0.15, repair_s: 90.0, bill: (steel: 0.0, machinery: 0.45)),
+                (role: Controls, box_m: (min: (0.25, 7.5, 0.0), max: (1.75, 8.0, 2.0)), toughness: 0.5, share: 0.1, repair_s: 60.0, bill: (steel: 0.0, machinery: 0.3)),
+                (role: Support, box_m: (min: (0.25, 0.5, 0.0), max: (3.75, 7.5, 0.3)), toughness: 2.0, share: 0.1, repair_s: 60.0, bill: (steel: 0.3, machinery: 0.0)),
+                (role: Connection, name: "in", box_m: (min: (0.0, 3.5, 0.5), max: (1.0, 4.5, 1.5)), toughness: 0.6, share: 0.075, repair_s: 60.0, bill: (steel: 0.225, machinery: 0.0)),
+                (role: Connection, name: "out", box_m: (min: (3.0, 3.5, 0.5), max: (4.0, 4.5, 1.5)), toughness: 0.6, share: 0.075, repair_s: 60.0, bill: (steel: 0.225, machinery: 0.0)),
+            ],
+        ),
+        ],
+    ),
+    ],
+)

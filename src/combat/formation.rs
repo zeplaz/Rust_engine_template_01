@@ -37,6 +37,7 @@ pub enum Posture {
 pub struct Formation {
     pub faction_slot: u8,
     pub kind: UnitKind,
+    pub refitted: bool,
     /// Fraction of table-of-equipment strength left (0..1).
     pub strength: f32,
     pub morale: f32,
@@ -57,12 +58,38 @@ pub struct Formation {
     pub dug_in: f32,
 }
 
+pub const REFIT: &str = "vehicle.refit";
+
+#[derive(Default, Resource)]
+pub struct RefitOrders(pub Vec<(u8, Entity)>);
+
+pub(super) fn apply_refits(
+    clock: Res<CombatClock>,
+    mut orders: ResMut<RefitOrders>,
+    research: Option<Res<crate::research::ResearchCapabilityBook>>,
+    mut units: Query<&mut Formation>,
+) {
+    if clock.dt_s <= 0. { return; }
+    for (slot, entity) in orders.0.drain(..) {
+        let Ok(mut f) = units.get_mut(entity) else { continue };
+        if f.faction_slot == slot && f.can_refit() && research.as_ref().is_some_and(|b| b.unlocked_for(slot, REFIT)) {
+            f.refitted = true;
+        }
+    }
+}
+
 impl Formation {
+    pub fn can_refit(&self) -> bool {
+        self.kind != UnitKind::Infantry && !self.refitted && self.strength > 0. &&
+            !self.engaged && self.target.is_none()
+    }
+
     #[must_use]
     pub fn new(faction_slot: u8, kind: UnitKind, tile: IVec2) -> Self {
         Self {
             faction_slot,
             kind,
+            refitted: false,
             strength: 1.0,
             morale: 1.0,
             supply: 1.0,
@@ -128,6 +155,8 @@ pub struct SavedFormation {
     pub id: FormationId,
     pub faction_slot: u8,
     pub kind: UnitKind,
+    #[serde(default)]
+    pub refitted: bool,
     pub strength: f32,
     pub morale: f32,
     pub supply: f32,
@@ -155,6 +184,7 @@ impl SavedFormation {
             id,
             faction_slot: f.faction_slot,
             kind: f.kind,
+            refitted: f.refitted,
             strength: f.strength,
             morale: f.morale,
             supply: f.supply,
@@ -172,6 +202,7 @@ impl SavedFormation {
 
     fn formation(&self) -> Formation {
         Formation {
+            refitted: self.refitted,
             strength: self.strength,
             morale: self.morale,
             supply: self.supply,
@@ -215,8 +246,21 @@ pub struct FormationFireZone {
 /// Spawn a new formation with its control zone (and a fire zone for artillery) and a fresh
 /// [`FormationId`].
 pub fn spawn_formation(commands: &mut Commands, formation: Formation, balance: &FrontBalance) -> Entity {
+    let mobile_aa = formation.kind == UnitKind::AirDefense;
     let e = spawn_formation_body(commands, formation, balance);
+    // Only new units receive an initial load. Restore uses the saved package even at zero.
     commands.queue(move |world: &mut World| {
+        if mobile_aa {
+            let class = super::MissileClass::SamShort;
+            let capacity = world.get_resource::<super::CapabilityToeRegistry>()
+                .map_or_else(|| super::CapabilityToeRegistry::default().missile(class), |toe| toe.missile(class))
+                .toe_count;
+            let mut rack = MissilePackage::with_count(class, capacity);
+            rack.mobile_aa = true;
+            if let Ok(mut unit) = world.get_entity_mut(e) {
+                unit.insert(rack);
+            }
+        }
         world.init_resource::<FormationRoster>();
         let id = world.resource_mut::<FormationRoster>().allocate();
         if let Ok(mut formation) = world.get_entity_mut(e) {
@@ -429,7 +473,7 @@ pub fn advance_formations_system(
         let ground = field.map_or(1.0, |fl| {
             fl.mul_at(f.tile).max(crate::systems::navigation::offroad_speed::MIN_PASSABLE_MUL)
         });
-        let tiles_per_s = balance.unit(f.kind).speed_mps / balance.tile_size_m().max(f32::EPSILON);
+        let tiles_per_s = balance.unit(f.kind).speed_mps * (if f.refitted { 1.1 } else { 1.0 }) / balance.tile_size_m().max(f32::EPSILON);
         let able = condition.map_or(1.0, |c| c.speed);
         f.move_progress += able * ground * tiles_per_s * clock.dt_s / (1.0 + balance.combat.mobility_slow_k * mobility);
         while f.move_progress >= 1.0 && f.tile != target {
@@ -529,6 +573,28 @@ pub fn sync_formation_zones_system(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn refit_checks_research_ownership_pause_and_save() {
+        use crate::research::ResearchCapabilityBook;
+        let mut app = App::new();
+        app.init_resource::<RefitOrders>().init_resource::<CombatClock>()
+            .init_resource::<ResearchCapabilityBook>().add_systems(Update, apply_refits);
+        let e = app.world_mut().spawn(Formation::new(0, UnitKind::Armor, IVec2::ZERO)).id();
+        for (slot, dt, unlocked) in [(0, 1., false), (1, 1., true), (0, 0., true)] {
+            if unlocked {
+                app.world_mut().resource_mut::<ResearchCapabilityBook>().unlock_for(slot, REFIT);
+            }
+            app.world_mut().resource_mut::<CombatClock>().dt_s = dt;
+            app.world_mut().resource_mut::<RefitOrders>().0.push((slot, e));
+            app.update();
+            assert!(!app.world().get::<Formation>(e).unwrap().refitted);
+        }
+        app.world_mut().resource_mut::<CombatClock>().dt_s = 1.;
+        app.update();
+        let f = app.world().get::<Formation>(e).unwrap();
+        assert!(SavedFormation::of(FormationId(1), f, &FormationCondition::default(), None, None).formation().refitted);
+    }
+
     use super::*;
     use crate::combat::{
         CombatPlugin, DeploymentKind, DeploymentOrder, DeploymentOrderQueue,

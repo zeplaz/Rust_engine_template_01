@@ -25,15 +25,22 @@ use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 #[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MissilePackage {
     pub counts: [u32; 4],
+    /// A short-range mobile rack cannot accept strategic ammunition.
+    #[serde(default)]
+    pub mobile_aa: bool,
 }
 
 impl Default for MissilePackage {
     fn default() -> Self {
-        Self { counts: [0; 4] }
+        Self { counts: [0; 4], mobile_aa: false }
     }
 }
 
 impl MissilePackage {
+    pub fn accepts(&self, class: MissileClass) -> bool {
+        !self.mobile_aa || class == MissileClass::SamShort
+    }
+
     #[must_use]
     pub fn with_count(class: MissileClass, n: u32) -> Self {
         let mut p = Self::default();

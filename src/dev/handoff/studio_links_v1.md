@@ -149,7 +149,7 @@ Read-only pages (presets, rules, states, vehicle lists, jobs) need no undo.
 | L6 | Material uses as structured rows with Open; use-on-kit | new material_links.py, material_workspace.py, material_library.py | used-by row opens kit and returns |
 | L7 | Kit, wall, piece and role links | kit_workspace, equipment_library, study_material_editor, role_workspace, game_buildings | link round trips |
 | L8 | Vehicle links | vehicle_editor.py (owned by STU-VEH-PARTS/PAINT: after them) | part -> material -> same part |
-| C1 | Theme tokens (S row 1) | aps_theme.py | contrast audit passes in both themes |
+| C1 | Theme tokens (S row 1) | aps_theme.py | contrast audit passes on the one dark look (STU-THEME, 2026-12-26) |
 | C2 | `old_page_header.py` + one call in `_add_scrollable_tab`; artist titles | new, app.py, domain_router.py | every tab has title, purpose, Back, "Part of" |
 | C3 | Strip: hide Apply where nothing returns; link buttons on old pages | studio_landing.py, the panels' `land` | test_studio_landing |
 | C4 | Hex to tokens, focus rings | footprint_canvas, atlas_preview_panel, landscape_grammar_panel, catalog | focus and token test |

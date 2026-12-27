@@ -1,0 +1,381 @@
+{
+  "rows": [
+    {
+      "building": "industrial_fuel_refinery",
+      "bytes": 7138682,
+      "display_name": "Fuel refinery",
+      "equipment_workers": 24,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "layout": "site plan",
+      "lot_bays": [
+        250,
+        160
+      ],
+      "lot_m": [
+        1000,
+        640
+      ],
+      "ok": true,
+      "pieces": [
+        "crude_tank_large",
+        "crude_tank_large",
+        "crude_tank_large",
+        "crude_tank_large",
+        "product_tank_large",
+        "product_tank_large",
+        "product_tank_large",
+        "product_tank_large",
+        "product_tank_large",
+        "product_tank_large",
+        "loading_gantry",
+        "flare_tall",
+        "product_tank_large",
+        "product_tank_large",
+        "product_tank_large",
+        "product_tank_large",
+        "product_tank_large",
+        "product_tank_large",
+        "crude_tank_large",
+        "crude_tank_large",
+        "crude_tank_large",
+        "crude_tank_large",
+        "hydrocracker_block",
+        "hydrocracker_block",
+        "reformer",
+        "hydrotreater",
+        "cooling_cell_bank",
+        "cooling_cell_bank",
+        "cdu_column",
+        "vdu_column",
+        "fired_heater",
+        "fired_heater"
+      ],
+      "published_power": 79.0,
+      "role_power": 40,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        56,
+        38
+      ]
+    },
+    {
+      "building": "aluminum_smelter1",
+      "bytes": 5046325,
+      "display_name": "Aluminum Smelter1",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "layout": "site plan",
+      "lot_bays": [
+        213,
+        113
+      ],
+      "lot_m": [
+        852,
+        452
+      ],
+      "ok": true,
+      "pieces": [
+        "alumina_silo",
+        "alumina_silo",
+        "alumina_silo",
+        "alumina_silo",
+        "potroom_hall",
+        "potroom_hall",
+        "potroom_hall",
+        "potroom_hall",
+        "potroom_hall",
+        "potroom_hall",
+        "potroom_hall",
+        "rectifier_substation",
+        "gas_treatment_centre",
+        "gas_treatment_centre",
+        "potroom_hall",
+        "potroom_hall",
+        "potroom_hall",
+        "potroom_hall",
+        "potroom_hall",
+        "potroom_hall",
+        "potroom_hall",
+        "casting_house",
+        "anode_plant"
+      ],
+      "published_power": 200.0,
+      "role_power": 200,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        52,
+        27
+      ]
+    },
+    {
+      "building": "industrial_steel_mill",
+      "bytes": 8041240,
+      "display_name": "Steel mill",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "layout": "site plan",
+      "lot_bays": [
+        300,
+        140
+      ],
+      "lot_m": [
+        1200,
+        560
+      ],
+      "ok": true,
+      "pieces": [
+        "stock_yard",
+        "stock_yard",
+        "stock_yard",
+        "stock_yard",
+        "sinter_plant",
+        "coke_battery",
+        "coke_battery",
+        "steel_shop",
+        "blast_furnace_large",
+        "stove_row",
+        "blast_furnace_large",
+        "stove_row",
+        "rolling_mill_hall",
+        "rolling_mill_hall",
+        "rolling_mill_hall",
+        "rolling_mill_hall",
+        "rolling_mill_hall",
+        "rolling_mill_hall",
+        "rolling_mill_hall",
+        "rolling_mill_hall",
+        "rolling_mill_hall",
+        "rolling_mill_hall",
+        "rolling_mill_hall",
+        "rolling_mill_hall",
+        "rolling_mill_hall",
+        "rolling_mill_hall",
+        "rolling_mill_hall",
+        "rolling_mill_hall",
+        "rolling_mill_hall",
+        "rolling_mill_hall"
+      ],
+      "published_power": 60.0,
+      "role_power": 60,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        63,
+        34
+      ]
+    },
+    {
+      "building": "aluminum_alumina_refinery",
+      "bytes": 3717561,
+      "display_name": "Alumina refinery (Bayer)",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "layout": "site plan",
+      "lot_bays": [
+        140,
+        90
+      ],
+      "lot_m": [
+        560,
+        360
+      ],
+      "ok": true,
+      "pieces": [
+        "digester_train",
+        "digester_train",
+        "thickener_tank",
+        "thickener_tank",
+        "thickener_tank",
+        "precipitator_row",
+        "precipitator_row",
+        "precipitator_row",
+        "calciner_unit",
+        "thickener_tank",
+        "thickener_tank",
+        "thickener_tank",
+        "calciner_unit",
+        "alumina_silo",
+        "alumina_silo"
+      ],
+      "published_power": 85.0,
+      "role_power": 85,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        31,
+        20
+      ]
+    },
+    {
+      "building": "utilities_coal_plant",
+      "bytes": 4436880,
+      "display_name": "Coal power plant (650 MW)",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "layout": "site plan",
+      "lot_bays": [
+        160,
+        110
+      ],
+      "lot_m": [
+        640,
+        440
+      ],
+      "ok": true,
+      "pieces": [
+        "coal_stockyard",
+        "coal_stockyard",
+        "cooling_tower_large",
+        "cooling_tower_large",
+        "power_stack",
+        "power_stack",
+        "boiler_unit",
+        "boiler_unit",
+        "boiler_unit",
+        "boiler_unit",
+        "turbine_hall_unit",
+        "turbine_hall_unit",
+        "turbine_hall_unit",
+        "turbine_hall_unit",
+        "switchyard"
+      ],
+      "published_power": 12.0,
+      "role_power": 12,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        31,
+        26
+      ]
+    },
+    {
+      "building": "gas_turbine_cc",
+      "bytes": 2013478,
+      "display_name": "Gas combined-cycle (500 MW)",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "layout": "site plan",
+      "lot_bays": [
+        72,
+        48
+      ],
+      "lot_m": [
+        288,
+        192
+      ],
+      "ok": true,
+      "pieces": [
+        "gt_power_block",
+        "gt_power_block",
+        "gt_power_block",
+        "switchyard"
+      ],
+      "published_power": 8.0,
+      "role_power": 8,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        14,
+        10
+      ]
+    },
+    {
+      "building": "nuclear_plant_pwr",
+      "bytes": 4274235,
+      "display_name": "Nuclear PWR plant",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "layout": "site plan",
+      "lot_bays": [
+        150,
+        110
+      ],
+      "lot_m": [
+        600,
+        440
+      ],
+      "ok": true,
+      "pieces": [
+        "cooling_tower_large",
+        "reactor_containment",
+        "reactor_containment",
+        "cooling_tower_large",
+        "nuclear_turbine_hall",
+        "nuclear_turbine_hall",
+        "switchyard"
+      ],
+      "published_power": 12.0,
+      "role_power": 12,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        29,
+        24
+      ]
+    },
+    {
+      "building": "concrete_cement_kiln",
+      "bytes": 2672494,
+      "display_name": "Cement kiln",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "layout": "site plan",
+      "lot_bays": [
+        90,
+        60
+      ],
+      "lot_m": [
+        360,
+        240
+      ],
+      "ok": true,
+      "pieces": [
+        "raw_mill_house",
+        "preheater_tower_large",
+        "preheater_tower_large",
+        "kiln_line",
+        "kiln_line",
+        "cement_silo_row",
+        "clinker_store",
+        "clinker_store"
+      ],
+      "published_power": 72.0,
+      "role_power": 72,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        18,
+        13
+      ]
+    }
+  ],
+  "schema": "studio_batch_v1",
+  "seed": 1,
+  "variant": "s1"
+}

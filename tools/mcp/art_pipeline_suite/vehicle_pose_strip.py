@@ -40,6 +40,8 @@ def joints(data: dict) -> list[Joint]:
         low, high = row["range_deg"]
         if low < high:
             out.append(Joint(vd.IMPLEMENT + row["name"], vd.label(row["name"]), low, high, row["rest_deg"]))
+    if (data.get("turret") or data.get("kind") == "truck") and (data.get("wheels") or data.get("tracks")) and data.get("kind") not in vd.MACHINE_KINDS:
+        out.append(Joint("roll", "Wheel rotation", -180, 180, 0))
     return out
 
 
@@ -56,7 +58,11 @@ def posed_mesh(data: dict, state: str, pose: dict) -> list[tuple]:
     angles = {k: v for k, v in angles.items() if any(r["name"] == k for r in rows)}
     if angles:
         data = {**data, "implements": [{**r, "range_deg": [-180, 180]} if r["name"] in angles else r for r in rows]}
-    return vd.pose(data, vd.mesh(data, state, angles), yaw, pitch)
+    radius = (data.get("wheels") or {}).get("diameter_m", 0) * .5
+    if track := data.get("tracks"):
+        radius = track["height_m"] * .36
+    distance = None if data.get("kind") in vd.MACHINE_KINDS else radius * math.radians(pose.get("roll", 0))
+    return vd.pose(data, vd.mesh(data, state, angles, travel_m=distance), yaw, pitch)
 
 
 def below_ground(data: dict, pose: dict, state: str = "empty") -> list[str]:

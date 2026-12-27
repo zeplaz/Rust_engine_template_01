@@ -34,7 +34,7 @@ def reach(data: dict, state: str, pose: dict, motion=()) -> np.ndarray:
     A turret and gun count at their reach too. Moving parts count at rest and as posed: fitting every
     limit would shrink the vehicle to a third of the picture. A sweep passes its ``motion``, which counts too.
     """
-    poses = [{}, pose, *motion]
+    poses = [{}] + ([pose] if pose else []) + list(motion)
     if not data.get("implements"):
         for joint in ps.joints(data):
             for angle in ((-180, -90, 90) if joint.key == "turret" else (joint.high,)):

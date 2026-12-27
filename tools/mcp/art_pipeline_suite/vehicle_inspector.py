@@ -129,6 +129,9 @@ class Inspector:
         else:
             for key, title, kind in GEAR[name]:
                 self._entry(parent, title, part[key], lambda v, key=key: self.doc.set_part(name, key, v), kind=kind)
+        if name == "wheels" and part["count"] == 6:
+            self._entry(parent, "Middle axle (0-1)", part.get("middle_fraction", .5),
+                        lambda v: self.doc.set_part(name, "middle_fraction", v), kind=float)
         if name in PIVOTS:
             key = PIVOTS[name]
             for axis, title in enumerate(AXES):

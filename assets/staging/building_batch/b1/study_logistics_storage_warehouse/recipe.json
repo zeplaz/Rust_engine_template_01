@@ -1,0 +1,193 @@
+{
+  "schema": "artist_study_v1",
+  "asset": "Building",
+  "rules": {
+    "surface": {
+      "material": "Kiln brick",
+      "seed": 758680,
+      "columns": 4,
+      "rows": 8,
+      "joint": 7,
+      "relief_mm": 12,
+      "wear": 28,
+      "stagger": 50
+    },
+    "shape": "I wing",
+    "shape_name": "",
+    "width": 8,
+    "depth": 8,
+    "floors": 1,
+    "wing": 1,
+    "setback": 2,
+    "facade": "Workshop",
+    "body": "Box truck",
+    "bays": 6,
+    "axles": 2,
+    "stripe": "Amber",
+    "sky": "Day",
+    "occupancy": 55,
+    "power": "Powered",
+    "door": "Warehouse",
+    "primary_door": null,
+    "density": 10,
+    "detail_seed": 933789,
+    "features": [],
+    "zones": [],
+    "edits": [
+      [
+        0,
+        7,
+        0
+      ],
+      [
+        1,
+        7,
+        0
+      ],
+      [
+        2,
+        7,
+        0
+      ],
+      [
+        3,
+        4,
+        0
+      ],
+      [
+        3,
+        5,
+        0
+      ],
+      [
+        3,
+        6,
+        0
+      ],
+      [
+        3,
+        7,
+        0
+      ],
+      [
+        4,
+        7,
+        0
+      ],
+      [
+        5,
+        7,
+        0
+      ],
+      [
+        6,
+        7,
+        0
+      ],
+      [
+        7,
+        7,
+        0
+      ]
+    ],
+    "catalog_id": "logistics_storage_warehouse",
+    "forked_from": "",
+    "lights": [],
+    "courtyard": "Ground",
+    "yard": [],
+    "equipment": [],
+    "finishes": [],
+    "wall_finishes": [],
+    "locks": [],
+    "equipment_ids": [],
+    "instance_finishes": [],
+    "doors": null,
+    "access": null,
+    "connectors": []
+  },
+  "size": 512,
+  "tile_m": 2,
+  "normal": "OpenGL +Y",
+  "depth": "white inward",
+  "height": "white outward",
+  "orm": "R occlusion, G roughness, B metallic",
+  "srgb": [
+    "albedo"
+  ],
+  "maps": [
+    "albedo",
+    "normal",
+    "height",
+    "depth",
+    "bump",
+    "roughness",
+    "metallic",
+    "ao",
+    "orm"
+  ],
+  "columns": [
+    {
+      "x": 0,
+      "y": 0,
+      "floors": 1
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "floors": 1
+    },
+    {
+      "x": 2,
+      "y": 0,
+      "floors": 1
+    },
+    {
+      "x": 3,
+      "y": 0,
+      "floors": 1
+    },
+    {
+      "x": 3,
+      "y": 1,
+      "floors": 1
+    },
+    {
+      "x": 3,
+      "y": 2,
+      "floors": 1
+    },
+    {
+      "x": 3,
+      "y": 3,
+      "floors": 1
+    },
+    {
+      "x": 4,
+      "y": 0,
+      "floors": 1
+    },
+    {
+      "x": 5,
+      "y": 0,
+      "floors": 1
+    },
+    {
+      "x": 6,
+      "y": 0,
+      "floors": 1
+    },
+    {
+      "x": 7,
+      "y": 0,
+      "floors": 1
+    }
+  ],
+  "building": {
+    "layout": "building_bays.json",
+    "emission": {
+      "powered": "emission_powered.png",
+      "brownout": "emission_brownout.png",
+      "off": "emission_off.png"
+    }
+  }
+}

@@ -1,0 +1,363 @@
+{
+  "rows": [
+    {
+      "building": "concrete_cement_kiln",
+      "bytes": 1410612,
+      "display_name": "Cement kiln",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "lot_bays": [
+        8,
+        8
+      ],
+      "lot_m": [
+        32,
+        32
+      ],
+      "ok": true,
+      "pieces": [
+        "rotary_kiln",
+        "silo_pair",
+        "preheater_tower"
+      ],
+      "published_power": 72.0,
+      "role_power": 72,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        2,
+        2
+      ]
+    },
+    {
+      "building": "concrete_cement_kiln_geopolymer",
+      "bytes": 1782406,
+      "display_name": "Geopolymer cement kiln",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "lot_bays": [
+        8,
+        8
+      ],
+      "lot_m": [
+        32,
+        32
+      ],
+      "ok": true,
+      "pieces": [
+        "clinker_cooler",
+        "silo_pair"
+      ],
+      "published_power": 58.0,
+      "role_power": 58,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        2,
+        2
+      ]
+    },
+    {
+      "building": "aluminum_alumina_refinery",
+      "bytes": 1400958,
+      "display_name": "Alumina refinery (Bayer)",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "lot_bays": [
+        8,
+        8
+      ],
+      "lot_m": [
+        32,
+        32
+      ],
+      "ok": true,
+      "pieces": [
+        "silo_pair",
+        "settling_tank",
+        "calciner",
+        "digester_row"
+      ],
+      "published_power": 85.0,
+      "role_power": 85,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        2,
+        2
+      ]
+    },
+    {
+      "building": "aluminum_smelter1",
+      "bytes": 1769379,
+      "display_name": "Aluminum Smelter1",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "lot_bays": [
+        12,
+        8
+      ],
+      "lot_m": [
+        48,
+        32
+      ],
+      "ok": true,
+      "pieces": [
+        "potline_hall",
+        "rectifier_yard",
+        "scrubber_tower"
+      ],
+      "published_power": 200.0,
+      "role_power": 200,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        3,
+        2
+      ]
+    },
+    {
+      "building": "industrial_steel_mill",
+      "bytes": 1783641,
+      "display_name": "Steel mill",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "lot_bays": [
+        8,
+        8
+      ],
+      "lot_m": [
+        32,
+        32
+      ],
+      "ok": true,
+      "pieces": [
+        "hot_blast_stoves",
+        "blast_furnace",
+        "converter_shop"
+      ],
+      "published_power": 60.0,
+      "role_power": 60,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        2,
+        2
+      ]
+    },
+    {
+      "building": "industrial_oil_well",
+      "bytes": 1390332,
+      "display_name": "Oil well",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "lot_bays": [
+        8,
+        8
+      ],
+      "lot_m": [
+        32,
+        32
+      ],
+      "ok": true,
+      "pieces": [
+        "flare_stack",
+        "tank_battery",
+        "separator_drum",
+        "wellhead_tree"
+      ],
+      "published_power": 12.0,
+      "role_power": 12,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        2,
+        2
+      ]
+    },
+    {
+      "building": "utilities_coal_plant",
+      "bytes": 1702271,
+      "display_name": "Coal power plant (650 MW)",
+      "equipment_workers": 1,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "lot_bays": [
+        8,
+        8
+      ],
+      "lot_m": [
+        32,
+        32
+      ],
+      "ok": true,
+      "pieces": [
+        "cooling_cells",
+        "coal_yard",
+        "boiler_house",
+        "turbine_hall",
+        "coal_stack"
+      ],
+      "published_power": 15.0,
+      "role_power": 12,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        2,
+        2
+      ]
+    },
+    {
+      "building": "gas_turbine_cc",
+      "bytes": 1717652,
+      "display_name": "Gas combined-cycle (500 MW)",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "lot_bays": [
+        8,
+        8
+      ],
+      "lot_m": [
+        32,
+        32
+      ],
+      "ok": true,
+      "pieces": [
+        "turbine_enclosure",
+        "hrsg",
+        "gt_stack"
+      ],
+      "published_power": 8.0,
+      "role_power": 8,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        2,
+        2
+      ]
+    },
+    {
+      "building": "nuclear_plant_pwr",
+      "bytes": 1436198,
+      "display_name": "Nuclear PWR plant",
+      "equipment_workers": 1,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "lot_bays": [
+        8,
+        8
+      ],
+      "lot_m": [
+        32,
+        32
+      ],
+      "ok": true,
+      "pieces": [
+        "containment_dome",
+        "turbine_hall",
+        "cooling_cells"
+      ],
+      "published_power": 15.0,
+      "role_power": 12,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        2,
+        2
+      ]
+    },
+    {
+      "building": "logistics_rail_warehouse",
+      "bytes": 1823193,
+      "display_name": "Rail-edge logistics warehouse",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "lot_bays": [
+        8,
+        8
+      ],
+      "lot_m": [
+        32,
+        32
+      ],
+      "ok": true,
+      "pieces": [
+        "gantry_crane",
+        "truck_scale"
+      ],
+      "published_power": 15.0,
+      "role_power": 15,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        2,
+        2
+      ]
+    },
+    {
+      "building": "logistics_storage_warehouse",
+      "bytes": 1767774,
+      "display_name": "Industrial storage warehouse",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "lot_bays": [
+        8,
+        8
+      ],
+      "lot_m": [
+        32,
+        32
+      ],
+      "ok": true,
+      "pieces": [],
+      "published_power": 12.0,
+      "role_power": 12,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        2,
+        1
+      ]
+    },
+    {
+      "building": "concrete_mixer_plant",
+      "failure": "no equipment recipe for this building; it needs a kit first",
+      "ok": false,
+      "seed": 1
+    }
+  ],
+  "schema": "studio_batch_v1",
+  "seed": 1,
+  "variant": "b1"
+}

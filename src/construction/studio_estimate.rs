@@ -44,7 +44,7 @@ pub(crate) fn estimate(layout: &Value, rate: u32, equipment: (u32, u32)) -> Resu
     }
     // ART-TILE-LIMIT: the fixed 24x24 cap is gone; the shared total-bay budget is the only size
     // ceiling. Apply it before the heights buffer below is allocated.
-    let budget = studio_package::FootprintLimits::default().max_total_bays;
+    let budget = studio_package::Limits::shared().footprint.max_total_bays;
     if (width as u64).saturating_mul(depth as u64) > budget {
         return Err(format!(
             "Studio estimate plan {width}x{depth} bays exceeds the {budget}-bay budget"
@@ -131,8 +131,11 @@ mod tests {
 
     #[test]
     fn estimate_rejects_over_budget_plans_before_allocation() {
-        // 65 x 64 = 4160 bays exceeds the 4096-bay shared budget.
-        let layout = json!({"width": 65, "depth": 64, "cells": [{"x": 0, "y": 0, "floors": 1}]});
-        assert!(estimate(&layout, 160, (0, 0)).is_err());
+        // One column of 64 bays past the shared budget, whatever the limits file sets it to.
+        let budget = studio_package::Limits::shared().footprint.max_total_bays;
+        let over = json!({"width": budget / 64 + 1, "depth": 64, "cells": [{"x": 0, "y": 0, "floors": 1}]});
+        assert!(estimate(&over, 160, (0, 0)).is_err());
+        let at = json!({"width": budget / 64, "depth": 64, "cells": [{"x": 0, "y": 0, "floors": 1}]});
+        assert!(estimate(&at, 160, (0, 0)).is_ok());
     }
 }

@@ -278,10 +278,51 @@ class VehiclePage(Picture, Inspector, Publishing, FieldPage):
         self.picker = ttk.Combobox(choose, state="readonly", width=16)
         self.picker.bind("<<ComboboxSelected>>", self.pick)
         self.copy_button = self.button(choose, "Copy vehicle…", self.copy_menu, pady=3)
+        self.button(self.left, "Equipment...", self.equipment, pady=4).pack(side="bottom", fill="x", pady=3)
         from .sheet_review_window import new_art_button
         new_art_button(self.left, self.button).pack(side="bottom", fill="x", pady=(6, 0))
         self.parts = PartsPanel(self.left, self)
         self.parts.pack(fill="both", expand=True, pady=(6, 0))
+
+    def equipment(self):
+        from rust_engine_mcp.vehicle_equipment import KITS, fit
+        if not (self.doc and self.flush()):
+            return
+        win = tk.Toplevel(self)
+        win.title("Vehicle equipment")
+        win.transient(self.winfo_toplevel())
+        frame = ttk.Frame(win, padding=16)
+        frame.pack(fill="both", expand=True)
+        data = self.doc.value
+        variant = self.family if self.family.endswith("_refit") else self.family + "_refit"
+        ttk.Label(frame, text=f"{self.family}   /   Equipment", font=("Segoe UI", 13, "bold")).grid(
+            row=0, columnspan=2, sticky="w", pady=(0, 10))
+        boxes = {}
+        for i, (slot, options) in enumerate(KITS.items(), 1):
+            if slot == "Barrel" and not data.get("barrel"):
+                continue
+            current = next((r["name"].split("_")[-1].title() for r in data.get("implements", [])
+                            if r["name"].startswith("kit_" + slot.lower() + "_")), "as built")
+            if slot == "Running gear":
+                current = "Tracks" if data.get("tracks") else str((data.get("wheels") or {}).get("count", 0)) + " wheels"
+            ttk.Label(frame, text=slot).grid(row=i, column=0, sticky="w", padx=(0, 14))
+            box = boxes[slot] = ttk.Combobox(frame, state="readonly", values=["Keep " + current, *options], width=24)
+            box.current(0)
+            box.grid(row=i, column=1, sticky="ew", pady=4)
+        ttk.Label(frame, wraplength=310, text=f"Apply changes to this draft in one undo step. For the researched "
+                  f"3D model, edit and publish {variant}. Equipment shapes do not set combat stats.").grid(
+                      row=6, columnspan=2, sticky="w", pady=12)
+
+        def accept():
+            selected = {k: b.get() for k, b in boxes.items() if b.current() > 0}
+            win.destroy()
+            if selected:
+                self.apply(lambda: fit(self.doc, selected))
+
+        ttk.Button(frame, text="Cancel", command=win.destroy).grid(row=7, column=0)
+        ttk.Button(frame, text="Apply to draft", command=accept).grid(row=7, column=1, sticky="e")
+        win.bind("<Escape>", lambda _: win.destroy())
+        win.grab_set()
 
     def _build_center(self):
         ui = self.ui

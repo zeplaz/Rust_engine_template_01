@@ -114,7 +114,7 @@ def _ron(value, key="") -> str:
         text = json.dumps(value) if key in _QUOTED else value
     else:
         text = str(value)
-    return f"Some({text})" if key in _OPTIONAL else text
+    return f"Some({text})" if key in _OPTIONAL or key == "middle_fraction" else text
 
 
 def _implements_ron(rows: list[dict]) -> list[str]:
@@ -288,7 +288,7 @@ def _socket(data, name):
 
 
 # As in the engine's mesher.
-TYRE_SIDES, SMALL_ROUND_SIDES, BELT_END_STEPS, ROAD_WHEEL_PROUD_M = 12, 8, 4, .04
+TYRE_SIDES, SMALL_ROUND_SIDES, BELT_END_STEPS, ROAD_WHEEL_PROUD_M = 20, 8, 4, .04
 LAMPS = dict(headlights=[1.0, .93, .7, 1.0], taillights=[.95, .08, .05, 1.0])
 
 
@@ -337,6 +337,8 @@ def _implements(out, data, res, palette, angles, bend):
     """Implement boxes, snapped and bent like hull boxes at angle 0, then posed."""
     for row in data.get("implements") or []:
         name = row["name"]
+        if name == "cargo_load":
+            continue
         for part in row["parts"]:
             box: list[tuple] = []
             _box(box, _snap(part["center_m"], res), _snap(np.maximum(np.array(part["size_m"], _F), _F(res)), res),
@@ -358,7 +360,33 @@ def work_tip(data: dict, angles: dict | None = None, yaw: float = 0.0) -> list[f
     return [float(v) for v in point]
 
 
-def mesh(data: dict, state: str, angles: dict | None = None) -> list[tuple]:
+def _shoes(out, run, tall, ground, z, distance):
+    """Unwrapped belt distance follows the same two runs and semicircles as the game."""
+    vec = lambda *v: np.array(v, _F)
+    r = tall * .5
+    straight = max(0., run - tall)
+    half = straight + np.pi * r
+    count = min(256, max(8, round(2 * half / .22)))
+    pitch = 2 * half / count
+    for i in range(count):
+        s = (i * pitch + distance) % (2 * half)
+        sign = 1 if s < half else -1
+        u = s % half
+        angle = max(0., u - straight) / r
+        sn, cs = np.sin(angle), np.cos(angle)
+        c = vec(sign * (min(u, straight) - straight / 2 + r * sn), ground + r + sign * r * cs, z)
+        a = vec(cs, -sn, 0) * (sign * min(pitch, r) * .31)
+        b = vec(sn, cs, 0) * (sign * r * .16)
+        points = np.array([c-a, c-a-b, c+a-b, c+a])
+        points[:, 1] = points[:, 1].clip(ground, ground + tall)
+        out.append((points if z > 0 else points[::-1], (0, 0, 1 if z > 0 else -1), [.17, .16, .13, 1.]))
+
+
+def _rubber(c):
+    return [*(v * .52 for v in c[:3]), c[3]]
+
+
+def mesh(data: dict, state: str, angles: dict | None = None, *, travel_m=None) -> list[tuple]:
     """Quads ``(corners, normal, rgba, part)`` in the engine's order for one state.
 
     ``angles`` sets implements in degrees; those not named stay at rest.
@@ -383,7 +411,12 @@ def mesh(data: dict, state: str, angles: dict | None = None) -> list[tuple]:
         first = len(out)
         if name == "cargo":
             bed = _socket(data, "cargo_bed")
-            if bed:
+            load = next((r for r in data.get("implements", []) if r["name"] == "cargo_load"), None)
+            if bed and load:
+                for item in load["parts"]:
+                    _box(out, _snap(item["center_m"], res), _snap(np.maximum(item["size_m"], res), res),
+                         _colour(data, item.get("color_slot", "body"), palette))
+            elif bed:
                 p = data["proportions"]
                 _box(out, _snap(vec(*bed) + vec(0, .35, 0), res),
                      _snap(vec(_F(p["length_m"]) * _F(.35), .7, _F(p["width_m"]) * _F(.7)), res),
@@ -407,9 +440,23 @@ def mesh(data: dict, state: str, angles: dict | None = None) -> list[tuple]:
             for i in range(axles):
                 for side in (-1, 1):
                     # Not snapped to the voxel size: that would lift small wheels off the ground.
-                    _prism(out, vec(start + gap * _F(i), _F(ground) + radius, side * _F(part["track_width_m"])),
-                           vec(part["diameter_m"], part["diameter_m"], radius * _F(.7)), colour, bend * .5,
-                           2, _round(TYRE_SIDES))
+                    index = 2 * part.get("middle_fraction", .5) if axles == 3 and i == 1 else i
+                    centre = vec(start + gap * _F(index), _F(ground) + radius, side * _F(part["track_width_m"]))
+                    first_face = len(out)
+                    for offset, diameter, width, paint, sides in [
+                        (0, 2, .7, _rubber(colour), TYRE_SIDES),
+                        (0, 1.28, .76, _colour(data, "body", palette), 8),
+                        (0, .56, .82, colour, 8),
+                        (.45, .17, .84, _rubber(colour), 8),
+                    ]:
+                        _prism(out, centre + vec(0, offset * radius, 0), vec(diameter, diameter, width) * radius,
+                               paint, bend * .5, 2, _round(sides))
+                    if travel_m and state != "wreck":
+                        a = -travel_m / radius
+                        c, s = np.cos(a), np.sin(a)
+                        rot = np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]])
+                        out[first_face:] = [((v - centre) @ rot + centre, tuple(n @ rot), paint)
+                                            for v, n, paint in out[first_face:]]
         else:
             run, tall = _F(part["run_length_m"]), _F(part["height_m"])
             wheels = max(1, part["road_wheels"])
@@ -418,12 +465,26 @@ def mesh(data: dict, state: str, angles: dict | None = None) -> list[tuple]:
             for side in (-1, 1):
                 z = side * _F(part["track_width_m"])
                 wide = max(res, .2)
-                _prism(out, vec(0, _F(ground) + tall * _F(.5), z), vec(run, tall, wide), colour, bend * .4,
+                _prism(out, vec(0, _F(ground) + tall * _F(.5), z), vec(run, tall, wide), _rubber(colour), bend * .4,
                        2, _belt(run, tall))
+                if travel_m is not None and state != "wreck":
+                    _shoes(out, run, tall, ground, z + side * ((wide + ROAD_WHEEL_PROUD_M + .025) / 2 + .003), travel_m)
                 for i in range(wheels):
-                    _prism(out, vec(-span * _F(.5) + step * _F(i), _F(ground) + tall * _F(.35), z),
-                           vec(tall * _F(.55), tall * _F(.55), wide + ROAD_WHEEL_PROUD_M), colour, 0.0,
-                           2, _round(SMALL_ROUND_SIDES))
+                    centre = vec(-span * _F(.5) + step * _F(i) if wheels > 1 else 0, _F(ground) + tall * _F(.43), z)
+                    d = min(tall * _F(.72), step * _F(.93) if wheels > 1 else tall)
+                    depth = wide + ROAD_WHEEL_PROUD_M
+                    _prism(out, centre, vec(d, d, depth), colour, 0., 2, _round(SMALL_ROUND_SIDES))
+                    _prism(out, centre, vec(d * .53, d * .53, depth + .025), _colour(data, "body", palette),
+                           0., 2, _round(SMALL_ROUND_SIDES))
+                    if travel_m is not None and state != "wreck":
+                        bolts = max(3, round(np.pi * d / .22))
+                        for j in range(bolts):
+                            angle = 2 * np.pi * j / bolts - travel_m * 2 / d
+                            sn, cs = np.sin(angle), np.cos(angle)
+                            c = centre + vec(cs * d * .18, sn * d * .18, side * ((depth + .025) / 2 + .003))
+                            a, b = vec(cs, sn, 0) * d * .045, vec(-sn, cs, 0) * d * .045
+                            points = np.array([c-a-b, c+a-b, c+a+b, c-a+b])
+                            out.append((points if side > 0 else points[::-1], (0, 0, side), [.028, .032, .025, 1.]))
         out[first:] = [(*quad, name) for quad in out[first:]]
     if state != "wreck":  # A wreck has lost its implements.
         _implements(out, data, res, palette, angles, bend * .3)
@@ -837,7 +898,9 @@ def render(faces, size: tuple[int, int], origin: tuple[float, float], scale: flo
         gx, gy = np.arange(x0, x1) + .5 - p[0, 0], (np.arange(y0, y1) + .5 - p[0, 1])[:, None]
         u, v = (gx * b[1] - gy * b[0]) / det, (gy * a[0] - gx * a[1]) / det
         depth = points[0, 2] + u * (points[1, 2] - points[0, 2]) + v * (points[3, 2] - points[0, 2])
-        slope = np.linalg.solve([a, b], [points[1, 2] - points[0, 2], points[3, 2] - points[0, 2]])
+        # Reuse the barycentric determinant instead of dispatching one solver per face.
+        da, db = points[1, 2] - points[0, 2], points[3, 2] - points[0, 2]
+        slope = ((da * b[1] - db * a[1]) / det, (db * a[0] - da * b[0]) / det)
         flat = last and last[:2] == (part, rgb) and np.allclose(
             points[:, 2], last[3] + (p - last[2]) @ last[4], atol=1e-4)
         index += not flat

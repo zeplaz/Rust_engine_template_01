@@ -109,11 +109,11 @@ impl TestScene {
 
     /// Fixed tile extent (width = height) when this scene forces one: WS-0 stress maps, the water lab.
     #[must_use]
-    pub const fn stress_map_tiles(self) -> Option<u32> {
+    pub fn stress_map_tiles(self) -> Option<u32> {
         match self {
             Self::WaterLab => Some(crate::scenario::water_lab::LAB_SIDE),
             Self::RoadLab => Some(crate::scenario::road_lab_scene::ROAD_LAB_SIDE),
-            Self::StudioPlot => Some(crate::scenario::studio_plot::PLOT_SIDE),
+            Self::StudioPlot => Some(crate::scenario::studio_plot::plot_side()),
             Self::BigMap => Some(1248),
             Self::HugeMap => Some(3424),
             _ => None,

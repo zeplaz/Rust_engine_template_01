@@ -18,3 +18,17 @@ export function uncovered(data,root=process.cwd()) {
     regions:counts.size,uncovered:[...counts].filter(([,n])=>!n).map(([key])=>key)
   }]));
 }
+
+// Use LLVM's own totals for reported metrics; unique segment locations are
+// useful for prioritization but are not the same as LLVM region totals.
+export function reportedSummaries(data,root=process.cwd()) {
+  const files=new Map();
+  for(const unit of data.data) for(const file of unit.files) {
+    const name=path.relative(root,file.filename).replaceAll('\\','/');
+    if(name.startsWith('../')||path.isAbsolute(name)) continue;
+    // Multiple independent summaries may overlap; require a merged export
+    // rather than summing duplicate file totals.
+    files.set(name,files.has(name)?null:file.summary??null);
+  }
+  return files;
+}

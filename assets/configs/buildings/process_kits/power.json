@@ -650,6 +650,725 @@
       "mount": "Ground",
       "material": "concrete_shell_01",
       "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "boiler_unit",
+      "families": [
+        "power"
+      ],
+      "footprint_bays": [
+        9,
+        11
+      ],
+      "game_height_m": 53.0,
+      "reference_size_m": [
+        50.0,
+        60.0,
+        75.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Box": {
+                "w": 34.0,
+                "d": 42.0,
+                "h": 53.0
+              }
+            },
+            "offset_m": [
+              18.0,
+              22.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "coal",
+          "kind": "Conveyor",
+          "local_m": [
+            18.0,
+            0.0,
+            20.0
+          ],
+          "facing": "South"
+        },
+        {
+          "id": "steam",
+          "kind": "Pipe",
+          "local_m": [
+            36.0,
+            22.0,
+            20.0
+          ],
+          "facing": "East"
+        },
+        {
+          "id": "flue",
+          "kind": "Pipe",
+          "local_m": [
+            18.0,
+            44.0,
+            30.0
+          ],
+          "facing": "North"
+        }
+      ],
+      "outlets": [],
+      "lights": [],
+      "damage": "Building",
+      "mount": "Ground",
+      "material": "steel_panel_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "turbine_hall_unit",
+      "families": [
+        "power"
+      ],
+      "footprint_bays": [
+        9,
+        9
+      ],
+      "game_height_m": 25.0,
+      "reference_size_m": [
+        50.0,
+        50.0,
+        35.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Box": {
+                "w": 36.0,
+                "d": 34.0,
+                "h": 24.0
+              }
+            },
+            "offset_m": [
+              18.0,
+              18.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 30.0,
+                "d": 4.0,
+                "h": 25.0
+              }
+            },
+            "offset_m": [
+              18.0,
+              18.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "steam",
+          "kind": "Pipe",
+          "local_m": [
+            0.0,
+            18.0,
+            10.0
+          ],
+          "facing": "West"
+        },
+        {
+          "id": "power",
+          "kind": "Power",
+          "local_m": [
+            36.0,
+            18.0,
+            8.0
+          ],
+          "facing": "East"
+        }
+      ],
+      "outlets": [],
+      "lights": [],
+      "damage": "Building",
+      "mount": "Ground",
+      "material": "steel_panel_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "power_stack",
+      "families": [
+        "power"
+      ],
+      "footprint_bays": [
+        3,
+        3
+      ],
+      "game_height_m": 120.0,
+      "reference_size_m": [
+        18.0,
+        18.0,
+        200.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Stack": {
+                "d": 9.0,
+                "h": 120.0
+              }
+            },
+            "offset_m": [
+              6.0,
+              6.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "flue",
+          "kind": "Pipe",
+          "local_m": [
+            6.0,
+            0.0,
+            10.0
+          ],
+          "facing": "South"
+        }
+      ],
+      "outlets": [
+        {
+          "outlet_id": "top",
+          "kind": "vent_heat",
+          "local_m": [
+            6.0,
+            6.0,
+            120.0
+          ],
+          "particles_per_s": 4.0
+        }
+      ],
+      "lights": [],
+      "damage": "OpenFrame",
+      "mount": "Ground",
+      "material": "concrete_shell_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "coal_stockyard",
+      "families": [
+        "power"
+      ],
+      "footprint_bays": [
+        24,
+        18
+      ],
+      "game_height_m": 10.0,
+      "reference_size_m": [
+        137.0,
+        100.0,
+        14.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Cone": {
+                "d": 44.0,
+                "h": 10.0,
+                "top_d": 4.0
+              }
+            },
+            "offset_m": [
+              24.0,
+              24.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Cone": {
+                "d": 44.0,
+                "h": 10.0,
+                "top_d": 4.0
+              }
+            },
+            "offset_m": [
+              72.0,
+              24.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Cone": {
+                "d": 40.0,
+                "h": 10.0,
+                "top_d": 4.0
+              }
+            },
+            "offset_m": [
+              48.0,
+              50.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Lattice": {
+                "w": 92.0,
+                "d": 3.0,
+                "h": 9.0
+              }
+            },
+            "offset_m": [
+              48.0,
+              36.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "rail",
+          "kind": "Rail",
+          "local_m": [
+            0.0,
+            36.0,
+            1.0
+          ],
+          "facing": "West"
+        },
+        {
+          "id": "out",
+          "kind": "Conveyor",
+          "local_m": [
+            96.0,
+            36.0,
+            4.0
+          ],
+          "facing": "East"
+        }
+      ],
+      "outlets": [],
+      "lights": [],
+      "damage": "OpenFrame",
+      "mount": "Ground",
+      "material": "concrete_shell_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "cooling_tower_large",
+      "families": [
+        "power"
+      ],
+      "footprint_bays": [
+        20,
+        20
+      ],
+      "game_height_m": 105.0,
+      "reference_size_m": [
+        110.0,
+        110.0,
+        150.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Cone": {
+                "d": 76.0,
+                "h": 105.0,
+                "top_d": 46.0
+              }
+            },
+            "offset_m": [
+              40.0,
+              40.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "water",
+          "kind": "Pipe",
+          "local_m": [
+            0.0,
+            40.0,
+            4.0
+          ],
+          "facing": "West"
+        },
+        {
+          "id": "return",
+          "kind": "Pipe",
+          "local_m": [
+            80.0,
+            40.0,
+            4.0
+          ],
+          "facing": "East"
+        }
+      ],
+      "outlets": [
+        {
+          "outlet_id": "plume",
+          "kind": "vent_heat",
+          "local_m": [
+            40.0,
+            40.0,
+            105.0
+          ],
+          "particles_per_s": 4.0
+        }
+      ],
+      "lights": [],
+      "damage": "Building",
+      "mount": "Ground",
+      "material": "concrete_shell_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "switchyard",
+      "families": [
+        "power"
+      ],
+      "footprint_bays": [
+        18,
+        12
+      ],
+      "game_height_m": 12.0,
+      "reference_size_m": [
+        100.0,
+        70.0,
+        17.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Lattice": {
+                "w": 68.0,
+                "d": 44.0,
+                "h": 12.0
+              }
+            },
+            "offset_m": [
+              36.0,
+              24.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "gen",
+          "kind": "Power",
+          "local_m": [
+            0.0,
+            24.0,
+            8.0
+          ],
+          "facing": "West"
+        },
+        {
+          "id": "grid",
+          "kind": "Power",
+          "local_m": [
+            72.0,
+            24.0,
+            10.0
+          ],
+          "facing": "East"
+        }
+      ],
+      "outlets": [],
+      "lights": [],
+      "damage": "OpenFrame",
+      "mount": "Ground",
+      "material": "steel_grating_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "reactor_containment",
+      "families": [
+        "power"
+      ],
+      "footprint_bays": [
+        12,
+        12
+      ],
+      "game_height_m": 50.0,
+      "reference_size_m": [
+        60.0,
+        60.0,
+        70.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Column": {
+                "d": 40.0,
+                "h": 34.0,
+                "platforms": 0
+              }
+            },
+            "offset_m": [
+              24.0,
+              24.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Dome": {
+                "d": 40.0,
+                "h": 16.0
+              }
+            },
+            "offset_m": [
+              24.0,
+              24.0,
+              34.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "steam",
+          "kind": "Pipe",
+          "local_m": [
+            48.0,
+            24.0,
+            12.0
+          ],
+          "facing": "East"
+        },
+        {
+          "id": "water",
+          "kind": "Pipe",
+          "local_m": [
+            0.0,
+            24.0,
+            4.0
+          ],
+          "facing": "West"
+        }
+      ],
+      "outlets": [],
+      "lights": [],
+      "damage": "PressureVessel",
+      "mount": "Ground",
+      "material": "concrete_shell_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "nuclear_turbine_hall",
+      "families": [
+        "power"
+      ],
+      "footprint_bays": [
+        24,
+        10
+      ],
+      "game_height_m": 28.0,
+      "reference_size_m": [
+        137.0,
+        57.0,
+        40.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Box": {
+                "w": 94.0,
+                "d": 36.0,
+                "h": 27.0
+              }
+            },
+            "offset_m": [
+              48.0,
+              20.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 88.0,
+                "d": 5.0,
+                "h": 28.0
+              }
+            },
+            "offset_m": [
+              48.0,
+              20.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "steam",
+          "kind": "Pipe",
+          "local_m": [
+            0.0,
+            20.0,
+            12.0
+          ],
+          "facing": "West"
+        },
+        {
+          "id": "power",
+          "kind": "Power",
+          "local_m": [
+            96.0,
+            20.0,
+            8.0
+          ],
+          "facing": "East"
+        }
+      ],
+      "outlets": [],
+      "lights": [],
+      "damage": "Building",
+      "mount": "Ground",
+      "material": "steel_panel_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "gt_power_block",
+      "families": [
+        "power"
+      ],
+      "footprint_bays": [
+        7,
+        16
+      ],
+      "game_height_m": 42.0,
+      "reference_size_m": [
+        40.0,
+        90.0,
+        60.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Box": {
+                "w": 14.0,
+                "d": 20.0,
+                "h": 12.0
+              }
+            },
+            "offset_m": [
+              14.0,
+              12.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 16.0,
+                "d": 24.0,
+                "h": 30.0
+              }
+            },
+            "offset_m": [
+              14.0,
+              38.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Stack": {
+                "d": 5.0,
+                "h": 42.0
+              }
+            },
+            "offset_m": [
+              14.0,
+              56.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "gas",
+          "kind": "Pipe",
+          "local_m": [
+            14.0,
+            0.0,
+            4.0
+          ],
+          "facing": "South"
+        },
+        {
+          "id": "power",
+          "kind": "Power",
+          "local_m": [
+            28.0,
+            12.0,
+            6.0
+          ],
+          "facing": "East"
+        },
+        {
+          "id": "steam",
+          "kind": "Pipe",
+          "local_m": [
+            0.0,
+            38.0,
+            12.0
+          ],
+          "facing": "West"
+        }
+      ],
+      "outlets": [
+        {
+          "outlet_id": "stack",
+          "kind": "vent_heat",
+          "local_m": [
+            14.0,
+            56.0,
+            42.0
+          ],
+          "particles_per_s": 4.0
+        }
+      ],
+      "lights": [],
+      "damage": "Building",
+      "mount": "Ground",
+      "material": "steel_panel_01",
+      "trim_material": "steel_grating_01"
     }
   ],
   "recipes": [
@@ -661,36 +1380,47 @@
         {
           "name": "boiler",
           "pieces": [
+            "boiler_unit",
             "boiler_house"
           ]
         },
         {
           "name": "turbine",
           "pieces": [
+            "turbine_hall_unit",
             "turbine_hall"
           ]
         },
         {
           "name": "stack",
           "pieces": [
+            "power_stack",
             "coal_stack"
           ]
         },
         {
           "name": "fuel",
           "pieces": [
+            "coal_stockyard",
             "coal_yard"
           ]
         },
         {
           "name": "cooling",
           "pieces": [
+            "cooling_tower_large",
             "cooling_tower_hyperbolic",
             "cooling_cells"
           ]
         }
       ],
       "optional": [
+        {
+          "name": "grid",
+          "pieces": [
+            "switchyard"
+          ]
+        },
         {
           "name": "flue_cleanup",
           "pieces": [
@@ -715,18 +1445,21 @@
         {
           "name": "gas_turbine",
           "pieces": [
+            "gt_power_block",
             "turbine_enclosure"
           ]
         },
         {
           "name": "heat_recovery",
           "pieces": [
+            "gt_power_block",
             "hrsg"
           ]
         },
         {
           "name": "stack",
           "pieces": [
+            "gt_power_block",
             "gt_stack"
           ]
         }
@@ -735,7 +1468,14 @@
         {
           "name": "steam_turbine",
           "pieces": [
+            "turbine_hall_unit",
             "turbine_hall"
+          ]
+        },
+        {
+          "name": "grid",
+          "pieces": [
+            "switchyard"
           ]
         },
         {
@@ -760,24 +1500,34 @@
         {
           "name": "containment",
           "pieces": [
+            "reactor_containment",
             "containment_dome"
           ]
         },
         {
           "name": "turbine",
           "pieces": [
+            "nuclear_turbine_hall",
             "turbine_hall"
           ]
         },
         {
           "name": "cooling",
           "pieces": [
+            "cooling_tower_large",
             "cooling_tower_hyperbolic",
             "cooling_cells"
           ]
         }
       ],
-      "optional": [],
+      "optional": [
+        {
+          "name": "grid",
+          "pieces": [
+            "switchyard"
+          ]
+        }
+      ],
       "connectors_allowed": [
         "PipeRun",
         "Cable"

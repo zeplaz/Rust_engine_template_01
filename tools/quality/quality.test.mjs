@@ -4,12 +4,52 @@ import {functionsOf,introduced} from './clones.mjs';
 import {introducedNear,similarity,checkExceptions} from './near.mjs';
 import {validateSeeds} from './agent.mjs';
 import {uncovered} from './coverage.mjs';
-import {scoreOutput} from './mutation.mjs';
+import {scoreOutput,studioLeafSnapshot,studioLeafSnapshotMatches} from './mutation.mjs';
+import {mutationPlan} from './mutation_queue.mjs';
+import {harnessCommand,verifyHarness} from './harness.mjs';
 import {simpleFunctions,cleanCases,checkCases,casesReport} from './cases.mjs';
 import {pickModel,planDraft,timeoutFor,noteDraft,noteResult,ROUTINE,COMPLEX} from './routing.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+
+test('registered harness targets are narrow and require the exact passing test',()=>{
+  const lib={package:'engine',testName:'a::tests::contract',testTarget:{kind:'lib'}};
+  const integration={package:'leaf',testName:'boundary',testTarget:{kind:'integration',name:'quality_fuzz'}};
+  assert.deepEqual(harnessCommand(lib),['cargo','test','-p','engine','--lib','a::tests::contract','--','--exact','--nocapture']);
+  assert.deepEqual(harnessCommand(integration),['cargo','test','-p','leaf','--test','quality_fuzz','boundary','--','--exact','--nocapture']);
+  assert.doesNotThrow(()=>verifyHarness(lib,'test a::tests::contract ... ok'));
+  assert.throws(()=>verifyHarness(lib,'test another ... ok\ntest result: ok. 1 passed'));
+  assert.throws(()=>verifyHarness(lib,'test a::tests::contract ... ignored'));
+  assert.throws(()=>harnessCommand({package:'engine',testName:'contract'}));
+});
+
+test('Studio mutation snapshot copies exact source, fixture and dependency profile without game assets',t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-leaf-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const file=(name,bytes)=>{
+    const dest=path.join(root,name);
+    fs.mkdirSync(path.dirname(dest),{recursive:true});
+    fs.writeFileSync(dest,bytes);
+  };
+  file('Cargo.toml','[workspace]\nresolver = "2"\n[profile.dev.package."*"]\nopt-level = 2\n[profile.dev.package.engine]\nopt-level = 1\n');
+  file('Cargo.lock','locked');
+  file('.cargo/config.toml','config');
+  file('crates/studio_package/Cargo.toml','leaf');
+  file('crates/studio_package/src/lib.rs','fn source() {}');
+  file('crates/studio_package/tests/boundary.rs','fn test() {}');
+  file('assets/configs/buildings/studio_package_limits_v1.json','fixture');
+  file('assets/unrelated.png','unrelated');
+  const snapshot=studioLeafSnapshot(root,path.join(root,'out'));
+  assert.equal(fs.readFileSync(path.join(snapshot,'crates/studio_package/src/lib.rs'),'utf8'),'fn source() {}');
+  assert.equal(fs.readFileSync(path.join(snapshot,'assets/configs/buildings/studio_package_limits_v1.json'),'utf8'),'fixture');
+  assert.match(fs.readFileSync(path.join(snapshot,'Cargo.toml'),'utf8'),/opt-level = 2/);
+  assert.doesNotMatch(fs.readFileSync(path.join(snapshot,'Cargo.toml'),'utf8'),/package.engine/);
+  assert.equal(fs.existsSync(path.join(snapshot,'assets/unrelated.png')),false);
+  assert.equal(studioLeafSnapshotMatches(root,path.join(root,'out')),true);
+  file('crates/studio_package/tests/new.rs','#[test] fn changed() {}');
+  assert.equal(studioLeafSnapshotMatches(root,path.join(root,'out')),false);
+});
 
 test('model input is bounded UTF-8 data',()=>{
   assert.deepEqual(validateSeeds(['a','a','\0']),['a','\0']);
@@ -31,6 +71,27 @@ test('mutation excludes build failures and rejects timeouts and empty scores',t=
   assert.equal(scoreOutput(dir).score,80);
   put('timeout','hung');
   assert.throws(()=>scoreOutput(dir));
+});
+
+test('mutation queue is risk-ordered, deterministic and separates measured/review states',()=>{
+  const rows=[
+    {file:'src/render/a.rs',mutation:'pending',fuzz:'pass'},
+    {file:'src/io/save/a.rs',mutation:'pending',fuzz:'missing'},
+    {file:'crates/studio_package/src/check.rs',mutation:'pending',fuzz:'pass'},
+    {file:'crates/studio_package/src/bays.rs',mutation:'pending',fuzz:'pass'},
+    {file:'src/construction/b.rs',mutation:'failed',fuzz:'pass',result:{killed:[1],survivors:[2]}},
+    {file:'build.rs',mutation:'outside-scope',fuzz:'outside-scope'},
+  ];
+  const plan=mutationPlan(rows);
+  assert.deepEqual(plan.queue,['crates/studio_package/src/bays.rs','crates/studio_package/src/check.rs',
+    'src/io/save/a.rs','src/render/a.rs']);
+  assert.deepEqual(mutationPlan([...rows].reverse()),plan);
+  assert.equal(plan.pending,4);
+  assert.equal(plan.pilotMeasured,false);
+  assert.deepEqual(plan.review,[{file:'src/construction/b.rs',status:'failed'}]);
+  rows[3].mutation='failed'; rows[3].result={killed:[1],survivors:[2]};
+  assert.equal(mutationPlan(rows).pilotMeasured,true);
+  assert.equal(mutationPlan(rows,'src/io/').pending,1);
 });
 
 test('auto escalates after two failed repairs, per check, and resets on a pass',()=>{

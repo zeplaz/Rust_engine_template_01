@@ -15,7 +15,7 @@ from .vehicle_document import BOXES, COLOURS, PARTS, VehicleDocument, label
 from .vehicle_geometry import HOUSE, MACHINE_KINDS
 
 # Same limits as src/presentation/vehicle_grammar/validate.rs.
-MAX_MOVING = 8
+MAX_MOVING = 12
 MAX_BOXES = 12
 _SAME_M = .0005  # Half the smallest step a file can hold.
 

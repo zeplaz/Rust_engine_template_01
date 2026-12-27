@@ -238,6 +238,53 @@ Also fixed: effect marker names with a dot passed the Studio and were refused by
 
 Not checked: whether anything outside this repository reads these files.
 
+## Page and catalogue standard
+
+Added by the design pass of 2026-12-26. Cards point here instead of repeating it. A page or entry that misses a line is fixed or gets a card.
+
+### Every Studio page
+
+| Part | Rule |
+|---|---|
+| Header | Title, one line of purpose, the tab it belongs to, Back. The same place on every page. |
+| Next action | One highlighted button: the next useful step. The accent colour is used for that button and for keyboard focus, nothing else. |
+| Other actions | Plain buttons. A disabled one says why, in words, without hovering. |
+| State | Unsaved, saved, published and refused are told apart by a word or a shape as well as a colour. A refusal names the item and stays until dismissed. |
+| Preview | The piece is shown at game size beside a truck before it is published, and what was changed is shown before it is applied. |
+| Undo | Undo and Redo on every page that edits. Leaving a page with a draft names the draft and offers to keep it. |
+| Words | Plain names, metric units, no codes or file names in labels. A code may appear in a tooltip. |
+| Reach | Every control by keyboard, with a visible focus ring, in the order it is read. |
+| Size | Usable at 1280 × 720 with 150 percent text: nothing clipped, nothing that needs sideways scrolling. |
+| Look | One dark look (STU-THEME). Body text 4.5 to 1 against its background, large text and outlines 3 to 1. |
+| Speed | Opens in 0.3 s, an edit shows in 0.1 s; slower work runs in the background with a visible state. |
+
+### Every catalogue entry
+
+This holds in the Studio and in the game's build library.
+
+| Part | Rule |
+|---|---|
+| Picture | Drawn from the real piece at the size the player will see it, not a symbol. Two entries must not look alike at that size. |
+| Name | What a player would call it. One name per piece across Studio, build library and info card. |
+| What it takes | Cost, footprint in tiles and metres, the side its door or road tie is on, power and workers. |
+| What it gives | Outputs with units per day, or the service it provides. |
+| Why not | A disabled entry says the one thing that is missing: research, material, space or a required neighbour. |
+| Where it came from | The revision, and whether it is shipped or made in the Studio. |
+| Empty filters | A filter or tab with no data behind it is not shown. |
+
+### Library widgets shared with the game
+
+Added 2026-12-26 with PROD-MODEL. The Studio is where a model and its fit are made, so its Vehicles page uses the same parts the game's run picker shows. Their full table is in the [play UI plan](plan_play_ui_polish_v1.md#4-production-and-library-widgets).
+
+| Widget | In the Studio | Rule |
+|---|---|---|
+| Library card | Vehicle, kit, material and design lists; search results | The same card as the game's build library: picture at game size, one name, what it takes. |
+| Model entry | Vehicles page, publish summary | Shows the model as the run picker will: picture, fit chips, the stream it belongs to. Publishing a model without a stream is refused with that reason. |
+| Fit chips | Vehicles page, part editor | One chip per upgrade part. Adding or removing a part updates the chips and the outline preview together. The word is "fit" and "upgrade parts"; "kit" means building process equipment only. |
+| Used by | Vehicle and kit pages | A line naming where the piece is used: which roles, and once runs exist, that the game can order it. |
+
+Publishing a vehicle writes the model and its fit to the library in one step, so the game never sees a model without its fit.
+
 ## Design review
 
 - **Player agency.** Players get more distinct plants and vehicles to compare. Trade-off: each new kit adds a build choice, so kits that change simulation numbers need a clear reason to exist.

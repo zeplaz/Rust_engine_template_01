@@ -5,7 +5,7 @@ Run from the repository root with Node 22+, Python 3.11+, Git and stable Rust. W
 ## During implementation
 
 1. Search for the relevant Rust function before writing code. For example, run `node tools/quality/clones.mjs find "spline|catmull"`. Inspect both owners and the shared kernel before copying a protocol. Once you have a draft, run `node tools/quality/clones.mjs similar draft.rs` (or `similar -` for stdin) to list the closest existing functions by content.
-2. Write the change and a focused test. For a new behavior, register a bounded fuzz harness in [targets.json](targets.json). Use a unique Cargo test filter, package and repo-relative harness path. Assert a contract independently of the function under test. Keep deterministic seeds that reproduce failures.
+2. Write the change and a focused test. For a new behavior, register a bounded fuzz harness in [targets.json](targets.json). Use a Cargo package, unique test filter, exact fully qualified `testName`, explicit `testTarget` (lib or named integration target), and repo-relative harness path. The sweep requires the exact test to pass: unrelated passing tests cannot satisfy the contract. Assert a contract independently of the function under test. Keep deterministic seeds that reproduce failures.
 3. For a code-only batch run `powershell -NoProfile -File tools/heavy.ps1 python tools/quality/production.py`. Skip the separate command when running playcheck. This checks new Rust and Python clones, reruns all registered harnesses and the six role mutants, then prepares one outstanding harness request. A failing step stops the round. Run the relevant focused tests too.
 4. Review reports under `debug_runs/quality/`. Reproduce any panic on unmodified code, separate invalid inputs and harness mistakes from product defects, and preserve the smallest failing case. A survivor needs an assertion or a documented equivalence review. Never change gameplay just to kill a mutant.
 
@@ -39,7 +39,33 @@ Set `QUALITY_MODEL=auto` to route by task.
 
 Set `QUALITY_MODEL=qwen3-coder:30b` to force the larger model, for example for cross-module contracts. It leaves under 2 GB of system memory free, so run every model-backed command through `tools/heavy.ps1`. Review persistent failures by hand. The rules are in [routing.mjs](routing.mjs).
 
-Set `QUALITY_COVERAGE` to an LLVM coverage export JSON from the current checkout to prioritize uncovered region entries. For example, with cargo-llvm-cov installed, run the following.
+The production pipeline can collect coverage automatically before preparing a harness.
+CI runs this lane for `studio_package`; locally choose a package explicitly (the fast
+playcheck lane remains uninstrumented). The collector uses the toolchain's own LLVM
+tools, not a manually merged profile or external model. Install the matching
+component once if needed:
+
+```powershell
+rustup component add llvm-tools-preview
+$env:QUALITY_COVERAGE_PACKAGE = 'studio_package'
+powershell -NoProfile -File tools/heavy.ps1 python tools/quality/production.py
+Remove-Item Env:QUALITY_COVERAGE_PACKAGE
+```
+
+The collector reuses an isolated Cargo target, but generates fresh raw profiles,
+selects test executables from Cargo's JSON, and publishes the export only after a
+passing test run and successful LLVM merge. Preparation uses the new export and
+production writes PQI automatically. A failed measurement stops the requested lane;
+it does not reuse the previous export. Counts are reproducible for deterministic
+tests, not a claim that every test or branch is deterministic. Start with a small
+package; instrumenting the entire Bevy engine requires a separate substantial
+build and is not the default per-playtest cost.
+
+`cargo-llvm-cov` is an alternative maintained wrapper around the same underlying
+instrumentation, useful for HTML reports, filtering and broader coverage options.
+It is not needed for this automated JSON lane and would not replace mutation
+testing or fuzzing. You can still supply an independent current-checkout LLVM
+export through `QUALITY_COVERAGE`:
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo llvm-cov -p studio_package --json --output-path debug_runs/quality/coverage.json
@@ -51,6 +77,54 @@ Without a model, each request writes prompt.txt for the coding agent. Set `QUALI
 
 ## Extended mutation
 
+Inspect the current checkpoint backlog without running a mutation:
+
+```powershell
+node tools/quality/sweep.mjs plan-mutation 12
+```
+
+The complete deterministic queue and per-lane counts are written to
+`debug_runs/quality/sweep/mutation-plan.json`. It prioritizes the three
+existing Studio package contracts, then the remaining Studio files, save/import,
+construction, grid, transport/logistics, economy, and other code. Pending work
+is separate from failed/empty/error checkpoints needing review. The queue
+requires a viable Studio pilot before expanding; missing cargo-mutants blocks
+before a source checkpoint is written. Start with one file:
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo install cargo-mutants --locked
+powershell -NoProfile -File tools/heavy.ps1 node tools/quality/sweep.mjs mutate 1 crates/studio_package/src/bays.rs
+```
+
+Review the first run's measured elapsed time, viable mutants and survivors
+before increasing the batch size. Subsequent production rounds can advance
+the queue automatically with `QUALITY_MUTATION_BATCH=1`. File counts are not
+a runtime guarantee; do not launch all 1,356 at once.
+
+Studio leaf file runs use a separate scratch workspace containing its exact
+crate sources, tests, Cargo lock, linker config and shared limits fixture,
+with copied-file SHA256 provenance. The tool uses one worker and no shuffle;
+it never mutates the canonical checkout. The root engine mutation path still
+requires a readable workspace copy (tracked assets or inaccessible caches can
+block it). Leaf results measure only that package's tests, not the engine.
+
+The Studio queue compares all snapshot input hashes and the synthesized manifest
+before counting a completed checkpoint. Changed tests, source, lock, config or
+fixture requeue the result while retaining its previous measurement. A mutation
+gate failure refreshes PQI without converting the failure into a pass.
+
 Install once with `powershell -NoProfile -File tools/heavy.ps1 cargo install cargo-mutants --locked`. Set `QUALITY_MUTATION_BATCH=1` to advance one full source file per production round. File counts bound scope, not runtime. For a diff run `powershell -NoProfile -File tools/heavy.ps1 node tools/quality/changed.mjs` after staging new files. Set `QUALITY_BASE` to the comparison commit for committed changes. The manual Production quality workflow also offers this diff pass.
 
 Score is caught divided by caught plus missed. Build failures are excluded, timeouts fail, and zero viable mutants never pass. The threshold is 80% or 90% with `QUALITY_INTEGRITY=1` for data-integrity batches. Record survivors and review empty files separately. One worker runs at a time. CI runs the fast production round on push and pull request, then publishes JSON inventories. Check the tooling itself with `node --test tools/quality/quality.test.mjs`.
+
+## Project/Production Quality Index (PQI)
+
+Run `node tools/quality/pqi.mjs` after a quality round; output is `debug_runs/quality/pqi.json`. Supply actual instrumented coverage via `node tools/quality/pqi.mjs --coverage debug_runs/quality/coverage.json`. Test the reporting contract with `node --test tools/quality/pqi.test.mjs`.
+
+PQI distinguishes **registered harnesses / eligible files**, **passing registered harnesses / registered**, **covered / measured LLVM regions**, and **caught / viable measured mutants**. Report measured file fractions alongside coverage and mutation scores. Keep errors, timeouts, unviable mutants, missing results, isolated role probe scores, clone blockers and Python parse skips visible separately. Never turn missing registration or an unmeasured scope into zero coverage or a passing score. The full project score stays unrated until a same-revision evidence scope and composite formula are adopted. Snapshot timestamps are provenance, not a freshness certificate; rerun after source or dependency changes.
+
+PQI's `coverage.llvmReported` additionally records LLVM's own regions, lines,
+functions and branches where available. These totals differ from unique
+uncovered segment locations used by the harness queue. Duplicate per-file
+summaries from overlapping export units are excluded rather than double
+counted; use a merged export. No branch data is reported as unmeasured, not 0%.

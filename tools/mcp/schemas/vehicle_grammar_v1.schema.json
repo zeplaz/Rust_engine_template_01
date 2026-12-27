@@ -57,7 +57,7 @@
     "tracks": { "$ref": "#/$defs/tracks" },
     "implements": {
       "type": "array",
-      "maxItems": 8,
+      "maxItems": 12,
       "items": { "$ref": "#/$defs/implement" },
       "description": "Jointed working parts, parents first. Coordinates are vehicle frame with every implement at angle 0; each turns about Z through its pivot."
     },
@@ -168,6 +168,7 @@
       "properties": {
         "count": { "type": "integer", "minimum": 2, "maximum": 16 },
         "diameter_m": { "type": "number", "exclusiveMinimum": 0 },
+        "middle_fraction": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 },
         "axle_spacing_m": { "type": "number", "exclusiveMinimum": 0 },
         "track_width_m": {
           "type": "number",

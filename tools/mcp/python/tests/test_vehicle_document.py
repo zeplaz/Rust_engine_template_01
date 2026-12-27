@@ -54,7 +54,9 @@ def test_posing_follows_the_game_and_leaves_the_vehicle_alone(garage):
     assert tip(raised, 1, max) > tip(rest, 1, max) + .5
     for posed in (quarter, raised):
         for old, new in zip(rest, posed):
-            if old[3] not in ("turret", "barrel"):
+            if old[3] == vd.IMPLEMENT + "turret_fittings":
+                assert np.array_equal(old[0], new[0]) == (posed is raised)
+            elif old[3] not in ("turret", "barrel"):
                 assert np.array_equal(old[0], new[0])
     assert all(np.array_equal(o[0], n[0]) for o, n in zip(rest, raised) if o[3] == "turret")
     assert json.dumps(doc.value) == before and not doc.dirty
@@ -63,6 +65,8 @@ def test_posing_follows_the_game_and_leaves_the_vehicle_alone(garage):
 def test_a_gun_through_the_hull_is_warned_and_raising_it_clears_the_warning(garage):
     doc = vd.VehicleDocument.open("ifv_01")
     warned = lambda: [p for p in doc.problems() if "passes through the hull" in p.text]
+    assert not warned()
+    doc.set_part("barrel", "center_m", 1.2, 1)
     assert warned() and not warned()[0].blocks
     doc.set_part("barrel", "center_m", 2.4, 1)
     assert not warned()
@@ -152,14 +156,41 @@ def test_lamps_show_at_night_and_follow_their_point(garage):
 def test_a_wheel_seen_from_the_side_is_a_full_disc(garage):
     """No gaps in the face and no lines across it."""
     data = vd.VehicleDocument.open("ural_01").value
-    first = [q for q in vd.mesh(data, "empty") if q[3] == "wheels"][22:44]  # The right front of the first axle.
+    tread = 2 * vd.TYRE_SIDES - 2
+    wheel = tread + 3 * (2 * 8 - 2)
+    first = [q for q in vd.mesh(data, "empty") if q[3] == "wheels"][wheel:wheel + tread]  # The right front of the first axle.
     centre = np.concatenate([q[0] for q in first]).mean(0)
     quads = [(q[0] - centre, *q[1:]) for q in first if q[1] == (0, 0, 1)]
-    assert len(quads) == 5
+    assert len(quads) == vd.TYRE_SIDES // 2 - 1
     # Look straight at the face: right is +X, down is -Y.
     faces = [(np.stack([p[:, 0], -p[:, 1], p[:, 2]], 1).astype(float), (100, 100, 100), part) for p, _n, _c, part in quads]
     pixels, _ = vd.render(faces, (200, 200), (100, 100), 160)
     y, x = np.mgrid[:200, :200] + .5
-    away = np.hypot(x - 100, y - 100) / 160
+    away = np.hypot(x - 100, y - 100) / (160 * data["wheels"]["diameter_m"])
     assert (pixels[..., 3][away < .47] == 255).all() and not pixels[..., 3][away > .51].any()
     assert (pixels[..., 0][away < .45] == 100).all()
+
+
+@pytest.mark.parametrize("family", ["aa_01", "recon_01", "ifv_01", "mbt_01", "spg_01"])
+def test_equipment_round_trip_and_motion(garage, family):
+    from rust_engine_mcp.vehicle_equipment import fit
+    doc = vd.VehicleDocument.open(family)
+    before = vd.to_ron(doc.value)
+    gear = "tracks" if doc.value.get("wheels") else "wheels"
+    assert fit(doc, {"Running gear": "Tracks" if gear == "tracks" else "6 wheels",
+                     "Sensor": "Radar", "Armor": "Reactive", "Barrel": "Long", "Motor": "Turbine"})
+    data = vd.parse(vd.to_ron(doc.value))
+    for rule in data["state_rules"].values():
+        assert set(rule["parts"]) & {"wheels", "tracks"} == {gear}
+    gun = data["barrel"]
+    muzzle = next(s for s in data["sockets"] if s["name"] == "muzzle")
+    assert muzzle["translation_m"][0] == pytest.approx(gun["center_m"][0] + gun["size_m"][0] / 2, abs=.001)
+    if family == "aa_01":
+        assert sum(r["name"].startswith("missile_") for r in data["implements"]) == 4
+    def points(distance):
+        return np.concatenate([q[0] for q in vd.mesh(data, "empty", travel_m=distance) if q[3] == gear])
+    rest = points(0.)
+    assert not np.allclose(rest, points(.12))
+    assert not np.allclose(points(.12), points(-.12))
+    assert rest[:, 1].min() == pytest.approx(data["ground_contact_y"], abs=.001)
+    assert doc.undo() and vd.to_ron(doc.value) == before

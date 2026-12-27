@@ -1,0 +1,68 @@
+{
+  "rows": [
+    {
+      "building": "industrial_fuel_refinery",
+      "bytes": 1799196,
+      "display_name": "Fuel refinery",
+      "equipment_power": 39.0,
+      "equipment_workers": 24,
+      "game_check": "passed",
+      "historical_reference": {
+        "layout_sha256": "1f8dc5b8508957666d130c004e75735c405d4bd8eb2128b85e0525f6e2914ff1",
+        "numeric_reference": {
+          "equipment_power": 39.0,
+          "equipment_workers": 24,
+          "installed_capacity_per_tick": null,
+          "schema": "sim_profile_v1"
+        },
+        "original_lot": [
+          24,
+          20
+        ],
+        "package": "industrial_fuel_refinery.pk7_twin_hc",
+        "profile_sha256": "91e551ff4b7d21b8c5f50f2f0b2932b55b2093519ad8d56c890e1c5b483335ff",
+        "revision": 1
+      },
+      "installed_capacity_per_tick": null,
+      "layout": "historical successor",
+      "lot_bays": [
+        28,
+        24
+      ],
+      "lot_m": [
+        112,
+        96
+      ],
+      "ok": true,
+      "pieces": [
+        "cdu_column",
+        "fired_heater",
+        "hydrocracker",
+        "hydrocracker",
+        "hydrotreater",
+        "sulfur_recovery",
+        "cooling_cells",
+        "crude_tank_floating",
+        "product_tank_pen",
+        "flare_stack"
+      ],
+      "published_power": 79.0,
+      "reference_delta": {
+        "equipment_power": 0.0,
+        "equipment_workers": 0
+      },
+      "role_power": 40,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        6,
+        6
+      ]
+    }
+  ],
+  "schema": "studio_batch_v1",
+  "seed": 1,
+  "variant": "pk7_twin_hc_successor"
+}

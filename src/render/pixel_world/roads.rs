@@ -254,6 +254,8 @@ type TruckLookKey = (String, VehicleMeshState, DamageLook);
 
 #[derive(Default)]
 pub(crate) struct TruckLayerState {
+    // Last visible pose only. Never infer travel after culling or a depot visit.
+    rolling: HashMap<Entity, (Vec2, Vec2, f32, f32)>,
     /// One draw entity per look (U-2), kept while no truck has that look.
     buckets: HashMap<TruckLookKey, TruckBucketGpu>,
     /// Vehicle meshes with their lost parts shown, made once. Only looks that change the shape are
@@ -424,19 +426,34 @@ fn stamp_vehicle_voxel(
     base_h: f32,
     tm: f32,
     upm: f32,
+    travel: (f32, f32),
 ) {
     let inv = 1.0 / tm.max(1e-3);
     let forward = heading.normalize_or_zero();
     let right = Vec2::new(forward.y, -forward.x);
     let base = buf.positions.len() as u32;
+    let mut wheels = mesh.groups.iter().filter_map(|g| {
+        if !matches!(g.part, crate::presentation::MovingPart::Wheel { .. }) { return None; }
+        let radius = (g.pivot.y - mesh.ground_contact_y).max(0.01);
+        let roll = -(travel.0 - g.pivot.z * travel.1) / radius;
+        Some((g, Quat::from_rotation_z(roll)))
+    });
+    let mut wheel = wheels.next();
     for (i, pos) in mesh.positions.iter().enumerate() {
+        if wheel.is_some_and(|(g, _)| i >= g.vertices.end) { wheel = wheels.next(); }
+        let mut pos = Vec3::from_array(*pos);
+        let mut normal = Vec3::from_array(mesh.normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]));
+        if let Some((g, rotation)) = wheel.filter(|(g, _)| g.vertices.contains(&i)) {
+            pos = g.pivot + rotation * (pos - g.pivot);
+            normal = rotation * normal;
+        }
         let lx = pos[0];
         let ly = pos[1];
         let lz = pos[2];
         let tile = tile_xz + forward * (lx * inv) + right * (lz * inv);
         let h = base_h + (ly - mesh.ground_contact_y) * upm;
         buf.positions.push(p3(tile.x, tile.y, h).to_array());
-        let n = mesh.normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]);
+        let n = normal;
         // Rotate Y-up local normal into world (x right-handed with z = -tile_y).
         let n_tile = forward * n[0] + right * n[2];
         let n_w = Vec3::new(n_tile.x, n[1], -n_tile.y).normalize_or_zero();
@@ -524,7 +541,7 @@ fn upload_truck_bucket(
     bucket: &mut TruckBucketGpu,
     buf: MeshBuf,
 ) {
-    let q = |v: f32| (v * 16.0).round() as i64 as u64;
+    let q = |v: f32| (v * 1024.0).round() as i64 as u64;
     let mut key = mix64(buf.positions.len() as u64);
     for p in buf.positions.iter().step_by(8.max(1)) {
         key = mix64(key ^ q(p[0]) ^ q(p[1]) << 20 ^ q(p[2]) << 40);
@@ -582,6 +599,7 @@ pub(crate) fn sync_pixel_world_trucks(
     mut commands: Commands,
     ctx: PixelWorldTruckCtx,
     trucks: Query<(
+        Entity,
         &Transform,
         &TruckPresentation,
         Option<&TruckVoxelDraw>,
@@ -594,6 +612,7 @@ pub(crate) fn sync_pixel_world_trucks(
     mut state: Local<TruckLayerState>,
 ) {
     if !pixel_world_on(&ctx.mode, &ctx.cam, &ctx.field) {
+        state.rolling.clear();
         for b in state.buckets.values_mut() {
             if let Some(e) = b.entity {
                 commands.entity(e).try_insert(Visibility::Hidden);
@@ -616,6 +635,8 @@ pub(crate) fn sync_pixel_world_trucks(
     if ctx.catalog.is_changed() {
         state.damaged.clear();
     }
+    let previous = std::mem::take(&mut state.rolling);
+    let state = &mut *state;
     let damaged = &mut state.damaged;
     let mut greybox = MeshBuf::default();
     let colours = [
@@ -624,7 +645,7 @@ pub(crate) fn sync_pixel_world_trucks(
         (shade([0.45, 0.40, 0.34], 1.0, 1.0), shade([0.30, 0.27, 0.23], 1.0, 1.0)),
     ];
 
-    for (t, tp, voxel, wp, kin, parked) in &trucks {
+    for (entity, t, tp, voxel, wp, kin, parked) in &trucks {
         let pos = t.translation.truncate() / tm;
         if !cull.contains_point(pos) {
             continue;
@@ -645,6 +666,18 @@ pub(crate) fn sync_pixel_world_trucks(
         let mesh_state = voxel.map(|v| v.state).unwrap_or(VehicleMeshState::Empty);
 
         let damage = voxel.map(|v| v.damage).unwrap_or_default();
+        let mut travel = (0., 0.);
+        if tp.wagons == 0 && mesh_state != VehicleMeshState::Wreck {
+            if let Some(&(last, facing, meters, turn)) = previous.get(&entity) {
+                travel = (meters, turn);
+                let delta = pos - last;
+                if parked.is_none() && delta.length_squared() < 4. && delta.length_squared() > 0. {
+                    travel.0 += delta.dot((dir + facing).normalize_or_zero()) * tm;
+                    travel.1 += dir.perp_dot(facing).atan2(dir.dot(facing));
+                }
+            }
+            state.rolling.insert(entity, (pos, dir, travel.0, travel.1));
+        }
 
         let mut place = |family: &str, state: VehicleMeshState, damage: DamageLook, p: Vec2, heading: Vec2, along: Option<Vec2>, grey_idx: u8, half_len: f32, tall: f32| {
             let (base_h, gradient) = ctx
@@ -656,7 +689,7 @@ pub(crate) fn sync_pixel_world_trucks(
                 let mesh = if key.2.any() { damaged_mesh(damaged, mesh, &key) } else { mesh };
                 let buf = buckets.entry(key).or_default();
                 let from = buf.positions.len();
-                stamp_vehicle_voxel(buf, mesh, p, heading, base_h, tm, upm);
+                stamp_vehicle_voxel(buf, mesh, p, heading, base_h, tm, upm, travel);
                 tilt_with_road(buf, from, p, gradient);
             } else {
                 let (top, side) = colours[usize::from(grey_idx)];
@@ -884,6 +917,7 @@ mod tests {
     fn vehicle(seed: u64) -> VehicleVoxelMesh {
         VehicleVoxelMesh {
             family_id: "t".into(),
+            tracks: None,
             state: VehicleMeshState::Empty,
             seed,
             positions: vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 0.0, 2.0]],
@@ -918,7 +952,7 @@ mod tests {
         let mut meshes = Assets::<Mesh>::default();
         let mut known: HashMap<TruckLookKey, TruckBucketGpu> = HashMap::new();
         let mut buf = MeshBuf::default();
-        stamp_vehicle_voxel(&mut buf, &vehicle(1), Vec2::new(5.0, 5.0), Vec2::X, 0.0, 16.0, 1.0 / 16.0);
+        stamp_vehicle_voxel(&mut buf, &vehicle(1), Vec2::new(5.0, 5.0), Vec2::X, 0.0, 16.0, 1.0 / 16.0, (0., 0.));
         let bucket = known.entry(key.clone()).or_default();
         upload_truck_bucket(&mut world.commands(), &mut meshes, Handle::default(), bucket, buf);
         world.flush();
@@ -939,9 +973,36 @@ mod tests {
     }
 
     #[test]
+    fn truck_wheels_rotate_in_the_road_bucket_without_moving_the_cab() {
+        use crate::presentation::vehicle_grammar::load_vehicle_grammar_registry;
+        use crate::presentation::vehicle_voxel_mesher::bake_vehicle_voxel_meshes;
+        let catalog = bake_vehicle_voxel_meshes(&load_vehicle_grammar_registry());
+        for (id, count) in [("ural_01", 6), ("civ_truck_01", 4)] {
+            let mesh = catalog.get(id, VehicleMeshState::Empty).unwrap();
+            let stamp = |distance| {
+                let mut buf = MeshBuf::default();
+                stamp_vehicle_voxel(&mut buf, mesh, Vec2::ZERO, Vec2::X, 0., 1., 1., (distance, 0.));
+                buf.positions
+            };
+            let rest = stamp(0.);
+            let rolled = stamp(0.31);
+            let wheels: Vec<_> = mesh.groups.iter().filter(|g| matches!(g.part, crate::presentation::MovingPart::Wheel { .. })).collect();
+            assert_eq!(wheels.len(), count);
+            assert_eq!(rest[0], rolled[0]);
+            for g in wheels {
+                let i = g.vertices.start;
+                let r = g.pivot.y - mesh.ground_contact_y;
+                let expected = g.pivot + Quat::from_rotation_z(-0.31 / r) * (Vec3::from(rest[i]) - g.pivot);
+                assert!(expected.distance(Vec3::from(rolled[i])) < 1e-5);
+            }
+        }
+    }
+
+    #[test]
     fn stamp_vehicle_voxel_places_ground_contact_on_base() {
         let mesh = VehicleVoxelMesh {
             family_id: "t".into(),
+            tracks: None,
             state: VehicleMeshState::Empty,
             seed: 1,
             positions: vec![[0.0, 1.0, 0.0], [2.0, 1.0, 0.0], [2.0, 1.0, 2.0]],
@@ -954,7 +1015,7 @@ mod tests {
             mesh_hash: 0,
         };
         let mut buf = MeshBuf::default();
-        stamp_vehicle_voxel(&mut buf, &mesh, Vec2::new(10.0, 20.0), Vec2::X, 5.0, 16.0, 1.0 / 16.0);
+        stamp_vehicle_voxel(&mut buf, &mesh, Vec2::new(10.0, 20.0), Vec2::X, 5.0, 16.0, 1.0 / 16.0, (0., 0.));
         assert_eq!(buf.indices, vec![0, 1, 2]);
         // Ground contact y → height 5.0; +2 m along heading → +2/16 tiles in x.
         assert!((buf.positions[0][1] - 5.0).abs() < 1e-4);
@@ -966,6 +1027,7 @@ mod tests {
         // A 3 m tall box must stand 3 m in display units (3/16 tile), not 3 tiles.
         let mesh = VehicleVoxelMesh {
             family_id: "t".into(),
+            tracks: None,
             state: VehicleMeshState::Empty,
             seed: 1,
             positions: vec![[0.0, 0.0, 0.0], [8.0, 0.0, 0.0], [8.0, 3.0, 2.5]],
@@ -978,7 +1040,7 @@ mod tests {
             mesh_hash: 0,
         };
         let mut buf = MeshBuf::default();
-        stamp_vehicle_voxel(&mut buf, &mesh, Vec2::ZERO, Vec2::X, 1.0, 16.0, 1.0 / 16.0);
+        stamp_vehicle_voxel(&mut buf, &mesh, Vec2::ZERO, Vec2::X, 1.0, 16.0, 1.0 / 16.0, (0., 0.));
         let top = buf.positions.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
         assert!((top - (1.0 + 3.0 / 16.0)).abs() < 1e-4, "top {top}");
         // Length 8 m → 0.5 tile: height stays well under length, like a truck.

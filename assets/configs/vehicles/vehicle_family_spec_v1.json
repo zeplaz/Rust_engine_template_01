@@ -201,9 +201,9 @@
       "bake": {
         "source": "vehicle_grammar_v1",
         "grammar": "assets/configs/vehicles/grammar/mbt_01.ron",
-        "grammar_sha256": "e2f01cd9f579cc7570b0dce095edce8ed993ba4d751708942e80cb290c9273e7",
+        "grammar_sha256": "73e097718a04b1b3604e479bda381b38740ca3850bfeaf62b5cbd52803a719fc",
         "seed": 12001,
-        "size_vs_grammar": 1.0
+        "size_vs_grammar": 0.947
       },
       "sheets": [
         {
@@ -211,7 +211,7 @@
           "load": "empty",
           "lighting": "midday",
           "path": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_hull_midday.png",
-          "sha256": "fb69d3f1777ee027d9ea9d107f6c6c29c4ae10698d9136d1bde360a6bf5ee003",
+          "sha256": "6678063ff4c793e4337bff2d37bf9d83f95ce0e72859318bb7894fe9e9436cf0",
           "status": "baked",
           "engine_catalog": true
         },
@@ -220,7 +220,7 @@
           "load": "empty",
           "lighting": "night",
           "path": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_hull_night.png",
-          "sha256": "39889aa55e367278847b2b3b98f87acc95a5438d56917b223d8a6b246c042ba4",
+          "sha256": "4c5cf2f2a256568c4eacba8b6b20898a8e483577c0ac82a3c665f442f44d13c7",
           "status": "baked",
           "engine_catalog": true
         }
@@ -246,17 +246,17 @@
           "cell_order": "row_major",
           "unused_cells": []
         },
-        "forward": 0.00877,
+        "forward": -0.02491,
         "sheets": [
           {
             "lighting": "midday",
             "path": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_turret_midday.png",
-            "sha256": "2cb6cf28776eaf4f76e6e0a2e67c9e33ac75b32dfe72ede208279ff8796b5eff"
+            "sha256": "473e5351cddf5808a43eef87241fd1771dece5f233729f0d077c4848cacec9c1"
           },
           {
             "lighting": "night",
             "path": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_turret_night.png",
-            "sha256": "f55164dd962593493cb2a5b4334865e8ec79f912d595c1aa35f4bccdfe6d466d"
+            "sha256": "caad32f2619dae2c5c63572c662e963ac03888ae15d7ee66dfaf923ee6c5e787"
           }
         ]
       }
@@ -278,7 +278,7 @@
       "bake": {
         "source": "vehicle_grammar_v1",
         "grammar": "assets/configs/vehicles/grammar/ifv_01.ron",
-        "grammar_sha256": "0569ca888da911e5d6ae3587fec6a8ae63eb6174627e908f712fc7dc851c99b0",
+        "grammar_sha256": "d8c40f962ee93ab1a1a31fd84b1fc8b41e62cc8cb35530f90cdcd53fe2cd5df1",
         "seed": 12002,
         "size_vs_grammar": 1.0
       },
@@ -288,7 +288,7 @@
           "load": "empty",
           "lighting": "midday",
           "path": "assets/textures/vehicles/ifv_01/tile_map_ifv_01_hull_midday.png",
-          "sha256": "e84f38824def969b87572966964f50f2c104edefba063da74a79d6cc8043b254",
+          "sha256": "e16b7e57b071c693c370654a3232c78b45513fb350d4e3ff2c4e5c62d8c4568d",
           "status": "baked",
           "engine_catalog": true
         },
@@ -297,7 +297,7 @@
           "load": "empty",
           "lighting": "night",
           "path": "assets/textures/vehicles/ifv_01/tile_map_ifv_01_hull_night.png",
-          "sha256": "5d9af74e07943691f5c7fef2770acd5ba6d76eae8ebe0a0e9821e82de477ae04",
+          "sha256": "16ac6f309d50df0c466ba2c89930e46416c4042172e6a18d770557294be8c0d0",
           "status": "baked",
           "engine_catalog": true
         }
@@ -323,17 +323,17 @@
           "cell_order": "row_major",
           "unused_cells": []
         },
-        "forward": 0.0119,
+        "forward": 0.03571,
         "sheets": [
           {
             "lighting": "midday",
             "path": "assets/textures/vehicles/ifv_01/tile_map_ifv_01_turret_midday.png",
-            "sha256": "0be8f61cef7aae0f4e833b4b871a957f5ab27cd4a4326bc41b3e01fbc0e2b2cd"
+            "sha256": "f299532b404929f35bc12e65a40b3ac8aa883e5ad67c191fd79cfb0eb731770b"
           },
           {
             "lighting": "night",
             "path": "assets/textures/vehicles/ifv_01/tile_map_ifv_01_turret_night.png",
-            "sha256": "809fda336bb19cc83321d872f51cee178a3f880db63667ee9fdaf821c3dd2941"
+            "sha256": "28cea9c5494a30b070ba9bbb36d85a0415805437e1c74fde444965bbc66582c4"
           }
         ]
       }
@@ -355,9 +355,9 @@
       "bake": {
         "source": "vehicle_grammar_v1",
         "grammar": "assets/configs/vehicles/grammar/spg_01.ron",
-        "grammar_sha256": "7042dd486c3015d37d90a85ac6d597c272ee27370368720b92d363d05394c7f9",
+        "grammar_sha256": "5624e2db2e7210a5e313cb1e60b4d8ad46a81a8f5c06177497b274d6aeb327eb",
         "seed": 12003,
-        "size_vs_grammar": 0.928
+        "size_vs_grammar": 0.76
       },
       "sheets": [
         {
@@ -365,7 +365,7 @@
           "load": "empty",
           "lighting": "midday",
           "path": "assets/textures/vehicles/spg_01/tile_map_spg_01_hull_midday.png",
-          "sha256": "6d5cfef93eb7f00faa2b356881eae0832d58917d2b902200a275b1497077a34c",
+          "sha256": "78e5432dfafe58c1b18b203dc97a079a8e4eee91ffcc6d476e59422d022b81fe",
           "status": "baked",
           "engine_catalog": true
         },
@@ -374,7 +374,7 @@
           "load": "empty",
           "lighting": "night",
           "path": "assets/textures/vehicles/spg_01/tile_map_spg_01_hull_night.png",
-          "sha256": "b6ad80320bbf190a899e43147c71c3bd72fb34603c99973e8727412b0278a185",
+          "sha256": "b394d450942fbd7d79d8ed1c9ddb05cfaacd241e7f572344404860eb562fc395",
           "status": "baked",
           "engine_catalog": true
         }
@@ -400,17 +400,17 @@
           "cell_order": "row_major",
           "unused_cells": []
         },
-        "forward": 0.01031,
+        "forward": -0.05068,
         "sheets": [
           {
             "lighting": "midday",
             "path": "assets/textures/vehicles/spg_01/tile_map_spg_01_turret_midday.png",
-            "sha256": "291c163cc19681b817e6af1dbec6982834faf4f5f1d0e71ff93e47aab02c651e"
+            "sha256": "56ae11094a98825fafd61846f746a8c3979c0479d2fb63e338a08f2b494215e4"
           },
           {
             "lighting": "night",
             "path": "assets/textures/vehicles/spg_01/tile_map_spg_01_turret_night.png",
-            "sha256": "cf21d243302b66737309b1d10e124b03e3314ea06341ca388b18960ad4f911fc"
+            "sha256": "68b1dc77887976f85bf766036045e7ff8fd4d4f35f9506021e28e8d85050fb71"
           }
         ]
       }
@@ -432,9 +432,9 @@
       "bake": {
         "source": "vehicle_grammar_v1",
         "grammar": "assets/configs/vehicles/grammar/aa_01.ron",
-        "grammar_sha256": "5966aad299da12ef7f1ea07597633dbcab94956ec4a1ffbab452453d70a27045",
+        "grammar_sha256": "da720435f5e983d63d8b6ab8a2797f3f6adc8c9daab66e54a04b208a4c1846d2",
         "seed": 12004,
-        "size_vs_grammar": 1.0
+        "size_vs_grammar": 0.952
       },
       "sheets": [
         {
@@ -442,7 +442,7 @@
           "load": "empty",
           "lighting": "midday",
           "path": "assets/textures/vehicles/aa_01/tile_map_aa_01_hull_midday.png",
-          "sha256": "c9f9f93f7c34a456a07157d5ac330ca950e33192dd788abda750f60a52e2069c",
+          "sha256": "4085d2664dada21ca19955f5bcbdd9e56891802400c66a975f566e565b6064b9",
           "status": "baked",
           "engine_catalog": true
         },
@@ -451,7 +451,7 @@
           "load": "empty",
           "lighting": "night",
           "path": "assets/textures/vehicles/aa_01/tile_map_aa_01_hull_night.png",
-          "sha256": "f84948066b2065d8ef6f48ca4285daae89504a35c63e5037beaec6700d4eadf2",
+          "sha256": "bcdb4a5b5b2ad4e33452eae8557f1c33d1302bb85657f33b69696d778de7665e",
           "status": "baked",
           "engine_catalog": true
         }
@@ -477,17 +477,17 @@
           "cell_order": "row_major",
           "unused_cells": []
         },
-        "forward": 0.01225,
+        "forward": -0.04665,
         "sheets": [
           {
             "lighting": "midday",
             "path": "assets/textures/vehicles/aa_01/tile_map_aa_01_turret_midday.png",
-            "sha256": "9713e951b2322c17f2a17cd8be65f60a1354b1304b1f1ea269e5e1ecdffa0c1a"
+            "sha256": "1475947252305e2c557dad5230009c00d8ce5d65b58ca412452e1512bd6f3034"
           },
           {
             "lighting": "night",
             "path": "assets/textures/vehicles/aa_01/tile_map_aa_01_turret_night.png",
-            "sha256": "a11adbf63003ea743ec1c01783d3d78613e585eb72c5bb8f90ad2e24d01d92f1"
+            "sha256": "f1ff072917b856e4e6948d187b1f3130ad748bf4fdfa86d122ec9b59b071aef1"
           }
         ]
       }
@@ -509,7 +509,7 @@
       "bake": {
         "source": "vehicle_grammar_v1",
         "grammar": "assets/configs/vehicles/grammar/recon_01.ron",
-        "grammar_sha256": "85952aca965ef2f0309ed2da0013aeae0c7427b4129ffe0956f36bbd2ac3dd7e",
+        "grammar_sha256": "dc331c8d89f46dd20b3e128bde138e23c8f61d432406a19b3211623dc48a87f6",
         "seed": 12005,
         "size_vs_grammar": 1.0
       },
@@ -519,7 +519,7 @@
           "load": "empty",
           "lighting": "midday",
           "path": "assets/textures/vehicles/recon_01/tile_map_recon_01_hull_midday.png",
-          "sha256": "1c38d0af10b1fda55723b4d9ba24a0b9b9b6f0897f0a750a0e6aa42374605a88",
+          "sha256": "c63829b157ba8817a5785c544e4dcf86bcac69f38fb1f366abe71cc3d37f1b14",
           "status": "baked",
           "engine_catalog": true
         },
@@ -528,7 +528,7 @@
           "load": "empty",
           "lighting": "night",
           "path": "assets/textures/vehicles/recon_01/tile_map_recon_01_hull_night.png",
-          "sha256": "e66f862775fc490534a73993a24269239ce1aa71036c1b77edc935d65b4571dc",
+          "sha256": "d6d4ea5c636a7811080e7889f44f211ed1a6bae9ef8d640986f52d39f9dfbcf2",
           "status": "baked",
           "engine_catalog": true
         }
@@ -559,12 +559,12 @@
           {
             "lighting": "midday",
             "path": "assets/textures/vehicles/recon_01/tile_map_recon_01_turret_midday.png",
-            "sha256": "6109cf36ff8da4041766c9579217ce932bbf20b4e11e9948e919379958cd8684"
+            "sha256": "0c1b784c756138ff5b9c925713c73167ab02e47613b863dccd303ea01f1f9108"
           },
           {
             "lighting": "night",
             "path": "assets/textures/vehicles/recon_01/tile_map_recon_01_turret_night.png",
-            "sha256": "bb15bad863eb47c67b21febcf1e3b5bb58058c388d47360a4ab11239cf40f149"
+            "sha256": "6adb5f14464b77a9abfaa6ee49ca576e2af1bf932db88cb41151eeb9cc352756"
           }
         ]
       }

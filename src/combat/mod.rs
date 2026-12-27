@@ -271,6 +271,7 @@ impl Plugin for CombatPlugin {
         // A load replaces formations before anything reads them this frame, and before strike tasks
         // are put back, so no command lands on a formation that is being removed.
         app.init_resource::<FormationRoster>()
+            .init_resource::<formation::RefitOrders>()
             .init_resource::<FormationLoadQueue>()
             .add_systems(
                 Update,
@@ -360,6 +361,7 @@ impl Plugin for CombatPlugin {
         .add_systems(
             Update,
             (
+                formation::apply_refits,
                 combat_resolve_system,
                 present_combat_events_system,
                 formation_parts_system,

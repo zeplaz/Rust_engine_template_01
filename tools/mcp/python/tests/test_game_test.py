@@ -36,6 +36,10 @@ def test_engine_constants_match_the_rust():
     assert "if !studio.is_active()" in harness
     plot = (repo_root()/"src/scenario/studio_plot.rs").read_text(encoding="utf-8")
     assert f"pub const PLOT_SIDE: u32 = {gt.PLOT_SIDE};" in plot
+    assert f"pub const PLOT_SIDE_MAX: u32 = {gt.PLOT_SIDE_MAX};" in plot
+    # The pad grows for large designs by the same rule on both sides (studio_plot::pad_side_for).
+    assert [gt.pad_side(t) for t in ((2, 2), (18, 12), (54, 29), (63, 40), (75, 35), (400, 400))] == [64, 64, 128, 160, 160, 256]
+    assert all(len(gt.plot_slots(t)) == 6 for t in ((54, 29), (63, 40), (75, 35), (23, 15)))
     assert f'pub const STUDIO_PLOT_ENV: &str = "{gt.PLOT_ENV}";' in plot
     launch = (repo_root()/"src/engine/launch_args.rs").read_text(encoding="utf-8")
     assert f'"{gt.SCENE}" | "studio_plot"' in launch
@@ -197,7 +201,9 @@ def test_plot_rows_and_framing_match_the_engine():
     assert f"const FEED_MARGIN_TILES: u32 = {gt.FEED_MARGIN_TILES};" in plot
     assert gt.plot_slots((2, 2)) == [(26, 28), (31, 28), (36, 28), (26, 33), (31, 33), (36, 33)]
     assert gt.plot_slots((30, 4)) == [(0, 23), (0, 30), (0, 37), (33, 23), (33, 30), (33, 37)]
-    assert gt.plot_slots((40, 30)) == [(12, 17)] and gt.plot_slots((70, 4)) == []
+    # On the small pad these fit once or not at all; the pad now grows to hold both rows.
+    assert gt.plot_slots((40, 30), gt.PLOT_SIDE) == [(12, 17)] and gt.plot_slots((70, 4), gt.PLOT_SIDE) == []
+    assert len(gt.plot_slots((40, 30))) == 6 and len(gt.plot_slots((70, 4))) == 6
     camera = (repo_root()/"src/render/pixel_world/camera.rs").read_text(encoding="utf-8")
     assert f"PIXEL_WORLD_ZOOM_RANGE: (f32, f32) = ({gt.ZOOM_RANGE[0]}, {gt.ZOOM_RANGE[1]:.1f});" in camera
     focus = gt.capture_focus(Study(shape="Block", width=8, depth=8, floors=3))
@@ -390,3 +396,32 @@ def test_refinery_outage_study_exports_the_hydrocracker_ids_and_matches_the_scen
     assert "initial_sites" not in scenario.replace("no initial_sites", "")
     for iid in ("eq011", "eq012"):
         assert f'catalog_id: "industrial_fuel_refinery", instance_id: "{iid}"' in scenario
+
+
+@pytest.mark.parametrize("raw, status", [(None, gt.NOT_IN_DUMP), (3, gt.READS), (2, gt.ERROR)])
+def test_wide_plot_uses_pre_lod_height_evidence(tmp_path, raw, status):
+    expected = dict(columns=2, floors_max=3, floors_sum=4)
+    pres = dict(massing_columns=dict(max=2), massing_floors_max=dict(max=1),
+                massing_studio_override=dict(max=1), pixel_px_per_tile=5.3)
+    if raw is not None:
+        pres.update(massing_source_columns=dict(max=2), massing_source_floors_max=dict(max=raw),
+                    massing_source_floors_sum=dict(max=raw+1))
+    results, _ = gt.dump_findings(dict(presentation=pres), expected, tmp_path)
+    assert next(f for f in results if f['name']=='Height')['status'] == status
+
+
+def test_plot_power_no_lamp_is_not_truncated():
+    assert gt.plot_diagnostics("INFO studio_plot: slot served: PowerLightState=no lamp")['power'] == {'served':'no lamp'}
+
+
+def test_grid_startup_reports_zero_offer_shed_and_producer_dispatch_separately():
+    log = ("INFO studio_plot: slot brownout: grid readiness=VariableZeroOffer producer=false "
+           "available_mw=0.000000 demand_mw=12.000000 served_mw=0.000000 dispatched_mw=0.000000 shed=false\n"
+           "INFO studio_plot: slot served: grid readiness=Available producer=true "
+           "available_mw=30.000000 demand_mw=12.000000 served_mw=12.000000 dispatched_mw=12.000000 shed=false")
+    parsed = gt.plot_diagnostics(log)["grid"]
+    assert gt.grid_finding("brownout", parsed["brownout"])["status"] == gt.PARTLY
+    assert gt.grid_finding("served", parsed["served"])["status"] == gt.READS
+    assert gt.grid_finding("served", dict(parsed["served"], dispatched_mw=0))["status"] == gt.PARTLY
+    assert "load shed" in gt.grid_finding("served", dict(parsed["served"], shed=True))["detail"]
+    assert gt.grid_finding("brownout", dict(parsed["served"], producer=False))["status"] == gt.PARTLY
