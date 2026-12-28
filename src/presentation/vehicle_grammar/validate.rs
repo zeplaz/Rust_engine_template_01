@@ -59,9 +59,9 @@ pub fn validate_vehicle_grammar(grammar: &VehicleGrammar) -> Result<(), String> 
             return Err("middle_fraction must be between zero and one".into());
         }
     }
-    if grammar.schema_version != 1 {
+    if grammar.schema_version != 1 && grammar.schema_version != 2 {
         return Err(format!(
-            "schema_version must be 1, got {}",
+            "schema_version must be 1 or 2, got {}",
             grammar.schema_version
         ));
     }

@@ -52,6 +52,7 @@ mod roads;
 mod selection_halo;
 mod terrain;
 mod tree_growth;
+pub(crate) mod tree_gpu;
 mod water_gpu;
 pub(crate) use water_gpu::{
     probe_water_sheet, PixelWorldGpuWater, PixelWorldWaterBed, PixelWorldWaterSheet,
@@ -158,6 +159,7 @@ pub struct PixelWorldViewPlugin;
 impl Plugin for PixelWorldViewPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(PixelWorldCulling::from_env());
+        crate::render::pipelines::gpu_pixel_world_trees::register_pixel_world_tree_gpu(app);
         app.init_resource::<layers::PixelWorldSitePickBoxes>();
         app.init_resource::<roads::PixelWorldRoadSurface>();
         app.insert_resource(equipment_kits::EquipmentKitBook::load_default());

@@ -1,0 +1,44 @@
+// PLAN-ENGINEERING-QUALITY-FLOWS-v1 doctrine table (PROD-CONFIG).
+// Loaded by `src/research/engineering.rs`; the compiled-in copy is the default.
+(
+    schema_version: 1,
+    table_id: "engineering_doctrine_v1",
+    // Design points earned per sim step from labs at capacity rate 1.0.
+    dp_lab_income_per_step: 0.35,
+    // Base DP from producing one unit (before diminishing returns).
+    dp_per_unit_base: 0.85,
+    // DP from one field-usage / failure feedback event.
+    dp_field_feedback: 0.55,
+    // Cost in DP to raise one aspect by `aspect_step`.
+    dp_aspect_step_cost: 2.0,
+    aspect_step: 0.05,
+    // Learning from volume: ln(1 + units) * this.
+    learn_rate: 0.04,
+    // Throughput line-count curve: sqrt(lines) * scale + bias.
+    line_sqrt_scale: 0.35,
+    line_bias: 0.65,
+    // Retool while a doctrine change is cooling.
+    retool_cost_time_mul: 1.25,
+    retool_quality_penalty: 0.08,
+    // Aspect weights in `recipe_from_design`.
+    opt_cost: 0.25,
+    opt_time: 0.2,
+    learn_throughput: 0.5,
+    std_throughput: 0.25,
+    quality_aspect: 0.35,
+    adapt_quality: 0.1,
+    learn_quality: 0.15,
+    std_variance: 0.6,
+    quality_fail: 0.35,
+    std_fail: 0.25,
+    adapt_fail: 0.15,
+    failure_bias: 0.35,
+    spare_aspect: 0.4,
+    std_spare: 0.25,
+    iterate_spare_penalty: 0.12,
+    doctrines: [
+        (doctrine: Prototype, cost: 1.45, time: 1.55, throughput: 0.45, quality: 0.62, variance: 0.22, failure: 0.22, spares: 0.18),
+        (doctrine: Iterate, cost: 1.2, time: 1.25, throughput: 0.75, quality: 0.58, variance: 0.18, failure: 0.18, spares: 0.28),
+        (doctrine: Mass, cost: 0.85, time: 0.8, throughput: 1.15, quality: 0.52, variance: 0.08, failure: 0.1, spares: 0.55),
+    ],
+)

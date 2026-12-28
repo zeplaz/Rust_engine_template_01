@@ -4,12 +4,20 @@
 //! and [`EngineeringFrame`]; UI enqueues cmds only.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 
 use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
 
 use crate::systems::sim_control::SimStepClock;
 
 use super::{ResearchCapacityBook, ResearchSystemSet};
+
+/// Repo-relative path of the doctrine table.
+pub const ENGINEERING_DOCTRINE_RON: &str = "assets/configs/research/engineering_doctrine_v1.ron";
+const EMBEDDED_ENGINEERING_DOCTRINE: &str =
+    include_str!("../../assets/configs/research/engineering_doctrine_v1.ron");
 
 /// Design points earned per sim step from labs at capacity rate 1.0 (split by flow weights).
 pub const DP_LAB_INCOME_PER_STEP: f32 = 0.35;
@@ -20,6 +28,173 @@ pub const DP_FIELD_FEEDBACK: f32 = 0.55;
 /// Cost in DP to raise one aspect by 0.05.
 pub const DP_ASPECT_STEP_COST: f32 = 2.0;
 pub const ASPECT_STEP: f32 = 0.05;
+
+/// Seven base figures of one doctrine.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DoctrineBase {
+    pub doctrine: ProductionDoctrine,
+    pub cost: f32,
+    pub time: f32,
+    pub throughput: f32,
+    pub quality: f32,
+    pub variance: f32,
+    pub failure: f32,
+    pub spares: f32,
+}
+
+/// Figures `recipe_from_design` and the design-point ledger read. Clamps stay in code.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EngineeringDoctrineTable {
+    pub schema_version: u32,
+    pub table_id: String,
+    #[serde(default = "default_dp_lab")]
+    pub dp_lab_income_per_step: f32,
+    #[serde(default = "default_dp_unit")]
+    pub dp_per_unit_base: f32,
+    #[serde(default = "default_dp_field")]
+    pub dp_field_feedback: f32,
+    #[serde(default = "default_dp_step_cost")]
+    pub dp_aspect_step_cost: f32,
+    #[serde(default = "default_aspect_step")]
+    pub aspect_step: f32,
+    #[serde(default = "default_learn_rate")]
+    pub learn_rate: f32,
+    #[serde(default = "default_line_sqrt")]
+    pub line_sqrt_scale: f32,
+    #[serde(default = "default_line_bias")]
+    pub line_bias: f32,
+    #[serde(default = "default_retool_mul")]
+    pub retool_cost_time_mul: f32,
+    #[serde(default = "default_retool_quality")]
+    pub retool_quality_penalty: f32,
+    #[serde(default = "default_opt_cost")]
+    pub opt_cost: f32,
+    #[serde(default = "default_opt_time")]
+    pub opt_time: f32,
+    #[serde(default = "default_learn_thru")]
+    pub learn_throughput: f32,
+    #[serde(default = "default_std_thru")]
+    pub std_throughput: f32,
+    #[serde(default = "default_quality_aspect")]
+    pub quality_aspect: f32,
+    #[serde(default = "default_adapt_quality")]
+    pub adapt_quality: f32,
+    #[serde(default = "default_learn_quality")]
+    pub learn_quality: f32,
+    #[serde(default = "default_std_variance")]
+    pub std_variance: f32,
+    #[serde(default = "default_quality_fail")]
+    pub quality_fail: f32,
+    #[serde(default = "default_std_fail")]
+    pub std_fail: f32,
+    #[serde(default = "default_adapt_fail")]
+    pub adapt_fail: f32,
+    #[serde(default = "default_failure_bias")]
+    pub failure_bias: f32,
+    #[serde(default = "default_spare_aspect")]
+    pub spare_aspect: f32,
+    #[serde(default = "default_std_spare")]
+    pub std_spare: f32,
+    #[serde(default = "default_iterate_spare")]
+    pub iterate_spare_penalty: f32,
+    #[serde(default = "default_doctrines")]
+    pub doctrines: Vec<DoctrineBase>,
+}
+
+fn default_dp_lab() -> f32 { 0.35 }
+fn default_dp_unit() -> f32 { 0.85 }
+fn default_dp_field() -> f32 { 0.55 }
+fn default_dp_step_cost() -> f32 { 2.0 }
+fn default_aspect_step() -> f32 { 0.05 }
+fn default_learn_rate() -> f32 { 0.04 }
+fn default_line_sqrt() -> f32 { 0.35 }
+fn default_line_bias() -> f32 { 0.65 }
+fn default_retool_mul() -> f32 { 1.25 }
+fn default_retool_quality() -> f32 { 0.08 }
+fn default_opt_cost() -> f32 { 0.25 }
+fn default_opt_time() -> f32 { 0.2 }
+fn default_learn_thru() -> f32 { 0.5 }
+fn default_std_thru() -> f32 { 0.25 }
+fn default_quality_aspect() -> f32 { 0.35 }
+fn default_adapt_quality() -> f32 { 0.1 }
+fn default_learn_quality() -> f32 { 0.15 }
+fn default_std_variance() -> f32 { 0.6 }
+fn default_quality_fail() -> f32 { 0.35 }
+fn default_std_fail() -> f32 { 0.25 }
+fn default_adapt_fail() -> f32 { 0.15 }
+fn default_failure_bias() -> f32 { 0.35 }
+fn default_spare_aspect() -> f32 { 0.4 }
+fn default_std_spare() -> f32 { 0.25 }
+fn default_iterate_spare() -> f32 { 0.12 }
+fn default_doctrines() -> Vec<DoctrineBase> {
+    vec![
+        DoctrineBase { doctrine: ProductionDoctrine::Prototype, cost: 1.45, time: 1.55, throughput: 0.45, quality: 0.62, variance: 0.22, failure: 0.22, spares: 0.18 },
+        DoctrineBase { doctrine: ProductionDoctrine::Iterate, cost: 1.2, time: 1.25, throughput: 0.75, quality: 0.58, variance: 0.18, failure: 0.18, spares: 0.28 },
+        DoctrineBase { doctrine: ProductionDoctrine::Mass, cost: 0.85, time: 0.8, throughput: 1.15, quality: 0.52, variance: 0.08, failure: 0.1, spares: 0.55 },
+    ]
+}
+
+impl Default for EngineeringDoctrineTable {
+    fn default() -> Self {
+        parse_engineering_doctrine(EMBEDDED_ENGINEERING_DOCTRINE)
+            .expect("embedded engineering_doctrine_v1.ron must parse")
+    }
+}
+
+impl EngineeringDoctrineTable {
+    #[must_use]
+    pub fn doctrine(&self, doctrine: ProductionDoctrine) -> DoctrineBase {
+        self.doctrines
+            .iter()
+            .copied()
+            .find(|d| d.doctrine == doctrine)
+            .unwrap_or(DoctrineBase {
+                doctrine,
+                cost: 1.0,
+                time: 1.0,
+                throughput: 1.0,
+                quality: 0.5,
+                variance: 0.1,
+                failure: 0.1,
+                spares: 0.3,
+            })
+    }
+}
+
+fn parse_engineering_doctrine(text: &str) -> Result<EngineeringDoctrineTable, String> {
+    ron::from_str(text).map_err(|e| format!("engineering doctrine RON parse: {e}"))
+}
+
+fn doctrine_slot() -> &'static Mutex<EngineeringDoctrineTable> {
+    static SLOT: OnceLock<Mutex<EngineeringDoctrineTable>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(load_engineering_doctrine()))
+}
+
+/// Loaded table: disk file when present, else the compiled-in default.
+#[must_use]
+pub fn doctrine_table() -> EngineeringDoctrineTable {
+    doctrine_slot().lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn repo_asset_path(rel: &str) -> PathBuf {
+    std::env::var_os("CARGO_MANIFEST_DIR")
+        .map(PathBuf::from)
+        .map(|root| root.join(rel))
+        .unwrap_or_else(|| PathBuf::from(rel))
+}
+
+fn load_engineering_doctrine() -> EngineeringDoctrineTable {
+    let path = repo_asset_path(ENGINEERING_DOCTRINE_RON);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => parse_engineering_doctrine(&text).unwrap_or_else(|_| EngineeringDoctrineTable::default()),
+        Err(_) => EngineeringDoctrineTable::default(),
+    }
+}
+
+/// Replace the loaded table (tests). Production loads once at first use.
+pub fn set_doctrine_table(table: EngineeringDoctrineTable) {
+    *doctrine_slot().lock().unwrap_or_else(|e| e.into_inner()) = table;
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum EngineeringStream {
@@ -110,7 +285,7 @@ impl EngineeringAspect {
 }
 
 /// WWII-style production posture per design.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum ProductionDoctrine {
     Prototype,
     Iterate,
@@ -332,8 +507,9 @@ impl DesignPointBook {
             for a in EngineeringAspect::ALL {
                 let w = weights.get(&a).copied().unwrap_or(0.0);
                 if w > 0.0 {
-                    let steps = (auto * w) / DP_ASPECT_STEP_COST;
-                    d.aspects.add(a, steps * ASPECT_STEP);
+                    let table = doctrine_table();
+                    let steps = (auto * w) / table.dp_aspect_step_cost;
+                    d.aspects.add(a, steps * table.aspect_step);
                 }
             }
         }
@@ -369,7 +545,7 @@ impl DesignPointBook {
         aspect: EngineeringAspect,
         steps: u32,
     ) -> bool {
-        let cost = DP_ASPECT_STEP_COST * steps as f32;
+        let cost = doctrine_table().dp_aspect_step_cost * steps as f32;
         let fac = self.ensure_faction(slot);
         fac.ensure_flow(stream);
         let pool = fac.pool_by_stream.entry(stream).or_insert(0.0);
@@ -378,7 +554,7 @@ impl DesignPointBook {
         }
         *pool -= cost;
         let d = fac.ensure_design(design_id, stream);
-        d.aspects.add(aspect, ASPECT_STEP * steps as f32);
+        d.aspects.add(aspect, doctrine_table().aspect_step * steps as f32);
         self.revision = self.revision.wrapping_add(1);
         true
     }
@@ -469,7 +645,7 @@ impl DesignPointBook {
                 ProductionDoctrine::Mass => 0.75,
             })
             .unwrap_or(1.0);
-        let earn = DP_PER_UNIT_BASE * units as f32 * diminish * doctrine_learn;
+        let earn = doctrine_table().dp_per_unit_base * units as f32 * diminish * doctrine_learn;
         self.earn_dp(slot, stream, earn);
 
         let fac = self.ensure_faction(slot);
@@ -506,7 +682,7 @@ impl DesignPointBook {
             let d = fac.ensure_design(design_id, stream);
             d.aspects.add(EngineeringAspect::FieldAdapt, 0.02);
         }
-        self.earn_dp(slot, stream, DP_FIELD_FEEDBACK);
+        self.earn_dp(slot, stream, doctrine_table().dp_field_feedback);
     }
 
     pub fn note_scale_line(&mut self, slot: u8, design_id: &str, stream: EngineeringStream) {
@@ -524,49 +700,59 @@ impl DesignPointBook {
     }
 }
 
+/// Safety clamps on recipe outputs. Named so a config change cannot leave the sim unbounded.
+const RECIPE_COST_TIME_MIN: f32 = 0.45;
+const RECIPE_COST_TIME_MAX: f32 = 2.2;
+const RECIPE_THROUGHPUT_MIN: f32 = 0.2;
+const RECIPE_THROUGHPUT_MAX: f32 = 2.5;
+const RECIPE_QUALITY_MIN: f32 = 0.1;
+const RECIPE_QUALITY_MAX: f32 = 0.95;
+const RECIPE_VARIANCE_MIN: f32 = 0.02;
+const RECIPE_VARIANCE_MAX: f32 = 0.35;
+const RECIPE_FAILURE_MIN: f32 = 0.02;
+const RECIPE_FAILURE_MAX: f32 = 0.75;
+const RECIPE_SPARES_MIN: f32 = 0.05;
+const RECIPE_SPARES_MAX: f32 = 0.98;
+
 #[must_use]
 pub fn recipe_from_design(d: &DesignEngineeringState) -> DesignRecipe {
+    recipe_from_design_table(d, &doctrine_table())
+}
+
+#[must_use]
+pub fn recipe_from_design_table(d: &DesignEngineeringState, table: &EngineeringDoctrineTable) -> DesignRecipe {
     let q = d.aspects.quality;
     let opt = d.aspects.optimization;
     let std = d.aspects.standardization;
     let sp = d.aspects.spares;
     let adapt = d.aspects.field_adapt;
-    let learn = (d.units_produced as f32).ln_1p() * 0.04;
+    let learn = (d.units_produced as f32).ln_1p() * table.learn_rate;
     let lines = (d.scale_lines as f32).max(1.0);
-
-    let (cost_b, time_b, thru_b, q_b, var_b, fail_b, spare_b) = match d.doctrine {
-        ProductionDoctrine::Prototype => (1.45, 1.55, 0.45, 0.62, 0.22, 0.22, 0.18),
-        ProductionDoctrine::Iterate => (1.2, 1.25, 0.75, 0.58, 0.18, 0.18, 0.28),
-        ProductionDoctrine::Mass => (0.85, 0.8, 1.15, 0.52, 0.08, 0.1, 0.55),
-    };
+    let base = table.doctrine(d.doctrine);
 
     let retool = d.retool_ticks_remaining > 0;
-    let retool_mul = if retool { 1.25 } else { 1.0 };
+    let retool_mul = if retool { table.retool_cost_time_mul } else { 1.0 };
 
     DesignRecipe {
-        cost_mul: (cost_b * (1.0 - opt * 0.25) * retool_mul).clamp(0.45, 2.2),
-        time_mul: (time_b * (1.0 - opt * 0.2) * retool_mul).clamp(0.45, 2.2),
-        throughput_mul: (thru_b * (1.0 + learn * 0.5 + std * 0.25) * (lines.sqrt() * 0.35 + 0.65))
-            .clamp(0.2, 2.5),
-        quality_mean: (q_b + q * 0.35 + adapt * 0.1 + learn * 0.15 - if retool {
-            0.08
-        } else {
-            0.0
-        })
-        .clamp(0.1, 0.95),
-        quality_var: (var_b * (1.0 - std * 0.6)).clamp(0.02, 0.35),
-        failure_rate: (fail_b * (1.0 - q * 0.35 - std * 0.25 - adapt * 0.15)
-            + d.failure_bias_01 * 0.35)
-            .clamp(0.02, 0.75),
-        spare_availability: (spare_b + sp * 0.4 + std * 0.25 - if matches!(
-            d.doctrine,
-            ProductionDoctrine::Iterate
-        ) {
-            0.12
-        } else {
-            0.0
-        })
-        .clamp(0.05, 0.98),
+        cost_mul: (base.cost * (1.0 - opt * table.opt_cost) * retool_mul).clamp(RECIPE_COST_TIME_MIN, RECIPE_COST_TIME_MAX),
+        time_mul: (base.time * (1.0 - opt * table.opt_time) * retool_mul).clamp(RECIPE_COST_TIME_MIN, RECIPE_COST_TIME_MAX),
+        throughput_mul: (base.throughput * (1.0 + learn * table.learn_throughput + std * table.std_throughput)
+            * (lines.sqrt() * table.line_sqrt_scale + table.line_bias))
+            .clamp(RECIPE_THROUGHPUT_MIN, RECIPE_THROUGHPUT_MAX),
+        quality_mean: (base.quality + q * table.quality_aspect + adapt * table.adapt_quality + learn * table.learn_quality
+            - if retool { table.retool_quality_penalty } else { 0.0 })
+            .clamp(RECIPE_QUALITY_MIN, RECIPE_QUALITY_MAX),
+        quality_var: (base.variance * (1.0 - std * table.std_variance)).clamp(RECIPE_VARIANCE_MIN, RECIPE_VARIANCE_MAX),
+        failure_rate: (base.failure * (1.0 - q * table.quality_fail - std * table.std_fail - adapt * table.adapt_fail)
+            + d.failure_bias_01 * table.failure_bias)
+            .clamp(RECIPE_FAILURE_MIN, RECIPE_FAILURE_MAX),
+        spare_availability: (base.spares + sp * table.spare_aspect + std * table.std_spare
+            - if matches!(d.doctrine, ProductionDoctrine::Iterate) {
+                table.iterate_spare_penalty
+            } else {
+                0.0
+            })
+            .clamp(RECIPE_SPARES_MIN, RECIPE_SPARES_MAX),
         retool_active: retool,
     }
 }
@@ -702,7 +888,7 @@ pub fn tick_engineering_lab_income_system(
             .as_ref()
             .map(|c| c.capacity(slot).rate())
             .unwrap_or(1.0);
-        let income = DP_LAB_INCOME_PER_STEP * due_f * rate.max(0.0);
+        let income = doctrine_table().dp_lab_income_per_step * due_f * rate.max(0.0);
         if income <= 0.0 {
             continue;
         }
@@ -843,6 +1029,7 @@ pub struct EngineeringQualityPlugin;
 
 impl Plugin for EngineeringQualityPlugin {
     fn build(&self, app: &mut App) {
+        let _ = doctrine_table();
         app.init_resource::<DesignPointBook>()
             .init_resource::<EngineeringCommandQueue>()
             .init_resource::<EngineeringFrame>()
@@ -939,6 +1126,93 @@ mod tests {
         let fac = book.faction(0).unwrap();
         assert!(fac.designs.get("uas_body").unwrap().units_produced >= 3);
         assert!(!fac.recent_batches.is_empty());
+    }
+
+    fn sample_design(doctrine: ProductionDoctrine, retool: bool) -> DesignEngineeringState {
+        let mut d = DesignEngineeringState::new("parity", EngineeringStream::Military);
+        d.doctrine = doctrine;
+        d.aspects.quality = 0.4;
+        d.aspects.optimization = 0.3;
+        d.aspects.standardization = 0.5;
+        d.aspects.spares = 0.2;
+        d.aspects.field_adapt = 0.1;
+        d.units_produced = 12;
+        d.scale_lines = 2;
+        d.failure_bias_01 = 0.15;
+        d.retool_ticks_remaining = if retool { 4 } else { 0 };
+        d
+    }
+
+    fn recipe_before_move(d: &DesignEngineeringState) -> DesignRecipe {
+        let q = d.aspects.quality;
+        let opt = d.aspects.optimization;
+        let std = d.aspects.standardization;
+        let sp = d.aspects.spares;
+        let adapt = d.aspects.field_adapt;
+        let learn = (d.units_produced as f32).ln_1p() * 0.04;
+        let lines = (d.scale_lines as f32).max(1.0);
+        let (cost_b, time_b, thru_b, q_b, var_b, fail_b, spare_b) = match d.doctrine {
+            ProductionDoctrine::Prototype => (1.45, 1.55, 0.45, 0.62, 0.22, 0.22, 0.18),
+            ProductionDoctrine::Iterate => (1.2, 1.25, 0.75, 0.58, 0.18, 0.18, 0.28),
+            ProductionDoctrine::Mass => (0.85, 0.8, 1.15, 0.52, 0.08, 0.1, 0.55),
+        };
+        let retool = d.retool_ticks_remaining > 0;
+        let retool_mul = if retool { 1.25 } else { 1.0 };
+        DesignRecipe {
+            cost_mul: (cost_b * (1.0 - opt * 0.25) * retool_mul).clamp(0.45, 2.2),
+            time_mul: (time_b * (1.0 - opt * 0.2) * retool_mul).clamp(0.45, 2.2),
+            throughput_mul: (thru_b * (1.0 + learn * 0.5 + std * 0.25) * (lines.sqrt() * 0.35 + 0.65)).clamp(0.2, 2.5),
+            quality_mean: (q_b + q * 0.35 + adapt * 0.1 + learn * 0.15 - if retool { 0.08 } else { 0.0 }).clamp(0.1, 0.95),
+            quality_var: (var_b * (1.0 - std * 0.6)).clamp(0.02, 0.35),
+            failure_rate: (fail_b * (1.0 - q * 0.35 - std * 0.25 - adapt * 0.15) + d.failure_bias_01 * 0.35).clamp(0.02, 0.75),
+            spare_availability: (spare_b + sp * 0.4 + std * 0.25
+                - if matches!(d.doctrine, ProductionDoctrine::Iterate) { 0.12 } else { 0.0 })
+                .clamp(0.05, 0.98),
+            retool_active: retool,
+        }
+    }
+
+    fn recipes_equal(a: &DesignRecipe, b: &DesignRecipe) -> bool {
+        a.cost_mul == b.cost_mul
+            && a.time_mul == b.time_mul
+            && a.throughput_mul == b.throughput_mul
+            && a.quality_mean == b.quality_mean
+            && a.quality_var == b.quality_var
+            && a.failure_rate == b.failure_rate
+            && a.spare_availability == b.spare_availability
+            && a.retool_active == b.retool_active
+    }
+
+    #[test]
+    fn recipe_matches_the_figures_used_before_the_config_move() {
+        set_doctrine_table(EngineeringDoctrineTable::default());
+        for doctrine in [ProductionDoctrine::Prototype, ProductionDoctrine::Iterate, ProductionDoctrine::Mass] {
+            for retool in [false, true] {
+                let d = sample_design(doctrine, retool);
+                assert!(recipes_equal(&recipe_from_design(&d), &recipe_before_move(&d)), "{doctrine:?} retool={retool}");
+            }
+        }
+    }
+
+    #[test]
+    fn changing_one_doctrine_figure_changes_only_its_term() {
+        let mut table = EngineeringDoctrineTable::default();
+        let d = sample_design(ProductionDoctrine::Mass, false);
+        let before = recipe_from_design_table(&d, &table);
+        table.doctrines.iter_mut().find(|row| row.doctrine == ProductionDoctrine::Mass).unwrap().cost = 1.7;
+        let after = recipe_from_design_table(&d, &table);
+        assert_ne!(after.cost_mul, before.cost_mul);
+        assert_eq!(after.time_mul, before.time_mul);
+        assert_eq!(after.throughput_mul, before.throughput_mul);
+        assert_eq!(after.quality_mean, before.quality_mean);
+    }
+
+    #[test]
+    fn a_doctrine_file_with_a_missing_field_loads() {
+        let text = r#"(schema_version: 1, table_id: "engineering_doctrine_v1")"#;
+        let table = parse_engineering_doctrine(text).expect("missing fields take defaults");
+        let d = sample_design(ProductionDoctrine::Mass, false);
+        assert!(recipes_equal(&recipe_from_design_table(&d, &table), &recipe_before_move(&d)));
     }
 
     #[test]

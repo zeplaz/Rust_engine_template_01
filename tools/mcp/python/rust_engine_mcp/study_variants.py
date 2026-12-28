@@ -2,8 +2,9 @@
 
 The Plan step's *Generate a design* calls :func:`generate_design`. The footprint (width x depth
 bays) and the linked catalog row stay; shape, storeys, wings, setback, façade, entrance, surface
-material and seeds change. Process plants (a catalog row with a kit recipe) get a built back
-block and an open yard laid out with their required kit units. Painted items that still land on a
+material and seeds change. Process plants (a catalog row with a kit recipe) get a built street
+front and an open yard behind it, laid out with their required kit units.
+A seed now gives a different layout than before this street-front change. Painted items that still land on a
 built bay are kept; lights, door marks and courtyard paint on bays that are gone are dropped.
 """
 from __future__ import annotations
@@ -177,10 +178,11 @@ def generate_design(study, seed: int, *, respect_existing=False):
                   equipment=(), finishes=())
     recipe = study_equipment.recipe_for(study.catalog_id, family) if family else None
     if kind == "industrial" and recipe is not None and study.depth >= 4:
-        # Plant layout: buildings at the back, the street-side yard left open for process units.
+        # Plant layout: buildings on the street row (last y), the yard open behind them.
         keep = max(2, round(study.depth * rng.uniform(0.3, 0.5)))
+        street = study.depth - keep
         heights = out.heights()
-        out = replace(out, edits=tuple((x, y, 0) for (x, y) in heights if y >= keep))
+        out = replace(out, edits=tuple((x, y, 0) for (x, y) in heights if y < street))
     from .study_plan import locked_only, protect_equipment, protect_paint
     # Painted doors, features, tags and locked bays keep their heights; painted yard bays stay open.
     out = protect_paint(study, out)
@@ -203,9 +205,10 @@ def generate_design(study, seed: int, *, respect_existing=False):
             if candidate_missing < missing:
                 best, missing = candidate, candidate_missing
         if missing and not out.equipment:
-            # Give a compact yard one extra row while keeping at least two rows for the shell.
-            back_edge = max(y for _, y in layout.heights)
-            if back_edge >= 2 and any(y < back_edge for _, y in layout.heights):
+            # Give a compact yard one extra rear row while keeping the street shell.
+            back_edge = min(y for _, y in layout.heights)
+            street_edge = max(y for _, y in layout.heights)
+            if street_edge - back_edge >= 2 and any(y > back_edge for _, y in layout.heights):
                 held = set(study.locks) | {(r[0], r[1]) for r in (*study.features, *study.zones)}
                 edits = (*out.edits, *((x, y, 0) for x, y in layout.heights if y == back_edge and (x, y) not in held))
                 yard = _keep_paint(replace(out, edits=edits), study)
@@ -216,22 +219,22 @@ def generate_design(study, seed: int, *, respect_existing=False):
                     missing = len(study_equipment.summary(candidate)["missing"])
         if missing and not out.equipment and study.depth >= 4:
             # Compact sites need a continuous open yard for the flare exclusion.
-            # Preserve authored locks and paint while retaining the rear shell.
+            # Preserve authored locks and paint while retaining the street shell.
             held = set(study.locks) | {(r[0], r[1]) for r in (*study.features, *study.zones)}
             heights = out.heights()
-            rear = min(y for _, y in heights)
+            street = max(y for _, y in heights)
             edits = (*out.edits, *((x, y, 0) for x, y in heights
-                                   if y >= rear + 2 and (x, y) not in held))
+                                   if y <= street - 2 and (x, y) not in held))
             yard = _keep_paint(replace(out, edits=edits), study)
             layout = study_equipment.PlacementLayout.from_study(yard)
             candidate = _fit_required(yard, recipe, rng, layout)
             if candidate is not None and not study_equipment.review(candidate):
                 best = candidate
                 missing = len(study_equipment.summary(candidate)["missing"])
-            if missing and rear + 1 < study.depth:
-                # A one-bay service frontage is the final compact-site option.
+            if missing and street >= 1:
+                # A one-bay street frontage is the final compact-site option.
                 edits = (*yard.edits, *((x, y, 0) for x, y in yard.heights()
-                                        if y > rear and (x, y) not in held))
+                                        if y < street and (x, y) not in held))
                 narrow = _keep_paint(replace(yard, edits=edits), study)
                 candidate = _fit_required(narrow, recipe, rng, study_equipment.PlacementLayout.from_study(narrow))
                 if candidate is not None and not study_equipment.review(candidate):

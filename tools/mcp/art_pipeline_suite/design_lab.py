@@ -2083,7 +2083,9 @@ class DesignLab(tk.Frame):
         if not self.flush():
             return
         from rust_engine_mcp import study_variants
-        seed = simpledialog.askinteger("Generate a design", "Design seed", parent=self,
+        seed = simpledialog.askinteger("Generate a design",
+                                       "Design seed. The same seed still repeats, but a seed now lays the building on the street.",
+                                       parent=self,
                                        initialvalue=getattr(self, "design_seed", 0) + 1,
                                        minvalue=0, maxvalue=999_999_999)
         if seed is None:

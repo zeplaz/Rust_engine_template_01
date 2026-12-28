@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import ron_lite, schemas
+from . import ron_lite, schemas, vehicle_chamfer
 from .paths import repo_root
 from .undo_document import UndoDocument
 from .vehicle_geometry import HOUSE, MACHINE_KINDS, WORK_TIP, implement_chain, implement_errors, on_house
@@ -219,6 +219,61 @@ def _colour(data, slot, palette):
     return livery["body" if slot == "faction" else slot]
 
 
+def _chamfers_apply(data, part) -> bool:
+    chamfers = part.get("chamfers") or []
+    if not chamfers or int(data.get("schema_version", 1)) < 2:
+        return False
+    return vehicle_chamfer.chamfer_problem(chamfers, part["size_m"]) is None
+
+
+def _chamfer_box(out, centre, size, colour, bend, chamfers, res):
+    """Exposed faces of the voxels a chamfer leaves. Same cut as the engine mesher."""
+    lo, hi = _bounds(centre, size, bend)
+    span = np.maximum(hi - lo, res)
+    counts = [max(1, int(round(float(span[i]) / res))) for i in range(3)]
+    step = span / np.array(counts, _F)
+    size_m = [float(span[i]) for i in range(3)]
+
+    def kept(x, y, z):
+        if min(x, y, z) < 0 or x >= counts[0] or y >= counts[1] or z >= counts[2]:
+            return False
+        local = ((x + 0.5) * step[0], (y + 0.5) * step[1], (z + 0.5) * step[2])
+        return vehicle_chamfer.chamfer_keeps(local, size_m, chamfers)
+
+    faces = (
+        ((0, 1, 0), (1, 0, 0), lambda x, y, z: kept(x, y + 1, z), True),
+        ((0, -1, 0), (1, 0, 0), lambda x, y, z: kept(x, y - 1, z), False),
+        ((0, 0, 1), (1, 0, 0), lambda x, y, z: kept(x, y, z + 1), True),
+        ((0, 0, -1), (1, 0, 0), lambda x, y, z: kept(x, y, z - 1), False),
+        ((1, 0, 0), (0, 0, 1), lambda x, y, z: kept(x + 1, y, z), True),
+        ((-1, 0, 0), (0, 0, 1), lambda x, y, z: kept(x - 1, y, z), False),
+    )
+    for x in range(counts[0]):
+        for y in range(counts[1]):
+            for z in range(counts[2]):
+                if not kept(x, y, z):
+                    continue
+                a = lo + step * np.array((x, y, z), _F)
+                b = a + step
+                for normal, _axis, blocked, _positive in faces:
+                    if blocked(x, y, z):
+                        continue
+                    # Four corners of this voxel face, ordered so the normal points out.
+                    if normal[1] > 0:
+                        corners = ((a[0], b[1], a[2]), (b[0], b[1], a[2]), (b[0], b[1], b[2]), (a[0], b[1], b[2]))
+                    elif normal[1] < 0:
+                        corners = ((a[0], a[1], b[2]), (b[0], a[1], b[2]), (b[0], a[1], a[2]), (a[0], a[1], a[2]))
+                    elif normal[2] > 0:
+                        corners = ((a[0], b[1], b[2]), (b[0], b[1], b[2]), (b[0], a[1], b[2]), (a[0], a[1], b[2]))
+                    elif normal[2] < 0:
+                        corners = ((b[0], b[1], a[2]), (a[0], b[1], a[2]), (a[0], a[1], a[2]), (b[0], a[1], a[2]))
+                    elif normal[0] > 0:
+                        corners = ((b[0], b[1], a[2]), (b[0], a[1], a[2]), (b[0], a[1], b[2]), (b[0], b[1], b[2]))
+                    else:
+                        corners = ((a[0], b[1], b[2]), (a[0], a[1], b[2]), (a[0], a[1], a[2]), (a[0], b[1], a[2]))
+                    out.append((np.array(corners, _F), normal, colour))
+
+
 def _bounds(centre, size, bend):
     half = size * _F(.5)
     lo, hi = centre - half, centre + half
@@ -341,8 +396,12 @@ def _implements(out, data, res, palette, angles, bend):
             continue
         for part in row["parts"]:
             box: list[tuple] = []
-            _box(box, _snap(part["center_m"], res), _snap(np.maximum(np.array(part["size_m"], _F), _F(res)), res),
-                 _colour(data, part.get("color_slot", "body"), palette), bend)
+            shape = (_snap(part["center_m"], res), _snap(np.maximum(np.array(part["size_m"], _F), _F(res)), res),
+                     _colour(data, part.get("color_slot", "body"), palette), bend)
+            if _chamfers_apply(data, part):
+                _chamfer_box(box, *shape, part.get("chamfers") or [], res)
+            else:
+                _box(box, *shape)
             for corners, normal, colour in box:
                 corners, normal = _carried(data, name, angles, corners, normal)
                 out.append((np.asarray(corners, _F), normal, colour, IMPLEMENT + name))
@@ -431,6 +490,8 @@ def mesh(data: dict, state: str, angles: dict | None = None, *, travel_m=None) -
                      colour, amount)
             if name == "barrel":
                 _prism(out, *shape, 0, _round(SMALL_ROUND_SIDES))
+            elif _chamfers_apply(data, part):
+                _chamfer_box(out, *shape, part.get("chamfers") or [], res)
             else:
                 _box(out, *shape)
         elif name == "wheels":
@@ -745,6 +806,18 @@ class VehicleDocument(UndoDocument):
         for name in BOXES:
             if data.get(name) and min(data[name]["size_m"]) <= 0:
                 add(f"{label(name)} needs a size above zero.", name)
+            chamfers = (data.get(name) or {}).get("chamfers") or []
+            if chamfers and int(data.get("schema_version", 1)) < 2:
+                add("A chamfer needs schema version 2.", name)
+            elif chamfers and (why := vehicle_chamfer.chamfer_problem(chamfers, data[name]["size_m"])):
+                add(why, name)
+        for row in data.get("implements") or []:
+            for part in row.get("parts") or []:
+                chamfers = part.get("chamfers") or []
+                if chamfers and int(data.get("schema_version", 1)) < 2:
+                    add("A chamfer needs schema version 2.", row["name"])
+                elif chamfers and (why := vehicle_chamfer.chamfer_problem(chamfers, part["size_m"])):
+                    add(why, row["name"])
         if any(p.blocks for p in out):
             return out
         front, back = _socket(data, "headlights")[0], _socket(data, "taillights")[0]

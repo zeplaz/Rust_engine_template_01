@@ -52,7 +52,8 @@ const FOCUS_EASE: f32 = 5.0;
 pub const PIXEL_WORLD_SKY: Color = Color::srgb(0.62, 0.71, 0.78);
 
 /// Marker for the voxel-view camera (renders [`PIXEL_WORLD_RENDER_LAYER`] into the map RTT).
-#[derive(Component)]
+#[derive(Component, Clone, Copy, Default, bevy::render::extract_component::ExtractComponent)]
+#[extract_app(bevy::render::RenderApp)]
 pub struct PixelWorldCamera;
 
 /// Marker for the voxel-view sun.

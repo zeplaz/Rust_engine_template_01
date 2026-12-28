@@ -455,3 +455,33 @@ def test_review_page_tests_the_design_in_game_and_redraws_only_its_section(lab, 
         assert "1 partly" in lab.status.get()
     else:
         assert "all findings read clean" in lab.status.get()
+
+
+def test_generate_and_publish_refinery(lab, monkeypatch, tmp_path):
+    """GEN-STREET: apply the candidate and publish it without moving any piece."""
+    from art_pipeline_suite import design_lab
+    from rust_engine_mcp import studio_projects, studio_promote
+
+    monkeypatch.setattr(studio_projects, "projects_root", lambda: tmp_path / "projects")
+    monkeypatch.setattr(studio_promote, "STUDIO_PACKAGES", str(tmp_path / "packages"))
+    monkeypatch.setattr(design_lab.simpledialog, "askinteger", lambda *a, **kw: 1)
+    monkeypatch.setattr(design_lab.messagebox, "askyesno", lambda *a, **kw: True)
+    monkeypatch.setattr(design_lab.messagebox, "showerror", lambda title, msg, **kw: pytest.fail(msg))
+    lab.select("Building", "Plan")
+    settle(lab)
+    role = "industrial_fuel_refinery"
+    blank = design_lab.Study(catalog_id=role, width=16, depth=12)
+    path = studio_projects.new_project("Building", "Street check", blank)
+    lab.activate("Building", blank, path, "Street check")
+    settle(lab)
+    lab.generate_design()
+    settle(lab)
+    candidate = lab.draft
+    assert candidate != blank and candidate.equipment
+    assert lab.save_kind("Building", name="Street check")
+    lab.publish_design(mode="variant", variant="street_check")
+    assert lab.draft == candidate
+    package = tmp_path / "packages" / (role + ".street_check")
+    assert (package / "library.json").is_file()
+    assert (package / "rev_1" / "building_bays.json").is_file()
+    assert not lab.errors

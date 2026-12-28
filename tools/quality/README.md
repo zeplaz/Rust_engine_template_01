@@ -117,6 +117,10 @@ Install once with `powershell -NoProfile -File tools/heavy.ps1 cargo install car
 
 Score is caught divided by caught plus missed. Build failures are excluded, timeouts fail, and zero viable mutants never pass. The threshold is 80% or 90% with `QUALITY_INTEGRITY=1` for data-integrity batches. Record survivors and review empty files separately. One worker runs at a time. CI runs the fast production round on push and pull request, then publishes JSON inventories. Check the tooling itself with `node --test tools/quality/quality.test.mjs`.
 
+## Recipe-backed change
+
+Write a JSON recipe with `pattern`, `replacement`, `globs` and `expected_hits`. `node tools/quality/recipe.mjs recipe.json` prints each file, line and the changed line, and writes nothing. `--apply` writes only when the hit count equals `expected_hits`. A second apply finds no remaining identifier and leaves the tree as it is. Matching is whole-identifier and skips comments and strings. A recipe never decides per site.
+
 ## Project/Production Quality Index (PQI)
 
 Run `node tools/quality/pqi.mjs` after a quality round; output is `debug_runs/quality/pqi.json`. Supply actual instrumented coverage via `node tools/quality/pqi.mjs --coverage debug_runs/quality/coverage.json`. Test the reporting contract with `node --test tools/quality/pqi.test.mjs`.

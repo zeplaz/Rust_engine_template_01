@@ -64,7 +64,7 @@ use crate::terrain::material::{MaterialId, MaterialRegistry};
 
 use brush::{map_editor_apply_brush_strokes, map_editor_minimap_brush_input, sync_tool_to_substate};
 use road_markers::{
-    map_editor_road_undo, road_authoring_ghost_refresh,
+    map_editor_minimap_road_input, map_editor_road_undo, road_authoring_ghost_refresh,
 };
 use transport_io::{
     map_editor_bake_transport, map_editor_dev_load_hybrid_world, map_editor_dev_load_transport,
@@ -739,8 +739,11 @@ impl Plugin for MapEditorPlugin {
             )
             .add_systems(
                 Update,
-                (map_editor_minimap_brush_input, map_editor_apply_brush_strokes)
-                    .chain()
+                (
+                    map_editor_minimap_brush_input,
+                    map_editor_minimap_road_input.after(map_editor_minimap_brush_input),
+                    map_editor_apply_brush_strokes.after(map_editor_minimap_brush_input),
+                )
                     .before(mark_map_editor_minimap_dirty)
                     .run_if(map_editor_chrome_active),
             )

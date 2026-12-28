@@ -4,7 +4,7 @@
 
 use bevy::prelude::*;
 
-use crate::construction::SiteRepairQueue;
+use crate::construction::{SiteRepairQueue, SiteUpgradeBook, SiteUpgradeQueue};
 use crate::gui::hud::panel_drag::HudCardPlacements;
 use crate::gui::hud::repair_card_section::{RepairKind, RepairSites, RepairView};
 use crate::gui::style::widgets::{
@@ -30,6 +30,7 @@ pub enum RepairWindowButton {
     Queue(Entity),
     Stop(Entity),
     QueueAll,
+    RemoveRefit(Entity),
 }
 
 /// The window, for this content (built again when it changes; the texts are refreshed in place).
@@ -39,6 +40,7 @@ pub struct RepairWindowRoot {
     first: Option<(Entity, RepairKind)>,
     others: Vec<(Entity, RepairKind)>,
     more: usize,
+    refits: Vec<Entity>,
 }
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
@@ -53,14 +55,20 @@ fn row_text(v: &RepairView, full: bool) -> String {
     }
 }
 
-fn layout(open_for: Entity, rows: &[RepairView]) -> RepairWindowRoot {
+fn layout(open_for: Entity, rows: &[RepairView], upgrades: Option<&SiteUpgradeBook>) -> RepairWindowRoot {
     let key = |v: &RepairView| (v.site, v.kind);
     let others: Vec<_> = rows.iter().filter(|v| v.site != open_for).map(key).collect();
+    let mut refits = Vec::new();
+    if let Some(book) = upgrades {
+        refits.extend(book.waiting.values().map(|w| w.target));
+        refits.extend(book.works.values().filter(|w| matches!(w.kind, crate::construction::SiteUpgradeKind::Refit { .. })).map(|w| w.target));
+    }
     RepairWindowRoot {
         open_for,
         first: rows.iter().find(|v| v.site == open_for).map(key),
         more: others.len().saturating_sub(OTHERS_SHOWN),
         others: others.into_iter().take(OTHERS_SHOWN).collect(),
+        refits,
     }
 }
 
@@ -87,6 +95,7 @@ pub fn sync_repair_window_system(
     roots: Query<(Entity, &RepairWindowRoot)>,
     mut texts: Query<(&RepairWindowText, &mut Text)>,
     style: (Option<Res<UiPalette>>, Option<Res<CmdUiMonoFont>>, Option<Res<HudCardPlacements>>),
+    upgrades: Option<Res<SiteUpgradeBook>>,
 ) {
     let Some(open_for) = window.0 else {
         for (e, _) in &roots {
@@ -95,7 +104,7 @@ pub fn sync_repair_window_system(
         return;
     };
     let rows = damaged.all();
-    let want = layout(open_for, &rows);
+    let want = layout(open_for, &rows, upgrades.as_deref());
     if roots.iter().any(|(_, r)| *r == want) {
         for (row, mut text) in &mut texts {
             let Some(v) = rows.iter().find(|v| v.site == row.0) else { continue };
@@ -139,6 +148,37 @@ pub fn sync_repair_window_system(
             let label = format!("Queue all {offers} repairs");
             spawn_button(root, &kit, &label, UiButton::new(UiButtonVariant::Normal), RepairWindowButton::QueueAll);
         }
+        if let Some(book) = upgrades.as_deref() {
+            if !want.refits.is_empty() {
+                spawn_section_header(root, &kit, "Refits");
+                let mut waiting_for: Vec<(String, usize)> = Vec::new();
+                for site in &want.refits {
+                    let line = if let Some(wait) = book.waiting_for(*site) {
+                        waiting_for.push((wait.shortage.clone(), 1));
+                        format!("Waiting · {} · {}", wait.to_catalog, wait.shortage)
+                    } else if let Some(works) = book.for_site(*site) {
+                        let begun = works.bill.iter().any(|m| m.delivered > 0.0);
+                        format!(
+                            "{} · {} · {}",
+                            works.to_catalog,
+                            if begun { "deliveries begun" } else { "waiting for the first load" },
+                            works.bill.iter().filter(|m| m.delivered + 1e-3 < m.needed).map(|m| m.cargo.as_str()).collect::<Vec<_>>().join(", ")
+                        )
+                    } else {
+                        continue;
+                    };
+                    root.spawn((Text::new(line), kit.text_font(FONT_SMALL), TextColor(palette.bevy_primary_text())));
+                    spawn_button(root, &kit, "Remove refit", UiButton::new(UiButtonVariant::Normal), RepairWindowButton::RemoveRefit(*site));
+                }
+                for (shortage, _) in waiting_for {
+                    let n = book.waiting.values().filter(|w| w.shortage == shortage).count();
+                    if n > 1 {
+                        spawn_note(root, &kit, &format!("{n} wait for the same material ({shortage})"), true, ());
+                        break;
+                    }
+                }
+            }
+        }
     });
 }
 
@@ -148,30 +188,63 @@ pub fn repair_window_buttons_system(
     damaged: RepairSites,
     mut window: ResMut<RepairWindow>,
     queue: Option<ResMut<SiteRepairQueue>>,
+    upgrades: Option<ResMut<SiteUpgradeQueue>>,
 ) {
-    let Some(mut queue) = queue else { return };
     let Some(action) = buttons.iter().find(|(i, b, _)| ui_button_fired(i, b)).map(|(_, _, a)| *a) else {
         return;
     };
     match action {
         RepairWindowButton::Open(site) => window.0 = Some(site),
         RepairWindowButton::Close => window.0 = None,
-        RepairWindowButton::Queue(site) => queue.enqueue(site),
-        RepairWindowButton::Stop(site) => queue.cancel.push(site),
+        RepairWindowButton::RemoveRefit(site) => {
+            if let Some(mut upgrades) = upgrades {
+                if !upgrades.cancel.contains(&site) {
+                    upgrades.cancel.push(site);
+                }
+            }
+        }
+        RepairWindowButton::Queue(site) => {
+            if let Some(mut queue) = queue {
+                queue.enqueue(site);
+            }
+        }
+        RepairWindowButton::Stop(site) => {
+            if let Some(mut queue) = queue {
+                queue.cancel.push(site);
+            }
+        }
         RepairWindowButton::QueueAll => {
-            for v in damaged.all().iter().filter(|v| v.kind == RepairKind::Offer) {
-                queue.enqueue(v.site);
+            if let Some(mut queue) = queue {
+                for v in damaged.all().iter().filter(|v| v.kind == RepairKind::Offer) {
+                    queue.enqueue(v.site);
+                }
             }
         }
     }
 }
 
-/// Esc closes the window before anything else sees the key.
-pub fn repair_window_escape_system(keys: Option<ResMut<ButtonInput<KeyCode>>>, mut window: ResMut<RepairWindow>) {
+/// Esc closes the window. Backspace removes the first listed refit.
+pub fn repair_window_escape_system(
+    keys: Option<ResMut<ButtonInput<KeyCode>>>,
+    mut window: ResMut<RepairWindow>,
+    upgrades: Option<Res<SiteUpgradeBook>>,
+    queue: Option<ResMut<SiteUpgradeQueue>>,
+) {
     let Some(mut keys) = keys else { return };
     if window.0.is_some() && keys.just_pressed(KeyCode::Escape) {
         keys.reset(KeyCode::Escape);
         window.0 = None;
+        return;
+    }
+    if window.0.is_some() && keys.just_pressed(KeyCode::Backspace) {
+        keys.reset(KeyCode::Backspace);
+        if let (Some(book), Some(mut queue)) = (upgrades, queue) {
+            if let Some(site) = book.waiting.values().map(|w| w.target).chain(book.works.values().map(|w| w.target)).next() {
+                if !queue.cancel.contains(&site) {
+                    queue.cancel.push(site);
+                }
+            }
+        }
     }
 }
 
@@ -298,5 +371,40 @@ mod tests {
         assert!(text.contains("Powerhouse 100% lost") && !text.contains("Structure"), "{text}");
         press(&mut app, RepairWindowButton::Queue(dam));
         assert!(app.world().resource::<SiteRepairBook>().for_site(dam).is_some());
+    }
+
+    #[test]
+    fn refits_are_listed_and_removed_by_button_or_backspace() {
+        let mut app = app();
+        app.init_resource::<SiteUpgradeBook>().init_resource::<SiteUpgradeQueue>();
+        let hit = site(&mut app, 7, vec![1.0, 0.5]);
+        app.world_mut().resource_mut::<SiteUpgradeBook>().waiting.insert(
+            1,
+            crate::construction::SiteUpgradeWait {
+                id: 1,
+                target: hit,
+                kind: crate::construction::SiteUpgradeKind::Refit { from_revision: 1, to_revision: 2 },
+                to_catalog: "plant-p2".into(),
+                owner: crate::economy::logistics::orders::OwnerId::PLAYER,
+                at: Vec2::ZERO,
+                bill: vec![crate::construction::corridor_works::WorksMaterial {
+                    cargo: "Steel".into(),
+                    needed: 4.0,
+                    delivered: 0.0,
+                }],
+                shortage: "waiting for Steel".into(),
+            },
+        );
+        app.world_mut().resource_mut::<RepairWindow>().0 = Some(hit);
+        app.update();
+        let text = all_text(&mut app);
+        assert!(text.contains("REFITS") && text.contains("waiting for Steel") && text.contains("Remove refit"), "{text}");
+        press(&mut app, RepairWindowButton::RemoveRefit(hit));
+        assert_eq!(app.world().resource::<SiteUpgradeQueue>().cancel, vec![hit]);
+
+        app.world_mut().resource_mut::<SiteUpgradeQueue>().cancel.clear();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Backspace);
+        app.update();
+        assert_eq!(app.world().resource::<SiteUpgradeQueue>().cancel, vec![hit]);
     }
 }

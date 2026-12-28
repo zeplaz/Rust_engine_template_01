@@ -21,7 +21,6 @@ import re
 import shutil
 import tempfile
 import time
-from dataclasses import replace
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -69,31 +68,6 @@ def _role(catalog_id: str) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def street_front(study):
-    """Turn a generated plant half a turn: buildings on the street row, process yard behind.
-
-    The generator leaves the yard on the street side, but the game reads street doors only on the
-    last package row and publish refuses equipment in front of it. Only a fresh generated design
-    is turned; anything painted by hand is returned unchanged.
-    """
-    if not study.equipment or any((study.features, study.zones, study.lights, study.yard, study.locks,
-                                   study.wall_finishes, study.connectors, study.doors, study.access)):
-        return study
-    heights = study.heights()
-    if max(y for _, y in heights) >= max(r[1] for r in study.equipment):
-        return study
-    pieces = study_equipment.library()[1]
-    w, d = study.width, study.depth
-    edits = tuple((w - 1 - x, d - 1 - y, heights.get((x, y), 0)) for y in range(d) for x in range(w))
-    equipment = []
-    for x, y, pid, turn in study.equipment:
-        pw, pd = study_equipment.footprint(pieces[pid], turn)
-        equipment.append((w - x - pw, d - y - pd, pid, (turn + 2) % 4))
-    return replace(study, shape="Block", shape_name="", floors=max(heights.values()), edits=edits,
-                   equipment=tuple(sorted(equipment)), equipment_ids=(), finishes=(), instance_finishes=(),
-                   primary_door=None)
-
-
 def design(catalog_id: str, seed: int, lots=LOTS):
     """An authored site plan when the plant has one (SCALE-PLANTS); otherwise the first complete
     generated layout: smallest lot, then lowest seed offset. None when nothing fits."""
@@ -111,8 +85,8 @@ def design(catalog_id: str, seed: int, lots=LOTS):
         raise ValueError("no equipment recipe for this building; it needs a kit first")
     for width, depth in lots:
         for offset in range(SEED_TRIES):
-            study = street_front(generate_design(Study(catalog_id=catalog_id, width=width, depth=depth),
-                                                 seed + offset))
+            study = generate_design(Study(catalog_id=catalog_id, width=width, depth=depth),
+                                    seed + offset)
             if not study_equipment.review(study) and not study_equipment.summary(study)["missing"]:
                 return study, seed + offset
     return None

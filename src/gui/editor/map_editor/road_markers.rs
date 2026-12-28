@@ -8,8 +8,9 @@ use crate::systems::transport::{
 };
 use crate::terrain::generation::world_generator_enhanced::{Height, TileMarker, WorldMarker};
 
-use super::brush::{MapEditorTool, MapEditorToolKind};
-use super::HEIGHT_WORLD_SCALE;
+use super::brush::{bresenham_tile_line, MapEditorTool, MapEditorToolKind};
+use super::{MapEditorHover, MapEditorMinimapImage, HEIGHT_WORLD_SCALE};
+use crate::gui::DeprecatedInteraction;
 
 /// **R9:** undo last road stroke (stack captured **before** each mouse-down on the minimap).
 #[derive(Message)]
@@ -28,7 +29,6 @@ pub struct RoadMarkerUndoFrame {
 }
 
 impl RoadMarkerUndoFrame {
-    #[allow(dead_code)] // egui-retired; kept for Bevy port / export
     pub(crate) fn capture(
         q: &Query<(&MapEditorRoadMarkerV1, &Transform), Without<TileMarker>>,
     ) -> Self {
@@ -62,7 +62,6 @@ impl Default for MapEditorRoadUndoStack {
 }
 
 impl MapEditorRoadUndoStack {
-    #[allow(dead_code)] // egui-retired; kept for Bevy port / export
     pub(crate) fn push_frame(&mut self, frame: RoadMarkerUndoFrame) {
         while self.frames.len() >= self.max_frames {
             self.frames.remove(0);
@@ -87,7 +86,6 @@ pub struct MapEditorRoadMarkerV1 {
     pub placement_seq: u32,
 }
 
-#[allow(dead_code)] // egui-retired; kept for Bevy port / export
 pub(crate) fn height_at_tile(
     tiles: &Query<
         (&Transform, &Height),
@@ -104,7 +102,6 @@ pub(crate) fn height_at_tile(
     0.0
 }
 
-#[allow(dead_code)] // egui-retired; kept for Bevy port / export
 fn despawn_road_markers_at(
     commands: &mut Commands,
     road_q: &Query<(Entity, &MapEditorRoadMarkerV1)>,
@@ -121,7 +118,6 @@ fn despawn_road_markers_at(
     }
 }
 
-#[allow(dead_code)] // egui-retired; kept for Bevy port / export
 pub(crate) fn place_road_marker(
     commands: &mut Commands,
     world_roots: &Query<Entity, With<WorldMarker>>,
@@ -156,6 +152,63 @@ pub(crate) fn place_road_marker(
 #[derive(Resource, Default)]
 pub struct MapEditorRoadDragState {
     pub last_hover_tile: Option<(u32, u32)>,
+}
+
+/// Road marker entities and the undo / placement books. One domain: editor road authoring.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct RoadAuthoring<'w, 's> {
+    commands: Commands<'w, 's>,
+    world_roots: Query<'w, 's, Entity, With<WorldMarker>>,
+    road_q: Query<'w, 's, (Entity, &'static MapEditorRoadMarkerV1)>,
+    tiles: Query<'w, 's, (&'static Transform, &'static Height), (With<TileMarker>, Without<MapEditorRoadMarkerV1>)>,
+    placement: ResMut<'w, MapEditorRoadPlacementSeq>,
+    undo: ResMut<'w, MapEditorRoadUndoStack>,
+    drag: ResMut<'w, MapEditorRoadDragState>,
+    markers: Query<'w, 's, (&'static MapEditorRoadMarkerV1, &'static Transform), Without<TileMarker>>,
+}
+
+/// Road-tool click / drag on the minimap. Places markers in click order; writes no transport.
+pub(crate) fn map_editor_minimap_road_input(
+    minimap: Query<&DeprecatedInteraction, With<MapEditorMinimapImage>>,
+    tool: Res<MapEditorTool>,
+    hover: Res<MapEditorHover>,
+    mut roads: RoadAuthoring,
+) {
+    if tool.kind != MapEditorToolKind::Road {
+        roads.drag.last_hover_tile = None;
+        return;
+    }
+    let painting = minimap.iter().any(|interaction| *interaction == DeprecatedInteraction::Pressed);
+    let Some(now) = hover.tile.filter(|_| painting) else {
+        roads.drag.last_hover_tile = None;
+        return;
+    };
+    if roads.drag.last_hover_tile == Some(now) {
+        return;
+    }
+    if roads.drag.last_hover_tile.is_none() {
+        roads.undo.push_frame(RoadMarkerUndoFrame::capture(&roads.markers));
+    }
+    let tiles_to_place = match roads.drag.last_hover_tile {
+        Some(prev) => bresenham_tile_line(prev.0, prev.1, now.0, now.1)
+            .into_iter()
+            .skip(1)
+            .collect::<Vec<_>>(),
+        None => vec![now],
+    };
+    for (tx, tz) in tiles_to_place {
+        let height = height_at_tile(&roads.tiles, tx, tz);
+        place_road_marker(
+            &mut roads.commands,
+            &roads.world_roots,
+            &roads.road_q,
+            &mut roads.placement,
+            tx,
+            tz,
+            height,
+        );
+    }
+    roads.drag.last_hover_tile = Some(now);
 }
 
 pub(crate) fn road_authoring_ghost_refresh(

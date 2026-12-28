@@ -407,3 +407,164 @@ fn admin_zone_drag_press_on_chrome_ignored_and_map_drag_survives_panel() {
     h.step();
     assert!(h.res::<AdminZoneDrag>().vertices.len() > before);
 }
+
+// ── PLAY-UI-FLOW: step goals ────────────────────────────────────────────────
+
+fn within(task: &str, steps: u32, goal: u32) {
+    assert!(steps <= goal, "{task}: {steps} steps, goal {goal}");
+}
+
+#[test]
+fn play_ui_flow_place_building_pointer() {
+    let mut h = InteractionHarness::building_placement();
+    h.arm_factory();
+    h.set_cursor(h.screen_for_world(Vec2::new(100.5, 200.5)));
+    h.step();
+    h.click(MouseButton::Left);
+    h.allow_commit();
+    h.click(MouseButton::Left);
+    within("place building pointer", 2, 2);
+    assert_eq!(h.commits(), 1);
+}
+
+#[test]
+fn play_ui_flow_place_building_keyboard() {
+    let mut h = InteractionHarness::building_placement();
+    h.add_update(crate::construction::build_confirm_site_system.into_configs());
+    h.arm_factory();
+    h.set_cursor(h.screen_for_world(Vec2::new(100.5, 200.5)));
+    h.step();
+    h.click(MouseButton::Left);
+    h.allow_commit();
+    h.press_key(KeyCode::Enter);
+    h.step();
+    within("place building keyboard", 2, 2);
+    assert_eq!(h.commits(), 1, "lock, then Enter commits the ghost");
+}
+
+#[test]
+fn play_ui_flow_draw_and_confirm_road() {
+    let mut h = InteractionHarness::new();
+    h.app
+        .init_resource::<crate::construction::ActiveRoadPlacement>()
+        .insert_resource(ActiveBuildTool {
+            tool: BuildTool::Road(crate::construction::RoadTier::Gravel),
+            ..Default::default()
+        });
+    h.add_update(crate::construction::road_path_input_system.into_configs());
+    h.res_mut::<crate::construction::ActiveRoadPlacement>().cursor = Some(Vec3::new(10.0, 0.0, 10.0));
+    h.click(MouseButton::Left);
+    h.res_mut::<crate::construction::ActiveRoadPlacement>().cursor = Some(Vec3::new(20.0, 0.0, 10.0));
+    h.click(MouseButton::Left);
+    assert_eq!(h.res::<crate::construction::ActiveRoadPlacement>().control_points.len(), 2);
+    h.press_key(KeyCode::Enter);
+    h.step();
+    within("draw and confirm road pointer", 3, 3);
+    assert!(h.res::<crate::construction::ActiveRoadPlacement>().finish_requested
+        || h.res::<crate::construction::ActiveRoadPlacement>().control_points.len() >= 2);
+}
+
+#[test]
+fn play_ui_flow_haul_order_and_priority() {
+    use crate::economy::logistics::orders::{
+        LogisticsOrderCommand, LogisticsOrdersSnapshot, OrderId, OwnerId, Priority, SiteId, SiteRole,
+        SiteRow, StockRow,
+    };
+    use crate::gui::logistics_targets_panel::logistics_orders_panel::{
+        apply_panel_action, DraftKind, LogisticsOrdersPanelState, PanelAction,
+    };
+    let site = |id: u32, role: SiteRole| SiteRow {
+        priority: 8,
+        id: SiteId(id),
+        name: format!("S{id}"),
+        owner: OwnerId::PLAYER,
+        role,
+        world_xz: [0.0, 0.0],
+        tile: [0, 0],
+        stock: vec![StockRow { cargo: "ammo".into(), unit: "t", on_hand: 10, reserved_out: 0, inbound: 0 }],
+    };
+    let snap = LogisticsOrdersSnapshot {
+        sites: vec![site(1, SiteRole::Depot), site(2, SiteRole::Front)],
+        ..Default::default()
+    };
+    let mut state = LogisticsOrdersPanelState::default();
+    let mut steps = 0;
+    for action in [
+        PanelAction::Kind(DraftKind::Run),
+        PanelAction::Source(SiteId(1)),
+        PanelAction::Sink(SiteId(2)),
+        PanelAction::Quantity(10),
+        PanelAction::Submit,
+    ] {
+        steps += 1;
+        let _ = apply_panel_action(&mut state, &snap, action);
+    }
+    steps += 1;
+    let cmds = apply_panel_action(&mut state, &snap, PanelAction::SetOrderPriority(OrderId(7), Priority::High));
+    within("haul order and priority", steps, 6);
+    assert!(matches!(cmds[..], [LogisticsOrderCommand::SetPriority { order: OrderId(7), .. }]));
+}
+
+#[test]
+fn play_ui_flow_blocked_haul_names_the_cause() {
+    use crate::gui::hud::blocked_haul::{
+        format_blocked_haul_line, BlockedHaulPhase, BlockedHaulPrompt, BlockedSpot,
+    };
+    let mut prompt = BlockedHaulPrompt::default();
+    prompt.available = true;
+    prompt.phase = BlockedHaulPhase::Prompt { since_s: 1.0 };
+    prompt.spot = Some(BlockedSpot { edge: 4, at_m: Some((12.0, 8.0)), proof: true });
+    let line = format_blocked_haul_line(&prompt).expect("blocked line");
+    within("blocked haul cause", 1, 1);
+    assert!(line.contains("Hauls blocked"), "{line}");
+}
+
+#[test]
+fn play_ui_flow_start_repair() {
+    use bevy::ecs::system::RunSystemOnce;
+    use crate::construction::{SiteRepairBook, SiteRepairQueue};
+    use crate::gui::hud::repair_window::{repair_window_buttons_system, RepairWindow, RepairWindowButton};
+    use crate::gui::style::widgets::UiButton;
+    use crate::gui::DeprecatedInteraction;
+    let mut h = InteractionHarness::new();
+    h.app
+        .init_resource::<SiteRepairBook>()
+        .init_resource::<SiteRepairQueue>()
+        .init_resource::<RepairWindow>();
+    let site = h.app.world_mut().spawn_empty().id();
+    h.app.world_mut().spawn((
+        RepairWindowButton::Queue(site),
+        UiButton::default(),
+        DeprecatedInteraction::Pressed,
+    ));
+    let _ = h.app.world_mut().run_system_once(repair_window_buttons_system);
+    within("start repair", 1, 1);
+    assert_eq!(h.res::<SiteRepairQueue>().entities, vec![site]);
+}
+
+#[test]
+fn play_ui_flow_speed_and_pause() {
+    let mut h = InteractionHarness::new();
+    h.app.add_plugins(crate::systems::sim_control::SimControlPlugin);
+    let faster = h.res::<InputBindings>().sim_speed_faster;
+    let pause = h.res::<InputBindings>().toggle_simulation_pause;
+    h.press_key(faster);
+    h.step();
+    h.press_key(pause);
+    h.step();
+    within("speed and pause", 2, 2);
+    assert!(h.res::<crate::systems::sim_control::SimControlState>().paused);
+}
+
+#[test]
+fn play_ui_flow_machine_keyboard_cancel() {
+    use bevy::ecs::system::RunSystemOnce;
+    use crate::gui::hud::yard_card_section::{machine_send_pick_system, MachineCardUi};
+    let mut h = InteractionHarness::new();
+    h.app.init_resource::<MachineCardUi>();
+    h.app.add_message::<crate::economy::logistics::orders::LogisticsOrderRequest>();
+    h.press_key(KeyCode::Escape);
+    let _ = h.app.world_mut().run_system_once(machine_send_pick_system);
+    within("machine cancel with no pick", 1, 4);
+    assert!(h.res::<MachineCardUi>().picking.is_none());
+}

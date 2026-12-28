@@ -12,7 +12,7 @@ import struct
 from pathlib import Path
 from typing import Any
 
-from . import ron_lite
+from . import ron_lite, vehicle_chamfer
 
 GRAMMAR_DIR = "assets/configs/vehicles/grammar"
 SOCKET_PREFIX = "socket_"
@@ -110,7 +110,12 @@ def _implement_parts(g: dict[str, Any]) -> list[dict]:
                 continue
         origin = _at_rest(g, row["name"], row["pivot_m"])
         for i, spec in enumerate(row["parts"]):
-            verts, faces = _box(spec["center_m"], spec["size_m"])
+            spec = dict(spec, _schema=int(g.get("schema_version", 1)))
+            chamfers = spec.get("chamfers") or []
+            if spec["_schema"] >= 2 and chamfers and vehicle_chamfer.chamfer_problem(chamfers, spec["size_m"]) is None:
+                verts, faces = _chamfer_mesh(spec["center_m"], spec["size_m"], chamfers)
+            else:
+                verts, faces = _box(spec["center_m"], spec["size_m"])
             posed = [_at_rest(g, row["name"], [spec["center_m"][k] + v[k] for k in range(3)]) for v in verts]
             out.append(_part(f"implement_{row['name']}_{i}", spec.get("color_slot", "body"), origin,
                              ([[p[k] - origin[k] for k in range(3)] for p in posed], faces)))
@@ -160,7 +165,28 @@ def _box_part(name: str, spec: dict[str, Any], pivot_key: str | None = None) -> 
     center = spec["center_m"]
     origin = spec[pivot_key] if pivot_key else center
     offset = [center[k] - origin[k] for k in range(3)]
-    return _part(name, spec.get("color_slot", "body"), origin, _box(center, spec["size_m"]), offset)
+    chamfers = spec.get("chamfers") or []
+    mesh = _box(center, spec["size_m"])
+    if spec.get("_schema", 1) >= 2 and chamfers and vehicle_chamfer.chamfer_problem(chamfers, spec["size_m"]) is None:
+        mesh = _chamfer_mesh(center, spec["size_m"], chamfers)
+    return _part(name, spec.get("color_slot", "body"), origin, mesh, offset)
+
+
+def _chamfer_mesh(center, size, chamfers) -> tuple[list, list]:
+    """Remaining voxel boxes of a chamfered part, relative to `center`."""
+    res = 0.1
+    lo = [-size[k] * 0.5 for k in range(3)]
+    verts, faces = [], []
+    for local, step in vehicle_chamfer.chamfer_voxels(size, res, chamfers):
+        base = len(verts)
+        hx, hy, hz = (s * 0.5 for s in step)
+        cx = lo[0] + local[0]
+        cy = lo[1] + local[1]
+        cz = lo[2] + local[2]
+        corners, box_faces = _box([cx, cy, cz], [hx * 2, hy * 2, hz * 2])
+        verts.extend(corners)
+        faces.extend([[i + base for i in face] for face in box_faces])
+    return verts, faces
 
 
 def _wheel_parts(wheels: dict[str, Any], ground: float) -> list[dict]:
@@ -250,6 +276,7 @@ def plan_vehicle(params: dict[str, Any], repo: Path) -> dict[str, Any]:
         spec = g.get(name)
         if not spec:
             continue
+        spec = dict(spec, _schema=int(g.get("schema_version", 1)))
         if name == "chassis" or name == "cab":
             parts.append(_box_part(name, spec))
         elif name == "bed_or_hull":

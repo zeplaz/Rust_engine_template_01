@@ -148,7 +148,9 @@ def test_recipe_round_trip_keeps_equipment(tmp_path):
 
 
 def test_bad_equipment_rows_are_refused():
-    for row in ((3000, 0, "x", 0), (0, 0, "../x", 0), (0, 0, "x", 4)):
+    from rust_engine_mcp.design_study import MAX_AXIS_BAYS
+    for row in ((MAX_AXIS_BAYS, 0, "x", 0), (0, MAX_AXIS_BAYS, "x", 0),
+                (0, 0, "../x", 0), (0, 0, "x", 4)):
         with pytest.raises(ValueError):
             Study(equipment=(row,))
 
@@ -561,3 +563,21 @@ def test_escape_drops_tool_but_empty_right_click_keeps_it(lab):
     lab.plan.key(type("E", (), dict(keysym="Escape"))())
     assert lab.plan.drag is None and lab.brush.get() == se.BRUSH_PREFIX + "fired_heater"
     assert lab.draft.equipment == ((3, 7, "fired_heater", 1),)
+
+
+def test_a_hit_carves_the_side_it_lands_on_and_repair_restores_the_piece():
+    piece = se.library()[1]["crude_tank_floating"]
+    whole = list(se.piece_quads(piece, 1, 1, 0, 0.0))
+    east = {"health": 800, "isolated": False, "marks": [{"x_m": 10.4, "y_m": 6.0, "radius_m": 1.4, "strength": 900}]}
+    light = {"health": 800, "isolated": False, "marks": [{"x_m": 10.4, "y_m": 6.0, "radius_m": 1.4, "strength": 200}]}
+    west = {"health": 800, "isolated": False, "marks": [{"x_m": 1.6, "y_m": 6.0, "radius_m": 1.4, "strength": 900}]}
+    hard = list(se.piece_quads(piece, 1, 1, 0, 0.0, look=east))
+    soft = list(se.piece_quads(piece, 1, 1, 0, 0.0, look=light))
+    other = list(se.piece_quads(piece, 1, 1, 0, 0.0, look=west))
+    assert len(hard) < len(soft)
+    assert hard != other
+    assert list(se.piece_quads(piece, 1, 1, 0, 0.0, look=east)) == hard
+    repaired = list(se.piece_quads(piece, 1, 1, 0, 0.0, look={"health": 1000, "isolated": False, "marks": []}))
+    assert repaired == whole
+    isolated = list(se.piece_quads(piece, 1, 1, 0, 0.0, look={"health": 1000, "isolated": True, "marks": []}))
+    assert len(isolated) > len(whole)

@@ -506,7 +506,7 @@ fn compact_groups(count: u32) -> u32 {
 
 /// The caller owns readiness, bindings and counter reset. Finalize even an empty
 /// submission so a retained buffer cannot replay a previous frame's draw.
-fn encode_instance_cull(
+pub(crate) fn encode_instance_cull(
     ctx: &mut RenderContext,
     label: &'static str,
     bindings: &BindGroup,

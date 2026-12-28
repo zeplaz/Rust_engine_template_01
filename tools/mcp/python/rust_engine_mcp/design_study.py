@@ -682,7 +682,7 @@ def building_scene(s, maps, view=None, *, inspect_yard=False):
     for x, y, z, side, door, lit, torn in wall_bays(heights, rules, eff, broken, turns):
         walls.setdefault((x, y), []).append((z, side, door, lit, torn))
     trees = [p for p, fill in yard.items() if fill == "Trees"]
-    pieces = equipment_preview(s, heights, broken, turns=turns)
+    pieces = equipment_preview(s, heights, broken, turns=turns, craters=view.craters)
     order = [(sum(view_xy(*p, turns)), 0, p) for p in (*heights, *trees)] + [(key, 1, i) for i, (key, _) in enumerate(pieces)]
     for _, kind, item in sorted(order, key=lambda r: (r[0], r[1])):
         if kind == 1:
@@ -812,9 +812,9 @@ def building_scene(s, maps, view=None, *, inspect_yard=False):
     return frame, anchors
 
 
-def equipment_preview(s, heights, broken=(), turns=0):
+def equipment_preview(s, heights, broken=(), turns=0, craters=()):
     """(depth key, quads) per placed piece that fits. Drawn after every bay it covers."""
-    from .study_equipment import library, cells, piece_quads, review, STOREY_M, finish_for
+    from .study_equipment import library, cells, piece_quads, review, STOREY_M, finish_for, looks_from_craters
     try:
         _, kit = library()
     except Exception:  # A broken kit file must not stop the preview.
@@ -833,7 +833,8 @@ def equipment_preview(s, heights, broken=(), turns=0):
         base = STOREY_M * max(built) if all(built) else 0.0
         far = max(sum(view_xy(cx,cy,turns)) for cx, cy in covered)
         finish = finish_for(s, x, y, pid)
-        out.append((far + .5, list(piece_quads(piece, x, y, turn, base, finish=finish or True))))
+        look = looks_from_craters(s, kit, craters).get((x, y, pid)) if craters else None
+        out.append((far + .5, list(piece_quads(piece, x, y, turn, base, finish=finish or True, look=look))))
     return out
 
 

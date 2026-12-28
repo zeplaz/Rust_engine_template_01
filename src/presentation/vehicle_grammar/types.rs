@@ -141,12 +141,22 @@ pub struct Proportions {
     pub height_class: String,
 }
 
+/// One cut on a box edge. `edge` names the two faces, for example `x+y+`.
+/// `setback_m` is the cut depth along the first face, then the second.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Chamfer {
+    pub edge: String,
+    pub setback_m: [f32; 2],
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct BoxPart {
     pub size_m: [f32; 3],
     pub center_m: [f32; 3],
     #[serde(default = "default_body_slot")]
     pub color_slot: ColorSlot,
+    #[serde(default)]
+    pub chamfers: Vec<Chamfer>,
 }
 
 fn default_body_slot() -> ColorSlot {
@@ -160,6 +170,8 @@ pub struct TurretPart {
     pub pivot_m: [f32; 3],
     #[serde(default = "default_body_slot")]
     pub color_slot: ColorSlot,
+    #[serde(default)]
+    pub chamfers: Vec<Chamfer>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

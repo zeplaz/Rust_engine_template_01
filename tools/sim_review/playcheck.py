@@ -347,18 +347,20 @@ def derive_seeds(base: str, n: int) -> list[str]:
     return out[:n]
 
 
-def capture_notes() -> list[str]:
+def capture_notes(started: float) -> list[str]:
     out: list[str] = []
     for label, path in (
         ("window", _CAPTURES / "window_live.png"),
         ("tactical_rtt", _CAPTURES / "tactical_rtt_live.png"),
         ("meta", _CAP_META),
     ):
-        if path.is_file():
+        if path.is_file() and path.stat().st_mtime < started:
+            out.append(f"  {label}: (stale, ignored) {path}")
+        elif path.is_file():
             out.append(f"  {label}: {path} ({path.stat().st_size} bytes)")
         else:
             out.append(f"  {label}: (missing) {path}")
-    if _CAP_META.is_file():
+    if _CAP_META.is_file() and _CAP_META.stat().st_mtime >= started:
         try:
             meta = json.loads(_CAP_META.read_text(encoding="utf-8"))
             out.append(f"  meta.frame_in_simulation={meta.get('frame_in_simulation')}")
@@ -558,7 +560,7 @@ def main() -> None:
             md.append("ad_bands:")
             md += [f"  {l}" for l in score_ad_bands(_DUMP, placement, multi=False)]
         md.append("captures (VFX_CAPTURE):")
-        md += capture_notes()
+        md += capture_notes(t0)
         text = "\n".join(md)
         (_OUT / "playcheck_summary.md").write_text(text, encoding="utf-8")
         if a.artifact_dir:

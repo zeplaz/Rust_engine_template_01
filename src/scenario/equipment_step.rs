@@ -54,7 +54,7 @@ pub fn run_equipment_step_system(
     host.current_step_index = host.current_step_index.saturating_add(1);
     match site {
         Some(site) => {
-            queue.push(StudioEquipmentRequest { site, instance_id: instance_id.clone(), kind });
+            queue.push(StudioEquipmentRequest { site, instance_id: instance_id.clone(), kind, mark: None });
             host.execution_log
                 .push(format!("{label} site={catalog_id} instance={instance_id}"));
         }

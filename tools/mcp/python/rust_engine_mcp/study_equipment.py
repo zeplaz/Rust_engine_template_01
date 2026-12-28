@@ -609,12 +609,163 @@ def _shape_quads(shape, cx, cy, z, turn):
             yield from _lattice(cx, cy, z, w, d, body["h"])
 
 
-def piece_quads(piece, x: int, y: int, turn: int, base_m: float, finish: str | bool | None = None):
+LOOK_VOXEL_M = 0.5
+
+
+def mark_radius(mark):
+    return float(mark["radius_m"]) * (0.35 + 0.65 * min(int(mark["strength"]), 1000) / 1000.0)
+
+
+def mark_covers(marks, x_m, y_m, scale=1.0):
+    for mark in marks:
+        dx, dy = x_m - mark["x_m"], y_m - mark["y_m"]
+        if dx * dx + dy * dy <= (mark_radius(mark) * scale) ** 2:
+            return True
+    return False
+
+
+def voxel_removed(damage, marks, x_m, y_m, rim):
+    """Same carving rule as studio_facade.rs: the damage class chooses how the mark breaks."""
+    if damage == "OpenFrame":
+        return mark_covers(marks, x_m, y_m, 1.2)
+    if damage == "Building":
+        return rim and mark_covers(marks, x_m, y_m, 1.0)
+    return mark_covers(marks, x_m, y_m, 1.0)
+
+
+def look_marks(look, piece_id, footprint_m):
+    marks = list(look.get("marks") or [])
+    health = int(look.get("health", 1000))
+    isolated = bool(look.get("isolated"))
+    if marks or health >= 700 or (isolated and health > 0):
+        return marks
+    seed = health + 1
+    for byte in piece_id.encode():
+        seed = (seed * 16777619) ^ byte
+    x = 0.4 if seed & 1 == 0 else max(footprint_m[0] - 0.4, 0.4)
+    y = 0.4 if seed & 2 == 0 else max(footprint_m[1] - 0.4, 0.4)
+    return [{"x_m": x, "y_m": y, "radius_m": 0.7, "strength": 400}]
+
+
+def piece_needs_carve(look):
+    if not look:
+        return False
+    health = int(look.get("health", 1000))
+    if look.get("isolated") and health > 0 and not look.get("marks") and health >= 700:
+        return False
+    return bool(look.get("marks")) or health < 700
+
+
+def unrotate_point(piece, rx, ry, turn):
+    """Rotated local metres back to the unrotated piece frame."""
+    rw, rd = (v * BAY_M for v in footprint(piece, turn))
+    for _ in range(turn % 4):
+        rx, ry = ry, rw - rx
+        rw, rd = rd, rw
+    return rx, ry
+
+
+def looks_from_craters(study, pieces, craters):
+    """Display looks for placed pieces under preview craters. Marks stay on the unrotated piece."""
+    out = {}
+    for x, y, pid, turn in study.equipment:
+        piece = pieces.get(pid)
+        if piece is None:
+            continue
+        w, d = piece["footprint_bays"]
+        marks = []
+        lost = 0
+        for cx, cy, radius in craters:
+            px, py = unrotate_point(piece, cx - x * BAY_M, cy - y * BAY_M, turn)
+            if -radius <= px <= w * BAY_M + radius and -radius <= py <= d * BAY_M + radius:
+                mx = min(max(px, 0.0), w * BAY_M)
+                my = min(max(py, 0.0), d * BAY_M)
+                dist = ((px - mx) ** 2 + (py - my) ** 2) ** 0.5
+                strength = int(max(0, min(1000, round(1000 * (1.0 - dist / max(radius, 0.5))))))
+                if strength:
+                    marks.append({"x_m": mx, "y_m": my, "radius_m": float(radius), "strength": strength})
+                    lost = max(lost, strength)
+        if marks:
+            out[(x, y, pid)] = {"health": max(0, 1000 - lost), "isolated": False, "marks": marks}
+    return out
+
+
+def _look_boxes(shape, cx, cy, z, turn):
+    """Kit boxes in unrotated local metres, matching equipment_kits::shape_boxes at turn 0."""
+    name, body = next(iter(shape.items()))
+    if name in ("Column", "Stack"):
+        r = body["d"] / 2.0
+        h = body["h"]
+        yield (cx - r, cy - r * 0.76, cx + r, cy + r * 0.76, z, z + h)
+        yield (cx - r * 0.76, cy - r, cx + r * 0.76, cy + r, z, z + h)
+    elif name == "Box":
+        w, d = (body["d"], body["w"]) if turn % 2 else (body["w"], body["d"])
+        # Boxes are listed in the unrotated piece frame; the caller rotates the voxel.
+        yield (cx - body["w"] / 2, cy - body["d"] / 2, cx + body["w"] / 2, cy + body["d"] / 2, z, z + body["h"])
+        del w, d
+    elif name == "Lattice":
+        yield (cx - body["w"] / 2, cy - body["d"] / 2, cx + body["w"] / 2, cy + body["d"] / 2, z, z + body["h"])
+    else:
+        r = float(body.get("d", body.get("w", 1.0))) / 2.0
+        h = float(body.get("h", body.get("l", 1.0)))
+        yield (cx - r, cy - r, cx + r, cy + r, z, z + h)
+
+
+def carved_piece_quads(piece, x, y, turn, base_m, look):
+    """Voxels left after the published marks, in the same Blender frame as ``piece_quads``."""
+    foot = piece["footprint_bays"]
+    marks = look_marks(look, piece["piece_id"], (foot[0] * BAY_M, foot[1] * BAY_M))
+    damage = piece.get("damage", "Tank")
+    boxes = []
+    for part in piece["primitive"]["Group"]:
+        lx, ly, lz = part["offset_m"]
+        boxes.extend(_look_boxes(part["shape"], lx, ly, lz, 0))
+    for x0, y0, x1, y1, z0, z1 in boxes:
+        px = x0
+        while px < x1 - 1e-4:
+            py = y0
+            nx = min(px + LOOK_VOXEL_M, x1)
+            while py < y1 - 1e-4:
+                ny = min(py + LOOK_VOXEL_M, y1)
+                cx, cy = (px + nx) * 0.5, (py + ny) * 0.5
+                rim = cx - x0 < LOOK_VOXEL_M or x1 - cx < LOOK_VOXEL_M or cy - y0 < LOOK_VOXEL_M or y1 - cy < LOOK_VOXEL_M
+                if not voxel_removed(damage, marks, cx, cy, rim):
+                    scorched = mark_covers(marks, cx, cy, 1.35)
+                    corners = [rotate_point(piece, px, py, turn), rotate_point(piece, nx, py, turn),
+                               rotate_point(piece, nx, ny, turn), rotate_point(piece, px, ny, turn)]
+                    xs = [BAY_M * x + c[0] for c in corners]
+                    ys = [-(BAY_M * y + c[1]) for c in corners]
+                    lo_x, hi_x, lo_y, hi_y = min(xs), max(xs), min(ys), max(ys)
+                    yield from _box(2 if scorched else 1, lo_x, lo_y, base_m + z0, hi_x - lo_x, hi_y - lo_y, z1 - z0)
+                py = ny
+            px = nx
+    if look.get("isolated") and int(look.get("health", 1000)) > 0:
+        w, d = footprint(piece, turn)
+        cx, cy = BAY_M * (x + w / 2), -(BAY_M * (y + d / 2))
+        yield from _box(2, cx - 0.3, cy - 0.3, base_m, 0.6, 0.6, 1.2)
+
+
+def piece_quads(piece, x: int, y: int, turn: int, base_m: float, finish: str | bool | None = None, look=None):
     """Blender Z-up quads (material, corners) for one placed piece, from its primitive recipe.
 
     Material is 1 (body) or 2 (trim). With ``finish`` it is the finish id instead: a string replaces
     the kit body material, ``True`` keeps the kit's own (part material, else body; trim for trim).
+    A ``look`` with marks carves the same voxels the game removes.
     """
+    if piece_needs_carve(look):
+        yield from carved_piece_quads(piece, x, y, turn, base_m, look)
+        return
+    if look and look.get("isolated") and int(look.get("health", 1000)) > 0:
+        drawn = list(_whole_piece_quads(piece, x, y, turn, base_m, finish))
+        yield from drawn
+        w, d = footprint(piece, turn)
+        cx, cy = BAY_M * (x + w / 2), -(BAY_M * (y + d / 2))
+        yield from _box(2, cx - 0.3, cy - 0.3, base_m, 0.6, 0.6, 1.2)
+        return
+    yield from _whole_piece_quads(piece, x, y, turn, base_m, finish)
+
+
+def _whole_piece_quads(piece, x, y, turn, base_m, finish):
     for part in piece["primitive"]["Group"]:
         lx, ly, lz = part["offset_m"]
         rx, ry = rotate_point(piece, lx, ly, turn)

@@ -4,9 +4,11 @@
 //! source for proportions, sockets, livery and state rules. The voxel mesher (and
 //! later Blender `module_vehicle`) consume this registry; neither writes sim.
 
+mod chamfer;
 mod types;
 mod validate;
 
+pub use chamfer::{chamfer_keeps, chamfer_problem, CHAMFER_EDGES};
 pub use types::*;
 pub use validate::{
     load_vehicle_grammar_from_path, load_vehicle_grammar_registry,

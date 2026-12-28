@@ -18,7 +18,7 @@
     "state_rules"
   ],
   "properties": {
-    "schema_version": { "const": 1 },
+    "schema_version": { "enum": [1, 2] },
     "family_id": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]*$",
@@ -121,6 +121,23 @@
       },
       "additionalProperties": false
     },
+    "chamfer": {
+      "type": "object",
+      "required": ["edge", "setback_m"],
+      "properties": {
+        "edge": {
+          "type": "string",
+          "enum": ["x+y+", "x+y-", "x-y+", "x-y-", "x+z+", "x+z-", "x-z+", "x-z-", "y+z+", "y+z-", "y-z+", "y-z-"]
+        },
+        "setback_m": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "number", "minimum": 0 }
+        }
+      },
+      "additionalProperties": false
+    },
     "box_part": {
       "type": "object",
       "required": ["size_m", "center_m"],
@@ -130,6 +147,11 @@
         "color_slot": {
           "type": "string",
           "enum": ["body", "trim", "glass", "faction", "cargo", "charred"]
+        },
+        "chamfers": {
+          "type": "array",
+          "maxItems": 4,
+          "items": { "$ref": "#/$defs/chamfer" }
         }
       },
       "additionalProperties": false
@@ -144,6 +166,11 @@
         "color_slot": {
           "type": "string",
           "enum": ["body", "trim", "glass", "faction", "cargo", "charred"]
+        },
+        "chamfers": {
+          "type": "array",
+          "maxItems": 4,
+          "items": { "$ref": "#/$defs/chamfer" }
         }
       },
       "additionalProperties": false

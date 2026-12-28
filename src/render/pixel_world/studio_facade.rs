@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use bevy::world_serialization::WorldAssetRoot;
 
 use crate::construction::procedural::ProceduralModuleRegistry;
+use crate::construction::studio_equipment_state::{EquipmentHitMark, StudioEquipmentFrame, StudioEquipmentPieceFrame};
 use crate::render::extraction::{scene_for_module, ProceduralModuleSceneCatalog, ProceduralModuleVisualPolicy};
 
 pub(super) struct Facade<'a> {
@@ -33,6 +34,71 @@ pub(super) struct Facade<'a> {
     /// every piece keeps its primitive; `Some` suppresses a piece's primitive only when its scene
     /// actually resolves (the missing-asset fallback stays visible).
     glb: Option<(&'a ProceduralModuleSceneCatalog, &'a ProceduralModuleRegistry)>,
+    /// Published equipment looks for this site. Empty means every piece draws whole.
+    looks: &'a [StudioEquipmentPieceFrame],
+    /// Reduced motion holds smoke still by leaving it out.
+    still: bool,
+}
+
+/// Voxel edge used when a hit removes material from a piece, metres.
+const LOOK_VOXEL_M: f32 = 0.5;
+
+fn piece_needs_carve(look: &StudioEquipmentPieceFrame) -> bool {
+    if look.isolated && look.health > 0 && look.marks.is_empty() && look.health >= 700 {
+        return false;
+    }
+    !look.marks.is_empty() || look.health < 700
+}
+
+fn look_marks(look: &StudioEquipmentPieceFrame, piece_id: &str, footprint_m: [f32; 2]) -> Vec<EquipmentHitMark> {
+    if !look.marks.is_empty() || look.health >= 700 || (look.isolated && look.health > 0) {
+        return look.marks.clone();
+    }
+    let seed = piece_id.bytes().fold(look.health as u64 + 1, |h, b| h.wrapping_mul(16777619) ^ u64::from(b));
+    let x = if seed & 1 == 0 { 0.4 } else { (footprint_m[0] - 0.4).max(0.4) };
+    let y = if seed & 2 == 0 { 0.4 } else { (footprint_m[1] - 0.4).max(0.4) };
+    vec![EquipmentHitMark {
+        x_m: x,
+        y_m: y,
+        radius_m: 0.7,
+        strength: 400,
+        blast: seed,
+        component: String::new(),
+    }]
+}
+
+fn mark_radius(mark: &EquipmentHitMark) -> f32 {
+    mark.radius_m * (0.35 + 0.65 * f32::from(mark.strength.min(1000)) / 1000.0)
+}
+
+fn mark_covers(marks: &[EquipmentHitMark], x_m: f32, y_m: f32, scale: f32) -> bool {
+    marks.iter().any(|mark| {
+        let dx = x_m - mark.x_m;
+        let dy = y_m - mark.y_m;
+        dx * dx + dy * dy <= (mark_radius(mark) * scale).powi(2)
+    })
+}
+
+/// One carving rule. The piece's damage class chooses how the same mark breaks it.
+fn voxel_removed(damage: Damage, marks: &[EquipmentHitMark], x_m: f32, y_m: f32, rim: bool) -> bool {
+    match damage {
+        Damage::OpenFrame => mark_covers(marks, x_m, y_m, 1.2),
+        Damage::Building => rim && mark_covers(marks, x_m, y_m, 1.0),
+        Damage::Tank | Damage::PressureVessel => mark_covers(marks, x_m, y_m, 1.0),
+    }
+}
+
+fn state_dim(look: Option<&StudioEquipmentPieceFrame>) -> f32 {
+    let Some(look) = look else { return 1.0 };
+    if look.health == 0 {
+        0.35
+    } else if look.health < 300 {
+        0.5
+    } else if look.health < 700 {
+        0.85
+    } else {
+        1.0
+    }
 }
 
 /// One resolved GLB spawn for a placed equipment piece (world pose in voxel display units).
@@ -293,7 +359,19 @@ impl<'a> Facade<'a> {
             upm: field.units_per_metre,
             connectors: parse_connectors(&package.bays, package.size),
             glb: None,
+            looks: &[],
+            still: true,
         })
+    }
+    /// Published looks and the reduced-motion hold. Pick boxes leave both unset.
+    pub fn with_looks(mut self, looks: &'a [StudioEquipmentPieceFrame], still: bool) -> Self {
+        self.looks = looks;
+        self.still = still;
+        self
+    }
+    fn look_for(&self, p: &PlacedPiece) -> Option<&StudioEquipmentPieceFrame> {
+        let id = p.instance_id.as_deref()?;
+        self.looks.iter().find(|row| row.instance_id == id)
     }
     /// Bind GLB scene availability so piece primitives are suppressed only when the scene
     /// actually resolves. The voxel site mesh builder passes this; pick-box callers leave it
@@ -491,10 +569,19 @@ impl<'a> Facade<'a> {
         // GLB-SPAWN: a piece with a resolved module id is drawn by the GLB spawn system, never as
         // a primitive, so the two paths do not double-draw the same equipment instance — but only
         // once its scene actually resolves. A missing scene keeps the primitive (proxy) visible.
-        if self.piece_glb_key(p).is_some() && self.piece_scene_ready(p) {
+        let look = self.look_for(p);
+        let carve = look.is_some_and(piece_needs_carve);
+        // A carved piece keeps the primitive path so the hole is the piece's own voxels.
+        if !carve && self.piece_glb_key(p).is_some() && self.piece_scene_ready(p) {
             return;
         }
+        let dim = dim * state_dim(look);
         let base = self.piece_base(p, floors);
+        if carve && !coarse {
+            self.draw_carved_piece(buf, p, base, dim, look.unwrap());
+            self.draw_piece_cues(buf, p, base, dim, look);
+            return;
+        }
         let (w, d) = equipment_kits::footprint(&p.piece, p.turn);
         let key = p.piece.module_id.as_deref().unwrap_or(&p.piece.piece_id);
         let module = self.props.get(key).and_then(|m| m.rgb);
@@ -503,6 +590,7 @@ impl<'a> Facade<'a> {
             let body = module.unwrap_or_else(|| proxy_rgb(kind));
             let (cx, cy) = (p.x as f32 + w as f32 / 2., p.y as f32 + d as f32 / 2.);
             self.draw_prop_at(buf, cx, cy, base, kind, body, dim, Some(p));
+            self.draw_piece_cues(buf, p, base, dim, look);
             return;
         }
         let body = module.unwrap_or_else(|| kit_rgb(p.piece.damage));
@@ -525,6 +613,7 @@ impl<'a> Facade<'a> {
             );
             column(buf, lo.x, lo.y, hi.x, hi.y, base, base + height * self.upm,
                 shade(body, dim, 1.), shade(body, dim * 0.8, 1.));
+            self.draw_piece_cues(buf, p, base, dim, look);
             return;
         }
         for b in boxes {
@@ -553,6 +642,80 @@ impl<'a> Facade<'a> {
                 shade(rgb, dim, 1.),
                 shade(rgb, dim * 0.8, 1.),
             );
+        }
+        self.draw_piece_cues(buf, p, base, dim, look);
+    }
+    fn draw_carved_piece(
+        &self,
+        buf: &mut MeshBuf,
+        p: &PlacedPiece,
+        base: f32,
+        dim: f32,
+        look: &StudioEquipmentPieceFrame,
+    ) {
+        let (bw, bd) = p.piece.footprint_bays;
+        let marks = look_marks(look, &p.piece.piece_id, [bw as f32 * BAY_M, bd as f32 * BAY_M]);
+        let body = kit_rgb(p.piece.damage);
+        for b in equipment_kits::piece_boxes(&p.piece, 0) {
+            let mut x = b.rect[0];
+            while x < b.rect[2] - 1e-4 {
+                let mut y = b.rect[1];
+                let x1 = (x + LOOK_VOXEL_M).min(b.rect[2]);
+                while y < b.rect[3] - 1e-4 {
+                    let y1 = (y + LOOK_VOXEL_M).min(b.rect[3]);
+                    let cx = (x + x1) * 0.5;
+                    let cy = (y + y1) * 0.5;
+                    let rim = cx - b.rect[0] < LOOK_VOXEL_M
+                        || b.rect[2] - cx < LOOK_VOXEL_M
+                        || cy - b.rect[1] < LOOK_VOXEL_M
+                        || b.rect[3] - cy < LOOK_VOXEL_M;
+                    if !voxel_removed(p.piece.damage, &marks, cx, cy, rim) {
+                        let (rx0, ry0) = equipment_kits::rotate_local(&p.piece, x, y, p.turn);
+                        let (rx1, ry1) = equipment_kits::rotate_local(&p.piece, x1, y1, p.turn);
+                        let (lo, hi) = self.rect(
+                            p.x as f32 + rx0.min(rx1) / BAY_M,
+                            p.y as f32 + ry0.min(ry1) / BAY_M,
+                            p.x as f32 + rx0.max(rx1) / BAY_M,
+                            p.y as f32 + ry0.max(ry1) / BAY_M,
+                        );
+                        let scorched = mark_covers(&marks, cx, cy, 1.35);
+                        let rgb = if scorched { [0.18, 0.14, 0.12] } else if b.body { body } else { PROP_DARK_RGB };
+                        column(
+                            buf,
+                            lo.x,
+                            lo.y,
+                            hi.x,
+                            hi.y,
+                            base + b.z[0] * self.upm,
+                            base + b.z[1] * self.upm,
+                            shade(rgb, dim, 1.),
+                            shade(rgb, dim * 0.8, 1.),
+                        );
+                    }
+                    y = y1;
+                }
+                x = x1;
+            }
+        }
+    }
+    fn draw_piece_cues(
+        &self,
+        buf: &mut MeshBuf,
+        p: &PlacedPiece,
+        base: f32,
+        dim: f32,
+        look: Option<&StudioEquipmentPieceFrame>,
+    ) {
+        let Some(look) = look else { return };
+        let (w, d) = equipment_kits::footprint(&p.piece, p.turn);
+        let (cx, cy) = (p.x as f32 + w as f32 / 2., p.y as f32 + d as f32 / 2.);
+        if look.isolated && look.health > 0 {
+            let (lo, hi) = self.rect(cx - 0.08, cy - 0.08, cx + 0.08, cy + 0.08);
+            column(buf, lo.x, lo.y, hi.x, hi.y, base, base + 1.2 * self.upm, shade([0.85, 0.75, 0.2], dim, 1.), shade([0.7, 0.6, 0.15], dim, 1.));
+        }
+        if !self.still && look.health < 300 {
+            let (lo, hi) = self.rect(cx - 0.06, cy - 0.06, cx + 0.06, cy + 0.06);
+            column(buf, lo.x, lo.y, hi.x, hi.y, base + 1.4 * self.upm, base + 2.6 * self.upm, shade([0.25, 0.25, 0.26], dim, 1.), shade([0.2, 0.2, 0.21], dim, 1.));
         }
     }
     /// The kit `module_id` of a piece whose GLB resolves through the registry stylepack path.
@@ -597,6 +760,9 @@ impl<'a> Facade<'a> {
             let Some(module_id) = self.piece_glb_key(p) else {
                 continue;
             };
+            if self.look_for(p).is_some_and(piece_needs_carve) {
+                continue;
+            }
             let tile = self.cell_min(p.x, p.y).floor().as_ivec2();
             if !tiles.contains(&tile) || damage.get(&tile).copied().unwrap_or(1.0) < 0.999 {
                 continue;
@@ -959,6 +1125,7 @@ pub(crate) struct StudioGlbSpawnInputs<'w> {
     packages: Res<'w, StudioPackageBook>,
     field: Res<'w, PixelWorldTerrainField>,
     mask: Option<Res<'w, DestructionMaskBook>>,
+    equipment: Option<Res<'w, StudioEquipmentFrame>>,
 }
 
 /// Despawn-and-respawn cache for spawned Studio-equipment GLB scene children.
@@ -1014,7 +1181,7 @@ pub(crate) fn sync_studio_equipment_glbs(
     )>,
     mut state: Local<StudioEquipmentGlbState>,
 ) {
-    let StudioGlbSpawnInputs { catalog, registry, visual, packages, field, mask } = inputs;
+    let StudioGlbSpawnInputs { catalog, registry, visual, packages, field, mask, equipment } = inputs;
     if !visual.meshes_active || !pixel_world_on(&mode, &cam, &field) {
         for e in state.entities.drain(..) {
             commands.entity(e).despawn();
@@ -1042,6 +1209,16 @@ pub(crate) fn sync_studio_equipment_glbs(
     };
 
     let mut key = packages.revision ^ field.ground_revision ^ mask.as_ref().map_or(0, |m| m.revision);
+    if let Some(frame) = equipment.as_ref() {
+        for site in &frame.sites {
+            for piece in &site.pieces {
+                key = mix64(key ^ u64::from(piece.health) ^ u64::from(piece.isolated) ^ piece.marks.len() as u64);
+                for mark in &piece.marks {
+                    key = mix64(key ^ mark.x_m.to_bits() as u64 ^ mark.y_m.to_bits() as u64 ^ u64::from(mark.strength) ^ mark.radius_m.to_bits() as u64);
+                }
+            }
+        }
+    }
     for (entity, _planned, site, fp, dam, cols, damage, _stage, pin) in &sites {
         let dmg = col_fracs(dam, cols, damage, &fp.tiles)
             .map_or(0u64, |f| f.iter().fold(0u64, |h, x| mix64(h ^ (x * 20.0) as u64)));
@@ -1063,6 +1240,11 @@ pub(crate) fn sync_studio_equipment_glbs(
         if !props_visible(site.phase) {
             continue;
         }
+        let looks = equipment
+            .as_ref()
+            .and_then(|frame| frame.sites.iter().find(|row| row.site == entity))
+            .map(|row| row.pieces.as_slice())
+            .unwrap_or(&[]);
         let Some(facade) = Facade::new(
             Some(packages.as_ref()),
             pin.map(|p| p.package_revision),
@@ -1072,7 +1254,8 @@ pub(crate) fn sync_studio_equipment_glbs(
             stage.map_or(0.0, |s| s.progress),
             field.as_ref(),
             0.0,
-        ) else {
+        )
+        .map(|facade| facade.with_looks(looks, true)) else {
             continue;
         };
         // Owned, mask-filtered footprint tiles (same rule as `build_site`).
@@ -1158,6 +1341,8 @@ mod tests {
             atlas_side: 128.,
             connectors: Vec::new(),
             glb: None,
+            looks: &[],
+            still: true,
         }
     }
 
@@ -2096,5 +2281,77 @@ mod tests {
         for corner in &slot {
             assert!(flipped.contains(corner));
         }
+    }
+
+    fn look(id: &str, health: u16, isolated: bool, marks: Vec<crate::construction::studio_equipment_state::EquipmentHitMark>) -> crate::construction::studio_equipment_state::StudioEquipmentPieceFrame {
+        crate::construction::studio_equipment_state::StudioEquipmentPieceFrame {
+            instance_id: id.into(),
+            health,
+            isolated,
+            marks,
+        }
+    }
+
+    fn hit(x_m: f32, y_m: f32, radius_m: f32, strength: u16) -> crate::construction::studio_equipment_state::EquipmentHitMark {
+        crate::construction::studio_equipment_state::EquipmentHitMark {
+            x_m,
+            y_m,
+            radius_m,
+            strength,
+            blast: 1,
+            component: String::new(),
+        }
+    }
+
+    fn drawn_tank(marks: Vec<crate::construction::studio_equipment_state::EquipmentHitMark>, health: u16, isolated: bool) -> MeshBuf {
+        let mut pkg = with_equipment(&[("crude_tank_floating", 1, 1, 0)]);
+        pkg.equipment[0].instance_id = Some("tank".into());
+        let looks = [look("tank", health, isolated, marks)];
+        let f = facade(&pkg, 0).with_looks(&looks, true);
+        let mut buf = MeshBuf::default();
+        f.draw_piece(&mut buf, &pkg.equipment[0], &HashMap::new(), 1., false);
+        buf
+    }
+
+    fn east_share(buf: &MeshBuf) -> f32 {
+        let xs: Vec<f32> = buf.positions.iter().map(|p| p[0]).collect();
+        let mid = (xs.iter().copied().fold(f32::INFINITY, f32::min) + xs.iter().copied().fold(f32::NEG_INFINITY, f32::max)) * 0.5;
+        xs.iter().filter(|x| **x > mid).count() as f32 / xs.len().max(1) as f32
+    }
+
+    #[test]
+    fn an_east_hit_removes_more_on_the_east_and_a_harder_hit_removes_more() {
+        let voxel_whole = drawn_tank(vec![hit(-20.0, -20.0, 0.1, 100)], 800, false);
+        let light = drawn_tank(vec![hit(10.4, 6.0, 1.4, 200)], 800, false);
+        let hard = drawn_tank(vec![hit(10.4, 6.0, 1.4, 900)], 800, false);
+        let elsewhere = drawn_tank(vec![hit(1.6, 6.0, 1.4, 900)], 800, false);
+        assert!(light.positions.len() < voxel_whole.positions.len(), "a hit removes material");
+        assert!(hard.positions.len() < light.positions.len(), "a harder hit removes more");
+        assert!(east_share(&hard) < east_share(&voxel_whole), "the east hit takes the east side");
+        assert_ne!(hard.positions, elsewhere.positions, "two hits at the same health look different");
+        let again = drawn_tank(vec![hit(10.4, 6.0, 1.4, 900)], 800, false);
+        assert_eq!(hard.positions, again.positions);
+    }
+
+    #[test]
+    fn a_second_hit_adds_to_the_first_and_repair_restores_the_piece() {
+        let one = drawn_tank(vec![hit(10.4, 6.0, 1.2, 700)], 700, false);
+        let two = drawn_tank(vec![hit(10.4, 6.0, 1.2, 700), hit(1.6, 6.0, 1.2, 700)], 700, false);
+        let repaired = drawn_tank(Vec::new(), 1000, false);
+        let whole = drawn_tank(Vec::new(), 1000, false);
+        assert!(two.positions.len() < one.positions.len());
+        assert_eq!(repaired.positions, whole.positions);
+    }
+
+    #[test]
+    fn isolated_healthy_piece_keeps_its_shape_and_shows_the_shut_off_mark() {
+        let whole = drawn_tank(Vec::new(), 1000, false);
+        let isolated = drawn_tank(Vec::new(), 1000, true);
+        assert!(isolated.positions.len() > whole.positions.len());
+        let damaged = drawn_tank(Vec::new(), 200, false);
+        assert!(damaged.positions.len() != whole.positions.len(), "damage with no marks still changes the piece");
+        let offline = drawn_tank(vec![hit(10.4, 6.0, 1.0, 300)], 200, false);
+        let destroyed = drawn_tank(vec![hit(10.4, 6.0, 1.0, 300)], 0, false);
+        assert_ne!(offline.colors, destroyed.colors, "offline and destroyed are told apart");
     }
 }

@@ -73,6 +73,16 @@ pub const FIRE_PARTICLE_CULL_COUNTER_BUFFER: BufferId = BufferId(16);
 pub const FIRE_PARTICLE_INDIRECT_DISPATCH_BUFFER: BufferId = BufferId(17);
 /// Vegetation flat-layer instance quads, post frustum filter (`assets/shaders/veg/veg_instance_draw.wgsl` group 1).
 pub const VEG_QUAD_INSTANCES_BUFFER: BufferId = BufferId(18);
+/// PixelWorld voxel tree instance rows (DX-3). Distinct from the flat-layer quad buffer.
+pub const PIXEL_WORLD_TREE_INSTANCES_BUFFER: BufferId = BufferId(19);
+/// Compacted PixelWorld tree rows after the shared cull kernel.
+pub const PIXEL_WORLD_TREE_CULLED_BUFFER: BufferId = BufferId(20);
+/// `DrawIndirectArgs` for the PixelWorld tree template draw.
+pub const PIXEL_WORLD_TREE_INDIRECT_DRAW_BUFFER: BufferId = BufferId(21);
+/// Atomic visible counter for PixelWorld tree cull.
+pub const PIXEL_WORLD_TREE_CULL_COUNTER_BUFFER: BufferId = BufferId(22);
+/// Packed vegetation species rows for the PixelWorld tree draw shader.
+pub const PIXEL_WORLD_TREE_SPECIES_BUFFER: BufferId = BufferId(23);
 
 /// Prevents accidental cross-graph buffer sharing until explicitly allowed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -396,6 +406,8 @@ mod tests {
         assert_eq!(FIRE_PARTICLE_CULL_COUNTER_BUFFER, BufferId(16));
         assert_eq!(FIRE_PARTICLE_INDIRECT_DISPATCH_BUFFER, BufferId(17));
         assert_eq!(VEG_QUAD_INSTANCES_BUFFER, BufferId(18));
+        assert_eq!(PIXEL_WORLD_TREE_INSTANCES_BUFFER, BufferId(19));
+        assert_eq!(PIXEL_WORLD_TREE_SPECIES_BUFFER, BufferId(23));
     }
 
     #[test]

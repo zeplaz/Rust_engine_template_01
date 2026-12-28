@@ -91,6 +91,24 @@ In UI-7, try editing beside the tray and each screen edge at the narrowest width
 Order: UI-1 → UI-2 → UI-3 → UI-4 / UI-5 → UI-6 → UI-7. UI-2 / UI-3 should land before the AIR pill / Air tab (air-defence
 AD-11) so those are built in the new style.
 
+## 2b. Task goals (PLAY-UI-FLOW)
+
+A step is one click, key press or panel action on the real input path. Goals are the counts the
+headless walk must stay at or under. Pointer and keyboard are counted apart. The operator play
+check at 1280 × 720 still has to agree with these counts.
+
+| Task | Pointer goal | Keyboard goal | Disabled reason | Cancel | Pending state |
+|:---|---:|---:|:---|:---|:---|
+| Place a building | 2 | 2 | preview refuses commit | Esc / right click drops the ghost | ghost locked in Adjust |
+| Draw and confirm a road | 3 | 1 | line tool ignores clicks off the map | Esc clears the path | rubber band and stretch checks |
+| Give and re-prioritise a haul | 6 | 6 | submit without a source | close the draft | order row pending |
+| Open a blocked haul and reach its cause | 1 | 1 | logistics data unavailable | prompt clears when hauls recover | tray line names the spot |
+| Start a repair | 1 | 1 | whole building, or another side's | Stop | waiting for materials |
+| Buy and send a machine | 2 | 4 | no machine on the card | Esc | tile mark before Enter |
+| Change speed and pause | 2 | 2 | none | pause again resumes | paused clock |
+
+Keyboard place locks with one click, then Enter commits.
+
 ## 3. Rules
 
 Play UI only (AGENTS): no dev / debug panels or toggles in play builds. UI reads snapshots, never writes sim. Narrow

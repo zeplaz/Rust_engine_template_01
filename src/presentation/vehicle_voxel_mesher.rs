@@ -13,8 +13,8 @@ use bevy::render::mesh::{Indices, PrimitiveTopology};
 use crate::combat::{LostParts, VehiclePart};
 use crate::economy::logistics::orders::TruckDamage;
 use crate::presentation::vehicle_grammar::{
-    BoxPart, ColorSlot, PartId, SocketName, StatePalette, VehicleGrammar, VehicleGrammarRegistry,
-    VehicleGrammarRegistryRes, VehicleMeshState, HOUSE_PARENT,
+    chamfer_keeps, chamfer_problem, BoxPart, Chamfer, ColorSlot, PartId, SocketName, StatePalette,
+    VehicleGrammar, VehicleGrammarRegistry, VehicleGrammarRegistryRes, VehicleMeshState, HOUSE_PARENT,
 };
 
 /// What a run of quads in a vehicle mesh belongs to. Anything not listed is the fixed hull.
@@ -417,6 +417,88 @@ impl MeshAccum {
         self.quad([c[0], c[3], c[7], c[4]], uv_n(Vec3::NEG_X), color);
     }
 
+    /// Voxel faces of a chamfered box. Unchamfered parts keep [`Self::solid_box`].
+    fn solid_chamfered_box(
+        &mut self,
+        center: Vec3,
+        size: Vec3,
+        color: [f32; 4],
+        bend: f32,
+        res: f32,
+        chamfers: &[Chamfer],
+    ) {
+        let (lo, hi) = bent_bounds(center, size, bend);
+        let span = (hi - lo).max(Vec3::splat(res));
+        let count = |len: f32| ((len / res).round() as i32).max(1);
+        let (nx, ny, nz) = (count(span.x), count(span.y), count(span.z));
+        let step = Vec3::new(span.x / nx as f32, span.y / ny as f32, span.z / nz as f32);
+        let size_m = [span.x, span.y, span.z];
+        let kept = |x: i32, y: i32, z: i32| {
+            if x < 0 || y < 0 || z < 0 || x >= nx || y >= ny || z >= nz {
+                return false;
+            }
+            let local = [
+                (x as f32 + 0.5) * step.x,
+                (y as f32 + 0.5) * step.y,
+                (z as f32 + 0.5) * step.z,
+            ];
+            chamfer_keeps(local, size_m, chamfers)
+        };
+        for x in 0..nx {
+            for y in 0..ny {
+                for z in 0..nz {
+                    if !kept(x, y, z) {
+                        continue;
+                    }
+                    let a = lo + Vec3::new(x as f32 * step.x, y as f32 * step.y, z as f32 * step.z);
+                    let b = a + step;
+                    if !kept(x, y + 1, z) {
+                        self.quad(
+                            [Vec3::new(a.x, b.y, a.z), Vec3::new(b.x, b.y, a.z), Vec3::new(b.x, b.y, b.z), Vec3::new(a.x, b.y, b.z)],
+                            Vec3::Y,
+                            color,
+                        );
+                    }
+                    if !kept(x, y - 1, z) {
+                        self.quad(
+                            [Vec3::new(a.x, a.y, b.z), Vec3::new(b.x, a.y, b.z), Vec3::new(b.x, a.y, a.z), Vec3::new(a.x, a.y, a.z)],
+                            Vec3::NEG_Y,
+                            color,
+                        );
+                    }
+                    if !kept(x, y, z + 1) {
+                        self.quad(
+                            [Vec3::new(a.x, b.y, b.z), Vec3::new(b.x, b.y, b.z), Vec3::new(b.x, a.y, b.z), Vec3::new(a.x, a.y, b.z)],
+                            Vec3::Z,
+                            color,
+                        );
+                    }
+                    if !kept(x, y, z - 1) {
+                        self.quad(
+                            [Vec3::new(b.x, b.y, a.z), Vec3::new(a.x, b.y, a.z), Vec3::new(a.x, a.y, a.z), Vec3::new(b.x, a.y, a.z)],
+                            Vec3::NEG_Z,
+                            color,
+                        );
+                    }
+                    if !kept(x + 1, y, z) {
+                        self.quad(
+                            [Vec3::new(b.x, b.y, a.z), Vec3::new(b.x, a.y, a.z), Vec3::new(b.x, a.y, b.z), Vec3::new(b.x, b.y, b.z)],
+                            Vec3::X,
+                            color,
+                        );
+                    }
+                    if !kept(x - 1, y, z) {
+                        self.quad(
+                            [Vec3::new(a.x, b.y, b.z), Vec3::new(a.x, a.y, b.z), Vec3::new(a.x, a.y, a.z), Vec3::new(a.x, b.y, a.z)],
+                            Vec3::NEG_X,
+                            color,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// A rounded part filling the same space as [`Self::solid_box`]. `profile` is its outline in a unit
     /// square about 0: convex, an even number of corners. `along` is Z for wheels and belts (outline in
     /// x, y) or X for barrels (outline in z, y). Quads only, as every moving group expects.
@@ -563,7 +645,41 @@ fn emit_box_part(
     let center = snap3(Vec3::from_array(part.center_m), res);
     let size = snap3(Vec3::from_array(part.size_m).max(Vec3::splat(res)), res);
     let color = part_color(grammar, part.color_slot, palette);
-    accum.solid_box(center, size, color, bend);
+    emit_maybe_chamfer(accum, grammar, "box", center, size, color, bend, res, &part.chamfers);
+}
+
+fn emit_maybe_chamfer(
+    accum: &mut MeshAccum,
+    grammar: &VehicleGrammar,
+    part: &str,
+    center: Vec3,
+    size: Vec3,
+    color: [f32; 4],
+    bend: f32,
+    res: f32,
+    chamfers: &[Chamfer],
+) {
+    if chamfers.is_empty() || grammar.schema_version < 2 {
+        accum.solid_box(center, size, color, bend);
+        return;
+    }
+    if let Some(why) = chamfer_problem(chamfers, size.to_array()) {
+        note_bad_chamfer(&grammar.family_id, part, &why);
+        accum.solid_box(center, size, color, bend);
+        return;
+    }
+    accum.solid_chamfered_box(center, size, color, bend, res, chamfers);
+}
+
+fn note_bad_chamfer(family: &str, part: &str, why: &str) {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    let key = format!("{family}:{part}");
+    let mut seen = SEEN.get_or_init(|| Mutex::new(HashSet::new())).lock().unwrap_or_else(|e| e.into_inner());
+    if seen.insert(key) {
+        bevy::log::warn!("vehicle {family} part {part}: {why} Drawing the plain box.");
+    }
 }
 
 fn rubber(mut paint: [f32; 4]) -> [f32; 4] {
@@ -817,7 +933,17 @@ pub fn mesh_vehicle_state(grammar: &VehicleGrammar, state: VehicleMeshState) -> 
                         bend
                     };
                     let from = accum.positions.len();
-                    accum.solid_box(center, size, color, wreck_bend);
+                    emit_maybe_chamfer(
+                        &mut accum,
+                        grammar,
+                        "turret",
+                        center,
+                        size,
+                        color,
+                        wreck_bend,
+                        res,
+                        &t.chamfers,
+                    );
                     accum.moving(MovingPart::Turret, from, Vec3::from_array(t.pivot_m));
                 }
             }
@@ -1472,5 +1598,70 @@ mod tests {
                 g.implements.push(extra.clone());
             }
         }, "at most 12");
+    }
+
+    #[test]
+    fn shipped_grammars_stay_on_the_plain_box_path() {
+        let registry = load_vehicle_grammar_registry();
+        assert!(registry.load_errors.is_empty(), "{:?}", registry.load_errors);
+        for id in registry.family_ids() {
+            let g = registry.get(id).expect(id);
+            assert_eq!(g.schema_version, 1, "{id}");
+            assert!(g.chassis.chamfers.is_empty(), "{id}");
+        }
+        let mbt = registry.get("mbt_01").expect("mbt_01");
+        let started = std::time::Instant::now();
+        let plain = mesh_vehicle_state(mbt, VehicleMeshState::Empty);
+        let plain_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let mut chamfered = mbt.clone();
+        chamfered.schema_version = 2;
+        chamfered.chassis.chamfers.push(Chamfer { edge: "x+y+".into(), setback_m: [0.4, 0.3] });
+        let started = std::time::Instant::now();
+        let cut = mesh_vehicle_state(&chamfered, VehicleMeshState::Empty);
+        let cut_ms = started.elapsed().as_secs_f64() * 1000.0;
+        println!("mbt_01 mesh ms plain {plain_ms:.2} chamfered {cut_ms:.2}");
+        assert_ne!(plain.mesh_hash, cut.mesh_hash);
+        assert!(cut.positions.len() > plain.positions.len());
+        let again = mesh_vehicle_state(&chamfered, VehicleMeshState::Empty);
+        assert_eq!(cut.positions, again.positions);
+    }
+
+    #[test]
+    fn a_bad_chamfer_draws_the_plain_box() {
+        let registry = load_vehicle_grammar_registry();
+        let mbt = registry.get("mbt_01").expect("mbt_01");
+        let plain = mesh_vehicle_state(mbt, VehicleMeshState::Empty);
+        let mut bad = mbt.clone();
+        bad.schema_version = 2;
+        bad.chassis.chamfers.push(Chamfer { edge: "nope".into(), setback_m: [0.2, 0.2] });
+        let drawn = mesh_vehicle_state(&bad, VehicleMeshState::Empty);
+        assert_eq!(drawn.mesh_hash, plain.mesh_hash);
+        assert_eq!(drawn.positions, plain.positions);
+    }
+
+    #[test]
+    fn chamfered_voxels_match_the_studio_kernel() {
+        let size = [2.0, 1.0, 1.0];
+        let chamfer = [Chamfer { edge: "x+y+".into(), setback_m: [2.0, 1.0] }];
+        let res = 0.1;
+        let mut kept = 0usize;
+        let count = |len: f32| ((len / res).round() as i32).max(1);
+        let (nx, ny, nz) = (count(size[0]), count(size[1]), count(size[2]));
+        let step = [size[0] / nx as f32, size[1] / ny as f32, size[2] / nz as f32];
+        for x in 0..nx {
+            for y in 0..ny {
+                for z in 0..nz {
+                    let local = [(x as f32 + 0.5) * step[0], (y as f32 + 0.5) * step[1], (z as f32 + 0.5) * step[2]];
+                    if chamfer_keeps(local, size, &chamfer) {
+                        kept += 1;
+                    }
+                }
+            }
+        }
+        // Hand wedge: the cut removes the front-top half of the 2 x 1 face, full width in z.
+        assert!(kept < (nx * ny * nz) as usize);
+        assert_eq!(kept, 1000);
+        assert!(!chamfer_keeps([1.95, 0.95, 0.5], size, &chamfer));
+        assert!(chamfer_keeps([0.05, 0.05, 0.5], size, &chamfer));
     }
 }

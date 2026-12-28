@@ -254,6 +254,34 @@ def test_generated_designs_vary_and_plants_get_their_units():
     assert plain.equipment == () and plain.floors >= 3  # no kit family: commercial profile, no units
 
 
+def test_generated_plants_stay_behind_the_street():
+    """GEN-STREET: every recipe building, seeds 1-8, batch lot sizes, publishable as generated."""
+    from rust_engine_mcp import study_equipment as se, study_export_extent as extent, studio_batch
+    from rust_engine_mcp.study_variants import generate_design
+
+    catalogs = []
+    kits, pieces = se.library()
+    for kit in kits.values():
+        for recipe in kit.get("recipes", []):
+            target = recipe.get("target") or {}
+            if "Catalog" in target:
+                catalogs.append(target["Catalog"])
+    assert catalogs
+    for catalog_id in catalogs:
+        for width, depth in studio_batch.LOTS:
+            for seed in range(1, 9):
+                study = generate_design(lab.Study(catalog_id=catalog_id, width=width, depth=depth), seed)
+                report = extent.study_limits(study)
+                blocking = [row for row in report["violations"] if row["blocks_export"]]
+                assert not blocking, (catalog_id, width, depth, seed, blocking)
+                if not study.equipment:
+                    continue
+                street = max(y for _, y in study.heights())
+                for x, y, piece_id, turn in study.equipment:
+                    _, piece_depth = se.footprint(pieces[piece_id], turn)
+                    assert y + piece_depth - 1 <= street, (catalog_id, seed, piece_id, y, street)
+
+
 def test_compact_refinery_search_is_deterministic_and_explains_impossible_plots():
     from rust_engine_mcp import study_equipment as se, study_variants as sv
 

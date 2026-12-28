@@ -317,6 +317,66 @@ pub struct FortificationProfile {
     pub build_effort_person_hours: f32,
 }
 
+/// One vehicle refit part. Today every part is applied together by `Formation::refitted`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VehicleRefitPart {
+    #[serde(default = "one_f32")]
+    pub speed_mul: f32,
+    #[serde(default)]
+    pub visibility_add: f32,
+    #[serde(default = "one_f32")]
+    pub firepower_mul: f32,
+    #[serde(default = "one_f32")]
+    pub loss_mul: f32,
+}
+
+fn one_f32() -> f32 {
+    1.0
+}
+
+impl Default for VehicleRefitPart {
+    fn default() -> Self {
+        Self { speed_mul: 1.0, visibility_add: 0.0, firepower_mul: 1.0, loss_mul: 1.0 }
+    }
+}
+
+/// Upgrade parts a researched vehicle refit applies. Named per part so later kits can split them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VehicleRefitParts {
+    #[serde(default = "default_motor_refit")]
+    pub motor: VehicleRefitPart,
+    #[serde(default = "default_sensor_refit")]
+    pub sensor: VehicleRefitPart,
+    #[serde(default = "default_armour_refit")]
+    pub armour: VehicleRefitPart,
+    #[serde(default = "default_barrel_refit")]
+    pub barrel: VehicleRefitPart,
+}
+
+fn default_motor_refit() -> VehicleRefitPart {
+    VehicleRefitPart { speed_mul: 1.1, ..VehicleRefitPart::default() }
+}
+fn default_sensor_refit() -> VehicleRefitPart {
+    VehicleRefitPart { visibility_add: 0.1, ..VehicleRefitPart::default() }
+}
+fn default_armour_refit() -> VehicleRefitPart {
+    VehicleRefitPart { loss_mul: 0.9, ..VehicleRefitPart::default() }
+}
+fn default_barrel_refit() -> VehicleRefitPart {
+    VehicleRefitPart { firepower_mul: 1.1, ..VehicleRefitPart::default() }
+}
+
+impl Default for VehicleRefitParts {
+    fn default() -> Self {
+        Self {
+            motor: default_motor_refit(),
+            sensor: default_sensor_refit(),
+            armour: default_armour_refit(),
+            barrel: default_barrel_refit(),
+        }
+    }
+}
+
 /// The whole table. Inserted as a resource by `CombatPlugin`.
 #[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FrontBalance {
@@ -332,6 +392,9 @@ pub struct FrontBalance {
     /// Damageable vehicle parts per unit kind.
     #[serde(default)]
     pub parts: super::formation_parts::PartsParams,
+    /// Figures of a researched vehicle refit, one entry per upgrade part.
+    #[serde(default)]
+    pub vehicle_refit: VehicleRefitParts,
     pub units: Vec<UnitProfile>,
     pub effectiveness_default: f32,
     pub effectiveness: Vec<EffectivenessRow>,
@@ -653,6 +716,29 @@ mod tests {
             let f = t.fortification(k).unwrap();
             assert!(f.obstacle_slow > f.cover, "{k:?}");
         }
+    }
+
+    #[test]
+    fn old_balance_file_without_vehicle_refit_keeps_todays_figures() {
+        let start = EMBEDDED_FRONT_BALANCE.find("vehicle_refit:").expect("block present");
+        let end = EMBEDDED_FRONT_BALANCE[start..].find("fortifications:").expect("next block") + start;
+        let text = format!("{}{}", &EMBEDDED_FRONT_BALANCE[..start], &EMBEDDED_FRONT_BALANCE[end..]);
+        let table = parse_front_balance(&text).expect("old file loads");
+        assert_eq!(table.vehicle_refit, VehicleRefitParts::default());
+        assert!((table.vehicle_refit.motor.speed_mul - 1.1).abs() < 1e-6);
+        assert!((table.vehicle_refit.sensor.visibility_add - 0.1).abs() < 1e-6);
+        assert!((table.vehicle_refit.barrel.firepower_mul - 1.1).abs() < 1e-6);
+        assert!((table.vehicle_refit.armour.loss_mul - 0.9).abs() < 1e-6);
+    }
+
+    #[test]
+    fn changing_one_vehicle_refit_figure_leaves_the_others() {
+        let mut table = FrontBalance::default();
+        table.vehicle_refit.motor.speed_mul = 1.4;
+        assert!((table.vehicle_refit.sensor.visibility_add - 0.1).abs() < 1e-6);
+        assert!((table.vehicle_refit.barrel.firepower_mul - 1.1).abs() < 1e-6);
+        assert!((table.vehicle_refit.armour.loss_mul - 0.9).abs() < 1e-6);
+        assert!((FrontBalance::default().vehicle_refit.motor.speed_mul - 1.1).abs() < 1e-6);
     }
 
     #[test]

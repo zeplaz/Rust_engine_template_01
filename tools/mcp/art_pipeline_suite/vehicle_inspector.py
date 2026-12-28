@@ -7,7 +7,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import colorchooser
 
-from rust_engine_mcp import vehicle_document as vd
+from rust_engine_mcp import vehicle_chamfer, vehicle_document as vd
 from rust_engine_mcp import vehicle_tree as vt
 
 from .vehicle_picture import PIVOTS
@@ -139,7 +139,75 @@ class Inspector:
                             lambda v, key=key, axis=axis: self.doc.set_part(name, key, v, axis))
         self._choice(parent, "Painted with", part.get("color_slot", "body"), [(vd.label(s), s) for s in vd.SLOTS],
                      lambda v: self.doc.set_part(name, "color_slot", v))
+        if name != "barrel":
+            self._chamfer_fields(parent, name, part)
         self._material_fields(parent, part.get("color_slot", "body"))
+
+    def _chamfer_fields(self, parent, name, part, implement=None):
+        rows = list(part.get("chamfers") or [])
+        self.ui.label(parent, "Chamfers cut an edge. The box around the part stays the same.", size=8,
+                 color=self.ui.MUTED, justify="left", wraplength=self.field_wrap).pack(fill="x")
+        for index, row in enumerate(rows):
+            edge = row.get("edge", "x+y+")
+            setback = row.get("setback_m") or [0.1, 0.1]
+            self._choice(parent, f"Edge {index + 1}", edge, [(item, item) for item in vehicle_chamfer.EDGES],
+                         lambda v, index=index: self._set_chamfer(name, index, "edge", v, implement))
+            self._entry(parent, "Set-back along the first face (m)", setback[0],
+                        lambda v, index=index: self._set_chamfer(name, index, 0, v, implement))
+            self._entry(parent, "Set-back along the second face (m)", setback[1],
+                        lambda v, index=index: self._set_chamfer(name, index, 1, v, implement))
+            self.button(parent, f"Remove chamfer {index + 1}", lambda index=index: self._drop_chamfer(name, index, implement),
+                        pady=1).pack(anchor="w")
+        if len(rows) < 4:
+            self.button(parent, "Add chamfer", lambda: self._add_chamfer(name, implement), pady=1).pack(anchor="w")
+
+    def _chamfer_part(self, data, name, implement):
+        if implement is None:
+            return data[name]
+        return _moving(data, implement[0])["parts"][implement[1]]
+
+    def _chamfer_rows(self, name, implement=None):
+        return list(self._chamfer_part(self.doc.value, name, implement).get("chamfers") or [])
+
+    def _write_chamfers(self, name, rows, implement=None):
+        def mutate():
+            def edit(data):
+                part = self._chamfer_part(data, name, implement)
+                if rows:
+                    data["schema_version"] = 2
+                    part["chamfers"] = rows
+                else:
+                    part.pop("chamfers", None)
+                    used = any((data.get(part_name) or {}).get("chamfers") for part_name in vd.BOXES)
+                    used = used or any(item.get("chamfers") for row in data.get("implements") or [] for item in row.get("parts") or [])
+                    if not used:
+                        data["schema_version"] = 1
+            self.doc.change(edit)
+        self.apply(mutate)
+
+    def _add_chamfer(self, name, implement=None):
+        rows = self._chamfer_rows(name, implement)
+        used = {row.get("edge") for row in rows}
+        edge = next(item for item in vehicle_chamfer.EDGES if item not in used)
+        rows.append({"edge": edge, "setback_m": [0.1, 0.1]})
+        self._write_chamfers(name, rows, implement)
+
+    def _drop_chamfer(self, name, index, implement=None):
+        rows = self._chamfer_rows(name, implement)
+        if 0 <= index < len(rows):
+            rows.pop(index)
+            self._write_chamfers(name, rows, implement)
+
+    def _set_chamfer(self, name, index, key, value, implement=None):
+        rows = self._chamfer_rows(name, implement)
+        if not (0 <= index < len(rows)):
+            return
+        if key == "edge":
+            rows[index]["edge"] = value
+        else:
+            rows[index].setdefault("setback_m", [0.1, 0.1])
+            rows[index]["setback_m"][key] = float(value)
+        self._write_chamfers(name, rows, implement)
 
     def _moving_fields(self, parent, data, ref):
         name, row = ref.name, _moving(data, ref.name)
@@ -180,6 +248,7 @@ class Inspector:
             self._entry(parent, title, box[key][axis], lambda v, key=key, axis=axis: put(key, v, axis))
         self._choice(parent, "Painted with", box.get("color_slot", "body"), [(vd.label(s), s) for s in vd.SLOTS],
                      lambda v: put("color_slot", v))
+        self._chamfer_fields(parent, None, box, implement=(ref.name, ref.index))
         self._material_fields(parent, box.get("color_slot", "body"))
 
     def _point_fields(self, parent, data, ref):

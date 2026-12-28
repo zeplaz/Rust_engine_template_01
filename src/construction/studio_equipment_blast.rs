@@ -17,7 +17,7 @@ use super::blast::BlastCraterBook;
 use super::building_definitions::BuildingDefinitionRegistry;
 use super::studio_entrance::EquipmentSpecBook;
 use super::studio_equipment_state::{
-    StudioEquipmentRequest, StudioEquipmentRequestKind, StudioEquipmentRequestQueue,
+    EquipmentHitMark, StudioEquipmentRequest, StudioEquipmentRequestKind, StudioEquipmentRequestQueue,
     StudioEquipmentState,
 };
 use crate::strategic::PlannedSite;
@@ -94,6 +94,51 @@ pub(crate) fn site_unit_rects(
     out
 }
 
+/// Package-bay point before mirror and quarter turns, from a placed metre point relative to the site origin.
+#[must_use]
+pub fn unplaced_bay_point(pkg_bays: Vec2, turns: u8, mirror: bool, placed_m: Vec2) -> Vec2 {
+    let p = placed_m / BAY_M;
+    let (mut px, py) = match turns % 4 {
+        0 => (p.x, p.y),
+        1 => (p.y, pkg_bays.y - p.x),
+        2 => (pkg_bays.x - p.x, pkg_bays.y - p.y),
+        _ => (pkg_bays.x - p.y, p.x),
+    };
+    if mirror {
+        px = pkg_bays.x - px;
+    }
+    Vec2::new(px, py)
+}
+
+/// Hit mark on a piece: metres from the piece corner in the unrotated package, after clamping the
+/// crater centre onto the piece rectangle.
+#[must_use]
+pub fn hit_mark_on_piece(
+    center: Vec2,
+    radius: f32,
+    strength: u16,
+    blast: u64,
+    origin: Vec2,
+    pkg_bays: Vec2,
+    turns: u8,
+    mirror: bool,
+    piece_x: f32,
+    piece_y: f32,
+    rect_min: Vec2,
+    rect_max: Vec2,
+) -> EquipmentHitMark {
+    let hit = center.clamp(rect_min, rect_max);
+    let local = unplaced_bay_point(pkg_bays, turns, mirror, hit - origin) - Vec2::new(piece_x, piece_y);
+    EquipmentHitMark {
+        x_m: (local.x * BAY_M).max(0.0),
+        y_m: (local.y * BAY_M).max(0.0),
+        radius_m: radius.max(0.0),
+        strength,
+        blast,
+        component: String::new(),
+    }
+}
+
 /// Pure lookup: first rect `(id, min, max)` containing `point` (inclusive edges).
 #[must_use]
 pub(crate) fn unit_at_point<'a>(
@@ -121,7 +166,7 @@ pub fn enqueue_studio_equipment_blast_damage_system(
     *last_seq = max_seq;
     let mut ordered: Vec<_> = sites.iter().collect();
     ordered.sort_by_key(|(entity, _)| *entity);
-    for (_, center, radius, damage) in fresh {
+    for (seq, center, radius, damage) in fresh {
         for (entity, site) in &ordered {
             let Some(catalog_id) = site.catalog_id.as_deref() else { continue };
             let origin = Vec2::new(site.origin.x as f32, site.origin.z as f32) * TILE_METRES_GAMEPLAY;
@@ -138,10 +183,15 @@ pub fn enqueue_studio_equipment_blast_damage_system(
                     placed_bay_rect(pkg_bays, turns, mirror, inst.x as f32, inst.y as f32, w as f32, d as f32);
                 let (min, max) = (origin + lo, origin + hi);
                 if let Some(amount) = crater_damage_permille(center, radius, damage, min, max) {
+                    let mark = hit_mark_on_piece(
+                        center, radius, amount, seq, origin, pkg_bays, turns, mirror,
+                        inst.x as f32, inst.y as f32, min, max,
+                    );
                     queue.push(StudioEquipmentRequest {
                         site: *entity,
                         instance_id: inst.instance_id.clone(),
                         kind: StudioEquipmentRequestKind::Damage(amount),
+                        mark: Some(mark),
                     });
                 }
             }
@@ -191,6 +241,23 @@ mod tests {
         let rects = [("a", lo, hi), ("b", lo2, hi2)];
         assert_eq!(unit_at_point(Vec2::new(14.0, 4.0), rects), Some("a"));
         assert_eq!(unit_at_point(Vec2::new(2.0, 4.0), rects), None);
+    }
+
+    #[test]
+    fn mark_stays_on_the_piece_corner_for_every_turn_and_mirror() {
+        let pkg = Vec2::new(8.0, 4.0);
+        let origin = Vec2::ZERO;
+        for turns in 0..4 {
+            for mirror in [false, true] {
+                let (lo, hi) = placed_bay_rect(pkg, turns, mirror, 0.0, 0.0, 2.0, 1.0);
+                let (corner, _) = placed_bay_rect(pkg, turns, mirror, 0.0, 0.0, 0.0, 0.0);
+                let amount = crater_damage_permille(corner, 4.0, 1.0, lo, hi).expect("hit lowers health");
+                let mark = hit_mark_on_piece(corner, 4.0, amount, 1, origin, pkg, turns, mirror, 0.0, 0.0, lo, hi);
+                assert!(amount > 0);
+                assert!(mark.x_m < 0.05 && mark.y_m < 0.05, "turns {turns} mirror {mirror}: {mark:?}");
+                assert!(crater_damage_permille(Vec2::new(80.0, 80.0), 2.0, 1.0, lo, hi).is_none());
+            }
+        }
     }
 
     #[test]

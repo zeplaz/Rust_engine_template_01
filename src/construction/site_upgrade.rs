@@ -19,14 +19,15 @@ use bevy::prelude::*;
 use super::building_definitions::{
     profile_id, studio_package_id, studio_variant_base_id, BuildingDefinitionRegistry,
 };
-use super::corridor_works::{supply_works_bill, WorksBillRow, WorksMaterial, WorksSupplyPass};
+use super::corridor_works::{is_local_works_cargo, supply_works_bill, WorksBillRow, WorksMaterial, WorksSupplyPass};
 use super::dam_barrier::{dam_def_has_powerhouse, dam_powerhouse_tiles, DamBody};
 use crate::economy::activation::{BuildingDefinitionRef, IndustrialFacilityActivated};
 use crate::economy::logistics::orders::model::{OwnerId, SiteId};
 use crate::economy::logistics::orders::plugin::{
     FactionSlot, LogisticsOrderRequest, LogisticsOrderSite, LogisticsOrderSiteId, LogisticsOrdersSnapshotRes,
 };
-use crate::economy::logistics::orders::snapshot::SiteRole;
+use crate::economy::logistics::orders::snapshot::{LogisticsOrdersSnapshot, SiteRole};
+use serde::{Deserialize, Serialize};
 use crate::strategic::{
     ConstructionSite, PlannedSite, SiteArchetype, SiteConstructionPhase, SiteFootprint, SitePackagePin,
 };
@@ -63,6 +64,16 @@ pub struct SiteUpgradeRequest {
 #[derive(Resource, Debug, Default)]
 pub struct SiteUpgradeQueue {
     pub requests: Vec<SiteUpgradeRequest>,
+    /// Sites whose waiting or under-way refit the player asked to remove.
+    pub cancel: Vec<Entity>,
+}
+
+impl SiteUpgradeQueue {
+    pub fn enqueue(&mut self, request: SiteUpgradeRequest) {
+        if !self.requests.iter().any(|r| r.site == request.site) {
+            self.requests.push(request);
+        }
+    }
 }
 
 /// One upgrade under way.
@@ -107,10 +118,66 @@ impl SiteUpgradeWorks {
     }
 }
 
+/// A paid refit waiting for stock. No works site and no haul until a needed material is on hand.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SiteUpgradeWait {
+    pub id: u64,
+    pub target: Entity,
+    pub kind: SiteUpgradeKind,
+    pub to_catalog: String,
+    pub owner: OwnerId,
+    pub at: Vec2,
+    pub bill: Vec<WorksMaterial>,
+    /// Missing hauled cargo, named for the card.
+    pub shortage: String,
+}
+
+/// Called-off works that already received material: the drop stays so the material stays on site.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SiteUpgradeLeftover {
+    pub works_id: u64,
+    pub at: Vec2,
+    pub owner: OwnerId,
+}
+
+/// Save of waiting refits and works. Site identity is `ConstructionSite::site_id`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SavedSiteUpgradeBook {
+    pub waiting: Vec<SavedSiteUpgradeWait>,
+    pub works: Vec<SavedSiteUpgradeWorks>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedSiteUpgradeWait {
+    pub site_id: u64,
+    pub to_catalog: String,
+    pub from_revision: u32,
+    pub to_revision: u32,
+    pub owner_slot: u8,
+    pub at: [f32; 2],
+    pub bill: Vec<WorksMaterial>,
+    pub shortage: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedSiteUpgradeWorks {
+    pub site_id: u64,
+    pub to_catalog: String,
+    pub from_revision: u32,
+    pub to_revision: u32,
+    pub owner_slot: u8,
+    pub at: [f32; 2],
+    pub bill: Vec<WorksMaterial>,
+    pub supplied: bool,
+    pub build_left_s: f32,
+}
+
 /// Upgrades under way and the last refusal (readout). Sole writer: the systems in this module.
 #[derive(Resource, Debug, Default, Clone)]
 pub struct SiteUpgradeBook {
     pub works: BTreeMap<u64, SiteUpgradeWorks>,
+    pub waiting: BTreeMap<u64, SiteUpgradeWait>,
+    pub leftovers: Vec<SiteUpgradeLeftover>,
     next_id: u64,
     pub revision: u64,
     pub ordered_total: f32,
@@ -123,6 +190,17 @@ impl SiteUpgradeBook {
     #[must_use]
     pub fn for_site(&self, site: Entity) -> Option<&SiteUpgradeWorks> {
         self.works.values().find(|w| w.target == site)
+    }
+
+    /// A paid refit waiting for stock on `site`.
+    #[must_use]
+    pub fn waiting_for(&self, site: Entity) -> Option<&SiteUpgradeWait> {
+        self.waiting.values().find(|w| w.target == site)
+    }
+
+    #[must_use]
+    pub fn busy_on(&self, site: Entity) -> bool {
+        self.for_site(site).is_some() || self.waiting_for(site).is_some()
     }
 }
 
@@ -515,12 +593,73 @@ fn validate_refit(
     Ok(target)
 }
 
-/// Drain upgrade intents. A verified look update writes the art pin; a cross-profile refit and a
-/// powerhouse both open a works order.
+fn owner_on_hand(snap: &LogisticsOrdersSnapshot, owner: OwnerId, cargo: &str) -> u32 {
+    snap.sites
+        .iter()
+        .filter(|s| s.owner == owner)
+        .flat_map(|s| s.stock.iter())
+        .filter(|row| row.cargo.eq_ignore_ascii_case(cargo))
+        .map(|row| row.on_hand)
+        .sum()
+}
+
+fn hauled_shortage(snap: &LogisticsOrdersSnapshot, owner: OwnerId, bill: &[WorksMaterial]) -> Option<String> {
+    let missing: Vec<&str> = bill
+        .iter()
+        .filter(|m| m.needed > 0.0 && !is_local_works_cargo(&m.cargo) && owner_on_hand(snap, owner, &m.cargo) == 0)
+        .map(|m| m.cargo.as_str())
+        .collect();
+    let hauled = bill.iter().any(|m| m.needed > 0.0 && !is_local_works_cargo(&m.cargo));
+    if hauled && missing.len() == bill.iter().filter(|m| m.needed > 0.0 && !is_local_works_cargo(&m.cargo)).count() {
+        Some(format!("waiting for {}", missing.join(", ")))
+    } else {
+        None
+    }
+}
+
+fn open_refit_works(book: &mut SiteUpgradeBook, wait: SiteUpgradeWait) {
+    book.works.insert(
+        wait.id,
+        SiteUpgradeWorks {
+            id: wait.id,
+            target: wait.target,
+            kind: wait.kind,
+            to_catalog: wait.to_catalog,
+            owner: wait.owner,
+            at: wait.at,
+            bill: wait.bill,
+            last_source: None,
+            site: None,
+            supplied: false,
+            build_left_s: POWERHOUSE_BUILD_S,
+        },
+    );
+}
+
+fn cancel_refit(book: &mut SiteUpgradeBook, site: Entity) {
+    if let Some(id) = book.waiting.iter().find(|(_, w)| w.target == site).map(|(id, _)| *id) {
+        book.waiting.remove(&id);
+        book.revision = book.revision.wrapping_add(1);
+        return;
+    }
+    let Some(id) = book.works.iter().find(|(_, w)| w.target == site && matches!(w.kind, SiteUpgradeKind::Refit { .. })).map(|(id, _)| *id) else {
+        return;
+    };
+    let works = book.works.remove(&id).expect("found");
+    let delivered = works.bill.iter().any(|m| m.delivered > 0.0 && !is_local_works_cargo(&m.cargo));
+    if delivered {
+        book.leftovers.push(SiteUpgradeLeftover { works_id: works.id, at: works.at, owner: works.owner });
+    }
+    book.revision = book.revision.wrapping_add(1);
+}
+
+/// Drain upgrade intents. A verified look update writes the art pin; a cross-profile refit waits
+/// when stock is empty and otherwise opens a works order. A powerhouse still opens works at once.
 pub fn execute_site_upgrade_requests_system(
     mut queue: ResMut<SiteUpgradeQueue>,
     mut book: ResMut<SiteUpgradeBook>,
     registry: Option<Res<BuildingDefinitionRegistry>>,
+    snapshot: Option<Res<LogisticsOrdersSnapshotRes>>,
     mut sites: Query<(
         &ConstructionSite,
         &SiteFootprint,
@@ -531,6 +670,9 @@ pub fn execute_site_upgrade_requests_system(
     )>,
     owners: Query<&FactionSlot>,
 ) {
+    for site in std::mem::take(&mut queue.cancel) {
+        cancel_refit(&mut book, site);
+    }
     if queue.requests.is_empty() {
         return;
     }
@@ -544,7 +686,7 @@ pub fn execute_site_upgrade_requests_system(
             continue;
         };
         let from = def_ref.map(|d| d.catalog_id.as_str());
-        let busy = book.for_site(req.site).is_some();
+        let busy = book.busy_on(req.site);
         if matches!(req.kind, SiteUpgradeKind::LookUpdate { .. }) {
             let outcome = match (from, planned, pin) {
                 _ if busy => Err("Site works are already under way".into()),
@@ -579,22 +721,22 @@ pub fn execute_site_upgrade_requests_system(
                             let works_id = book.next_id;
                             book.next_id += 1;
                             let bill = powerhouse_bill(id, &target.to_catalog, &registry);
-                            book.works.insert(
-                                works_id,
-                                SiteUpgradeWorks {
-                                    id: works_id,
-                                    target: req.site,
-                                    kind: req.kind,
-                                    to_catalog: target.to_catalog,
-                                    owner: OwnerId(req.owner_slot),
-                                    at,
-                                    bill,
-                                    last_source: None,
-                                    site: None,
-                                    supplied: false,
-                                    build_left_s: POWERHOUSE_BUILD_S,
-                                },
-                            );
+                            let wait = SiteUpgradeWait {
+                                id: works_id,
+                                target: req.site,
+                                kind: req.kind,
+                                to_catalog: target.to_catalog,
+                                owner: OwnerId(req.owner_slot),
+                                at,
+                                bill,
+                                shortage: String::new(),
+                            };
+                            match snapshot.as_deref().and_then(|s| hauled_shortage(&s.0, wait.owner, &wait.bill)) {
+                                Some(shortage) => {
+                                    book.waiting.insert(works_id, SiteUpgradeWait { shortage, ..wait });
+                                }
+                                None => open_refit_works(&mut book, wait),
+                            }
                             book.last_refusal = None;
                         }
                     }
@@ -667,8 +809,23 @@ pub fn sync_site_upgrade_works_sites_system(
     for (entity, s) in &sites {
         match book.works.get(&s.works_id) {
             Some(w) if !w.supplied => have.push(s.works_id),
+            _ if book.leftovers.iter().any(|l| l.works_id == s.works_id) => have.push(s.works_id),
             _ => commands.entity(entity).despawn(),
         }
+    }
+    for leftover in book.leftovers.iter().filter(|l| !have.contains(&l.works_id)) {
+        let at_m = leftover.at * TILE_METRES_GAMEPLAY;
+        let name = format!("Refit works {}", leftover.works_id);
+        commands.spawn((
+            Name::new(name.clone()),
+            SiteUpgradeWorksSite { works_id: leftover.works_id },
+            LogisticsOrderSite {
+                name,
+                owner: leftover.owner,
+                role: SiteRole::Construction,
+                position_m: Some([at_m.x, at_m.y]),
+            },
+        ));
     }
     for w in book.works.values().filter(|w| !w.supplied && !have.contains(&w.id)) {
         let at_m = w.at * TILE_METRES_GAMEPLAY;
@@ -701,7 +858,24 @@ pub fn supply_site_upgrade_works_system(
     if snapshot.is_changed() {
         asked.clear();
     }
-    if clock.due == 0 || book.works.values().all(|w| w.supplied) {
+    if clock.due == 0 {
+        return;
+    }
+    let ready: Vec<u64> = book
+        .waiting
+        .iter()
+        .filter(|(_, wait)| hauled_shortage(&snapshot.0, wait.owner, &wait.bill).is_none())
+        .map(|(id, _)| *id)
+        .collect();
+    if !ready.is_empty() {
+        for id in ready {
+            if let Some(wait) = book.waiting.remove(&id) {
+                open_refit_works(&mut book, wait);
+            }
+        }
+        book.revision = book.revision.wrapping_add(1);
+    }
+    if book.works.values().all(|w| w.supplied) {
         return;
     }
     let site_of: BTreeMap<u64, SiteId> = sites.iter().map(|(w, id)| (w.works_id, id.0)).collect();
@@ -800,6 +974,99 @@ pub fn complete_site_upgrades_system(
         }
         book.revision = book.revision.wrapping_add(1);
     }
+}
+
+fn refit_revisions(kind: SiteUpgradeKind) -> (u32, u32) {
+    match kind {
+        SiteUpgradeKind::Refit { from_revision, to_revision } => (from_revision, to_revision),
+        _ => (0, 0),
+    }
+}
+
+/// Capture waiting refits and works. Sole writer stays this module; the save overlay reads the copy.
+#[must_use]
+pub fn site_upgrade_book_to_save(book: &SiteUpgradeBook, site_id_of: impl Fn(Entity) -> Option<u64>) -> SavedSiteUpgradeBook {
+    let mut saved = SavedSiteUpgradeBook::default();
+    for wait in book.waiting.values() {
+        let Some(site_id) = site_id_of(wait.target) else { continue };
+        let (from_revision, to_revision) = refit_revisions(wait.kind);
+        saved.waiting.push(SavedSiteUpgradeWait {
+            site_id,
+            to_catalog: wait.to_catalog.clone(),
+            from_revision,
+            to_revision,
+            owner_slot: wait.owner.0,
+            at: wait.at.to_array(),
+            bill: wait.bill.clone(),
+            shortage: wait.shortage.clone(),
+        });
+    }
+    for works in book.works.values().filter(|w| matches!(w.kind, SiteUpgradeKind::Refit { .. })) {
+        let Some(site_id) = site_id_of(works.target) else { continue };
+        let (from_revision, to_revision) = refit_revisions(works.kind);
+        saved.works.push(SavedSiteUpgradeWorks {
+            site_id,
+            to_catalog: works.to_catalog.clone(),
+            from_revision,
+            to_revision,
+            owner_slot: works.owner.0,
+            at: works.at.to_array(),
+            bill: works.bill.clone(),
+            supplied: works.supplied,
+            build_left_s: works.build_left_s,
+        });
+    }
+    saved
+}
+
+/// Put a saved queue back. The book stays the only writer.
+pub fn restore_site_upgrade_book(
+    book: &mut SiteUpgradeBook,
+    saved: &SavedSiteUpgradeBook,
+    entity_of: impl Fn(u64) -> Option<Entity>,
+) {
+    book.waiting.clear();
+    book.works.retain(|_, w| !matches!(w.kind, SiteUpgradeKind::Refit { .. }));
+    for row in &saved.waiting {
+        let Some(target) = entity_of(row.site_id) else { continue };
+        let id = book.next_id;
+        book.next_id += 1;
+        book.waiting.insert(
+            id,
+            SiteUpgradeWait {
+                id,
+                target,
+                kind: SiteUpgradeKind::Refit { from_revision: row.from_revision, to_revision: row.to_revision },
+                to_catalog: row.to_catalog.clone(),
+                owner: OwnerId(row.owner_slot),
+                at: Vec2::from_array(row.at),
+                bill: row.bill.clone(),
+                shortage: row.shortage.clone(),
+            },
+        );
+    }
+    for row in &saved.works {
+        let Some(target) = entity_of(row.site_id) else { continue };
+        let id = book.next_id;
+        book.next_id += 1;
+        book.works.insert(
+            id,
+            SiteUpgradeWorks {
+                id,
+                target,
+                kind: SiteUpgradeKind::Refit { from_revision: row.from_revision, to_revision: row.to_revision },
+                to_catalog: row.to_catalog.clone(),
+                owner: OwnerId(row.owner_slot),
+                at: Vec2::from_array(row.at),
+                bill: row.bill.clone(),
+                last_source: None,
+                site: None,
+                supplied: row.supplied,
+                build_left_s: row.build_left_s,
+            },
+        );
+    }
+    book.revision = book.revision.wrapping_add(1);
 }
 
 #[cfg(test)]
@@ -1320,6 +1587,227 @@ mod tests {
         assert!(w.get::<DamBody>(dam).unwrap().powerhouse);
         assert_eq!(w.get::<BuildingDefinitionRef>(dam).unwrap().catalog_id, "dam_embankment_hydro_v1");
         assert!(w.get::<IndustrialFacilityActivated>(dam).is_none(), "re-activates as a power plant");
+        assert!(w.resource::<SiteUpgradeBook>().works.is_empty());
+    }
+
+    fn empty_owner_snapshot() -> LogisticsOrdersSnapshotRes {
+        LogisticsOrdersSnapshotRes(LogisticsOrdersSnapshot::default())
+    }
+
+    fn stocked_owner_snapshot(cargo: &str, on_hand: u32) -> LogisticsOrdersSnapshotRes {
+        use crate::economy::logistics::orders::model::SiteId;
+        use crate::economy::logistics::orders::snapshot::{SiteRow, StockRow};
+        let mut snap = LogisticsOrdersSnapshot::default();
+        snap.sites.push(SiteRow {
+            id: SiteId(1),
+            name: "depot".into(),
+            owner: OwnerId::PLAYER,
+            role: SiteRole::Depot,
+            world_xz: [0.0, 0.0],
+            tile: [0, 0],
+            stock: vec![StockRow { cargo: cargo.into(), unit: "t", on_hand, reserved_out: 0, inbound: 0 }],
+            priority: 8,
+        });
+        LogisticsOrdersSnapshotRes(snap)
+    }
+
+    fn order_refit(app: &mut App, site: Entity) {
+        app.world_mut().resource_mut::<SiteUpgradeQueue>().requests.push(SiteUpgradeRequest {
+            site,
+            owner_slot: 0,
+            kind: SiteUpgradeKind::Refit { from_revision: 1, to_revision: 2 },
+            to_catalog: Some("test.refit-p2".into()),
+        });
+    }
+
+    #[test]
+    fn zero_stock_refit_waits_and_names_the_missing_material() {
+        let registry = refit_registry();
+        let def = registry.profile_defs["test.refit-p1"].clone();
+        let (footprint, planned) = matching_placed(&def);
+        let mut app = site_upgrade_app(registry);
+        app.insert_resource(empty_owner_snapshot());
+        let site = spawn_pinned_site(&mut app, "test.refit-p1", 1, footprint, planned);
+        order_refit(&mut app, site);
+        app.update();
+        let book = app.world().resource::<SiteUpgradeBook>();
+        assert!(book.works.is_empty(), "no works row while stock is empty");
+        let wait = book.waiting_for(site).expect("queue entry");
+        assert!(wait.shortage.contains("Concrete") || wait.shortage.contains("Steel") || wait.shortage.contains("waiting for"), "{}", wait.shortage);
+        assert_eq!(app.world().get::<BuildingDefinitionRef>(site).unwrap().catalog_id, "test.refit-p1");
+    }
+
+    #[test]
+    fn stock_arriving_starts_refit_deliveries() {
+        let registry = refit_registry();
+        let def = registry.profile_defs["test.refit-p1"].clone();
+        let (footprint, planned) = matching_placed(&def);
+        let mut app = site_upgrade_app(registry);
+        app.insert_resource(empty_owner_snapshot());
+        app.add_message::<LogisticsOrderRequest>()
+            .add_systems(Update, supply_site_upgrade_works_system.after(execute_site_upgrade_requests_system));
+        let site = spawn_pinned_site(&mut app, "test.refit-p1", 1, footprint, planned);
+        order_refit(&mut app, site);
+        app.update();
+        assert!(app.world().resource::<SiteUpgradeBook>().works.is_empty());
+        let cargo = app.world().resource::<SiteUpgradeBook>().waiting_for(site).unwrap().bill
+            .iter()
+            .find(|m| m.cargo != "Labour")
+            .unwrap()
+            .cargo
+            .clone();
+        app.insert_resource(stocked_owner_snapshot(&cargo, 20));
+        {
+            let mut clock = app.world_mut().resource_mut::<SimStepClock>();
+            clock.due = 1;
+        }
+        app.update();
+        assert!(app.world().resource::<SiteUpgradeBook>().for_site(site).is_some(), "stock starts the works row");
+        assert!(app.world().resource::<SiteUpgradeBook>().waiting_for(site).is_none());
+    }
+
+    #[test]
+    fn removing_a_waiting_refit_costs_nothing() {
+        let registry = refit_registry();
+        let def = registry.profile_defs["test.refit-p1"].clone();
+        let (footprint, planned) = matching_placed(&def);
+        let mut app = site_upgrade_app(registry);
+        app.insert_resource(empty_owner_snapshot());
+        let site = spawn_pinned_site(&mut app, "test.refit-p1", 1, footprint, planned);
+        order_refit(&mut app, site);
+        app.update();
+        app.world_mut().resource_mut::<SiteUpgradeQueue>().cancel.push(site);
+        app.update();
+        let book = app.world().resource::<SiteUpgradeBook>();
+        assert!(book.waiting.is_empty() && book.works.is_empty() && book.leftovers.is_empty());
+        assert_eq!(app.world().get::<BuildingDefinitionRef>(site).unwrap().catalog_id, "test.refit-p1");
+        assert_eq!(app.world().get::<SitePackagePin>(site).unwrap().package_revision, 1);
+    }
+
+    #[test]
+    fn removing_a_refit_after_partial_delivery_keeps_the_old_profile_and_the_drop() {
+        let registry = refit_registry();
+        let def = registry.profile_defs["test.refit-p1"].clone();
+        let (footprint, planned) = matching_placed(&def);
+        let mut app = site_upgrade_app(registry);
+        let site = spawn_pinned_site(&mut app, "test.refit-p1", 1, footprint, planned);
+        order_refit(&mut app, site);
+        app.update();
+        let works_id = app.world().resource::<SiteUpgradeBook>().for_site(site).unwrap().id;
+        {
+            let mut book = app.world_mut().resource_mut::<SiteUpgradeBook>();
+            let works = book.works.get_mut(&works_id).unwrap();
+            if let Some(row) = works.bill.iter_mut().find(|m| m.cargo != "Labour") {
+                row.delivered = 1.0;
+            }
+        }
+        app.world_mut().resource_mut::<SiteUpgradeQueue>().cancel.push(site);
+        app.update();
+        let book = app.world().resource::<SiteUpgradeBook>();
+        assert!(book.works.is_empty());
+        assert_eq!(book.leftovers.len(), 1, "delivered material stays at the drop");
+        assert_eq!(app.world().get::<BuildingDefinitionRef>(site).unwrap().catalog_id, "test.refit-p1");
+        assert_eq!(app.world().get::<SitePackagePin>(site).unwrap().package_revision, 1);
+    }
+
+    #[test]
+    fn save_and_load_keep_the_refit_queue() {
+        let registry = refit_registry();
+        let def = registry.profile_defs["test.refit-p1"].clone();
+        let (footprint, planned) = matching_placed(&def);
+        let mut app = site_upgrade_app(registry);
+        app.insert_resource(empty_owner_snapshot());
+        let site = spawn_pinned_site(&mut app, "test.refit-p1", 1, footprint, planned);
+        order_refit(&mut app, site);
+        app.update();
+        let saved = site_upgrade_book_to_save(app.world().resource::<SiteUpgradeBook>(), |e| {
+            app.world().get::<ConstructionSite>(e).map(|s| s.site_id)
+        });
+        assert_eq!(saved.waiting.len(), 1);
+        let text = ron::to_string(&saved).expect("queue writes");
+        let loaded: SavedSiteUpgradeBook = ron::from_str(&text).expect("queue reads");
+        let mut book = SiteUpgradeBook::default();
+        restore_site_upgrade_book(&mut book, &loaded, |id| (id == 1).then_some(site));
+        assert_eq!(book.waiting.len(), 1);
+        assert_eq!(book.waiting_for(site).unwrap().to_catalog, "test.refit-p2");
+    }
+
+    #[test]
+    fn completing_a_refit_debits_once_and_keeps_site_identity() {
+        use crate::economy::logistics::orders::{
+            snapshot::build_snapshot, CargoClassMask, CargoKind, LogisticsOrderCommand as Cmd,
+            LogisticsOrderSim, TravelModel,
+        };
+        struct ShortRoad;
+        impl TravelModel for ShortRoad {
+            fn travel_ticks(&self, from: SiteId, to: SiteId, _: f32) -> Option<u32> {
+                Some(if from == to { 0 } else { 2 })
+            }
+        }
+        let registry = refit_registry();
+        let def = registry.profile_defs["test.refit-p1"].clone();
+        let (footprint, planned) = matching_placed(&def);
+        let tiles = footprint.tiles.clone();
+        let mut app = site_upgrade_app(registry);
+        let site = spawn_pinned_site(&mut app, "test.refit-p1", 1, footprint, planned);
+        {
+            let mut clock = app.world_mut().resource_mut::<SimStepClock>();
+            clock.step_micros = 1_000_000;
+            clock.due = 1;
+        }
+        order_refit(&mut app, site);
+        app.update();
+        let works = app.world().resource::<SiteUpgradeBook>().for_site(site).unwrap();
+        let works_id = works.id;
+        let bill: Vec<_> = works.bill.iter()
+            .filter(|m| m.needed > 0.0 && !is_local_works_cargo(&m.cargo))
+            .map(|m| (CargoKind::new(&m.cargo), m.needed.ceil() as u32))
+            .collect();
+        assert!(!bill.is_empty());
+        let (depot, drop_site) = (SiteId(1), SiteId(2));
+        let mut sim = LogisticsOrderSim::default();
+        for (id, name) in [(depot, "Depot"), (drop_site, "Works")] {
+            sim.apply(Cmd::RegisterSite { site: id, name: name.into() });
+        }
+        for (cargo, units) in &bill {
+            sim.apply(Cmd::SetStock { site: depot, cargo: cargo.clone(), on_hand: 3 * units });
+        }
+        // The bill includes diesel, which a dry freight truck cannot haul.
+        for class_mask in [CargoClassMask::FREIGHT, CargoClassMask::TANKER] {
+            sim.apply(Cmd::AddVehicle {
+                owner: OwnerId::PLAYER, home: depot, class_mask,
+                capacity_units: 100, speed_mps: 10.0,
+            });
+        }
+        app.world_mut().spawn((SiteUpgradeWorksSite { works_id }, LogisticsOrderSiteId(drop_site)));
+        app.add_message::<LogisticsOrderRequest>().add_systems(Update,
+            supply_site_upgrade_works_system.after(execute_site_upgrade_requests_system)
+                .before(complete_site_upgrades_system));
+        // Run past completion so repeat orders or a second withdrawal are visible.
+        for _ in 0..500 {
+            let mut snapshot = build_snapshot(&sim, &Default::default(), &ShortRoad);
+            for row in &mut snapshot.sites {
+                row.owner = OwnerId::PLAYER;
+                if row.id == depot {
+                    row.role = SiteRole::Depot;
+                }
+            }
+            app.insert_resource(LogisticsOrdersSnapshotRes(snapshot));
+            app.update();
+            for request in app.world_mut().resource_mut::<Messages<LogisticsOrderRequest>>().drain() {
+                sim.apply(request.0);
+            }
+            sim.tick(&ShortRoad);
+        }
+        for (cargo, units) in bill {
+            assert_eq!(sim.stock.get(depot, &cargo).on_hand, 2 * units, "{cargo:?}");
+            assert_eq!(sim.stock.get(drop_site, &cargo).on_hand, units);
+        }
+        let w = app.world();
+        assert_eq!(w.get::<BuildingDefinitionRef>(site).unwrap().catalog_id, "test.refit-p2");
+        assert_eq!(w.get::<ConstructionSite>(site).unwrap().site_id, 1);
+        assert_eq!(w.get::<SiteFootprint>(site).unwrap().tiles, tiles);
+        assert_eq!(w.get::<SitePackagePin>(site).unwrap().package_revision, 2);
         assert!(w.resource::<SiteUpgradeBook>().works.is_empty());
     }
 }

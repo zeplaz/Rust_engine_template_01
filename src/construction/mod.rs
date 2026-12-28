@@ -162,8 +162,9 @@ mod site_upgrade;
 pub use site_upgrade::{
     complete_site_upgrades_system, execute_site_upgrade_requests_system,
     powerhouse_variant_id, refit_change_lines, supply_site_upgrade_works_system,
-    sync_site_upgrade_works_sites_system, validate_powerhouse_upgrade, SiteUpgradeBook,
-    SiteUpgradeKind, SiteUpgradeQueue, SiteUpgradeRequest, SiteUpgradeWorks, SiteUpgradeWorksSite,
+    restore_site_upgrade_book, site_upgrade_book_to_save, sync_site_upgrade_works_sites_system,
+    validate_powerhouse_upgrade, SavedSiteUpgradeBook, SiteUpgradeBook, SiteUpgradeKind,
+    SiteUpgradeQueue, SiteUpgradeRequest, SiteUpgradeWait, SiteUpgradeWorks, SiteUpgradeWorksSite,
     POWERHOUSE_BUILD_S,
 };
 mod round4_corridor;
@@ -566,6 +567,7 @@ impl Plugin for BuildPlanningPlugin {
             .add_message::<ConstructionQueueIntent>()
             .init_resource::<SessionBlueprintPresets>()
             .init_resource::<studio_equipment_state::StudioEquipmentRequestQueue>()
+            .init_resource::<studio_equipment_state::StudioEquipmentFrame>()
             .init_resource::<studio_equipment_repair::StudioEquipmentRepairBook>()
             .add_message::<studio_equipment_repair::StudioEquipmentCommand>()
             .add_systems(
@@ -590,6 +592,12 @@ impl Plugin for BuildPlanningPlugin {
                 Update,
                 studio_equipment_state::apply_studio_equipment_requests_system
                     .in_set(studio_equipment_state::StudioEquipmentSet::Apply)
+                    .run_if(in_simulation_or_editor),
+            )
+            .add_systems(
+                Update,
+                studio_equipment_state::publish_studio_equipment_frame_system
+                    .after(studio_equipment_state::StudioEquipmentSet::Apply)
                     .run_if(in_simulation_or_editor),
             )
             .add_systems(

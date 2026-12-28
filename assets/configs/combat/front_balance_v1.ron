@@ -176,6 +176,13 @@
         (attacker: AirDefense, target: Armor,      mult: 0.3),
         (attacker: AirDefense, target: Infantry,   mult: 0.5),
     ],
+    // Researched vehicle refit: motor, sensor, armour and barrel, applied together by the one flag.
+    vehicle_refit: (
+        motor: (speed_mul: 1.1, visibility_add: 0.0, firepower_mul: 1.0, loss_mul: 1.0),
+        sensor: (speed_mul: 1.0, visibility_add: 0.1, firepower_mul: 1.0, loss_mul: 1.0),
+        armour: (speed_mul: 1.0, visibility_add: 0.0, firepower_mul: 1.0, loss_mul: 0.9),
+        barrel: (speed_mul: 1.0, visibility_add: 0.0, firepower_mul: 1.1, loss_mul: 1.0),
+    ),
     fortifications: [
         // cover: fraction of incoming attrition removed for the defender on that tile.
         // obstacle_slow: fraction of attacker movement speed removed when crossing.

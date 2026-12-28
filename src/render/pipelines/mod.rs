@@ -22,6 +22,7 @@
 
 pub mod gpu_fire_particle_raster;
 pub mod gpu_frustum_cull;
+pub mod gpu_pixel_world_trees;
 pub mod gpu_indirect_draw;
 pub mod gpu_particle_draw;
 pub mod gpu_tile_debug_draw;

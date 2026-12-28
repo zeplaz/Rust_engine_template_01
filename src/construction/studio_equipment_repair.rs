@@ -123,6 +123,7 @@ pub fn handle_studio_equipment_commands_system(
                     site: command.site,
                     instance_id: command.instance_id.clone(),
                     kind: StudioEquipmentRequestKind::Isolate(command.action == StudioEquipmentAction::Isolate),
+                    mark: None,
                 });
             }
             StudioEquipmentAction::Repair => {
@@ -187,6 +188,7 @@ pub fn progress_studio_equipment_repairs_system(
                 site: key.0,
                 instance_id: key.1,
                 kind: StudioEquipmentRequestKind::Repair(job.missing_permille),
+                mark: None,
             });
         }
     }

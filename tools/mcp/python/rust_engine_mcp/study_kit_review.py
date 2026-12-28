@@ -7,15 +7,16 @@ placement cannot see: which units are missing, and whether people can walk to ea
 from __future__ import annotations
 
 import random
+from math import isqrt
 from dataclasses import replace
 
 from . import study_equipment as eq
-from .design_study import Study
+from .design_study import MAX_LOT_BAYS, Study
 
 BAYS_PER_TILE = 4
 STEPS = ((1, 0), (-1, 0), (0, 1), (0, -1))
 WALKABLE = ("Ground", "Grass", "Paved")
-LONGEST_LOT = 24  # Bays. A plan holds 576 edits, one per bay here.
+LONGEST_LOT = isqrt(MAX_LOT_BAYS)  # Starters are square, one edit per bay.
 
 
 def recipe_of(study, family: str | None = None) -> dict | None:
@@ -204,6 +205,8 @@ def _pack(study, units, pieces, side, mirrored, family):
                  catalog_id=study.catalog_id, forked_from=study.forked_from, doors=((*door, 1),), primary_door=door)
     for pid in units:
         placed = None
+        others = eq._others(plan, pieces)
+        layout = eq.PlacementLayout.from_study(plan)
         for y in range(1, side - 1):
             for x in range(1, side - 1):
                 x = side - 1 - x if mirrored else x
@@ -211,10 +214,9 @@ def _pack(study, units, pieces, side, mirrored, family):
                     cells = eq.cells(pieces[pid], x, y, turn)
                     if any(not (0 < cx < side - 1 and 0 < cy < side - 1) for cx, cy in cells):
                         continue
-                    others = eq._others(plan, pieces)
                     if any(c in others or c in block for c in eq.clearance_cells(cells, 1)):
                         continue
-                    if eq.placement_problem(plan, x, y, pid, turn) is None:
+                    if eq.placement_problem(plan, x, y, pid, turn, layout=layout) is None:
                         placed = (x, y, turn)
                         break
                 if placed:

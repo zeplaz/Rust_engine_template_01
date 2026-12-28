@@ -107,6 +107,7 @@ impl Plugin for KeybindingsOptionsPlugin {
             .add_plugins(super::options_day_length_ui::DayLengthOptionsPlugin)
             .add_plugins(super::options_reduced_motion_ui::ReducedMotionOptionsPlugin)
             .add_plugins(super::options_window_ui::WindowOptionsPlugin)
+            .add_plugins(super::options_text_size_ui::TextSizeOptionsPlugin)
             .add_systems(
                 Update,
                 (

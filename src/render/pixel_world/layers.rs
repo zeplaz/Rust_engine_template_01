@@ -27,6 +27,10 @@ use super::measure::PixelWorldMeasure;
 use super::motion_still;
 use super::power_lights::{BuildingPowerLights, PowerLightState};
 use super::terrain::MeshBuf;
+use super::tree_gpu::{
+    clear_tree_gpu_frame, publish_tree_gpu_frame, refresh_resident_trees, PixelWorldTreeGpuFrame,
+    PixelWorldTreeGpuReady, ResidentTreeBook,
+};
 use super::tree_growth::{crown_scale, tree_material, GrowBand, ShownGrowth, TreeMaterial, TreeMesh};
 use super::studio_package::{StudioPackageBook, StudioPackage};
 #[path = "studio_facade.rs"]
@@ -101,6 +105,7 @@ pub(crate) struct TreeLayerState {
     chunks: HashMap<IVec2, TreeChunkSlot>,
     /// Reused site buffer for chunk rebuilds (instance, thinning rank).
     scratch: Vec<(VegInstance, f32)>,
+    resident: ResidentTreeBook,
 }
 
 /// Chunk meshes rebuilt per frame (nearest first); far view is culled — no full-map thrash.
@@ -300,6 +305,8 @@ pub(crate) struct TreeMeshOutput<'w, 's> {
     meshes: ResMut<'w, Assets<Mesh>>,
     materials: ResMut<'w, Assets<TreeMaterial>>,
     state: Local<'s, TreeLayerState>,
+    gpu_frame: Option<ResMut<'w, PixelWorldTreeGpuFrame>>,
+    gpu_ready: Option<Res<'w, PixelWorldTreeGpuReady>>,
 }
 
 pub(crate) fn sync_pixel_world_trees(
@@ -309,7 +316,14 @@ pub(crate) fn sync_pixel_world_trees(
     veg: Option<Res<VegetationExtractFrame>>,
     table: Res<VegSpeciesTable>,
     matrices: Query<&ChunkCellMatrix>,
-    TreeMeshOutput { mut commands, mut meshes, mut materials, mut state }: TreeMeshOutput,
+    TreeMeshOutput {
+        mut commands,
+        mut meshes,
+        mut materials,
+        mut state,
+        mut gpu_frame,
+        gpu_ready,
+    }: TreeMeshOutput,
     mut measure: ResMut<PixelWorldMeasure>,
 ) {
     measure.tree_rebuild_chunks_frame = 0;
@@ -317,9 +331,15 @@ pub(crate) fn sync_pixel_world_trees(
     measure.tree_chunks_pending = None;
     let cam = &*view.frame;
     if !pixel_world_on(&mode, cam, &field) {
+        if let Some(frame) = gpu_frame.as_mut() {
+            clear_tree_gpu_frame(frame);
+        }
         return;
     }
     let Some(veg) = veg else {
+        if let Some(frame) = gpu_frame.as_mut() {
+            clear_tree_gpu_frame(frame);
+        }
         return;
     };
     let mut pending = 0;
@@ -338,6 +358,50 @@ pub(crate) fn sync_pixel_world_trees(
     let still = motion_still(view.motion.as_deref());
     let dt = view.real.as_deref().map_or(0.0, Time::delta_secs);
     let (shown, band) = state.growth.follow(cam.px_per_tile, dt);
+    let gpu_path = gpu_frame.is_some() && gpu_ready.as_ref().is_some_and(|r| r.is_ready());
+    if gpu_path {
+        let started = Instant::now();
+        let rebuilt = {
+            let TreeLayerState {
+                resident, scratch, ..
+            } = &mut *state;
+            refresh_resident_trees(
+                resident,
+                veg.as_ref(),
+                chunk,
+                field.as_ref(),
+                table.as_ref(),
+                still,
+                scratch,
+            )
+        };
+        measure.tree_rebuild_chunks_frame = rebuilt;
+        measure.tree_rebuild_ms_frame = if rebuilt == 0 {
+            0.0
+        } else {
+            started.elapsed().as_secs_f32() * 1_000.0
+        };
+        measure.tree_chunks_pending = Some(0);
+        if let Some(frame) = gpu_frame.as_mut() {
+            publish_tree_gpu_frame(
+                frame,
+                &state.resident,
+                cam,
+                field.as_ref(),
+                table.as_ref(),
+                view.culling.trees,
+                still,
+                shown,
+            );
+        }
+        for (_, slot) in state.chunks.drain() {
+            commands.entity(slot.entity).despawn();
+        }
+        return;
+    }
+    if let Some(frame) = gpu_frame.as_mut() {
+        clear_tree_gpu_frame(frame);
+    }
     let material = state
         .material
         .get_or_insert_with(|| materials.add(tree_material()))
@@ -1346,6 +1410,8 @@ fn build_site(
     supply: PowerLightState,
     coarse: bool,
     glb: Option<(&ProceduralModuleSceneCatalog, &ProceduralModuleRegistry)>,
+    looks: &[crate::construction::studio_equipment_state::StudioEquipmentPieceFrame],
+    still: bool,
 ) {
     if fp.tiles.is_empty() {
         return;
@@ -1402,6 +1468,7 @@ fn build_site(
     if let Some((catalog, registry)) = glb {
         facade = facade.map(|f| f.with_glb(catalog, registry));
     }
+    facade = facade.map(|f| f.with_looks(looks, still));
     if let Some(facade) = facade {
         let open_yard_tile = |tile: IVec2| {
             field.index(tile.x, tile.y).is_some()
@@ -1580,6 +1647,8 @@ pub(crate) struct SiteMeshCache<'w, 's> {
     scenes: Res<'w, ProceduralModuleSceneCatalog>,
     registry: Res<'w, ProceduralModuleRegistry>,
     previous: Local<'s, Option<u64>>,
+    equipment: Option<Res<'w, crate::construction::studio_equipment_state::StudioEquipmentFrame>>,
+    motion: Option<Res<'w, ReducedMotionSettings>>,
 }
 
 pub(crate) fn sync_pixel_world_sites(
@@ -1605,7 +1674,8 @@ pub(crate) fn sync_pixel_world_sites(
     if !pixel_world_on(&mode, &cam, &field) {
         return None;
     }
-    let SiteMeshCache {packages, scenes, registry, previous} = &mut cache;
+    let SiteMeshCache {packages, scenes, registry, previous, equipment, motion} = &mut cache;
+    let still = motion_still(motion.as_deref());
     // Per-column remaining height: dams (DW-3) → blast-carved SiteColumnIntegrity → stage pattern
     // (D-1 fallback when fire/flood stamped a ladder without a carve).
     let col_fracs = |dam: Option<&crate::construction::DamBody>,
@@ -1637,8 +1707,16 @@ pub(crate) fn sync_pixel_world_sites(
         let ph = dam.filter(|d| d.powerhouse).map_or(0, |d| 1 + (d.powerhouse_integrity_01 * 20.0) as u64) << 40;
         // Build progress in 5 % steps re-meshes the shell as it rises.
         let built = stage.map_or(0u64, |s| (s.progress.clamp(0.0, 1.0) * 20.0) as u64) << 24;
+        let look = equipment.as_ref().and_then(|frame| frame.sites.iter().find(|row| row.site == e)).map_or(0, |row| {
+            row.pieces.iter().fold(0u64, |h, piece| {
+                mix64(h ^ u64::from(piece.health) ^ (u64::from(piece.isolated) << 16) ^ piece.marks.len() as u64
+                    ^ piece.marks.iter().fold(0u64, |m, mark| {
+                        mix64(m ^ mark.x_m.to_bits() as u64 ^ mark.y_m.to_bits() as u64 ^ mark.radius_m.to_bits() as u64 ^ mark.strength as u64)
+                    }))
+            })
+        });
         key = mix64(
-            key ^ dmg ^ ph ^ built ^ e.to_bits()
+            key ^ dmg ^ ph ^ built ^ e.to_bits() ^ look ^ u64::from(still)
                 ^ pin.map_or(0, |pin| u64::from(pin.package_revision).rotate_left(9))
                 ^ (site.phase as u64) << 48
                 ^ (planned.archetype as u64) << 56
@@ -1693,6 +1771,12 @@ pub(crate) fn sync_pixel_world_sites(
             supply,
             coarse,
             Some((scenes.as_ref(), registry.as_ref())),
+            equipment
+                .as_ref()
+                .and_then(|frame| frame.sites.iter().find(|row| row.site == entity))
+                .map(|row| row.pieces.as_slice())
+                .unwrap_or(&[]),
+            still,
         );
         // A hydro dam's powerhouse is part of the dam: drawn at its downstream toe once built.
         if let Some(dam) = dam.filter(|d| d.powerhouse) {
@@ -3761,7 +3845,7 @@ mod dw3_dam_column_tests {
         let fp = SiteFootprint { tiles: vec![IVec2::ZERO, IVec2::X], layer: LayerType::Surface };
         let draw = |supply, night| {
             let mut buf = MeshBuf::default();
-            build_site(None, None, &mut buf, &planned, &site, 1.0, &fp, &field, None, &Default::default(), Some(&[1.0, 0.0]), night, supply, false, None);
+            build_site(None, None, &mut buf, &planned, &site, 1.0, &fp, &field, None, &Default::default(), Some(&[1.0, 0.0]), night, supply, false, None, &[], true);
             buf
         };
         let lit = draw(PowerLightState::Powered, 1.0);
@@ -3807,7 +3891,7 @@ mod dw3_dam_column_tests {
         let fp = SiteFootprint { tiles: tiles.clone(), layer: LayerType::Surface };
         let top_over = |fracs: Option<&[f32]>, x: f32| {
             let mut buf = MeshBuf::default();
-            build_site(None, None, &mut buf, &planned, &site, 0.0, &fp, &f, None, &Default::default(), fracs, 0.0, PowerLightState::Powered, false, None);
+            build_site(None, None, &mut buf, &planned, &site, 0.0, &fp, &f, None, &Default::default(), fracs, 0.0, PowerLightState::Powered, false, None, &[], true);
             buf.positions
                 .iter()
                 .filter(|p| p[0] > x + 0.1 && p[0] < x + 0.9 || (p[0] - x).abs() < 1e-4 || (p[0] - x - 1.0).abs() < 1e-4)
@@ -3818,7 +3902,7 @@ mod dw3_dam_column_tests {
         // Up-facing tops wholly inside column x=2.
         let tops_in_2 = |fracs: &[f32]| -> Vec<f32> {
             let mut buf = MeshBuf::default();
-            build_site(None, None, &mut buf, &planned, &site, 0.0, &fp, &f, None, &Default::default(), Some(fracs), 0.0, PowerLightState::Powered, false, None);
+            build_site(None, None, &mut buf, &planned, &site, 0.0, &fp, &f, None, &Default::default(), Some(fracs), 0.0, PowerLightState::Powered, false, None, &[], true);
             buf.positions
                 .chunks(4)
                 .zip(buf.normals.chunks(4))

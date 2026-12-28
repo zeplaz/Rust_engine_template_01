@@ -136,7 +136,8 @@ pub fn resolve_step(
         if a.strength <= 0.0 {
             continue;
         }
-        let range_m = b.unit(a.kind).range_m * (a.visibility_scale + if a.refitted { 0.1 } else { 0. }).clamp(0.35, 1.0);
+        let vis_add = if a.refitted { b.vehicle_refit.sensor.visibility_add } else { 0.0 };
+        let range_m = b.unit(a.kind).range_m * (a.visibility_scale + vis_add).clamp(0.35, 1.0);
         let mut best: Option<(usize, f32)> = None;
         for (j, t) in units.iter().enumerate() {
             if j == i || t.strength <= 0.0 || !hostility.hostile(a.slot, t.slot) {
@@ -175,7 +176,7 @@ pub fn resolve_step(
             * lerp(c.min_morale_factor, 1.0, a.morale)
             * (1.0 - cover)
             * dt;
-        loss[j] += l * if t.refitted { 0.9 } else { 1.0 };
+        loss[j] += l * if t.refitted { b.vehicle_refit.armour.loss_mul } else { 1.0 };
         if d < hit_dist[j] {
             hit_dist[j] = d;
             out[j].hit_from = Some(a.tile);
@@ -361,7 +362,7 @@ pub fn combat_resolve_system(
                 dug_in: f.dug_in,
                 visibility_scale: vis,
                 refitted: f.refitted,
-                firepower_mul: firepower_mul * if f.refitted { 1.1 } else { 1.0 },
+                firepower_mul: firepower_mul * if f.refitted { balance.vehicle_refit.barrel.firepower_mul } else { 1.0 },
                 fire_exposure,
                 fire_share: condition.fire,
                 fixed_guns: condition.fixed_guns,
@@ -619,6 +620,67 @@ mod tests {
             1.0 - u[1].strength
         };
         assert!(take(1.0) < take(0.0) * 0.7);
+    }
+
+    fn refit_fight(balance: &FrontBalance) -> (f32, f32) {
+        let mut units = vec![
+            unit(1, 0, UnitKind::Armor, 0),
+            unit(2, 1, UnitKind::Armor, 2),
+        ];
+        units[0].refitted = true;
+        units[1].refitted = true;
+        units[0].firepower_mul = balance.vehicle_refit.barrel.firepower_mul;
+        units[1].firepower_mul = balance.vehicle_refit.barrel.firepower_mul;
+        resolve_step(&mut units, &Hostility::pair(0, 1), balance, &no_fort, 1.0);
+        (units[0].strength, units[1].strength)
+    }
+
+    #[test]
+    fn default_refit_fight_matches_todays_figures_and_one_change_stays_local() {
+        let base = FrontBalance::default();
+        assert!((base.vehicle_refit.motor.speed_mul - 1.1).abs() < 1e-6);
+        assert!((base.vehicle_refit.sensor.visibility_add - 0.1).abs() < 1e-6);
+        assert!((base.vehicle_refit.barrel.firepower_mul - 1.1).abs() < 1e-6);
+        assert!((base.vehicle_refit.armour.loss_mul - 0.9).abs() < 1e-6);
+        let today = refit_fight(&base);
+        assert_eq!(today, refit_fight(&base), "same seedless fight, same losses");
+
+        let mut motor = base.clone();
+        motor.vehicle_refit.motor.speed_mul = 1.6;
+        assert_eq!(refit_fight(&motor), today, "motor does not change the fight");
+
+        let mut barrel = base.clone();
+        barrel.vehicle_refit.barrel.firepower_mul = 1.5;
+        assert_ne!(refit_fight(&barrel), today);
+
+        let mut armour = base.clone();
+        armour.vehicle_refit.armour.loss_mul = 0.5;
+        assert_ne!(refit_fight(&armour), today);
+
+        // Visibility is clamped at 1, so the sensor add only shows below full sight.
+        // 70 tiles × 16 m = 1120 m: inside 0.8 × 1500 m, outside 0.7 × 1500 m.
+        let sees = |balance: &FrontBalance| {
+            let mut units = vec![
+                unit(1, 0, UnitKind::Armor, 0),
+                unit(2, 1, UnitKind::Armor, 70),
+            ];
+            units[0].refitted = true;
+            units[0].visibility_scale = 0.7;
+            units[0].firepower_mul = balance.vehicle_refit.barrel.firepower_mul;
+            resolve_step(&mut units, &Hostility::pair(0, 1), balance, &no_fort, 1.0);
+            units[1].strength
+        };
+        let plain = sees(&base);
+        assert!(plain < 1.0, "default sensor add reaches the far armour");
+        let mut blind = base.clone();
+        blind.vehicle_refit.sensor.visibility_add = 0.0;
+        assert_eq!(sees(&blind), 1.0, "removing the sensor add loses the far shot");
+        let mut motor_only = base.clone();
+        motor_only.vehicle_refit.motor.speed_mul = 1.6;
+        assert_eq!(sees(&motor_only), plain);
+        let mut barrel_only = base.clone();
+        barrel_only.vehicle_refit.barrel.firepower_mul = 1.5;
+        assert!(sees(&barrel_only) < plain, "barrel changes the shot the sensor already allowed");
     }
 
     #[test]

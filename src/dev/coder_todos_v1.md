@@ -15,13 +15,13 @@
 | 1c | Studio: vehicle roles, parts, paint, tabs and layers in one workflow | STU-ROLE-GAME, STU-EXPORT, STU-FLOW, STU-LINKS, STU-CATALOG |
 | 1d | Studio: one shared look and grown-pad parity follow-up | STUDIO-LOOK, PLOT-LOD-HEIGHT |
 | 2 | Clicks and the first minute of a game | CLICK-OFFSET, FIRST-YARD, BASE-TIDY |
-| 3 | Frame rate | PERF-DAM |
+| 3 | Frame rate | REV-PERF |
 | 4 | Small faults a player meets | FA-PAUSE, AD-6-8, PG-6, MINIMAP-FLOOD, WATER-FRAMES |
 | 5 | Yard tiers and the last truck faults | TY-TIERS, TY-LOTS, ROAD-GAME-LAB, VPART-TRUCKS |
 | 6 | Power recovery after an outage | PG-20, PG-19 |
 | 7 | Saves: menu load and tree burn ages | SAVE-8, SAVE-BURN-AGE |
 | 8 | In code, one shared play check closes several | AD-11, RPC-3-001, FA-3, FA-6 |
-| 9 | Gaps found by the plan sweep | AD-MASK-VIEW, EDIT-ROADS |
+| 9 | Gaps found by the plan sweep | AD-MASK-VIEW |
 | 10 | Bridges and trees by eye | BRIDGE-REWORK, VEG-SMOOTH |
 | 11 | AI projects, then trade | SETTLE-PROJECT, TRADE-GATE, TRADE-LEVELS |
 | 12 | Trains carry nothing (the test map's rail link must build first) | RL-10, RL-2 |
@@ -93,7 +93,7 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Studio authoring pass](plan_studio_authoring_pass_v1.md#ordered-work) · Start STU-REVIEW and STU-PERF in Wave 1. Follow with STU-GEN, STU-WORKFLOW and STU-FAST. Pick up LOG-HUD-TOGGLE before LOG-HUD-LAYOUT.
 
 - [Wave 1](#wave-1) · Power ownership and independent checks · STUDIO-LOOK, SEI-0, SEI-ROT, PG-20, PG-11, UI-7, FA-PAUSE, RL-10
-- [Wave 2](#wave-2) · Grid baseline, feedback and truck contracts · SEI-1, PG-13, PG-14, TRK-1, ROOM-1, AD-9, AD-11, DR-3, PERF-DAM, DAM-LOOK, AIR-STILLS
+- [Wave 2](#wave-2) · Grid baseline, feedback and truck contracts · SEI-1, PG-13, PG-14, TRK-1, ROOM-1, AD-9, AD-11, DR-3, DAM-LOOK, AIR-STILLS
 - [Wave 3](#wave-3) · Fuel evidence and truck queues · SEI-YARD, SEI-2, SEI-3, TRK-2
 - [Wave 4](#wave-4) · Overload, lights, recovery and road contact · SEI-6P, PG-17, PG-18, PG-19, TRK-3, PK-0, PAR-REVDIR
 - [Wave 5](#wave-5) · Factory cues, flood, supply and road evidence · FB-2, FA-1, FA-2, FA-3, FA-4, FA-7, DF-CHANNEL, CHAIN, RD-FLOW, RD-8, RD-9, DR-4, AD-6-8, TY-2, PK-7, PK-CHEM, PILOT-RES, PAR-0
@@ -142,7 +142,7 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 77](#wave-77) - First yard, then trucks: FIRST-YARD
 - [Wave 79](#wave-79) - Faults found on 2026-12-24: CLICK-OFFSET, WATER-FRAMES, START-HITCH, COVER-EDGE, ROUND-ERRORS, MINIMAP-FLOOD
 - [Wave 80](#wave-80) - Dam repair and stranded trucks: TRUCK-STRANDED, DAM-ENDS, REPAIR-BILL, TRUCK-FLOOD, DAM-REPAIR
-- [Wave 81](#wave-81) - Gaps found by the plan sweep: GROW-COUNT, AD-MASK-VIEW, EDIT-ROADS
+- [Wave 81](#wave-81) - Gaps found by the plan sweep: GROW-COUNT, AD-MASK-VIEW
 - [Wave 82](#wave-82) - Town growth: choose by need: GROW-NEED
 - [Wave 83](#wave-83) - Town growth: land, war, player control: GROW-PLACE, GROW-WAR, GROW-CONTROL
 - [Wave 84](#wave-84) - Town growth: real buildings and new streets: GROW-CATALOG, GROW-STREETS
@@ -156,18 +156,15 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 96](#wave-96) - Vehicle hulls: read chamfered parts (HULL-SLOPE adopted 2026-12-26): HULL-MESH
 - [Wave 97](#wave-97) - Vehicle hulls: reshape and working pose: HULL-DETAIL, HULL-POSE
 - [Wave 98](#wave-98) - Vehicle hulls: play check: CHECK-HULL-LOOK
-- [Wave 99](#wave-99) - UI review: one Studio look (STU-THEME adopted 2026-12-26), play UI goals, text size, debug files: STU-ONE-LOOK, PLAY-UI-FLOW, PLAY-UI-SCALE, UI-DEV-SWEEP, STU-PASS-RECON
-- [Wave 100](#wave-100) - Deep review: map, state and trace before changing ([rule](rule_deep_review_v1.md)): AUDIT-ORDER, AUDIT-HIDDEN, INV-SAVE, INV-DOMAIN, TRUST-LOAD, TRUST-TOOLS, MIG-RECIPE, PARITY-DUMP, SPEC-PICK
+- [Wave 99](#wave-99) - UI review: one Studio look (STU-THEME adopted 2026-12-26), play UI goals, text size, debug files: STU-ONE-LOOK, PLAY-UI-FLOW, UI-DEV-SWEEP, STU-PASS-RECON
+- [Wave 100](#wave-100) - Deep review: map, state and trace before changing ([rule](rule_deep_review_v1.md)): AUDIT-ORDER, AUDIT-HIDDEN, INV-SAVE, INV-DOMAIN, TRUST-LOAD, TRUST-TOOLS, SPEC-PICK
 - [Wave 101](#wave-101) - Deep review: ranked order, damaged saves and one save path: AUDIT-RANK, INV-FUZZ, SAVE-KERNEL
-- [Wave 102](#wave-102) - Vehicle upgrades: numbers in the balance file: VUP-NUMBERS
-- [Wave 103](#wave-103) - Production: trace, and doctrine figures into config: PROD-TRACE, PROD-CONFIG
+- [Wave 103](#wave-103) - Production: trace, and doctrine figures into config: PROD-TRACE
 - [Wave 104](#wave-104) - Production (PROD-MODEL adopted 2026-12-26): recipe by owner, designs by model: PROD-OWNER, PROD-KEY
 - [Wave 105](#wave-105) - Production: lines and runs, and picking a run from the library: PROD-LINES, PROD-LIB-UX
 - [Wave 106](#wave-106) - Production: batch quality to units: PROD-BATCH
 - [Wave 107](#wave-107) - Production (PROD-VEH adopted 2026-12-26): armour hulls as stock: PROD-HULLS
 - [Wave 108](#wave-108) - Vehicle upgrades (VUP-KITS adopted 2026-12-26): retrofit mode and recall: VUP-RETROFIT
-- [Wave 109](#wave-109) - Building refits wait in a queue and can be removed (CAT-9-REFIT decided 2026-12-26): REFIT-QUEUE
-- [Wave 110](#wave-110) - Equipment remembers where it was hit (ART-DMG-TIER adopted and amended 2026-12-26): DMG-MARKS
 - [Wave 111](#wave-111) - Equipment carved where and as hard as it was hit: DMG-LOOKS
 - [Wave 112](#wave-112) - Equipment components (EQ-PARTS adopted 2026-12-26): rules file: EQ-RULES
 - [Wave 113](#wave-113) - Equipment components: damage by where the hit lands: EQ-DAMAGE
@@ -175,7 +172,7 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 115](#wave-115) - Equipment components: repair one at a time: EQ-REPAIR
 - [Wave 116](#wave-116) - All buildings: inventory: BLD-INVENTORY
 - [Wave 117](#wave-117) - All buildings: bring each family into the Studio model, batch by batch: BLD-BATCH
-- [Wave 118](#wave-118) - All buildings: generator street side, kits for plants without one, and whether units set every plant's numbers: GEN-STREET, KIT-FAMILIES, KIT-NUMBERS
+- [Wave 118](#wave-118) - All buildings: generator street side, kits for plants without one, and whether units set every plant's numbers: KIT-FAMILIES, KIT-NUMBERS
 - [Wave 119](#wave-119) - Real building size (BLD-SCALE adopted 2026-12-26): one limit raised to 65 536 bays, equipment redrawn at about 0.7: SCALE-LIMIT, SCALE-KITS
 - [Wave 120](#wave-120) - Real building size: unit counts and lots per plant, batch tool uses them: SCALE-PLANTS, SCALE-BATCH
 - [Wave 121](#wave-121) - Aluminium plants rebuilt from the reference smelters, and the chain questions they raise: ALU-PLANTS, ALU-CHAIN
@@ -193,6 +190,7 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - **Hard Constraints (Bevy 0.20):** Review only. File a card for any fault found. No global schedule or FlatBuffers edits.
 - **Request (operator, 2026-12-23):** Collected from closed cards so the rest of the round could close.
 - **Acceptance & Verification Gate:** See each once in play, by the operator or in a shared run. 1. Diesel smoke at night, when solar gives nothing. 2. A dry diesel tank is reported and stops the plant. 3. Fans turn on a running plant. 4. Lamps are lit on the first frame of a night run. 5. A struck copy matches the Studio damage preview. 6. A struck Reinforced building keeps its frame. 7. A Studio entrance faces its street at the painted door.
+- **Sweep 2026-12-27:** Reviewed debug_runs/live_1223/plume_backup/game_capture.png. Plumes and lit flares visible, but dump dispatch includes gas and wind. Cannot attribute smoke to diesel or infer fan motion. Item 13 shares CHECK-HULL-LOOK outcome 4.
 - **Also checks (merged 2026-12-24):** (8) Paused and shut-down plants stop their plumes as the Studio preview shows, and roads stay legible under running plumes ([contract](plan_slice_c_sensory_v1.md#operating-effects)). (9) With Reduced motion on, voxel fans and flare light hold still and the static operating mark shows at every zoom. (10) The Studio Lighting step draws the plume at the chosen load. (11) Kit workspace by keyboard: disabled reasons and contrast pass; publish a taller flare, swap one of two, save, load, and only that one changed in game. (12) In that swap the pinned connector still joins its two ports in the Studio and in game. (13) A published vehicle size or colour change appears in game after a restart.
 - **Merged cards:** Takes over FB-3, STUDIO-GAPS, STU-KIT-WORKSPACE, ART-KIT-CONTRACT, STU-VEH-EDITOR; the old cards are in the [done log](../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md).
 
@@ -230,6 +228,7 @@ python tools/sim_review/power_town_table.py debug_runs/sim_run_dump.json
 - **Contract / Entry Points:** `src/scenario/hookup_grid.rs`, `src/dev/sim_run_dump_power.rs` → `pub fn run_hookup_grid_step_system(mut host: ResMut<EngineScriptHost>, inputs: PowerHookupInputs, slots: Query<&FactionSlot>, mut commits: Option<ResMut<Messages<CommitConstructionSiteEvent>>>, mut lines: Option<ResMut<Messages<PowerLineRequest>>>, mut waited: Local<u32>)`
 - **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** Trace the suspected orphan plant near 3600 through `src/scenario/hookup_grid.rs` and the island snapshot in `src/dev/sim_run_dump_power.rs`. Compare island, coordinates and dispatch (plant IDs absent in this dump) before changing attachment. Overload belongs to PG-18. Pass when `P0Separate` has exactly two islands containing both plants and loads, `interconnect_mw < 1`, and no non-gas plant offers >1 MW while dispatching <0.1 MW. Record whether the capture predates PG-20.
+- **Sweep 2026-12-27:** Scanned 432 dump candidates. 20261216_182902 P0Separate has coal at (3600,3592) dispatched 60 MW on island 1 but interconnect is 120 MW, above the <1 MW gate. Mixed owners [0,1] on that island also prevent PG-14 plant-colour proof. 20261216_215311 contains P1Tie and P1bOverload but no P0Separate for PG-13.
 - **Evidence 2026-12-23:** Nearest run `20261216_182902`: exactly two serving islands at `P0Separate`, but 120 MW is recorded as interconnect. Left: find whether that is a tie or a feeder inside one town.
 - **Review:** Before the proposed PG-20 repair, `20261216_182902_debug_dump.json` P0 showed two qualifying islands (25 and 21 loads), no idle non-gas offer and coal at (3600,3592) on island 1 dispatching 60/86.086 MW. Interconnect measured 120 MW. The dump sums absolute HV flows on multi-owner islands, so this fails the gate without establishing actual tie flow.
 - **Resume when:** A new P0Separate capture or a reviewed interconnect measurement is available.
@@ -399,40 +398,13 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib dr
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
 ```
 
-### [PERF-DAM] Compare debug performance against the dam baseline
-- **Track:** C | **Wave:** 2 | **Status:** [PARTIAL] | **Depends On:** None
-- **Review:** Debug voxel `1797478232-s77-t2858` averaged 32.62 ms with 68.54 ms p95 (2,580 samples). DF-10 `1796091787-s77-t3608` averaged 102.82 ms with 175.22 ms p95 (3,393 samples). Same seed, unmatched view and window. Both hitches were predominantly unscoped main-thread time (518.34 and 444.91 ms). Vegetation tick and extraction led named scopes on those frames. No run-wide attribution or speedup claim.
-- **Resume when:** Matching view and sample windows are documented or new phase aggregates, baseline hitch scopes or GPU timings become available.
-- **Review 2026-12-21:** 25-minute run mean 135.1 ms, p95 240.6 ms; frames 1496/1497 main 1039.29/1122.76 ms, scoped 11.01/59.94 ms. Last-to-Last wall spans a frame boundary; First-to-Last main spans current frame. Outside residual is not GPU timing; overlapping scopes and discarded labels are not additive. Warm-up excludes first 120 frames or 10 s; 50k retained sample cap formerly diverged from hitch counts. PERF-WINDOWS adds bounded timing evidence; matched live comparison still held.
-- **Batch 2026-12-22 (large maps):** Whole-map costs no longer land on one frame. Slow fields go round the map in parts (`systems/map_round.rs`); water sub-steps, rain and the off-road map run on all cores; a costly 0.2 s water step is spread over frames and its followers wait for its end; pressure points, flood depths, frontline and overlay passes touch only what they need. Release, seed 77: `--scene bigmap` (1248x1248) 244 -> 21 ms mean, p95 262 -> about 33 ms (`perf_release_bigmap`, `perf_release_bigmap6_plain`); dam 25.1 -> 12.5 ms settled mean (`perf_release_before`, `perf_release_after`). First bigmap run had the span tool on, the last did not (span tool on: 27 ms). One run each. `cargo test --lib`: 3,501 pass. Tried and dropped: letting slow deep water sleep (sleeping tiles reflect waves). Open: matching long debug dam run (`dam77_perf`), large-map generation takes about 8 minutes, `hugemap` not run.
-- **Long debug dam run 2026-12-22 (`dam77_perf` against `dam77_flood` and `dam77_roads`, seed 77, voxel, 30 minutes each):** mean 64 ms against 158 and 150, p50 58 against 154 and 140, p95 114 against 280 and 264, p99 149 against 936 and 928. Hitches over 500 ms: 58 against 222 and 234. Frames measured: 27,672 against 11,267 and 11,859, so the new run also got further into the game. Mean over the last tenth: 64 ms against 217 and 212. What is left of the 550-650 ms pauses comes every 300 frames from the debug dump itself (`dump_system_span_section` about 320 ms, `dump_truck_track_section` about 115 ms), not from play. One run per side. Truck behaviour also changed between the runs.
-- **Repeat 2026-12-22 (`dam77_home`):** mean 66 ms, p50 57, p95 124, p99 156, 58 hitches over 500 ms, against 64, 58, 114, 149 and 58 in `dam77_perf`. Built before the route planning, recorder and tree changes.
-- **After fixes 2026-12-22 (`dam77_turn`):** mean 44 ms, p50 41, p95 82, p99 108, 2 hitches over 500 ms, against 66, 57, 124, 156 and 58 in `dam77_home`. The pauses every 300 frames are gone. Debug build, one run each.
-- **Subsystem Scope:** `src/render/probes/frame_perf.rs` | **Edit Scope:** `Read only`
-- **Contract / Entry Points:** `src/render/probes/frame_perf.rs`, `tools/sim_review/score_dump.py` → `pub fn stamped_wall_ms(&self) -> f32`
-- **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
-- **Acceptance & Verification Gate:** Compare `perf.debug.*` in equivalent runs scored by `tools/sim_review/score_dump.py`. List the dominant phases and missing counters. Keep release r28’s ~41 ms mean separate from the 30 fps target (33.3 ms) and from p95.
-
-- **Recorder pauses 2026-12-22 (in code, tests not run yet):** `system_span_timing.rs` keeps timings by system number instead of by name, and parked trucks keep only the first and latest sample of a stay. Confirm in the next run that the 550-650 ms pause every 300 frames is gone.
-- **Measured 2026-12-24:** `batch_1224o`, dam seed 77, 36.0 ms per frame over 27,007 frames. Largest measured costs: `upd_control_relax` 5.6 ms (rebuilds its maps and boxes for settled chunks), `upd_water_solver` 3.7 ms (sorts reservoir beds each finished step), `upd_fire_overlay_tick` 1.5 ms (scans quiet chunks). Named scopes cover about 12 of the 36 ms; the rest is unmeasured, and there is no cost per system for slow frames.
-- **Evidence 2026-12-24 (repair batch, trucks and speed):** In code: territory control decides that a chunk is settled before it builds anything, and reuses the presence map until a control zone changes. Saving not measured yet; chunks that still change may be most of the cost.
-- **Evidence 2026-12-24 (full dam run):** `batch_1224q` (before the savings): average 41.8 ms, p95 77.9 ms.
-- **Check 2026-12-24 (read against the code):** `batch_1224k`, ms per frame: render schedule 7.7, `control_relaxation` 5.1, `deformation_apply_tick` 1.9 (walks and marks every chunk though nothing writes a delta), fire overlay 1.3, `emit_ember_spot_ignition` 1.2, frontline 1.1, surface water 1.0. Later rounds had no cost per system because they were built without `perf_spans`.
-- **In review 2026-12-24 (patches read, not built):** Patches: no walk over ground without a change, no ember scan of cold chunks, reservoir beds sorted only when they change. Savings not measured.
-- **Evidence 2026-12-24 (second full dam run):** `batch_1224r`: mean 41.1 ms, p95 79.7, longest 319 (`batch_1224q`: 41.8, 77.9, 488). No real change; built before the patches of this evening.
-- **Evidence (2026-12-25):** `batch_1224s`, dam seed 77: mean 35.0 ms, p95 78.7, no hitch and no stall in 37,432 frames (debug build); round 18 had a mean of 41.1 ms.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib frame_perf::
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
-```
-
 ### [DAM-LOOK] Inspect bridge, powerhouse and conductors
 - **Track:** C | **Wave:** 2 | **Status:** [PARTIAL] | **Depends On:** None
 - **Subsystem Scope:** `src/construction/power_lines/look.rs` | **Edit Scope:** `Read only`
 - **Contract / Entry Points:** `src/construction/power_lines/look.rs`, `src/render/pixel_world/dam_look.rs` → `pub fn sag_polyline_3d(a: Vec3, b: Vec3, samples: usize, sag: f32) -> Vec<Vec3>`
 - **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** Capture the paved bridge, toe powerhouse in `src/render/pixel_world/dam_look.rs`, and cable sag and fins. Check ground contact, continuity and silhouette at two zoom levels. Record the frame and view.
+- **Sweep 2026-12-27:** OPS-WATCH released 2026-12-23. Seed 77 playcheck.py --scene dam --view voxel --frame 4600 --ticks 6100 --min-secs 25, VFX_CAPTURE_FOCUS=320,236,16 then 320,236,40. Reviewed debug_runs/rounds/closure_gpu_bridge/game_capture.png and closure_gpu_close/game_capture.png. Both logs clean. Continuous deck, six visible piers and joined ramps at both scales. Road markings stop at the pale ramps. Toe hall, conductors and crest progression remain unseen. Discard closure_bridge_close (old executable, mismatched shader, early exit). Fixed stale capture notes and verified 5 playcheck tests.
 - **Review (2026-12-17):** The two seed 77 voxel stills from 20261216_224942_debug show frame 900 at one zoom with HUD toggled. The crossing is clipped. The 2D sag test cannot establish the 3D conductor silhouette or toe contact.
 - **Test (2026-12-17):** Bridge, penstock and 2D sag filters passed. The December 17 seed 77 voxel window at frame 1200 shows the river and yards with the crossing outside the frame. Still missing the close view.
 - **Construction (2026-12-17):** The old ochre prism used one top across uneven ground. DamWorks now follows the bed through foundation, then builds alternating earth and rock sections from stage progress. Per-tile picking shares the height calculation. The new two-axis test and existing damage tests passed. Cross-check a paused delivery and a resumed one at the same angle. The section pattern illustrates aggregate progress, not a per-bay material ledger.
@@ -456,27 +428,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ## Wave 3
-
-### [CAT-9-REFIT] P0 Resolve cancellation and stock behavior before charging a sibling refit
-- **Track:** A | **Wave:** 3 | **Status:** [OPEN] | **Depends On:** None
-- **Pickup priority:** 3
-- **Decision (2026-12-26):** Operator: not reject. A refit goes into a refit queue, as a repair goes into the repair queue; an entry can be removed, and the building then goes back to its state before the refit. **Meaning of stock:** the materials on the refit's bill held by the faction that owns the site, in its depots and yards, which trucks can deliver to the site. A same-profile look has no bill and needs no stock. **Contract.** Ordering a refit adds an entry to the queue and changes nothing on the site. Work starts when the entry reaches the front and deliveries can be planned; until then the building runs as before. Materials are debited as they are delivered, once. The site keeps its identity, space, pins and access throughout. **Cancel.** Before any delivery: the entry is removed at no charge. After deliveries have begun: the entry is removed, the building returns to its pre-refit profile and look, and what was delivered stays at the site as stock, neither lost nor debited twice. (Keeping delivered materials at the site is the integrator's reading of "goes back to the pre-refit stage"; change it here if they should return to the depot.) **Failure behaviour.** Stock short: the entry waits and the card says which material is missing and how much; it is not refused. The site is destroyed or changes owner: the entry is dropped and delivered materials follow the site's normal rule. A footprint or role that does not fit is still refused as a whole at order time. **Verification.** One debit on success; identity unchanged after completion; cancel before delivery costs nothing; cancel after partial delivery restores the old profile with delivered stock on site. Carried out by REFIT-QUEUE.
-- **Resume when:** Single-debit-on-success and retained-identity-on-success tests are written under the adopted policy.
-- **Trace 2026-12-19:** Ordering/completion = `execute_site_upgrade_requests_system` / `complete_site_upgrades_system` (sole `SiteUpgradeBook` writers); delivery = `supply_site_upgrade_works_system` → `supply_works_bill` / `plan_works_runs_for` (`corridor_works.rs`); debit = order-sim `CreateOneOffRun` (`orders/sim.rs`); cancel = `supply_works_bill` auto-cancel + `orders/sim.rs::cancel` only — no player cancel path. Cross-profile refit = paid bill, same-profile = free, rejection atomic. Smallest test: refit vs zero owner stock → no works row + `last_refusal` set.
-- **Subsystem Scope:** `src/construction/site_upgrade.rs` | **Edit Scope:** `Architecture review`
-- **Contract / Entry Points:** `src/construction/site_upgrade.rs` → `fn validate_refit(`
-- **Hard Constraints (Bevy 0.20):** Preserve existing writers and shared budgets. Serialize overlapping waves. See [gap audit](../../docs/archive/2026-12-24-studio-tidy/studio_gap_audit_v2.md) for repro and evidence requirements.
-- **Acceptance & Verification Gate:** Trace order, delivery, debit and cancellation owners. Compare immediate rejection with waiting for supplies under ART-REFIT-CONTRACT. Preserve site space and identity. Issue scoped implementation for missing behavior under adopted policy. Require cancel before commitment without charge, shortage feedback, one debit on success and unchanged identity after completion.
-- **Verification:** Integrator runs wrapped checks serially after changes. Python cards require their named pytest runs. Shared smoke totals cannot close a card.
-- **Also checks (merged 2026-12-24):** A same-profile look is free, a cross-profile refit is paid, replacement is explicit, a footprint or role that does not fit is refused as a whole, and save pins and access space are kept. Name the test for each.
-- **Merged cards:** Takes over ART-REFIT-CONTRACT; the old cards are in the [done log](../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md).
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib site_upgrade
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --charts
-```
-
-Fuel evidence and truck queues
 
 ### [TRK-2] Keep queues on valid approaches and preserve bay positions
 - **Track:** B | **Wave:** 3 | **Status:** [PARTIAL] | **Depends On:** TRK-1
@@ -1043,6 +994,10 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/render/pixel_world/instance_cull.rs`, `src/render/pixel_world/layers.rs`, `src/render/pipelines/gpu_frustum_cull.rs`, `src/render/pixel_world/measure.rs` → `fn overlaps_aabb(self, aabb_min: Vec2, aabb_max: Vec2) -> bool`
 - **Hard Constraints (Bevy 0.20):** Use the existing owner and interface. Escalate cross-domain writes to A. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** Move tree position, species, LOD and burn state into a GPU instance buffer at `src/render/pixel_world/layers.rs` (`sync_pixel_world_trees`). Share `src/render/pipelines/gpu_frustum_cull.rs` with the existing pass. Preserve `src/render/pixel_world/instance_cull.rs` semantics, the listed function. DX-2 already defaults culling on. Compare matching stills with camera motion and stand changes. Only stand changes should remesh. Record near-zero camera remesh time via `src/render/pixel_world/measure.rs` for RND-02.
+- **Sky clear 2026-12-27:** The tree pass could consume the first clear and override it with Load. Ordered it between opaque and transparent passes and preserved Bevy attachment operations. Wrapped cargo test --lib filters gpu_pixel_world_trees tree_gpu pixel_world::camera passed 13/13. Dam voxel frame 850, VFX_CAPTURE_FOCUS=25,25,1.5, debug_runs/rounds/sky_zoom_fix/game_capture.png shows clean off-map sky with soft clouds, no stale terrain or renderer errors. Automated focus change, no manual wheel sequence.
+- **Sweep 2026-12-27:** Fixed four raw WGSL parse errors (#ifdef TREE_CULL) by splitting entry points within the shared shader. Wrapped cargo test -p proc_A_dine01 --lib -- gpu_frustum_cull gpu_pixel_world_trees tree_gpu passed 9/9. Seed 77 DamFlood 1280 × 720 frame 4600 at 320,236,16: compare debug_runs/rounds/{closure_bridge_wide,closure_gpu_bridge}/game_capture.png. Rebuilt GPU log clean, CPU tree chunks 12 → 0, both tick 6318 endpoints show 0 chunks/0 ms rebuilt. GPU crowns look lighter, less shadow and simpler silhouettes. Debug mean 20.88 → 25.90 ms and p95 33.07 → 36.92. One pair, no causal attribution. Keep open for shade/shape parity, motion and stand-change timings.
+- **Verification (2026-12-27):** Same wrapped batch passed both tree_gpu tests and 70 pixel_world::layers matches. Supplemental gpu_pixel_world_trees passed all three ABI, cull parameter and shader export checks (debug_runs/seven_extra.log). No renderer comparison in these tests.
+- **Review (2026-12-27):** Resident rows, shared cull adapter and draw shader now exist in the worktree. debug_runs/rounds/20261227_{195437,200114,200800}_debug_dump.json each sample 0 chunks and 0 ms. No GPU readiness or motion inference from endpoints. Capture matching CPU/GPU views, pan and zoom with unchanged stands, then change a stand and record per-frame counters.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib pixel_world::layers
@@ -1155,6 +1110,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/render/pixel_world/road_mesh.rs`, `src/construction/road_look.rs` → `fn joins(paths: &[PathLineRequest], xy: impl Fn(Vec3) -> Vec2) -> Joins`
 - **Hard Constraints (Bevy 0.20):** Use the existing owner and interface. Escalate cross-domain writes to A. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** Check existing mitres and tee pads on bends. Capture continuous markings, shoulders, rail crossings and bridge transitions. Keep src/construction/road_look.rs widths authoritative and leave grading untouched.
+- **Sweep 2026-12-27:** See DAM-LOOK frame 4600 wide and close. Both ends touch the roadway. At 40 px/tile the centre dashes stop on the approach ramps and thin dark lines cross the grass alongside the banks. Investigate before acceptance. Bends, tees, rail and moving view remain.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_mesh::
@@ -3015,21 +2971,6 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ai
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --view voxel
 ```
 
-### [EDIT-ROADS] Keep drawn roads when playing an edited map
-- **Track:** B | **Wave:** 81 | **Status:** [PARTIAL] | **Depends On:** None
-- **Found 2026-12-24 (plan sweep):** [Hydrology plan](plan_glacial_hydrology_v1.md) states that unbaked road markers are lost.
-- **Subsystem Scope:** `src/gui/editor/map_editor/play.rs` | **Edit Scope:** `src/gui/editor/map_editor`
-- **Contract / Entry Points:** `src/gui/editor/map_editor/play.rs` → `fn open_generated_world_in_editor(`
-- **Hard Constraints (Bevy 0.20):** Roads reach the game through the corridor funnel only. Unchanged maps give back the same world.
-- **Acceptance & Verification Gate:** Road markers drawn in the map editor and not baked are in the game after "Play this map", or the player is told before starting that they will be left out. Play check: draw one road, play the map, find the road.
-- **In review 2026-12-24 (patches read, not built):** A patch lays the road markers of a loaded map when it is played, without a bill, and reports stretches that cannot be laid. Left: the editor has no way to place a marker (`place_road_marker` has no caller) or to bake, so the play check needs that tool first. All markers of a map join into one line.
-- **Evidence (2026-12-25):** Built and committed; the full library run passed for this part. Loaded road markers are laid when the map is played. Left: a way to place a marker in the editor, then the play check.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib map_editor
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --view voxel
-```
-
 ## Wave 82
 
 ### [GROW-NEED] Towns build what they lack most
@@ -3126,6 +3067,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **New file:** `way_in.rs` in `src/construction`.
 - **Hard Constraints (Bevy 0.20):** The planner is a pure function and changes no ground. Same rule for every owner and every kind of works. No rule for one map.
 - **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), steps 2 to 4. A site without a way in names the tile and the cause within a minute, in the event list and on its card. The plan lists tiles, cut, fill and time, or says why there is none. Deep water is never filled. Play check: break the road to a repair and read the reason.
+- **Verification (2026-12-27):** Wrapped 155-test batch in debug_runs/check_seven.log passed including trees_across_the_only_way_close_it and a_site_is_listed_only_after_the_wait_and_told_once_each_way. Pair with MACH-CARD for one broken-road repair check. Verify event and card within one minute, route overlay and alternate reachable drop. These remain unconfirmed.
 - **Progress (2026-12-24):** Planner and detection are written and reviewed, not merged or built in the game. Run alone, the planner passes its 8 tests. A site behind water is answered in under 1 ms, an open 40-tile way in 11 ms, a site behind a cliff in 69 ms at most once per 300 order ticks. Still to do: the line on the site card, the way on the map, another drop point on reachable ground, trees in the way, and a play check.
 - **Evidence (2026-12-25):** Built and committed; the full library run passed for this part. The planner and the event line for a cut-off site are in the game. Left: the line on the site card, the way on the map, another drop point, trees in the way.
 
@@ -3140,6 +3082,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/presentation/vehicle_voxel_mesher.rs` → `pub fn mesh_vehicle_state(`
 - **Hard Constraints (Bevy 0.20):** Same file and seed, same shape. No generated pictures. Published only after review.
 - **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), Art. Schema, editor preview, model build and the four families carry implements. A review sheet shows each in eight directions, at rest and working, beside a truck. Player check: the operator accepts the look.
+- **Sweep 2026-12-27:** Reviewed debug_runs/studio_agents/grader_blade_compare.png. Light blade distinguishes the implement from the yellow frame in daytime side views at 5 px/m. Night contrast still weak. No install or operator acceptance inferred.
 - **Progress (2026-12-24):** Four machines drawn and reviewed; 103 vehicle tests pass on copies and the ten older vehicles are unchanged. Waiting for the operator to accept the look. Still to do: the grader blade is hard to see when small, sprite sheets, the Blender model.
 - **Evidence (2026-12-25):** The operator accepted the look of all four machines on 2026-12-25. Files are in the repo (1c3395f2) and 214 tool tests pass. Left: grader blade hard to see when small, sprite sheets, the Blender model.
 - **Progress (2026-12-25, later):** At-rest sheets for the four machines and a grader trial with a light blade are in `assets/staging/vehicle_sheets`, not installed. The sheet format has no working pose. Left: the operator picks the blade and accepts the sheets; the Blender model.
@@ -3171,6 +3114,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/gui/hud/yard_card_section.rs` → `pub fn ask_yard_extensions_system(`
 - **Hard Constraints (Bevy 0.20):** The card only sends requests. Every value comes from the published summary.
 - **Acceptance & Verification Gate:** [Machines plan](plan_construction_machines_v1.md), Yards and purchase. The yard card buys, sends, calls back and switches automatic sending. The site card shows what blocks it, the planned way and progress. Play check: do all of it with the keyboard.
+- **Sweep 2026-12-27:** debug_runs/closure_rust_repeat.log, 85 passed including yard_card. Verified buy/recall, full-yard reason, send by pointer, arrow keys and Enter, Esc isolation and auto/manual requests. Still need a blocked live site, plan and progress on the card.
 - **Evidence (2026-12-25):** `batch_1225b`: logistics 307, gui 463, construction 708, save and presentation 195, ai 106 passed, 0 failed. The yard card buys, sends (click a tile, Esc cancels) and calls back, by keyboard except the tile itself. Left: picking the tile by keyboard, the switch for automatic sending (`GroundJobRequest::SetAutoSend` exists), the site card (`GroundJobsFrame`), and a look in play.
 - **Evidence (2026-12-25, later):** `batch_1225b` (2026-12-25): construction 708, gui 472, logistics 307, ai 111, report 42 passed, 0 failed. Added: the site card section "Way in", the automatic sending switch, and picking the tile with arrows and Enter. Left: the planned way marked on the map (no ready-made tile marking exists), a tile marker outside the 3D view, and the play check.
 
@@ -3390,6 +3334,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/presentation/vehicle_voxel_mesher.rs` → `pub fn mesh_vehicle_state(`
 - **Hard Constraints (Bevy 0.20):** Review only. File a card for any fault found. Reuse matching evidence from CHECK-DAM-OPERATIONS and CHECK-STUDIO-PARITY. Keep operator review separate from automated results.
 - **Acceptance & Verification Gate:** One shared run, each outcome recorded separately with a run ID. 1. Wheels turn and tracks circulate at speed and stop at rest. 2. A researched refit appears on a fielded unit after the research completes. 3. Standard and upgraded are told apart at normal zoom without a card. 4. A published vehicle size or colour change appears after a restart (STUDIO-LOOK 13). 5. The Blender `mbt_01` and `civ_truck_01` models are reviewed beside their voxel fallback (U-6). 6. Frame time in the many-vehicles scene against the run before HULL-DETAIL. Leave unobserved cases open.
+- **Sweep 2026-12-27:** Six vehicle_grammar tests passed in closure_rust_repeat.log and Studio vehicle tests passed in closure_full_repeat.log. No frame sequence establishes rolling, research swap or a restart. Keep live outcomes open.
 - **Upgrade pass (2026-12-26):** Also record what a refit costs the player today: it is instant and free for any vehicle formation out of combat once `vehicle.refit` is researched, and changes speed, range, firepower and losses by a tenth. Note whether that is noticed in play; it is the evidence VUP-KITS needs.
 
 ```powershell
@@ -3415,28 +3360,20 @@ powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
 ```
 
-### [PLAY-UI-FLOW] Count steps and time for the main tasks in play
-- **Track:** B | **Wave:** 99 | **Status:** [OPEN] | **Depends On:** None
+### [PLAY-UI-FLOW] Check task steps and large text together at 1280 × 720
+- **Track:** B | **Wave:** 99 | **Status:** [PARTIAL] | **Depends On:** None
 - **Subsystem Scope:** `src/gui/input_interaction_regression.rs` | **Edit Scope:** `src/gui/input_interaction_regression.rs`, `src/dev/plan_play_ui_polish_v1.md`
 - **Contract / Entry Points:** `src/gui/input_interaction_regression.rs`, `src/dev/plan_play_ui_polish_v1.md` → `fn count_commit_events(`
 - **Request (review, 2026-12-26):** The Studio has a table of step and time goals and a test that walks it. The play UI plan has stills and a reviewer's judgement only, and every slice but UI-7 is done, so nothing says what "good" is for the next change.
 - **Hard Constraints (Bevy 0.20):** Tests drive the real input path and send requests only. No goal figure in production code. UI reads snapshots and never writes the simulation.
 - **Acceptance & Verification Gate:** Add a task table to the plan with a step goal per task, by pointer and by keyboard: place a building, draw and confirm a road, give and re-prioritise a haul order, open a blocked haul and reach its cause, start a repair, buy and send a machine, change speed and pause. A test walks each task and fails when a goal is missed, not only prints it. Each task also lists its disabled reason, cancel path and the state shown while pending. What misses a goal is fixed or gets a card. Play check: the operator does each task once at 1280 × 720 and agrees with the counts.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib gui::
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
-```
-
-### [PLAY-UI-SCALE] Let the player set text size in Options
-- **Track:** B | **Wave:** 99 | **Status:** [OPEN] | **Depends On:** None
-- **New file:** `options_text_size_ui.rs` in `src/gui`, beside the other Options sections.
-- **Subsystem Scope:** `src/gui/hud/hud_ui_scale.rs` | **Edit Scope:** `src/gui/hud/hud_ui_scale.rs`, `src/gui/options_window_ui.rs`, `src/gui/style/density.rs`
-- **Contract / Entry Points:** `src/gui/hud/hud_ui_scale.rs`, `src/gui/options_window_ui.rs`, `src/gui/style/density.rs` → `fn hud_ui_scale_keyboard(keys: Res<ButtonInput<KeyCode>>, mut density: ResMut<HudDensityProfile>)`
-- **Request (review, 2026-12-26):** The Studio is checked at 150 percent text. The game changes HUD scale only from a key that no menu shows, and no play card checks large text.
-- **Hard Constraints (Bevy 0.20):** `HudDensityProfile` keeps one writer; the Options control sends the same change the key does. The setting is saved with the other options. Play UI only.
-- **Design review:** Agency: the player picks a size and sees it applied before closing Options, and can go back. Room: larger text must not cover the work area, so the tray and cards grow inward and the strip drops words before it overlaps. Readability: the key and the menu show the same value. Trade-off: at the largest size some cards scroll at 1280 × 720 instead of fitting.
-- **Acceptance & Verification Gate:** Options shows text size with at least 100, 125 and 150 percent, reachable by keyboard, kept after a restart. Tests: the control and the key leave the same value; a saved value is read back. Play check: at 150 percent and 1280 × 720 the strip, each tray tab, the rail and every window are read without clipped text, and a building can still be placed with the tray open.
+- **Sweep 2026-12-27:** Reviewed 1280 × 720 Studio frame 1200 (closure_studio_prior/window_live.png) and DamFlood frame 600 (closure_dam_wide/game_capture.png) under debug_runs/rounds. Closed tray and open Build tray show intact rail and strip. Neither confirms 150% or task counts.
+- **Verification (2026-12-27):** Wrapped cargo test -p proc_A_dine01 --lib -- site_upgrade way_in map_editor hud_ui_scale pixel_world::layers tree_gpu play_ui repair_window passed 155/155 (debug_runs/check_seven.log). Includes eight flow tests and Options/key equality. Supplemental wrapped cargo test -p proc_A_dine01 --lib -- density:: gpu_pixel_world_trees options_text_size passed 6/6 including saved_text_size_is_read_back. Capture each outcome separately. File any production fixes under the original owner.
+- **EDIT-ROADS transferred:** 18 map_editor matches including saved marker ordering. Road tool now calls place_road_marker on minimap drag. Draw one distinctive bend, capture it before Bake, use Play this map without baking, compare endpoints and bend in game or verify a warning before launch.
+- **REFIT-QUEUE transferred:** 19 site_upgrade and 3 repair_window matches. Tests include zero_stock_refit_waits_and_names_the_missing_material, stock_arriving_starts_refit_deliveries, completing_a_refit_debits_once_and_keeps_site_identity, removing_a_waiting_refit_costs_nothing, removing_a_refit_after_partial_delivery_keeps_the_old_profile_and_the_drop, save_and_load_keep_the_refit_queue and refits_are_listed_and_removed_by_button_or_backspace. Order two refits with stock for one. Capture the second waiting and its disabled reasons. Remove by keyboard and compare its original profile, footprint, pins and access. Check off independently of scale.
+- **Review (2026-12-27):** Run once at normal size and repeat placement at 150%. Record pointer and keyboard counts separately. The machine cancellation test starts without a pick and does not prove purchase or dispatch. Keep operator agreement pending.
+- **PLAY-UI-SCALE transferred:** Options shows text size with at least 100, 125 and 150 percent, reachable by keyboard, kept after a restart. Tests: the control and the key leave the same value; a saved value is read back. Play check: at 150 percent and 1280 × 720 the strip, each tray tab, the rail and every window are read without clipped text, and a building can still be placed with the tray open.
+- **Scale ownership:** Keep HudDensityProfile single-writer. Options must use the keyboard request path. `src/gui/hud/hud_ui_scale.rs`, `src/gui/options_window_ui.rs`, `src/gui/style/density.rs`
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib gui::
@@ -3491,6 +3428,10 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Request (operator, 2026-12-26):** Method: [coupling audit](rule_deep_review_v1.md#1-coupling-audit), Hidden inputs and Mixed layers. A first count found file reads in 144 files, among them construction 18, systems 11, terrain 9, economy 7 and combat 6, and `OnceLock`, `lazy_static` or `once_cell` in 13 files. The count of `static mut` (29) is mostly `&'static mut` in query types and must be redone.
 - **Hard Constraints (Bevy 0.20):** Review only. Folders in scope: `src/economy`, `src/construction`, `src/combat`, `src/systems`, `src/strategic`, `src/terrain`, `src/infrastructure`, `src/ai`. Tests and `#[cfg(test)]` blocks are counted apart. Start from what `determinism_lint.py` already reports.
 - **Acceptance & Verification Gate:** Return three tables in the [finding format](rule_deep_review_v1.md#what-every-finding-must-carry). 1. Process-wide state: each true `static`, `OnceLock`, `thread_local`, with writer, readers and whether a save and load keeps it. 2. Outside inputs: each file read, wall-clock read, environment variable and unseeded random call, with the verdict startup only, per tick, or test only. 3. Mixed layers: simulation code that names a `gui` or `render` type, and `gui` code that takes `ResMut` or `Commands` on a simulation type. Smallest test per per-tick row: same seed, two runs, equal dump.
+- **From PARITY-DUMP (2026-12-27):** Two DamFlood seed 77 dumps, compared with `python tools/sim_review/dump_diff.py`. These rows are Suspected: the dumps differed, and the source was not traced end to end. Command: the three diffs `debug_runs/rounds/parity_dam_77_t8_diff.txt`, `parity_dam_77_t824_diff.txt`, `parity_dam_77_t13818_diff.txt`.
+  - `asset_churn` (26 fields at tick 8): `count_asset_churn` in `src/dev/system_span_timing.rs` counts image and mesh asset events; `dump_asset_churn_section` in `src/dev/sim_run_dump_reporters.rs` publishes them. Claim: two same-seed runs can record different asset rewrite counts. Smallest test: same seed, two runs, compare only `asset_churn`. Owner: debug dump.
+  - Tick 824 also differed in `dam_flood_history` (122), `chain_history` (33), `ecology_flood` (28), and smaller groups including `day_clock` and `history[n].frame_ms`. Claim: those dump sections are not equal across the two runs. `history[n].frame_ms` is wall time and is not on the ignore list. Smallest test: same seed, two runs, compare each named section alone. Owner: the dump reporter for that section.
+  - Tick 13818 differed in 722100 fields, mostly `truck_track` (699096), `rail_track` (15156) and `truck_flicker` (4186). Claim: late-run track and flicker samples diverge even when the seed matches. Smallest test: same seed, two runs, compare those three sections at one shared tick. Owner: logistics and rail dump reporters.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib save::
@@ -3547,36 +3488,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib preview::
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio
-```
-
-### [MIG-RECIPE] Run wide mechanical changes from a written recipe
-- **Track:** B | **Wave:** 100 | **Status:** [OPEN] | **Depends On:** None
-- **New file:** `recipe.mjs` in `tools/quality`, with its cases in `quality.test.mjs`.
-- **Subsystem Scope:** `src/combat/flight_kinematics.rs` | **Edit Scope:** `tools/quality`
-- **Contract / Entry Points:** `src/combat/flight_kinematics.rs`, `tools/quality/README.md`, `tools/quality/clones.mjs`, `src/dev/rule_deep_review_v1.md` → `pub fn path_fraction(origin: Vec2, target: Vec2, pos: Vec2) -> f32`
-- **Request (operator, 2026-12-26):** Method: [recipe-backed change](rule_deep_review_v1.md#4-recipe-backed-change). The Bevy 0.19 and 0.20 migrations were done by hand across files. The next wide change should be one reviewed rule that can be replayed after a merge.
-- **Hard Constraints (Bevy 0.20):** Tool only; no file under `src` changes on this card. No new dependency without the operator's yes: first try whole-identifier matching that skips comments and strings; if that is not enough, stop and propose `ast-grep` with the case that needs it. A recipe never decides per site.
-- **Acceptance & Verification Gate:** `node tools/quality/recipe.mjs <recipe.json>` reads pattern, replacement, path globs and the expected hit count. Without `--apply` it prints file, line and the changed line and writes nothing. With `--apply` it refuses when the count differs, and a second run changes nothing. Cases in `quality.test.mjs`: a hit inside a comment or string is left alone; a wrong count is refused; two runs give the same tree. Proof on the real tree, printed only: a rename of `path_fraction` lists every use that `cargo check` would need. The README gains one section on writing a recipe.
-- **Slice and proof (2026-12-26):** A recipe run is one slice. Its parity proof is `cargo check`, the focused tests and, where it touches simulation code, an equal PARITY-DUMP result before and after.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib flight_kinematics
-powershell -NoProfile -File tools/heavy.ps1 node tools/quality/sweep.mjs fuzz 5
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
-```
-
-### [PARITY-DUMP] Compare two runs of the same seed field by field
-- **Track:** B | **Wave:** 100 | **Status:** [OPEN] | **Depends On:** None
-- **New file:** `dump_diff.py` and `test_dump_diff.py` in `tools/sim_review`.
-- **Subsystem Scope:** `src/dev/sim_run_dump.rs` | **Edit Scope:** `tools/sim_review`
-- **Contract / Entry Points:** `src/dev/sim_run_dump.rs`, `tools/sim_review/score_dump.py`, `tools/sim_review/playcheck.py`, `tools/sim_review/README.md`, `src/dev/rule_deep_review_v1.md` → `fn dump_stride_ticks(tick: u64) -> u64`
-- **Request (operator, 2026-12-26):** Method: [slices and parity](rule_deep_review_v1.md#slices-and-parity). Playcheck scores one run against expected bands. Nothing says whether two runs of the same scenario, seed and ticks are equal, which is the proof a refactor slice needs.
-- **Hard Constraints (Bevy 0.20):** Tool only; the dump and the game are not changed here. If a dump field cannot be compared (wall-clock time, frame counts, paths), it goes on a named ignore list in the tool with a reason per entry; the list is printed with every result. No verdict is written into the game.
-- **Acceptance & Verification Gate:** `python tools/sim_review/dump_diff.py <a.json> <b.json>` prints equal, or each differing field with both values, and exits non-zero on a difference. Unit tests cover equal, one changed count, a missing section and an ignored field. Then one measurement, recorded on this card: DamFlood, seed 77, the same tick count, run twice from one build, and the list of fields that differ. Each differing field outside the ignore list becomes a Suspected row for AUDIT-HIDDEN. The README gains the command.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib sim_run_dump
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --seed 77 --ticks 800
 ```
 
 ### [SPEC-PICK] Pick modules that can be commissioned from a contract
@@ -3636,22 +3547,6 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib sa
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
 ```
 
-## Wave 102
-
-### [VUP-NUMBERS] Move the refit numbers out of the code
-- **Track:** B | **Wave:** 102 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/combat/formation.rs` | **Edit Scope:** `src/combat/formation.rs`, `src/combat/resolve.rs`, `src/combat/balance.rs`, `assets/configs/combat/front_balance_v1.ron`
-- **Contract / Entry Points:** `src/combat/formation.rs`, `src/combat/resolve.rs`, `src/combat/balance.rs`, `assets/configs/combat/front_balance_v1.ron` → `pub fn can_refit(&self) -> bool`
-- **Request (review, 2026-12-26):** A refitted formation moves 10 percent faster (`formation.rs`), sees 0.1 further on the visibility scale, hits 10 percent harder and loses 10 percent less (`resolve.rs`). All four are numbers written in the code, while every other unit figure is in `front_balance_v1.ron`.
-- **Hard Constraints (Bevy 0.20):** No change in behaviour: the four values move to the balance file with today's figures as defaults. A balance file without them loads with those defaults. No new system; `apply_refits` stays the only writer of `refitted`.
-- **Acceptance & Verification Gate:** The four figures are read from the balance file under one named block. Tests: a fight with the default file gives the same result as before the change (same seed, same losses); changing one figure changes only its effect; an old balance file still loads. No number for the refit remains in `formation.rs` or `resolve.rs`. Parity proof per the [rule](rule_deep_review_v1.md#slices-and-parity): the existing combat tests unchanged and passing.
-- **Review (2026-12-26, VUP-KITS adopted):** Name the block so it can hold one entry per upgrade part (motor, sensor, armour, barrel) later; for now the four figures are those entries, all applied together by the one flag. No behaviour change on this card.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib combat::
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
-```
-
 ## Wave 103
 
 ### [PROD-TRACE] Trace how a design, a plant line and a finished unit connect
@@ -3662,20 +3557,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Rows to settle:** 1. `tick_manufacturing_nodes` asks for the recipe of faction 0 for every plant, so another faction's plant would use the player's doctrine and aspects. 2. A design is keyed by the plant's blueprint id, not by a product model; one plant carries one blueprint, and only the drone line can retool. 3. `EngineeringCmd::FieldFeedback` and `NoteScaleLine` have no sender, so `scale_lines` stays 1 and nothing comes back from the field. 4. Of a recipe's seven values, throughput, time and failure rate reach production (failure rate cuts the output kept, `manufacturing_plugin.rs` line 326); quality, variance and spares are shown in the Engineering window but nothing else reads them, so a poor batch makes fewer units, not worse ones. 5. The stream of a design is guessed from words in the blueprint id. 6. Doctrine figures are written in `recipe_from_design`, not in a config. 7. No plant builds a named vehicle model: formations are refilled as strength and supplies, and the Studio's models, the `_refit` families and `vehicle.refit` do not meet the engineering designs anywhere.
 - **Hard Constraints (Bevy 0.20):** Review only. Scope lock: `src/research`, `src/entities/production`, `src/combat/formation.rs`, `src/combat/capability_toe.rs`, the two config files; everything else is out. Bound: the seven rows plus at most five the trace turns up.
 - **Acceptance & Verification Gate:** Each row is graded Shown, Traced or dismissed, with file and line, reach in a normal game, and the smallest test. Add one table: for each thing a faction can field (truck, each vehicle kind, drone roles, missiles, infantry), where it comes from, what it consumes, and whether a design, a doctrine or a quality figure touches it. Rows graded Shown may become fix cards; row 1 first.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib engineering
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
-```
-
-### [PROD-CONFIG] Move the doctrine figures into a config file
-- **Track:** B | **Wave:** 103 | **Status:** [OPEN] | **Depends On:** None
-- **New file:** `engineering_doctrine_v1.ron` in `assets/configs/research`.
-- **Subsystem Scope:** `src/research/engineering.rs` | **Edit Scope:** `src/research/engineering.rs`, `assets/configs/research`
-- **Contract / Entry Points:** `src/research/engineering.rs`, `assets/configs/research/capabilities_v1.ron` → `pub fn recipe_from_design(d: &DesignEngineeringState) -> DesignRecipe`
-- **Request (operator, 2026-12-26):** PROD-MODEL adopted ([done log](../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md)): figures come from config files. The seven base figures of each doctrine, the weights of the five aspects, the learning rate, the line-count curve, the retool penalty and the five design-point constants are written in `engineering.rs`.
-- **Hard Constraints (Bevy 0.20):** No change in behaviour. The file is embedded as the default, as `front_balance_v1.ron` is, and a missing file or field loads the same figures as today. The clamps stay in code as safety limits and are named. No new system.
-- **Acceptance & Verification Gate:** `recipe_from_design` reads every figure from the loaded table. Tests: for each doctrine, with and without retool, the recipe equals the one computed before the change to the last digit; changing one figure in the file changes only its term; a file with a missing field loads. Parity proof per the [rule](rule_deep_review_v1.md#slices-and-parity): the existing engineering tests unchanged and passing.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib engineering
@@ -3787,38 +3668,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib combat::
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
-```
-
-## Wave 109
-
-### [REFIT-QUEUE] Queue building refits and let the player remove one
-- **Track:** B | **Wave:** 109 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/construction/site_upgrade.rs` | **Edit Scope:** `src/construction/site_upgrade.rs`, `src/gui/hud/repair_window.rs`
-- **Contract / Entry Points:** `src/construction/site_upgrade.rs`, `src/construction/site_repair.rs`, `src/construction/corridor_works.rs`, `src/gui/hud/repair_window.rs` → `fn validate_refit(`
-- **Request (operator, 2026-12-26):** CAT-9-REFIT decided: a refit waits in a queue like a repair, an entry can be removed, and the building then returns to its state before the refit. Today a refit has no player cancel and no queue; cancel exists only inside the works bill and the order simulation.
-- **Hard Constraints (Bevy 0.20):** `execute_site_upgrade_requests_system` and `complete_site_upgrades_system` stay the only writers of `SiteUpgradeBook`. Shape the queue on `SiteRepairQueue` (enqueue, cancel) and reuse its patterns; do not copy the repair systems ([anti-clone rule](plan_anti_clone_kernel_v1.md)): if the two queues turn out to be the same protocol, stop and propose one shared kernel to the integrator. Deliveries and debits stay with the works bill and the order simulation. The window only sends requests. If `corridor_works.rs` must change, ask for the scope to be widened. Slices: queue and waiting with a stated shortage; cancel before delivery; cancel after partial delivery with the old profile restored; the list in the window.
-- **Design review:** Agency: the player can line up refits, see what each waits for, reorder nothing by accident and take one back. Room: a waiting refit holds no land and blocks no access. Readability: each entry shows the building, the new profile, the materials still missing and whether deliveries have begun; a removed entry leaves the building visibly as it was. Trade-off: waiting entries can pile up when stock is short, so the list says how many wait for the same material.
-- **Acceptance & Verification Gate:** Tests, each named on this card: an order with zero stock adds an entry and no works row, and the card names the missing material; stock arriving starts deliveries; one debit on success; site identity, space, pins and access unchanged after completion; removing an entry before delivery costs nothing; removing it after partial delivery restores the old profile and leaves delivered materials on site; a same-profile look is still free and immediate; a refit that does not fit is still refused whole; save and load keep the queue. Refits appear in the repair window as their own list, by keyboard, with a reason on any disabled button. Play check: order two refits with stock for one, watch the second wait, remove it, and see that building unchanged.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib site_upgrade
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio
-```
-
-## Wave 110
-
-### [DMG-MARKS] Remember where each equipment piece was hit
-- **Track:** B | **Wave:** 110 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/construction/studio_equipment_blast.rs` | **Edit Scope:** `src/construction/studio_equipment_state.rs`, `src/construction/studio_equipment_blast.rs`, `src/construction/studio_equipment_repair.rs`
-- **Contract / Entry Points:** `src/construction/studio_equipment_blast.rs`, `src/construction/studio_equipment_state.rs`, `src/construction/studio_equipment_repair.rs`, `src/io/save/construction_sites_overlay.rs`, `src/dev/plan_voxel_damage_v2.md` → `pub fn crater_damage_permille(`
-- **Request (operator, 2026-12-26):** ART-DMG-TIER as amended ([done log](../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md)): the strike sets where and how much is removed; the state adds only dark, stopped, smoke and shut-off. Today a blast's centre and radius are used to work out each piece's health loss and are then forgotten; `StudioEquipmentState` keeps one health figure per piece and nothing about where it was hit.
-- **Hard Constraints (Bevy 0.20):** Construction stays the only writer of equipment state; marks are part of that state and are written in the same step that lowers health. A mark is: position on the piece in metres from its own corner, radius in metres, strength, and the blast it came from; at most eight per piece; a ninth is merged into its nearest neighbour (larger radius, summed strength), never dropped, so material that was gone does not come back. Marks never change health, capacity or production; they are a record. Saved with the state under a field that defaults to empty, so older saves load with no marks. Repair removes marks as health returns, oldest first, and none remain at full health. One published per-frame copy of state and marks for readers; the renderer does not read the live component. Seeded and deterministic: the same strikes give the same marks.
-- **Acceptance & Verification Gate:** Tests: a blast that lowers a piece's health adds one mark at the right place on the piece for every rotation and mirror of the site; a blast that misses adds none; a ninth mark merges into its nearest neighbour and the covered area does not shrink; repair to full health clears them; save and load keep them; an old save loads; health, capacity and operating state are identical to before for the same strikes (parity). The published copy carries state and marks for every piece of a site. Record the size of the saved state for a refinery with every piece marked.
-- **Review (2026-12-26, EQ-PARTS):** The operator decided equipment is damaged by component, as vehicles are. Keep this card to the marks alone, but leave room in a mark for the name of the component it struck (empty until EQ-PARTS is adopted), so the saved form does not change twice.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_equipment
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
 ```
 
 ## Wave 111
@@ -3941,21 +3790,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ## Wave 118
 
-### [GEN-STREET] Make the design generator put the building on the street and the yard behind
-- **Track:** B | **Wave:** 118 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp/study_variants.py`
-- **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `tools/mcp/python/rust_engine_mcp/study_variants.py`, `tools/mcp/python/rust_engine_mcp/study_export_extent.py`, `tools/mcp/python/rust_engine_mcp/studio_batch.py` → `pub fn from_hint(hint: &str) -> Self`
-- **Request (found in BLD-HEADLESS, 2026-12-26):** `generate_design` keeps buildings at the back and opens the street-side yard for process units. Publish refuses any equipment in front of the street face (`limit.street_row`), because the game reads street doors only on the last package row. So no generated plant can be published as generated: ten of ten failed. The batch tool works around it by turning the design half a turn.
-- **Hard Constraints (Bevy 0.20):** Fix the generator, not the limit. Same seed, same design after the change (a new, stable result; say so in the Studio where seeds are shown). Painted doors, tags, locks and placed pieces keep their places, as today. Remove `street_front` from the batch tool once the generator needs no turning. No game code changes.
-- **Design review:** Agency: a generated plant can be published without hand repair, and the artist still edits it freely. Room: the building closes the street edge and the yard sits behind it, so the street keeps a frontage and the yard keeps room to grow rearward. Readability: the door is on the street where the player and the trucks look for it. Trade-off: every seed gives a different layout than before, so saved seeds no longer reproduce old drafts.
-- **Acceptance & Verification Gate:** For every building with a recipe, seeds 1 to 8 at the lot sizes the batch tries: the generated design passes `limits_report` with no blocking violation and has no equipment beyond the street row. The batch tool gives the same eleven passes without `street_front`. Existing generator tests updated with the reason. Play check: generate a plant in the Studio and publish it without moving a piece.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
-powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_studio_batch.py
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
-```
-
 ### [KIT-FAMILIES] Write equipment kits for the plants that have none
 - **Track:** C | **Wave:** 118 | **Status:** [OPEN] | **Depends On:** None
 - **Subsystem Scope:** `src/render/pixel_world/equipment_kits.rs` | **Edit Scope:** `assets/configs/buildings/process_kits`
@@ -3994,6 +3828,8 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Request (operator, 2026-12-26):** BLD-SCALE adopted ([done log](../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md)): heavy industry at about 0.7 of real size, and a much bigger limit. The limit of 4096 bays is written in at least four places: the limits file, `FootprintLimits::default()` (used directly by the estimate and the Studio plot), the Studio fallback in `study_export_extent.py`, and `MAX_LOT_BAYS` in `design_study.py`.
 - **Hard Constraints (Bevy 0.20):** First make every reader take the limit from the limits file (the Rust default and the Python fallback stay only as the value used when the file is missing, and a test holds them equal to the file). Then raise it, in two steps with measurements between: 16 384 bays (512 m by 512 m), then 65 536. Find every per-bay cost before raising: the estimate's allocation guard, emission mask and albedo sizes, mesh build, footprint cells, save. A step whose measurements fail stays at the previous value, with the reason on this card. No change to tile or bay size. Published packages and old saves load unchanged.
 - **Acceptance & Verification Gate:** A test fails if any of the four places disagrees with the file. A package one bay over the limit is refused by Studio and by game with the same words; one at the limit loads and is placed. Table on this card for 256 m, 512 m and 1024 m square plants with 0, 50 and 200 units: frame time, mesh build time, mask and albedo bytes, construction cost and ticks, save bytes. Play check: place a 1024 m plant, pan across it at play zoom, save and load.
+- **Sweep 2026-12-27:** Full repeat debug_runs/closure_full_repeat.log: 304 passed, one Tk init skip. test_escape_drops_tool_but_empty_right_click_keeps_it passed in isolation.
+- **Sweep 2026-12-27:** Removed the remaining 24-bay starter ceiling in study_kit_review.py. A square now grows in tile increments within MAX_LOT_BAYS. Six failing process roles reproduced. Gas turbine seed 2 and smelter seed 1 need 28 bays. Studio suite 296 passed, 9 failed before correction. Reran test_study_equipment*, test_study_kit_review with pytest after correcting axis bounds, flare families and clearances. All 64 passed, including all four seeds for each process recipe and export readiness. Fixed-size game matrix remains open.
 - **Progress (2026-12-26):** One source: `Limits::shared()` in the package crate reads the limits file once; the estimate, the plot and the package loader use it; the Studio reads the file (`design_study._lot_limit`, `study_export_extent`), and the built-in fallbacks equal the file by test. Limit set to 65 536 bays in one step, not two. Studio measurements, two 700 m halls (1750 built bays): 852 m by 452 m exports in 0.9 s, 3.7 MB; 1024 m by 1024 m in 1.6 s, 6.1 MB; 1600 m by 640 m in 1.7 s, 6.0 MB; both checks pass at each. Fixed: the Studio plan picture crashed on lots near 1 km a side. Found: built bays have a separate limit of 4096 (65 536 square metres of roofed floor) because the light masks are one pixel per built bay and pictures over 4096 pixels are refused. Tests: Studio suites 94 passed before the site plans were added; package crate tests passed (11 and 1); the engine test run was stopped at the operator's request and has not been run since the change. Not measured: frame time, mesh time, save size in the game.
 - **Game run (2026-12-26):** Test plot, built from current source. Gas turbine plant (288 m by 192 m): all five copies placed and matched (built, served, under construction, idle, brownout), 4 of 4 units loaded, masks, albedo, lights and doors read. Findings: one warning that the draft fell back to engine geometry for its art; the engine's tallest column reads 1 floor where the design has 2; one extra measured site matched no copy; feeds did not all start within 1200 steps. Smelter (852 m by 452 m): package and all 23 units loaded, but the pad is 1024 m a side and the plot needs 184 by 61 tiles for its rows, so nothing was placed and only the office massing drew. The refinery and steel mill do not fit the pad at all. Resume when the test plot can take one large building: no frame time, mesh time or save size has been measured for any plant over 300 m.
 - **Test plot grows (2026-12-26):** `studio_plot::plot_side()` reads the plot request once and `pad_side_for` returns 64 tiles when both rows fit, else the smallest chunk-aligned side that holds them, up to 256 (4 km); the world generator and every plot system use it; the Studio mirrors it in `game_test.pad_side`. A design is no longer fed by its own catalogue row (`PlotSlot::feed`), which removes the engine-geometry fallback warning and the extra unmatched site seen on the gas plant. Tests: engine `studio_` 158, `launch_args` 20, `test_harness` 10 passed; Studio game test suite 27 passed. Game runs, five copies each placed and matched, all units loaded: gas plant (64-tile pad) 37.9 s; smelter (128) 36.4 s; refinery (160) 38.2 s; steel mill (160) 42.3 s, wall time for the whole run. Open: open ground inside the large lots draws dark blue in the game; the brownout copy reads unpowered for the smelter and refinery and feeds are slow to start; the published refinery variant `pk7_twin_hc` has no manifest in its revision folder (older fault). Still not measured: frame time, mesh time, save size.

@@ -9,6 +9,18 @@ import playcheck
 
 
 class CaptureOutcomeTests(unittest.TestCase):
+    def test_previous_screenshots_and_frame_are_not_reported_as_current(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            meta = root / "capture_meta_live.json"
+            meta.write_text('{"frame_in_simulation":4600}', encoding="utf-8")
+            (root / "window_live.png").touch()
+            with patch.object(playcheck, "_CAPTURES", root), patch.object(playcheck, "_CAP_META", meta):
+                stale = "\n".join(playcheck.capture_notes(time.time() + 10))
+                self.assertIn("window: (stale, ignored)", stale)
+                self.assertNotIn("frame_in_simulation=", stale)
+                self.assertIn("meta.frame_in_simulation=4600", "\n".join(playcheck.capture_notes(0)))
+
     def run_main(self, outcome, seeds=1):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

@@ -1,0 +1,14 @@
+{
+  "revisions": [
+    {
+      "revision": 1,
+      "sha256": "cc5d72c82651a64af50d08763555c61bbe3d9d8a7b966d9fc399e17cf089f4e7",
+      "profile": "p1",
+      "profile_sha256": "985770b63b2c3a42a813353629234a17210c6c7d5fbc3c3a8301ec3035012736",
+      "status": "published",
+      "reason": "",
+      "fix_revision": null,
+      "published_at": "2026-12-27T19:23:22.560871+00:00"
+    }
+  ]
+}

@@ -26,7 +26,11 @@ use crate::sim::effects::{
     push_player_event_row, PlayerEventCategory, PlayerEventLog, PlayerEventRow, PlayerEventSeverity,
 };
 use crate::strategic::SiteFootprint;
+use crate::systems::ecology::stand_works::standing_cell;
+use crate::systems::ecology::ChunkCellStand;
 use crate::systems::water::WaterTileProbe;
+use crate::terrain::generation::cell_matrix::ChunkCellMatrix;
+use crate::terrain::generation::chunk::Chunk;
 use crate::terrain::ground_deform::{GroundDeltaBook, GroundDeltaJournal};
 use crate::terrain::generation::WorldGenDenseTerrainCache;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
@@ -90,6 +94,8 @@ pub struct WayIn {
 pub enum NoWayCause {
     DeepWater,
     Building,
+    /// Standing trees the way cannot cross until they are cleared.
+    Trees,
     /// Steeper than a track allows even with the deepest cut and highest fill.
     TooSteep,
     /// No road a truck can reach within the search.
@@ -303,6 +309,7 @@ impl BlockedSite {
             Some(Err(no)) => match no.cause {
                 NoWayCause::DeepWater => format!("No way in: deep water at {} · needs a bridge or lower water", at(no.tile)),
                 NoWayCause::Building => format!("No way in: building at {}", at(no.tile)),
+                NoWayCause::Trees => format!("No way in: trees at {}", at(no.tile)),
                 NoWayCause::TooSteep => format!("No way in: too steep at {}", at(no.tile)),
                 NoWayCause::NoRoad => format!("No way in: no road reaches {}", at(no.tile)),
             },
@@ -456,11 +463,27 @@ pub fn publish_way_in_closed_system(
 type PlanStamp = (u64, u64, u64, u64, u64);
 
 #[derive(SystemParam)]
-pub struct WayInTerrain<'w> {
+pub struct WayInTerrain<'w, 's> {
     heights: GroundHeights<'w>,
     dense: Option<Res<'w, WorldGenDenseTerrainCache>>,
     book: Option<Res<'w, GroundDeltaBook>>,
     journal: Option<Res<'w, GroundDeltaJournal>>,
+    stands: Query<'w, 's, (&'static Chunk, &'static ChunkCellMatrix, &'static ChunkCellStand)>,
+}
+
+fn timber_at(stands: &Query<(&Chunk, &ChunkCellMatrix, &ChunkCellStand)>, t: IVec2) -> bool {
+    let mut size = IVec2::ONE;
+    for (chunk, matrix, stand) in stands.iter() {
+        size = matrix.size.as_ivec2().max(IVec2::ONE);
+        let origin = chunk.coord * size;
+        if t.cmplt(origin).any() || t.cmpge(origin + size).any() {
+            continue;
+        }
+        let at = t - origin;
+        return standing_cell(stand, (at.y * size.x + at.x) as usize).is_some_and(|c| c.trees);
+    }
+    let _ = size;
+    false
 }
 
 /// Plans the way for listed sites, a few per step, and again only after something changed.
@@ -474,6 +497,7 @@ pub fn plan_blocked_ways_system(
     water: WaterTileProbe,
     closed: Res<WayInClosed>,
 ) {
+    let stands = &terrain.stands;
     let (Some(network), Some(dense)) = (network, terrain.dense.as_deref()) else {
         return;
     };
@@ -516,9 +540,17 @@ pub fn plan_blocked_ways_system(
             ground_m: |t: IVec2| terrain.heights.at(t).unwrap_or(0.0),
             water_m: |t: IVec2| water.depth_m(t),
             rubble_m: |t: IVec2| terrain.book.as_deref().map_or(0.0, |b| b.debris_at(t.x, t.y)),
-            closed: |t: IVec2| closed.tiles.get(&t).is_some_and(|e| Some(e) != own),
+            closed: |t: IVec2| {
+                closed.tiles.get(&t).is_some_and(|e| Some(e) != own)
+                    || (t != row.tile && timber_at(stands, t))
+            },
         };
-        row.plan = Some(plan_way_in(row.tile, &reach, &ground));
+        row.plan = Some(match plan_way_in(row.tile, &reach, &ground) {
+            Err(no) if no.cause == NoWayCause::Building && timber_at(stands, no.tile) => {
+                Err(NoWay { cause: NoWayCause::Trees, tile: no.tile })
+            }
+            other => other,
+        });
         row.planned = Some((stamp, snap.tick));
     }
 }
@@ -673,6 +705,15 @@ mod tests {
         assert_eq!(plan_way_in(DROP, &west_road(), &g).unwrap_err().cause, NoWayCause::Building);
         let none = plan_way_in(DROP, &HashSet::new(), &flat()).unwrap_err();
         assert_eq!((none.cause, none.tile), (NoWayCause::NoRoad, DROP));
+    }
+
+    #[test]
+    fn trees_across_the_only_way_close_it() {
+        let mut g = flat();
+        g.closed = |t| t.x == 6;
+        let no = plan_way_in(DROP, &west_road(), &g).unwrap_err();
+        assert_eq!(no.cause, NoWayCause::Building);
+        assert_eq!(no.tile, IVec2::new(6, 4));
     }
 
     #[test]

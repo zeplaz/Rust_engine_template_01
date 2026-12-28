@@ -57,7 +57,7 @@ def test_filters_search_and_grouping():
     assert "Required · flare" in by_slot
     flare = [c for _, cs in eb.browse(s, search="flare", family="refinery") for c in cs]
     assert "flare_stack" in {c["piece_id"] for c in flare}
-    assert all(c["root_id"] == "flare_stack" for c in flare)
+    assert {c["root_id"] for c in flare} == {"flare_stack", "flare_tall"}
     assert eb.browse(s, search="refinery pipe")  # kit + function words
     with pytest.raises(ValueError):
         eb.browse(s, filter="Nope")

@@ -1,6 +1,77 @@
 // RND-02 / RND-12 — GPU frustum sphere cull for fire particle instances (GPU-CULL.1).
+// DX-3 specializes the same compact/finalize kernel for PixelWorld tree rows (`TREE_CULL`).
 // Book: GEA 4e Vol II §11.5.1.2 — sphere vs six planes (`h_i >= -radius`).
 // Writes compacted instances + DrawIndirectArgs (raster) + DispatchIndirectArgs (expand).
+
+struct DrawIndirectArgs {
+    vertex_count: u32,
+    instance_count: u32,
+    first_vertex: u32,
+    first_instance: u32,
+}
+
+/// wgpu / Bevy `DispatchIndirectArgs` — workgroup counts for `dispatch_workgroups_indirect`.
+/// `x` ceil uses 64 to match `fire_particle.wgsl` expand `@workgroup_size(64)`.
+struct DispatchIndirectArgs {
+    x: u32,
+    y: u32,
+    z: u32,
+}
+
+// Each entry point references only its own layout. The raw WGSL loader does not expand directives.
+struct TreeCullParams {
+    footprint_min: vec2<f32>,
+    footprint_max: vec2<f32>,
+    instance_count: u32,
+    bypass: u32,
+    keep: f32,
+    verts_per_instance: u32,
+}
+
+struct GpuTreeInstance {
+    world_base_rank: vec4<f32>,
+    species_stage_rand_burn: vec4<f32>,
+    chunk_aabb: vec4<f32>,
+    lod_flags: vec4<f32>,
+}
+
+@group(0) @binding(0) var<uniform> tree_params: TreeCullParams;
+@group(0) @binding(1) var<storage, read> tree_instances: array<GpuTreeInstance>;
+@group(0) @binding(2) var<storage, read_write> tree_compacted: array<GpuTreeInstance>;
+@group(0) @binding(3) var<storage, read_write> tree_indirect: DrawIndirectArgs;
+@group(0) @binding(4) var<storage, read_write> tree_visible_counter: atomic<u32>;
+
+/// Mirror of `instance_cull.rs::overlaps_aabb`: touching edges stay visible.
+fn overlaps_aabb(aabb: vec4<f32>) -> bool {
+    return aabb.x <= tree_params.footprint_max.x
+        && aabb.z >= tree_params.footprint_min.x
+        && aabb.y <= tree_params.footprint_max.y
+        && aabb.w >= tree_params.footprint_min.y;
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn tree_cull_compact(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if i >= tree_params.instance_count {
+        return;
+    }
+    let row = tree_instances[i];
+    if tree_params.bypass == 0u && !overlaps_aabb(row.chunk_aabb) {
+        return;
+    }
+    let slot = atomicAdd(&tree_visible_counter, 1u);
+    tree_compacted[slot] = row;
+}
+
+@compute @workgroup_size(1, 1, 1)
+fn tree_finalize_indirect() {
+    let visible = atomicLoad(&tree_visible_counter);
+    // Fixed non-indexed template per survivor: (V, N, 0, 0).
+    tree_indirect.vertex_count = tree_params.verts_per_instance;
+    tree_indirect.instance_count = visible;
+    tree_indirect.first_vertex = 0u;
+    tree_indirect.first_instance = 0u;
+}
 
 struct CullParams {
     /// Inward planes as (n.xyz, d) — matches CPU `Plane4`.
@@ -18,21 +89,6 @@ struct CullParams {
 struct GpuParticleInstance {
     world_xyz_heat: vec4<f32>,
     ember_class_radius_smoke: vec4<f32>,
-}
-
-struct DrawIndirectArgs {
-    vertex_count: u32,
-    instance_count: u32,
-    first_vertex: u32,
-    first_instance: u32,
-}
-
-/// wgpu / Bevy `DispatchIndirectArgs` — workgroup counts for `dispatch_workgroups_indirect`.
-/// `x` ceil uses 64 to match `fire_particle.wgsl` expand `@workgroup_size(64)`.
-struct DispatchIndirectArgs {
-    x: u32,
-    y: u32,
-    z: u32,
 }
 
 @group(0) @binding(0) var<uniform> params: CullParams;

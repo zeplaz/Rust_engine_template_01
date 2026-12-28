@@ -20,6 +20,10 @@ cargo run -p proc_A_dine01
 python tools/sim_review/score_dump.py
 # writes debug_runs/sim_review/matrix.json + dashboard.html
 
+python tools/sim_review/dump_diff.py a.json b.json
+# PARITY-DUMP: equal, or each differing field with both values. Exit 1 on a difference.
+# The ignore list (wall clock, run id, perf, system timings, paths) is printed with every result.
+
 python tools/sim_review/playcheck.py            # debug: build + run + capture + score
 python tools/sim_review/playcheck.py --scene dam  # DamFlood benchmark (dam.* matrix rows)
 python tools/sim_review/playcheck.py --release  # release built with `--features sim_dump`

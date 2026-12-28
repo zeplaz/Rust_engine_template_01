@@ -473,7 +473,8 @@ pub fn advance_formations_system(
         let ground = field.map_or(1.0, |fl| {
             fl.mul_at(f.tile).max(crate::systems::navigation::offroad_speed::MIN_PASSABLE_MUL)
         });
-        let tiles_per_s = balance.unit(f.kind).speed_mps * (if f.refitted { 1.1 } else { 1.0 }) / balance.tile_size_m().max(f32::EPSILON);
+        let speed_mul = if f.refitted { balance.vehicle_refit.motor.speed_mul } else { 1.0 };
+        let tiles_per_s = balance.unit(f.kind).speed_mps * speed_mul / balance.tile_size_m().max(f32::EPSILON);
         let able = condition.map_or(1.0, |c| c.speed);
         f.move_progress += able * ground * tiles_per_s * clock.dt_s / (1.0 + balance.combat.mobility_slow_k * mobility);
         while f.move_progress >= 1.0 && f.tile != target {
@@ -599,6 +600,32 @@ mod tests {
     use crate::combat::{
         CombatPlugin, DeploymentKind, DeploymentOrder, DeploymentOrderQueue,
     };
+
+    #[test]
+    fn motor_figure_changes_travel_and_a_barrel_change_does_not() {
+        let travel = |motor: f32, barrel: f32| {
+            let mut app = App::new();
+            let mut balance = FrontBalance::default();
+            balance.vehicle_refit.motor.speed_mul = motor;
+            balance.vehicle_refit.barrel.firepower_mul = barrel;
+            app.insert_resource(balance)
+                .init_resource::<CombatClock>()
+                .add_systems(Update, advance_formations_system);
+            app.world_mut().resource_mut::<CombatClock>().dt_s = 1.0;
+            let mut formation = Formation::new(0, UnitKind::Armor, IVec2::ZERO);
+            formation.refitted = true;
+            formation.posture = Posture::Move;
+            formation.target = Some(IVec2::new(40, 0));
+            let entity = app.world_mut().spawn(formation).id();
+            app.update();
+            let moved = app.world().get::<Formation>(entity).unwrap();
+            (moved.tile, moved.move_progress)
+        };
+        let today = travel(1.1, 1.1);
+        assert_eq!(travel(1.1, 1.1), today);
+        assert_ne!(travel(1.6, 1.1), today, "motor changes travel");
+        assert_eq!(travel(1.1, 1.5), today, "barrel does not change travel");
+    }
     use crate::strategic::{derive_frontline_from_control_system, FrontlineState, StrategicFieldPipeline};
 
     const W: u32 = 64;

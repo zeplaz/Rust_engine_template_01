@@ -3,9 +3,11 @@
 use bevy::prelude::*;
 
 pub const DEFAULT_UI_GLOBAL_SCALE: f32 = 0.86;
-const UI_GLOBAL_SCALE_MIN: f32 = 0.65;
-const UI_GLOBAL_SCALE_MAX: f32 = 1.25;
+pub const UI_GLOBAL_SCALE_MIN: f32 = 0.65;
+pub const UI_GLOBAL_SCALE_MAX: f32 = 1.50;
 pub const UI_GLOBAL_SCALE_STEP: f32 = 0.05;
+/// Options presets, as a share of 1.0 (100 / 125 / 150 percent).
+pub const UI_TEXT_SIZE_PRESETS: [f32; 3] = [1.00, 1.25, 1.50];
 
 #[derive(Resource, Clone, Debug, Default)]
 pub struct UiScaleApplicationGate {
@@ -40,7 +42,16 @@ impl HudDensityProfile {
     }
 
     pub fn adjust_global_scale(&mut self, delta: f32) {
-        self.global_scale = (self.global_scale + delta).clamp(UI_GLOBAL_SCALE_MIN, UI_GLOBAL_SCALE_MAX);
+        self.set_global_scale(self.global_scale + delta);
+    }
+
+    pub fn set_global_scale(&mut self, scale: f32) {
+        self.global_scale = scale.clamp(UI_GLOBAL_SCALE_MIN, UI_GLOBAL_SCALE_MAX);
+    }
+
+    #[must_use]
+    pub fn text_size_percent(&self) -> u32 {
+        (self.clamped_global_scale() * 100.0).round() as u32
     }
 }
 
@@ -103,5 +114,18 @@ mod tests {
     fn bevy_logical_to_egui_is_identity() {
         let p = Vec2::new(12.0, 34.0);
         assert_eq!(bevy_logical_to_egui_pos(p), p);
+    }
+
+    #[test]
+    fn text_size_presets_fit_the_scale_range() {
+        let mut profile = HudDensityProfile::default();
+        for preset in UI_TEXT_SIZE_PRESETS {
+            profile.set_global_scale(preset);
+            assert!((profile.clamped_global_scale() - preset).abs() < 1e-5);
+        }
+        profile.set_global_scale(2.0);
+        assert_eq!(profile.clamped_global_scale(), UI_GLOBAL_SCALE_MAX);
+        profile.adjust_global_scale(-10.0);
+        assert_eq!(profile.clamped_global_scale(), UI_GLOBAL_SCALE_MIN);
     }
 }

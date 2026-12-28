@@ -3850,3 +3850,85 @@ Shared strict diagnostic distinguishes unindexed numeric-only root-layout revisi
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
 ```
+
+
+## [MIG-RECIPE] Run wide mechanical changes from a written recipe · [DONE] 2026-12-27
+
+`tools/quality/recipe.mjs` reads pattern, replacement, globs and expected hit count. Dry-run prints file, line and the changed line. `--apply` refuses a wrong count; a second apply is idle. Matching is whole-identifier and skips comments and strings.
+
+Evidence: `node --test tools/quality/quality.test.mjs` 19 passed, including the recipe cases. Dry-run rename of `path_fraction` to `path_share` listed 3 hits and wrote nothing: `src/combat/ballistics.rs:32`, `src/combat/ballistics.rs:568`, `src/combat/flight_kinematics.rs:172`. Apply was not run. `cargo check -p proc_A_dine01` 0 errors. `flight_kinematics` tests passed in the focused lib run. `node tools/quality/sweep.mjs fuzz 5` reported pass 5. DamFlood seed 77 playchecks exited 0. No file under `src` changed on this card. README section: Recipe-backed change.
+
+## [PARITY-DUMP] Compare two runs of the same seed field by field · [DONE] 2026-12-27
+
+`python tools/sim_review/dump_diff.py <a.json> <b.json>` prints the ignore list, then equal or each differing field, and exits 1 on a difference.
+
+Evidence: `python tools/sim_review/test_dump_diff.py` 5 passed. Two DamFlood seed 77 runs from one build. Playcheck stops after capture once tick >= 800, so the final dumps were ticks 14118 and 13818. Mid-run copies of `sim_run_dump.json` shared 89 ticks. Compared copies: tick 8 differed in 26 `asset_churn` fields; tick 824 differed in 228 fields; tick 13818 differed in 722100 fields. Diffs kept at `debug_runs/rounds/parity_dam_77_t8_diff.txt`, `parity_dam_77_t824_diff.txt` and `parity_dam_77_t13818_diff.txt`. Ignore list also names `system_ms` and `system_span_ms` as wall milliseconds. Differing fields outside the ignore list are Suspected rows on AUDIT-HIDDEN.
+
+## [VUP-NUMBERS] Move the refit numbers out of the code · [DONE] 2026-12-27
+
+The four refit figures live in `assets/configs/combat/front_balance_v1.ron` under `vehicle_refit`: motor speed 1.1, sensor visibility add 0.1, barrel firepower 1.1, armour loss 0.9. `formation.rs` and `resolve.rs` read the table. An old file without the block loads those defaults.
+
+Evidence: `old_balance_file_without_vehicle_refit_keeps_todays_figures`, `changing_one_vehicle_refit_figure_leaves_the_others`, `default_refit_fight_matches_todays_figures_and_one_change_stays_local`, `motor_figure_changes_travel_and_a_barrel_change_does_not`. Focused `combat::` run passed after the fight-test fix. DamFlood seed 77 playchecks exited 0.
+
+## [PROD-CONFIG] Move the doctrine figures into a config file · [DONE] 2026-12-27
+
+`recipe_from_design` reads `assets/configs/research/engineering_doctrine_v1.ron`. The compiled-in copy is the default. Clamps stay in code as named safety limits.
+
+Evidence: `recipe_matches_the_figures_used_before_the_config_move`, `changing_one_doctrine_figure_changes_only_its_term`, `a_doctrine_file_with_a_missing_field_loads`, and the other `research::engineering` tests in the focused run. DamFlood seed 77 playchecks exited 0.
+
+## [DMG-MARKS] Remember where each equipment piece was hit · [DONE] 2026-12-27
+
+`StudioEquipmentState` keeps up to eight `EquipmentHitMark` rows per piece. A ninth merges into its nearest neighbour. Marks are written in the same apply step that lowers health. Repair clears oldest first and leaves none at full health. `StudioEquipmentFrame` is the published copy.
+
+Evidence: `studio_equipment` 40 passed. Covered: ninth merge, repair clear, save round-trip and old save, published frame, blast mark at the piece corner for every turn and mirror, miss adds no crater damage, damage request records the mark, marks leave health, capacity and operating unchanged. Marked refinery save size 6380 bytes. Overlay health and isolation round-trip passed. Studio voxel playcheck exited 0, dump tick 24918. Residual: the renderer still reads the live component until DMG-LOOKS.
+
+## [GEN-STREET] Make the design generator put the building on the street and the yard behind — [DONE] 2026-12-27
+
+The real Tk DesignLab generated industrial_fuel_refinery on a 16 × 12 lot with seed 1. The saved candidate published unchanged to a temporary variant. library.json and rev_1/building_bays.json verified. python -m pytest -q tools/mcp/python/tests/test_design_lab_walk.py::test_generate_and_publish_refinery passed. This completes the remaining Studio check below.
+
+- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp/study_variants.py`
+- **Hard Constraints (Bevy 0.20):** Fix the generator, not the limit. Same seed, same design after the change (a new, stable result; say so in the Studio where seeds are shown). Painted doors, tags, locks and placed pieces keep their places, as today. Remove `street_front` from the batch tool once the generator needs no turning. No game code changes.
+- **Design review:** Agency: a generated plant can be published without hand repair, and the artist still edits it freely. Room: the building closes the street edge and the yard sits behind it, so the street keeps a frontage and the yard keeps room to grow rearward. Readability: the door is on the street where the player and the trucks look for it. Trade-off: every seed gives a different layout than before, so saved seeds no longer reproduce old drafts.
+- **Acceptance & Verification Gate:** For every building with a recipe, seeds 1 to 8 at the lot sizes the batch tries: the generated design passes `limits_report` with no blocking violation and has no equipment beyond the street row. The batch tool gives the same eleven passes without `street_front`. Existing generator tests updated with the reason. Play check: generate a plant in the Studio and publish it without moving a piece.
+- **Evidence (2026-12-27):** `test_generated_plants_stay_behind_the_street` covers every recipe building, seeds 1 to 8 and the batch lot sizes. Rerun with the batch tests: 14 passed. The batch report `debug_runs/rounds/gen_street_b1/report.json` has 11 of 11 rows `ok` with no `street_front`. `studio_batch.py` no longer names `street_front`. The seed dialog says a seed still repeats and now lays the building on the street. Left: the Studio generate-and-publish play check.
+
+## [PLAY-UI-SCALE] Let the player set text size in Options — [MERGED] 2026-12-27
+
+Remaining 720p acceptance moved to PLAY-UI-FLOW. No visual sign-off.
+
+- **Subsystem Scope:** `src/gui/hud/hud_ui_scale.rs` | **Edit Scope:** `src/gui/hud/hud_ui_scale.rs`, `src/gui/options_window_ui.rs`, `src/gui/style/density.rs`
+- **Hard Constraints (Bevy 0.20):** `HudDensityProfile` keeps one writer; the Options control sends the same change the key does. The setting is saved with the other options. Play UI only.
+- **Design review:** Agency: the player picks a size and sees it applied before closing Options, and can go back. Room: larger text must not cover the work area, so the tray and cards grow inward and the strip drops words before it overlaps. Readability: the key and the menu show the same value. Trade-off: at the largest size some cards scroll at 1280 × 720 instead of fitting.
+- **Acceptance & Verification Gate:** Options shows text size with at least 100, 125 and 150 percent, reachable by keyboard, kept after a restart. Tests: the control and the key leave the same value; a saved value is read back. Play check: at 150 percent and 1280 × 720 the strip, each tray tab, the rail and every window are read without clipped text, and a building can still be placed with the tray open.
+
+## [REFIT-QUEUE] Queue building refits and let the player remove one — [MERGED] 2026-12-27
+
+Remaining acceptance transferred to PLAY-UI-FLOW. No live sign-off.
+
+- **Subsystem Scope:** `src/construction/site_upgrade.rs` | **Edit Scope:** `src/construction/site_upgrade.rs`, `src/gui/hud/repair_window.rs`
+- **Hard Constraints (Bevy 0.20):** `execute_site_upgrade_requests_system` and `complete_site_upgrades_system` stay the only writers of `SiteUpgradeBook`. Shape the queue on `SiteRepairQueue` (enqueue, cancel) and reuse its patterns; do not copy the repair systems ([anti-clone rule](plan_anti_clone_kernel_v1.md)): if the two queues turn out to be the same protocol, stop and propose one shared kernel to the integrator. Deliveries and debits stay with the works bill and the order simulation. The window only sends requests. If `corridor_works.rs` must change, ask for the scope to be widened. Slices: queue and waiting with a stated shortage; cancel before delivery; cancel after partial delivery with the old profile restored; the list in the window.
+- **Design review:** Agency: the player can line up refits, see what each waits for, reorder nothing by accident and take one back. Room: a waiting refit holds no land and blocks no access. Readability: each entry shows the building, the new profile, the materials still missing and whether deliveries have begun; a removed entry leaves the building visibly as it was. Trade-off: waiting entries can pile up when stock is short, so the list says how many wait for the same material.
+- **Acceptance & Verification Gate:** Tests, each named on this card: an order with zero stock adds an entry and no works row, and the card names the missing material; stock arriving starts deliveries; one debit on success; site identity, space, pins and access unchanged after completion; removing an entry before delivery costs nothing; removing it after partial delivery restores the old profile and leaves delivered materials on site; a same-profile look is still free and immediate; a refit that does not fit is still refused whole; save and load keep the queue. Refits appear in the repair window as their own list, by keyboard, with a reason on any disabled button. Play check: order two refits with stock for one, watch the second wait, remove it, and see that building unchanged.
+
+## [EDIT-ROADS] Keep drawn roads when playing an edited map — [MERGED] 2026-12-27
+
+Remaining acceptance transferred to PLAY-UI-FLOW. No live sign-off.
+
+- **Subsystem Scope:** `src/gui/editor/map_editor/play.rs` | **Edit Scope:** `src/gui/editor/map_editor`
+- **Hard Constraints (Bevy 0.20):** Roads reach the game through the corridor funnel only. Unchanged maps give back the same world.
+- **Acceptance & Verification Gate:** Road markers drawn in the map editor and not baked are in the game after "Play this map", or the player is told before starting that they will be left out. Play check: draw one road, play the map, find the road.
+
+## [PERF-DAM] Compare debug performance against the dam baseline — [DONE] 2026-12-27
+
+Compared archived DamFlood debug seed 77 S1Build, 1280 × 720 voxel, tick 13818. Camera fields match apart from <0.002 px at valley south. Ran python tools/sim_review/score_dump.py debug_runs/rounds/parity_{a,b}/t13818.json --out debug_runs/rounds/closure_perf_{a,b} separately. Both failed debug mean and p95, passed hitches and stalls (zero each). A 13,259 samples, mean 25.82 ms, p95 42.19. B 13,264, mean 26.37, p95 39.80. Zero drops. Identical final 60 span frames ending at frame 13817 give mean 28.58/29.78 and nearest-rank p95 39.67/38.87 ms. Reported render schedule 11.04/11.16, control relaxation 5.42/5.70, render system 4.03/4.13, mesh allocation 2.13/2.20 ms per frame. Nested spans cannot be added. Last twelve complete 300-frame windows (A ticks 10160–13759, B 10155–13754) average wall 30.33/30.26, main 28.33/28.28, pre_egui 24.05/23.92, outside main 2.00/1.99 ms. Missing GPU timestamps and full attribution of main-thread time. This closes comparison only. No speedup claim. Release r28 mean ~41 ms vs 33.3 ms at 30 fps remains separate from release p95 in REV-PERF.
+
+- **Contract / Entry Points:** `src/render/probes/frame_perf.rs`, `tools/sim_review/score_dump.py` → `pub fn stamped_wall_ms(&self) -> f32`
+- **Acceptance & Verification Gate:** Compare `perf.debug.*` in equivalent runs scored by `tools/sim_review/score_dump.py`. List the dominant phases and missing counters. Keep release r28’s ~41 ms mean separate from the 30 fps target (33.3 ms) and from p95.
+
+## [CAT-9-REFIT] P0 Resolve cancellation and stock behavior before charging a sibling refit — [DONE] 2026-12-27
+
+Waiting preserves the order through shortage. execute_site_upgrade_requests_system validates and routes cancel_refit. supply_site_upgrade_works_system plans through supply_works_bill. LogisticsOrderSim loads and debits the depot. complete_site_upgrades_system changes the profile on the same site. Replaced a test that simply forced supplied=true with 500 updates through freight and tanker deliveries. Asserted one bill withdrawn per cargo, same quantity unloaded, unchanged site ID and tiles, revision 2, work removed. No tanker left diesel at source as expected. Wrapped cargo test -p proc_A_dine01 --lib -- site_upgrade yard_card machine_send play_ui_flow an_engagement_gives_before_and_during_stills vehicle_grammar studio_facade passed 85/85 in debug_runs/closure_rust_repeat.log including shortage, both cancellations, retained drop and completion. The two-site player check remains on PLAY-UI-FLOW.
+
+- **Decision (2026-12-26):** Operator: not reject. A refit goes into a refit queue, as a repair goes into the repair queue; an entry can be removed, and the building then goes back to its state before the refit. **Meaning of stock:** the materials on the refit's bill held by the faction that owns the site, in its depots and yards, which trucks can deliver to the site. A same-profile look has no bill and needs no stock. **Contract.** Ordering a refit adds an entry to the queue and changes nothing on the site. Work starts when the entry reaches the front and deliveries can be planned; until then the building runs as before. Materials are debited as they are delivered, once. The site keeps its identity, space, pins and access throughout. **Cancel.** Before any delivery: the entry is removed at no charge. After deliveries have begun: the entry is removed, the building returns to its pre-refit profile and look, and what was delivered stays at the site as stock, neither lost nor debited twice. (Keeping delivered materials at the site is the integrator's reading of "goes back to the pre-refit stage"; change it here if they should return to the depot.) **Failure behaviour.** Stock short: the entry waits and the card says which material is missing and how much; it is not refused. The site is destroyed or changes owner: the entry is dropped and delivered materials follow the site's normal rule. A footprint or role that does not fit is still refused as a whole at order time. **Verification.** One debit on success; identity unchanged after completion; cancel before delivery costs nothing; cancel after partial delivery restores the old profile with delivered stock on site. Carried out by REFIT-QUEUE.
+- **Contract / Entry Points:** `src/construction/site_upgrade.rs` → `fn validate_refit(`
+- **Acceptance & Verification Gate:** Trace order, delivery, debit and cancellation owners. Compare immediate rejection with waiting for supplies under ART-REFIT-CONTRACT. Preserve site space and identity. Issue scoped implementation for missing behavior under adopted policy. Require cancel before commitment without charge, shortage feedback, one debit on success and unchanged identity after completion.
