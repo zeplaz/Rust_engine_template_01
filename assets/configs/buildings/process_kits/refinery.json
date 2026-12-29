@@ -176,7 +176,18 @@
           "facing": "East"
         }
       ],
-      "outlets": [],
+      "outlets": [
+        {
+          "outlet_id": "steam_vent",
+          "kind": "pipe_steam",
+          "local_m": [
+            4.0,
+            4.0,
+            26.0
+          ],
+          "particles_per_s": 3.0
+        }
+      ],
       "lights": [],
       "damage": "PressureVessel",
       "mount": "Ground",
@@ -672,7 +683,18 @@
           "facing": "East"
         }
       ],
-      "outlets": [],
+      "outlets": [
+        {
+          "outlet_id": "steam_vent",
+          "kind": "pipe_steam",
+          "local_m": [
+            6.0,
+            8.0,
+            12.0
+          ],
+          "particles_per_s": 3.0
+        }
+      ],
       "lights": [],
       "damage": "PressureVessel",
       "mount": "Ground",
@@ -1618,7 +1640,18 @@
           "facing": "North"
         }
       ],
-      "outlets": [],
+      "outlets": [
+        {
+          "outlet_id": "steam_vent",
+          "kind": "pipe_steam",
+          "local_m": [
+            18.0,
+            36.0,
+            20.0
+          ],
+          "particles_per_s": 4.0
+        }
+      ],
       "lights": [],
       "damage": "PressureVessel",
       "mount": "Ground",
@@ -1674,6 +1707,62 @@
               14.0,
               7.0
             ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 3.0,
+                "h": 1.2,
+                "platforms": 0
+              }
+            },
+            "offset_m": [
+              6.0,
+              4.0,
+              8.8
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 3.0,
+                "h": 1.2,
+                "platforms": 0
+              }
+            },
+            "offset_m": [
+              6.0,
+              10.0,
+              8.8
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 3.0,
+                "h": 1.2,
+                "platforms": 0
+              }
+            },
+            "offset_m": [
+              6.0,
+              16.0,
+              8.8
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 3.0,
+                "h": 1.2,
+                "platforms": 0
+              }
+            },
+            "offset_m": [
+              6.0,
+              22.0,
+              8.8
+            ]
           }
         ]
       },
@@ -1702,14 +1791,44 @@
       ],
       "outlets": [
         {
-          "outlet_id": "fans",
-          "kind": "vent_heat",
+          "outlet_id": "fan_0",
+          "kind": "cooling_vapour",
           "local_m": [
             6.0,
-            14.0,
+            4.0,
             10.0
           ],
-          "particles_per_s": 4.0
+          "particles_per_s": 6.0
+        },
+        {
+          "outlet_id": "fan_1",
+          "kind": "cooling_vapour",
+          "local_m": [
+            6.0,
+            10.0,
+            10.0
+          ],
+          "particles_per_s": 6.0
+        },
+        {
+          "outlet_id": "fan_2",
+          "kind": "cooling_vapour",
+          "local_m": [
+            6.0,
+            16.0,
+            10.0
+          ],
+          "particles_per_s": 6.0
+        },
+        {
+          "outlet_id": "fan_3",
+          "kind": "cooling_vapour",
+          "local_m": [
+            6.0,
+            22.0,
+            10.0
+          ],
+          "particles_per_s": 6.0
         }
       ],
       "lights": [],
@@ -1784,8 +1903,8 @@
       ],
       "outlets": [
         {
-          "outlet_id": "flame",
-          "kind": "vent_heat",
+          "outlet_id": "flare",
+          "kind": "flare",
           "local_m": [
             4.0,
             4.0,

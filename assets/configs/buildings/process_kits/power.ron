@@ -340,7 +340,7 @@
                 (id: "return", kind: Pipe, local_m: (80.0, 40.0, 4.0), facing: East),
             ],
             outlets: [
-                (outlet_id: "plume", kind: "vent_heat", local_m: (40.0, 40.0, 105.0), particles_per_s: 4.0),
+                (outlet_id: "plume", kind: "cooling_vapour", local_m: (40.0, 40.0, 105.0), particles_per_s: 10.0),
             ],
             lights: [],
             damage: Building,

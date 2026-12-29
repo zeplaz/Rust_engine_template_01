@@ -140,6 +140,17 @@ No new capture until a gameplay change lands and the hold permits it. Reuse one 
 
 Read-only commands used here include git status --short, git grep for base_catalog_id and damage, and Select-String on the indexed plans, promotion, variant loader and placement helper. No build or playtest for planning. After code changes run focused tests from the root through powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio, then the relevant construction tests and a serialized wrapped Studio scenario per docs/TESTING.md. Record actual test counts, fixture revision, eight orientation comparisons, failed imports, before/after captures and remaining omissions against PAR-READY. No parity claim follows from a successful load alone.
 
+## Fixed-pad modular installation
+
+Deferred until the whole-building queue play check in PLAY-UI-FLOW. Keep revision replacement separate from additive construction. The compact Studio draft is Fuel-refinery-compact-2261d6a5. With the street south, the office sits west of the gate, crude west and products east. Assume wind toward the northeast flare. The clear rectangle [33,57) × [43,59) in local bays is the intended expansion area. Ground paint alone grants no build rights.
+
+1. Publish an explicit expansion mask with the pinned design. Missing mask means no additions. Retain original instance IDs. Persist each addition by site and non-recycled instance ID, immutable kit revision, transform and port bindings. Never derive identity from equipment order.
+2. From the plant card compare material cost, estimated haul and build time, and marginal output under current feed and power. A ghost reads a snapshot only. Show occupied bays, clearance, maintenance aisle, flare exclusion, ports and door approaches. Explain the first conflict. Cancel leaves no reservation.
+3. Confirm sends one request with site, revision, layout generation and request ID. Construction rechecks the current mask, geometry, reservations, access and port compatibility in its execute path. Serialize against refits. Reject stale, blocked or duplicate work without a second debit, new reservation or changed service. Acquire the reservation and enqueue one works order atomically.
+4. Reuse works delivery and cancellation rules. Persist the order, reserved cells, deliveries and progress together. Restore before accepting new requests. Commission once after delivery and construction, then recompute operation capacity. Preserve existing damage, stock, connections and lot bounds. A failed final check leaves the previous plant operating and the order visibly blocked.
+
+Play check. Identify all five landmarks without selection. Preview a hydrocracker at (39,45), then contest the same bays with a second request. Verify one order, truck arrival, save/reload mid-build, unchanged output before commissioning and a single capacity change afterward with adequate inputs. Compare the original footprint and road ties.
+
 ## Extent audit
 
 2026-12-19 · ART-TILE-LIMIT · Static review. Remove both axis caps together. Preserve four bays per tile. Check products and shared allocation budgets before expanding masks or meshes. Reject with size and failed budget. Never crop. Profile dense and sparse variants before setting budgets.

@@ -1028,13 +1028,13 @@
       "outlets": [
         {
           "outlet_id": "plume",
-          "kind": "vent_heat",
+          "kind": "cooling_vapour",
           "local_m": [
             40.0,
             40.0,
             105.0
           ],
-          "particles_per_s": 4.0
+          "particles_per_s": 10.0
         }
       ],
       "lights": [],
