@@ -157,8 +157,9 @@ def open_editor(lab, presets, channels, face=None):
             a,b = 15+x*pitch,15+y*pitch
             c,d = a+pitch,b+pitch
             line = ((c,b,c,d),(a,d,c,d),(a,b,a,d),(a,b,c,b))[side]
-            color = (theme.COLOR_WARN if key in marked else theme.COLOR_PASS if key in layers else theme.COLOR_ACCENT)
-            item = plan.create_line(*line,fill=color,width=5,activefill=theme.COLOR_INPUT_BG)
+            color = (theme.COLOR_WARN if key in marked else theme.COLOR_PASS if key in layers else theme.COLOR_TEXT_SUBTLE)
+            dash = (2, 2) if key in marked else () if key in layers else (6, 3)
+            item = plan.create_line(*line,fill=color,width=5,dash=dash,activefill=theme.COLOR_INPUT_BG)
             hit[item] = key
 
     def settle():

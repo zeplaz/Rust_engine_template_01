@@ -93,7 +93,7 @@ def _draw_uv_grid(
         if 0 <= col < columns and 0 <= row < rows:
             x0, y0 = int(col * cw), int(row * rh)
             x1, y1 = int((col + 1) * cw), int((row + 1) * rh)
-            draw.rectangle((x0, y0, x1 - 1, y1 - 1), outline=aps_theme.COLOR_ACCENT, width=2)
+            draw.rectangle((x0, y0, x1 - 1, y1 - 1), outline=aps_theme.COLOR_TEXT_BODY, width=2)
     return out
 
 

@@ -10,6 +10,7 @@ from tkinter import colorchooser
 from rust_engine_mcp import vehicle_chamfer, vehicle_document as vd
 from rust_engine_mcp import vehicle_tree as vt
 
+from .aps_theme import ink_on
 from .vehicle_picture import PIVOTS
 
 SIZES = (("length_m", "Length (m)"), ("width_m", "Width (m)"), ("height_m", "Height (m)"))
@@ -108,7 +109,7 @@ class Inspector:
                 self.build_fields()
                 self.sections[title].focus_set()
         head = self.button(self.fields, f"{'▾' if open_ else '▸'} {title}", flip, pady=1)
-        head.configure(anchor="w", fg=ui.ACCENT)
+        head.configure(anchor="w", fg=ui.INK)
         head.pack(fill="x", pady=(8, 2))
         self.sections[title] = head
         if not open_:
@@ -281,7 +282,7 @@ class Inspector:
         ui.label(row, name, size=9, width=12).pack(side="left")
         shade = "#%02x%02x%02x" % tuple(round(255 * c) for c in colour[:3])
         button = self.swatches[key] = self.button(row, shade, lambda: self.colour(key), pady=1)
-        ink = ui.BG if sum(colour[:3]) > 1.3 else ui.INK
+        ink = ink_on(shade)
         button.configure(bg=shade, fg=ink, activebackground=shade, activeforeground=ink)
         button.pack(side="right")
         boxes = [data[p] for p in vd.PARTS if data.get(p)]

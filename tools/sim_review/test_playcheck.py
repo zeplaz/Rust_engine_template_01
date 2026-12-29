@@ -54,6 +54,33 @@ class CaptureOutcomeTests(unittest.TestCase):
     def test_completed_capture_succeeds(self):
         self.run_main("complete")
 
+    def test_bare_studio_scene_seeds_the_shipped_refinery_plot(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            env = {}
+            with patch.object(playcheck, "_OUT", root):
+                playcheck.ensure_studio_plot(env, "studio")
+            request = Path(env["RUST_ENGINE_STUDIO_PLOT"])
+            self.assertTrue(request.is_file())
+            self.assertTrue((request.parent / "building_bays.json").is_file())
+            self.assertTrue((request.parent / "albedo.png").is_file())
+            self.assertTrue((request.parent / "emission_powered.png").is_file())
+            plot = __import__("json").loads(request.read_text(encoding="utf-8"))
+            self.assertEqual(plot["catalog_id"], "industrial_fuel_refinery.pk7_twin_hc_successor")
+            self.assertEqual(plot["footprint"], [6, 6])
+            self.assertIn("Oil", plot["stock"])
+            self.assertTrue(Path(env["RUST_ENGINE_STUDIO_MASSING"]).is_file())
+            focus = env["VFX_CAPTURE_FOCUS"].split(",")
+            self.assertEqual(len(focus), 3)
+            self.assertAlmostEqual(float(focus[0]), 32.0, places=1)
+            self.assertAlmostEqual(float(focus[1]), 31.5, places=1)
+
+    def test_studio_plot_keeps_an_existing_studio_request(self):
+        env = {"RUST_ENGINE_STUDIO_PLOT": "already.json"}
+        playcheck.ensure_studio_plot(env, "studio")
+        self.assertEqual(env["RUST_ENGINE_STUDIO_PLOT"], "already.json")
+        self.assertNotIn("VFX_CAPTURE_FOCUS", env)
+
     def test_fresh_capture_requires_a_valid_dump_even_at_tick_zero(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

@@ -106,6 +106,8 @@ class Study:
     # (kind, tier, points[, pins]); points are local bay coordinates and pins are ordered
     # (instance_id, piece_id, port_id) tuples. Older unpinned runs remain visual-only.
     connectors: tuple[tuple, ...] = ()
+    # Half-open bay rectangles [x0, y0, x1, y1] where new equipment may be installed.
+    expansion: tuple[tuple[int, int, int, int], ...] = ()
 
     def __post_init__(self):
         seen_walls = set()
@@ -1172,7 +1174,7 @@ def read_project(path: Path):
     rules["wall_finishes"] = tuple((x,y,z,side,read_finish(row))
                                    for x,y,z,side,row in rules.get("wall_finishes", ()))
     for key in ("edits","features","zones","lights","yard","equipment","finishes","locks",
-                "equipment_ids","instance_finishes"):
+                "equipment_ids","instance_finishes","expansion"):
         rules[key] = tuple(tuple(row) for row in rules.get(key, ()))
     connectors = []
     for row in rules.get("connectors", ()):

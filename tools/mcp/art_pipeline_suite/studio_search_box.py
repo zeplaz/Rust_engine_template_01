@@ -11,6 +11,49 @@ from . import studio_links, studio_search
 LIST_CHARS = 64
 READ_AHEAD_MS = 1500  # after the last page change, so the window is up and idle
 READING = "Reading the lists…"
+PREVIEW_PX = 160
+GAME_PX_PER_M = 5  # about the size of things while playing
+
+
+def nothing_found(text: str) -> str:
+    """What an empty search says: the words and every list they were looked for in."""
+    lists = ", ".join(title.lower() for title, _kinds in studio_search.GROUPS)
+    return f"Nothing matches “{text.strip()}” in {lists}"
+
+
+def preview_of(kind: str, key):
+    """A picture of one result, about as large as in the game. Runs off the window's thread."""
+    from PIL import Image
+
+    from rust_engine_mcp import material_library, vehicle_document as vd, vehicle_roles
+    from rust_engine_mcp.design_study import plan_image, read_project
+    from rust_engine_mcp.street_lamp_preview import preview_image
+    from rust_engine_mcp.study_plan import catalog_building
+
+    def fit(image, metres=None):
+        side = PREVIEW_PX if metres is None else max(24, min(PREVIEW_PX, round(metres * GAME_PX_PER_M)))
+        image = image.copy()
+        image.thumbnail((side, side), Image.Resampling.LANCZOS)
+        return image
+
+    if kind == "vehicle_role":
+        kind, key = "vehicle", vehicle_roles.RoleDocument.open().family(key)
+    if kind == "vehicle":
+        faces = vd.project(vd.mesh(vd.VehicleDocument.open(key).value, "empty"), 3)
+        points = [p for f in faces for p in f[0]]
+        xs, ys = [p[0] for p in points], [p[1] for p in points]
+        span = max(max(xs) - min(xs), max(ys) - min(ys), .1)
+        scale = min(GAME_PX_PER_M, (PREVIEW_PX - 4) / span)
+        size = (int((max(xs) - min(xs)) * scale) + 4, int((max(ys) - min(ys)) * scale) + 4)
+        pixels, _ = vd.render(faces, size, (2 - min(xs) * scale, 2 - min(ys) * scale), scale)
+        return Image.fromarray(pixels)
+    if kind == "material":
+        return fit(material_library.MaterialLibrary().albedo(key), 8)
+    if kind == "lamp":
+        tier, _, state = key.partition("/")
+        return fit(preview_image(tier, state))
+    study = read_project(key)[0] if kind == "design" else catalog_building(key)[1]
+    return fit(plan_image(study), max(study.width, study.depth) * 4)
 
 
 def _in_background(work) -> Future:
@@ -42,12 +85,14 @@ class SearchBox(tk.Frame):
         self.index, self.stale = studio_search.Index(), True
         self.stamp, self.ahead, self.timer, self.used = None, None, None, False
         self.came_from = None
-        self.popup = self.listing = None
+        self.popup = self.listing = self.preview = None
+        self.previews, self.previewing, self.preview_job = {}, None, None
         self.rows = []  # one per list line: an Entry, or None for a heading or note
         ui.label(self, "Search", color=ui.MUTED).pack(side="left", padx=(0, 4))
         self.query = tk.StringVar(self)
         self.entry = tk.Entry(self, textvariable=self.query, width=16, bg=ui.CARD, fg=ui.INK,
-                              insertbackground=ui.INK, relief="flat", font=("Segoe UI", 10),
+                              insertbackground=ui.INK, selectbackground=ui.ACTIVE, selectforeground=ui.INK,
+                              relief="flat", font=("Segoe UI", 10),
                               highlightthickness=2, highlightbackground=ui.DISABLED_INK, highlightcolor=ui.ACCENT)
         self.entry.pack(side="left", ipady=3)
         self.query.trace_add("write", lambda *_: self.show_results())
@@ -63,6 +108,7 @@ class SearchBox(tk.Frame):
     def changed(self):
         """A page published, saved or was left: read the lists again next time, and drop the open list."""
         self.stale, self.ahead = True, None  # a read in progress may be older than the change
+        self.previews.clear()
         self._schedule()
         self.close()
 
@@ -156,7 +202,7 @@ class SearchBox(tk.Frame):
             if matches > len(rows):
                 add(f"   {matches - len(rows)} more. Keep typing to narrow.")
         if not lines:
-            add("Nothing matches")
+            add(nothing_found(text))
         if self.index.unreadable:
             add("Could not be read: " + ", ".join(self.index.unreadable))
         self._open_popup(lines)
@@ -165,13 +211,21 @@ class SearchBox(tk.Frame):
     def _open_popup(self, lines):
         ui, top = self.ui, self.lab.winfo_toplevel()
         if self.popup is None:
-            self.popup = tk.Frame(top, bg=ui.ACCENT, padx=1, pady=1)
-            self.listing = tk.Listbox(self.popup, bg=ui.CARD, fg=ui.INK, selectbackground=ui.ACCENT,
+            self.popup = tk.Frame(top, bg=ui.CONTROL_EDGE, padx=1, pady=1)
+            self.listing = tk.Listbox(self.popup, bg=ui.CARD, fg=ui.INK, selectbackground=ui.INK,
                                       selectforeground=ui.BG, relief="flat", bd=0, highlightthickness=0,
                                       activestyle="none", exportselection=False, takefocus=0,
                                       font=("Segoe UI", 10), width=LIST_CHARS)
-            self.listing.pack(fill="both", expand=True)
+            self.listing.pack(side="left", fill="both", expand=True)
             self.listing.bind("<ButtonRelease-1>", self._clicked)
+            self.preview = tk.Canvas(self.popup, width=PREVIEW_PX, height=PREVIEW_PX, bg=ui.STAGE_BG,
+                                     highlightthickness=0)
+        empty = not any(self.rows)
+        self.listing.configure(width=max(LIST_CHARS, max(map(len, lines)) + 2) if empty else LIST_CHARS)
+        if empty:
+            self.preview.pack_forget()
+        elif not self.preview.winfo_manager():
+            self.preview.pack(side="left", fill="y", padx=(1, 0))
         self.listing.delete(0, "end")
         self.listing.insert("end", *lines)
         for i, entry in enumerate(self.rows):
@@ -204,7 +258,46 @@ class SearchBox(tk.Frame):
         self.listing.see(at)
         if at == picks[0]:
             self.listing.see(0)  # keep the first heading in sight
+        self.show_preview(self.rows[at])
         return "break"
+
+    def show_preview(self, entry):
+        """The picture of the chosen result beside the list."""
+        from PIL import ImageTk
+
+        canvas = self.preview
+        canvas.delete("all")
+        self.previewing = (entry.kind, entry.key)
+        if self.preview_job is not None:
+            self.after_cancel(self.preview_job)
+            self.preview_job = None
+        middle = PREVIEW_PX // 2
+        down = max(PREVIEW_PX, canvas.winfo_height()) // 2
+        if entry.kind in ("kit", "kit_draft"):
+            from rust_engine_mcp import kit_document, study_equipment
+
+            from .kit_workspace import draw_piece
+
+            try:
+                piece = (study_equipment.library()[1][entry.key] if entry.kind == "kit"
+                         else kit_document.open_draft(entry.key).piece)
+                draw_piece(canvas, piece, 0)
+            except (OSError, ValueError, KeyError, TypeError, IndexError):
+                canvas.create_text(middle, down, text="No picture", fill=self.ui.MUTED)
+            return
+        job = self.previews.get(self.previewing)
+        if job is None:
+            kind, key = entry.kind, entry.key
+            job = self.previews[self.previewing] = _in_background(lambda: preview_of(kind, key))
+        if not job.done():
+            canvas.create_text(middle, down, text="Drawing…", fill=self.ui.MUTED)
+            self.preview_job = self.after(40, lambda: self.preview is not None and self.show_preview(entry))
+            return
+        if job.exception():
+            canvas.create_text(middle, down, text="No picture", fill=self.ui.MUTED)
+            return
+        canvas.photo = ImageTk.PhotoImage(job.result(), master=self)
+        canvas.create_image(middle, down, image=canvas.photo, tags="picture")
 
     def _clicked(self, event):
         at = self.listing.nearest(event.y)
@@ -239,6 +332,10 @@ class SearchBox(tk.Frame):
         target.focus_set()
 
     def close(self):
+        if self.preview_job is not None:
+            self.after_cancel(self.preview_job)
+            self.preview_job = None
         popup, self.popup, self.listing, self.rows = self.popup, None, None, []
+        self.preview = self.previewing = None
         if popup is not None and popup.winfo_exists():
             popup.destroy()

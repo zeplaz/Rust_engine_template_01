@@ -5,6 +5,7 @@ never undone, and the vehicle document is only read.
 """
 from __future__ import annotations
 
+import json
 import math
 import os
 import time
@@ -51,8 +52,23 @@ def pose_args(pose: dict) -> tuple[dict, float, float]:
     return angles, math.radians(pose.get("turret", 0)), math.radians(pose.get("barrel", 0))
 
 
+_POSED: dict[tuple, list[tuple]] = {}
+
+
 def posed_mesh(data: dict, state: str, pose: dict) -> list[tuple]:
-    """``vd.mesh`` in a pose. Straight (0 degrees) may lie outside a joint's range, so it is widened here."""
+    """``vd.mesh`` in a pose. Straight (0 degrees) may lie outside a joint's range, so it is widened here.
+
+    The last few results are kept: one redraw asks for the same shape several times.
+    """
+    key = (json.dumps(data), state, json.dumps(pose))
+    if key not in _POSED:
+        if len(_POSED) >= 12:
+            _POSED.pop(next(iter(_POSED)))
+        _POSED[key] = _posed_mesh(data, state, pose)
+    return list(_POSED[key])
+
+
+def _posed_mesh(data: dict, state: str, pose: dict) -> list[tuple]:
     angles, yaw, pitch = pose_args(pose)
     rows = data.get("implements") or []
     angles = {k: v for k, v in angles.items() if any(r["name"] == k for r in rows)}
@@ -304,7 +320,7 @@ class PoseStrip(tk.Frame):
             box.pack(side="right", padx=(4, 8))
             slider = tk.Scale(row, from_=min(joint.low, 0), to=max(joint.high, 0), resolution=.001, showvalue=0,
                               orient="horizontal", takefocus=1, bg=ui.MUTED, troughcolor=ui.CARD,
-                              activebackground=ui.ACCENT, highlightthickness=1, highlightbackground=ui.BG,
+                              activebackground=ui.INK, highlightthickness=1, highlightbackground=ui.BG,
                               highlightcolor=ui.ACCENT, width=12, sliderlength=12)
             slider.pack(side="left", fill="x", expand=True)
             key = joint.key
@@ -325,8 +341,8 @@ class PoseStrip(tk.Frame):
         for joint in self.joints:
             row, name, *_ = self.rows[joint.key]
             picked = joint.key == self.selected
-            name.configure(fg=self.ui.ACCENT if picked else self.ui.INK,
-                           font=("Segoe UI", 9, "bold" if picked else "normal"))
+            name.configure(fg=self.ui.INK,
+                           font=("Segoe UI", 9, "bold underline" if picked else "normal"))
             if self._only not in (None, joint.key):
                 row.grid_forget()
                 continue

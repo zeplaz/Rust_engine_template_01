@@ -24,6 +24,7 @@ from .shape_library import list_shapes, open_shape_editor
 from .plan_canvas import PlanCanvas, ZONE as ZONE_COLOURS, held_reasons, CONNECT
 from .studio_search_box import SearchBox
 from .studio_related import open_links
+from .aps_theme import COLOR_PASS, ink_on
 from .studio_shell import CONTROL_EDGE
 from .studio_shell import TABS, follow_popup_rules
 from .studio_shell import (BRUSH_KEYS, CENTER_MODES, Inspector, StatusLine, StudioShell, ViewNav,
@@ -157,12 +158,12 @@ def label(parent, text, *, size=10, color=INK, bold=False, **kwargs):
 def button(parent, title, action, *, primary=False, selected=False, padx=10, pady=6, **kw):
     return tk.Button(parent, text=title, command=action, relief="flat", bd=0,
                      bg=ACCENT if primary else ACTIVE if selected else CARD,
-                     fg=BG if primary else ACCENT if selected else INK,
+                     fg=BG if primary else INK,
                      activebackground=ACCENT_PRESSED if primary else CARD_PRESSED,
                      activeforeground=BG if primary else INK, disabledforeground=DISABLED_INK,
                      cursor="hand2", highlightthickness=1, highlightcolor=ACCENT,
                      highlightbackground=CONTROL_EDGE, padx=padx, pady=pady,  # 3:1 unfocused edge
-                     font=("Segoe UI",10,"bold" if primary or selected else "normal"), **kw)
+                     font=("Segoe UI",10,"bold" if primary else "bold underline" if selected else "normal"), **kw)
 
 
 class DesignLab(tk.Frame):
@@ -282,7 +283,7 @@ class DesignLab(tk.Frame):
         self.steps = tk.Frame(rail, bg=BG)
         self.steps.pack(in_=rail_top, side="left")
         self.context = tk.Menubutton(rail, text="Tools  ▾", bg=CARD, fg=INK, takefocus=1,
-                                     activebackground=ACTIVE, activeforeground=ACCENT, padx=10, pady=5)
+                                     activebackground=ACTIVE, activeforeground=INK, padx=10, pady=5)
         self.context.pack(in_=self.rail_actions, side="right")
         self.tools_menu = tk.Menu(self.context, tearoff=False)
         self.context.configure(menu=self.tools_menu)
@@ -537,7 +538,7 @@ class DesignLab(tk.Frame):
             if reason:
                 return self.yard_hint(f"{reason}   /   bay {bay[0]+1}, {bay[1]+1}", WARN)
 
-    def yard_hint(self, text, colour=ACCENT):
+    def yard_hint(self, text, colour=INK):
         label = self.canvas.create_text(self.canvas.winfo_width()//2, 38, anchor="n", fill=colour, text=text,
                                         font=("Segoe UI", 9, "bold"), tags="yard_hint")
         a, b, c, d = self.canvas.bbox(label)
@@ -854,7 +855,7 @@ class DesignLab(tk.Frame):
         if self.brush.get().startswith(CONNECT):
             self.active_group = "Connectors"
         self.active_brush = label(self.brush_bar, brush_caption(self.brush.get()), size=9, bold=True,
-                                  color=ACCENT, wraplength=210, justify="left")
+                                  color=INK, wraplength=210, justify="left")
         self.active_brush.pack(fill="x", pady=(0,4))
         pins = [b for b in self.shell.pins.get(self.step, ())
                 if any(b in kinds for groups in rows for _, kinds in groups)]
@@ -953,7 +954,7 @@ class DesignLab(tk.Frame):
         current = self.brush.get().removeprefix(study_equipment.BRUSH_PREFIX)
         self.equip_piece.set(next((s for s, pid in self.equip_choices.items() if pid == current), ""))
         button(row, "Browse equipment…", self.open_equipment, pady=4).pack(fill="x", pady=3)
-        label(row, "", textvariable=self.equip_piece, size=9, color=ACCENT,
+        label(row, "", textvariable=self.equip_piece, size=9, color=INK,
               wraplength=195, justify="left").pack(fill="x")
         self.turn_next = button(row, f"Rotate next piece · {self.equip_turn * 90}°",
                                 self.turn_next_equipment, pady=3)
@@ -1757,8 +1758,8 @@ class DesignLab(tk.Frame):
         self.plan.door_face = None
         self.brush.set(kind)
         for key,item in self.palette_buttons.items():
-            item.configure(bg=ACTIVE if key==kind else CARD,fg=ACCENT if key==kind else INK,
-                           font=("Segoe UI",10,"bold" if key==kind else "normal"))
+            item.configure(bg=ACTIVE if key==kind else CARD,fg=INK,
+                           font=("Segoe UI",10,"bold underline" if key==kind else "normal"))
         if not kind.startswith(study_equipment.BRUSH_PREFIX) and hasattr(self, "equip_piece"):
             self.equip_piece.set("")
         active = getattr(self, "active_brush", None)
@@ -1844,7 +1845,7 @@ class DesignLab(tk.Frame):
             self.host = self.panel
             return
         self.light_list = tk.Listbox(self.host, height=min(6,len(lights)), activestyle="none",
-                                     bg=ACTIVE, fg=INK, selectbackground=ACCENT, selectforeground=BG,
+                                     bg=ACTIVE, fg=INK, selectbackground=INK, selectforeground=BG,
                                      highlightthickness=0, relief="flat", exportselection=False)
         for row in lights:
             self.light_list.insert("end", self.light_label(row))
@@ -1881,8 +1882,10 @@ class DesignLab(tk.Frame):
         row.pack(fill="x", pady=4)
         label(row, "Colour").pack(side="left")
         self.light_widgets = {}
-        chip = self.light_widgets["chip"] = tk.Button(row, text=colour, bg=colour, fg=BG, relief="flat", width=9,
-                                                      command=self.choose_light_colour, cursor="hand2")
+        chip = self.light_widgets["chip"] = tk.Button(row, text=colour, bg=colour, fg=ink_on(colour),
+                                                      activebackground=colour, activeforeground=ink_on(colour),
+                                                      relief="flat", width=9, command=self.choose_light_colour,
+                                                      cursor="hand2")
         chip.pack(side="right")
         bind_aps_tooltip(chip, "studio_light_colour")
         swatches = tk.Frame(self.light_editor, bg=CARD)
@@ -2056,7 +2059,8 @@ class DesignLab(tk.Frame):
             return
         row = self.draft.lights[self.light_sel]
         if slot == 3:
-            w["chip"].configure(text=row[3], bg=row[3])
+            w["chip"].configure(text=row[3], bg=row[3], fg=ink_on(row[3]), activebackground=row[3],
+                                activeforeground=ink_on(row[3]))
         if slot == 4:
             w["pulse"].configure(state="disabled" if row[4] == "Steady" else "normal")
         if slot == 9 and "arc" in w:
@@ -2437,7 +2441,7 @@ class DesignLab(tk.Frame):
         mode = self.shell.effective_center()
         for name, item in self.center_buttons.items():
             item.configure(bg=ACTIVE if name == self.shell.center_mode else CARD,
-                           fg=ACCENT if name == self.shell.center_mode else INK)
+                           fg=INK, font=("Segoe UI",10,"bold underline" if name == self.shell.center_mode else "normal"))
         split = (self.on_plan() or (self.kind == "Building" and self.step == "Materials")) and not self.compare.get() and mode != "Draft only"
         if not split:
             self.plan.place_forget()
@@ -2633,7 +2637,7 @@ class DesignLab(tk.Frame):
                 if view is not None:
                     across, deep = view.extent_m()
                     caption += f"   /   {across} m across × {deep} m deep"
-            self.canvas.create_text(w*i+14,18,anchor="w",fill=ACCENT,font=("Segoe UI",9,"bold"),
+            self.canvas.create_text(w*i+14,18,anchor="w",fill=INK,font=("Segoe UI",9,"bold"),
                                     text=("DRAFT" if i==len(images)-1 else "PINNED") + caption)
         self.draw_badge()
 
@@ -2643,7 +2647,7 @@ class DesignLab(tk.Frame):
         for x, y in self.shell.selected_cells():
             pts = view.outline(x, y, heights.get((x, y), 0))
             flat = [v for px, py in pts for v in (left+px*sx, top+py*sy)]
-            self.canvas.create_polygon(*flat, outline=ACCENT, fill="", width=2, tags="draft_sel")
+            self.canvas.create_polygon(*flat, outline=INK, fill="", width=2, dash=(4, 2), tags="draft_sel")
 
     def draw_badge(self):
         """Updating or failed state over the last valid render; nothing when current."""
@@ -2781,7 +2785,7 @@ class DesignLab(tk.Frame):
             label(box,kind,size=16,bold=True).pack(fill="x")
             hint = label(box,desc,color=MUTED,wraplength=245,justify="left")
             hint.pack(fill="x",pady=(6,12))
-            button(box,"+  New "+kind.lower(),lambda k=kind:self.new_design(k),primary=True).pack(side="bottom",fill="x")
+            button(box,"+  New "+kind.lower(),lambda k=kind:self.new_design(k),primary=kind=="Building").pack(side="bottom",fill="x")
             if kind=="Building":
                 row = tk.Frame(box,bg=CARD)
                 row.pack(side="bottom",fill="x",pady=(0,6))
@@ -2798,7 +2802,7 @@ class DesignLab(tk.Frame):
             self.game_choice.current(0)
         self.game_choice.pack(side="left")
         self.game_rows = [r for r,_ in choices]
-        copy = button(game,"Copy into a new design",self.import_game_building,primary=True)
+        copy = button(game,"Copy into a new design",self.import_game_building)
         copy.pack(side="left",padx=10)
         bind_aps_tooltip(copy,"studio_game_import")
         bind_aps_tooltip(self.game_choice,"studio_game_import")
@@ -2811,7 +2815,7 @@ class DesignLab(tk.Frame):
             button(header,"Resume "+self.names.get(self.kind,self.kind)[:25],self.editor,selected=True).pack(side="right",padx=8)
 
     def _status_colour(self, status):
-        return {"draft": MUTED, "exported": INK, "published": ACCENT, "out of date": WARN}.get(status, MUTED)
+        return {"draft": MUTED, "exported": INK, "published": COLOR_PASS, "out of date": WARN}.get(status, MUTED)
 
     def _set_search(self, query):
         self._design_query = (query or "").strip()
@@ -2860,7 +2864,7 @@ class DesignLab(tk.Frame):
         name = record["name"]
         row = tk.Frame(parent,bg=CARD,padx=12,pady=6)
         row.pack(fill="x",pady=(0,2))
-        label(row,kind,width=11,color=ACCENT,bold=True).pack(side="left")
+        label(row,kind,width=11,color=MUTED,bold=True).pack(side="left")
         button(row,"Edit",lambda p=path,n=name:self.load_path(p,n)).pack(side="right")
         button(row,"Folder",lambda p=path:os.startfile(p.parent)).pack(side="right")
         if (path.parent/"exports").is_dir():
@@ -2885,7 +2889,7 @@ class DesignLab(tk.Frame):
             rev = tk.Frame(parent,bg=ACTIVE,padx=12,pady=3)
             rev.pack(fill="x",pady=(0,2),padx=(22,0))
             label(rev,f"{package['package_id']}  ·  revision {package['revision']}  ·  {package['profile']}",
-                  color=ACCENT).pack(side="left")
+                  color=INK).pack(side="left")
             button(rev,"Recall…",lambda p=package: self.recall_command(p)).pack(side="right",padx=4)
             button(rev,"Withdraw…",lambda p=package: self.withdraw_command(p)).pack(side="right")
 
@@ -2906,7 +2910,7 @@ class DesignLab(tk.Frame):
         for row in rows:
             line = tk.Frame(box,bg=ACTIVE,padx=8,pady=6)
             line.pack(fill="x",pady=(0,4))
-            label(line,f"{plain_id(row['kind'])}  ·  {REQUEST_WORDS.get(row['status'], plain_id(row['status']))}",color=ACCENT,bold=True).pack(side="left")
+            label(line,f"{plain_id(row['kind'])}  ·  {REQUEST_WORDS.get(row['status'], plain_id(row['status']))}",color=INK,bold=True).pack(side="left")
             label(line,row["title"],size=11).pack(side="left",padx=10)
             if row.get("claimed_by"):
                 label(line,row["claimed_by"],color=MUTED).pack(side="left")

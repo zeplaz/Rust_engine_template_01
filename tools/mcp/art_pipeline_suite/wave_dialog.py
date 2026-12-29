@@ -28,7 +28,7 @@ class Compass(tk.Frame):
         for d in range(0, 360, 45):
             x, y = math.cos(math.radians(d)), math.sin(math.radians(d))
             self.dial.create_line(37+x*26, 37+y*26, 37+x*31, 37+y*31, fill=ui.MUTED)
-        self.arrow = self.dial.create_line(37, 37, 63, 37, fill=ui.ACCENT, width=3,
+        self.arrow = self.dial.create_line(37, 37, 63, 37, fill=ui.INK, width=3,
                                            arrow="both" if axis else "last")
         self.dial.create_oval(34, 34, 40, 40, fill=ui.INK, outline="")
         self.readout = ui.label(self, "", bold=True)
@@ -114,7 +114,7 @@ class WaveDialog(tk.Toplevel):
             tabs.add(tab, text=name)
             for key, title, low, high in fields:
                 slider = tk.Scale(tab, from_=low, to=high, orient="horizontal", label=title,
-                                  bg=ui.BG, fg=ui.INK, troughcolor=ui.CARD, activebackground=ui.ACCENT,
+                                  bg=ui.BG, fg=ui.INK, troughcolor=ui.CARD, activebackground=ui.MUTED,
                                   highlightthickness=0)
                 slider.set(getattr(self.settings, key) if key != "highlight" else self.settings.contrast)
                 slider.pack(fill="x")
@@ -122,7 +122,7 @@ class WaveDialog(tk.Toplevel):
                 self.sliders[key] = slider
         ui.button(panel, "Recover faint long curves", self.recover, pady=3).pack(fill="x")
         label("Retracing resets exclusions. Changing thickness keeps them.", color=ui.MUTED, size=9)
-        self.count = label("Reading marks…", color=ui.ACCENT, bold=True)
+        self.count = label("Reading marks…", color=ui.INK, bold=True)
         self.enabled = {}
         checks = tk.Frame(panel, bg=ui.BG)
         checks.pack(fill="x")

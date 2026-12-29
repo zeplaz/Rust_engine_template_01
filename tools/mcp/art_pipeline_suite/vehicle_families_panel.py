@@ -10,6 +10,8 @@ Headless helpers (no Tk) own every decision the panel shows; the Tk class only r
 
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 import re
 import tkinter as tk
@@ -281,6 +283,10 @@ def grammar_expected_spread(grammar: dict[str, Any] | None) -> float | None:
     return round(grammar["length_m"] / grammar["width_m"], 2)
 
 
+# Sheet size, alpha flag and cell boxes, by the sheet's content and grid: unchanged sheets are read once.
+_SHEET_CELLS: dict[tuple, tuple] = {}
+
+
 def vehicle_massing_qc(
     family_spec: dict[str, Any],
     *,
@@ -313,10 +319,21 @@ def vehicle_massing_qc(
             status = "fail"
             sheets.append(rec)
             continue
-        with Image.open(p) as im:
-            rec["size_ok"] = im.size == want
-            rec["rgba"] = im.mode == "RGBA"
-            alpha = im.convert("RGBA").getchannel("A")
+        raw = p.read_bytes()
+        key = (hashlib.sha256(raw).digest(), cols, rows_, tile)
+        if key not in _SHEET_CELLS:
+            with Image.open(io.BytesIO(raw)) as im:
+                alpha = im.convert("RGBA").getchannel("A")
+                cells = []
+                for cell in range(cols * rows_):
+                    x, y = (cell % cols) * tile, (cell // cols) * tile
+                    cells.append(alpha.crop((x, y, x + tile, y + tile)).getbbox())
+                if len(_SHEET_CELLS) > 256:
+                    _SHEET_CELLS.clear()
+                _SHEET_CELLS[key] = (im.size, im.mode == "RGBA", cells)
+        size, rgba, cells = _SHEET_CELLS[key]
+        rec["size_ok"] = size == want
+        rec["rgba"] = rgba
         if not rec["size_ok"]:
             issues.append(f"{sh['variant']}: sheet size does not match the {cols}×{rows_} grid")
             status = "fail"
@@ -327,9 +344,7 @@ def vehicle_massing_qc(
         filled_unused: list[int] = []
         bboxes: dict[int, tuple[int, int]] = {}
         facing = 0
-        for cell in range(cols * rows_):
-            x, y = (cell % cols) * tile, (cell // cols) * tile
-            bb = alpha.crop((x, y, x + tile, y + tile)).getbbox()
+        for cell, bb in enumerate(cells):
             if cell in unused:
                 if bb is not None:
                     filled_unused.append(cell)

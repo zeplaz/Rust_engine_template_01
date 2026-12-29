@@ -121,7 +121,7 @@ class LayerList(tk.Frame):
         style.configure("Layers.Treeview.Heading", background=ui.ACTIVE, foreground=ui.INK)
         style.configure("Layers.Treeview", background=ui.CARD, fieldbackground=ui.CARD, foreground=ui.INK,
                         rowheight=line + 6, borderwidth=0, font=("Segoe UI", 10))
-        style.map("Layers.Treeview", background=[("selected", ui.ACCENT)], foreground=[("selected", ui.BG)])
+        style.map("Layers.Treeview", background=[("selected", ui.INK)], foreground=[("selected", ui.BG)])
 
         self.status = ui.label(self, "", size=9, color=ui.MUTED, justify="left", wraplength=width + 130)
         self.status.pack(side="bottom", fill="x")

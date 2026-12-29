@@ -38,7 +38,7 @@ def status_atom(
         "fail": aps_theme.COLOR_FAIL,
         "warn": aps_theme.COLOR_WARN,
         "pending": aps_theme.COLOR_MUTED,
-        "working": aps_theme.COLOR_ACCENT,
+        "working": aps_theme.COLOR_TEXT_BODY,
     }
     bg = {
         "pass": aps_theme.COLOR_PASS_BG,
@@ -75,7 +75,7 @@ def power_tier_atom(
         "light": aps_theme.COLOR_MUTED,
         "medium": aps_theme.COLOR_WARN,
         "heavy": aps_theme.COLOR_FAIL,
-        "grid": aps_theme.COLOR_ACCENT,
+        "grid": aps_theme.COLOR_PASS,
     }
     bg = {
         "light": aps_theme.COLOR_INPUT_BG,

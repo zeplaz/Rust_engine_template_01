@@ -551,8 +551,8 @@ class Handles:
                 words(out[0], out[1], f"{deg:g}°")
             x, y = points["rest"]
             r = 7 if self.picked == "rest" else 5
-            mark(canvas.create_line, cx, cy, x, y, fill=ui.ACCENT, width=2)
-            mark(canvas.create_oval, x - r, y - r, x + r, y + r, fill=ui.ACCENT, outline=ui.BG, name="rest")
+            mark(canvas.create_line, cx, cy, x, y, fill=ui.INK, width=2)
+            mark(canvas.create_oval, x - r, y - r, x + r, y + r, fill=ui.INK, outline=ui.BG, name="rest")
         for name in AXES:
             if name not in points:
                 continue

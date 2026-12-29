@@ -51,7 +51,7 @@ class Picture:
     def init_picture(self):
         self.main_photos, self.angle_photos, self.part_at, self.part_names = [], [], None, []
         self.preview, self.frame, self._reach, self.posing = None, None, (None, None), False
-        self.drawn_size, self._draw_job, self._strip_job = None, None, None
+        self.drawn_size, self._draw_job, self._strip_job, self._shown = None, None, None, None
 
     @property
     def photos(self) -> list:
@@ -72,11 +72,13 @@ class Picture:
         state = STATES[self.state.get()]
         moving = {row.ref.name: row.key for row in self.tree_rows.values() if row.ref.kind == "moving"}
         counts, out = {}, []
+        boxes = {name: [i for i, n in enumerate(faces) for _ in range(n)]
+                 for name, faces in vd.implement_faces(data, state).items()}
         for corners, normal, colour, part in ps.posed_mesh(data, state, self.pose_values()):
             if part.startswith(vd.IMPLEMENT):
                 name = part[len(vd.IMPLEMENT):]
                 at = counts[name] = counts.get(name, -1) + 1
-                key = f"{moving.get(name)}/box{at // 6}"  # six faces to a box, in order
+                key = f"{moving.get(name)}/box{boxes[name][at]}"  # each box's faces come in order
             elif part in ("cargo", "lights"):
                 key = None
                 host = "part:bed_or_hull" if part == "cargo" and data.get("bed_or_hull") else "part:chassis"
@@ -117,6 +119,7 @@ class Picture:
             self.after_cancel(self._strip_job)
             self._strip_job = None
         self.canvas.delete("all")
+        self._shown = None
         wide, tall = self.canvas.winfo_width(), self.canvas.winfo_height()
         if wide <= 1:
             if self.winfo_toplevel().winfo_ismapped():  # Not laid out yet; <Configure> draws it.
@@ -133,14 +136,24 @@ class Picture:
             self.draw_shape(strip)
         if strip:
             self.mark_facing()
-        elif self.view.get() == "3D shape" and self.angles.winfo_ismapped():
-            self._strip_job = self.after(60, self.draw)
+        elif self.view.get() == "3D shape" and self.angles.winfo_ismapped() and self._shown:
+            self._strip_job = self.after(150, self.draw_strip)
+
+    def draw_strip(self):
+        """Only the eight angles, from the shape the main picture already shows."""
+        self._strip_job = None
+        if not self._shown:
+            return
+        self.angles.delete("all")
+        self.angle_photos = []
+        self.draw_angles(*self._shown)
+        self.mark_facing()
 
     def mark_facing(self):
         self.angles.delete("facing")
         cell = max(1, self.angles.winfo_width()) / 8
         self.angles.create_rectangle(self.facing * cell + 2, 2, (self.facing + 1) * cell - 2,
-                                     self.angles.winfo_height() - 3, outline=self.ui.ACCENT, width=2, tags="facing")
+                                     self.angles.winfo_height() - 3, outline=self.ui.INK, width=2, tags="facing")
 
     def _image(self, canvas, pixels, x, y):
         photos = self.main_photos if canvas is self.canvas else self.angle_photos
@@ -184,6 +197,7 @@ class Picture:
         self.canvas.create_text(16, tall - 18, text="1 m", anchor="sw", fill=self.ui.INK, font=("Segoe UI", 9))
         self.draw_pivot(scale, origin)
         self.handles.show(self.handle_target(), self.facing, scale, origin)
+        self._shown = (data, quads)
         if strip:
             self.draw_angles(data, quads)
         hit = " The gun is inside the hull in this pose." if data.get("barrel") and vd.gun_in_hull(
@@ -213,7 +227,7 @@ class Picture:
             step = np.diff(mask.astype(np.int8), axis=axis) != 0
             edge[(slice(1, None), slice(None)) if axis == 0 else (slice(None), slice(1, None))] |= step
             edge[(slice(None, -1), slice(None)) if axis == 0 else (slice(None), slice(None, -1))] |= step
-        pixels[edge & mask] = (112, 224, 195, 255)
+        pixels[edge & mask] = (237, 243, 252, 255)
 
     def draw_pivot(self, scale, origin):
         """A cross where the picked turret or gun turns."""

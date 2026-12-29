@@ -27,6 +27,13 @@ def test_unmeasured_variant_cannot_report_bay_parity(tmp_path):
     assert bay["status"] == gt.NOT_IN_DUMP and "no committed placement" in bay["detail"]
 
 
+def test_a_studio_plot_stocks_the_feed_a_plant_burns():
+    assert gt.plot_stock("industrial_fuel_refinery") == {"Oil": gt.PLOT_STOCK_AMOUNT}
+    assert gt.plot_stock("new_building") == {}
+    assert "Labour" not in gt.plot_stock("utilities_coal_plant")
+    assert gt.plot_stock("utilities_coal_plant")["Coal"] == gt.PLOT_STOCK_AMOUNT
+
+
 def test_engine_constants_match_the_rust():
     massing = (repo_root()/"src/construction/voxel_massing.rs").read_text(encoding="utf-8")
     assert re.search(rf"MASSING_FLOORS_MAX: u8 = {gt.MASSING_FLOORS_MAX};", massing)

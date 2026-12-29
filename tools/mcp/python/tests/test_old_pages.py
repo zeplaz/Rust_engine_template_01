@@ -111,20 +111,18 @@ def test_no_lod0_batch_on_either_tile_page(aps_app):
 TEXT_ON = ("COLOR_PANEL_BG", "COLOR_INPUT_BG", "COLOR_CARD_BG")
 
 
-def test_old_pages_use_the_studio_colours_and_pass_the_audit_in_both_themes():
+def test_old_pages_use_the_studio_colours_and_pass_the_audit():
     from art_pipeline_suite import design_lab as d
 
-    dark = aps_theme._DARK_TOKENS
+    dark = aps_theme.TOKENS
     assert [dark[f"COLOR_{n}"] for n in ("PANEL_BG", "CARD_BG", "TEXT_BODY", "MUTED", "ACCENT", "WARN")] == [
         d.BG, d.CARD, d.INK, d.MUTED, d.ACCENT, d.WARN]
-    assert aps_theme._LIGHT_TOKENS["COLOR_PANEL_BG"] == "#f6f7f9"  # light stays
     pairs = [(fg, bg) for bg in TEXT_ON for fg in
              ("COLOR_TEXT_BODY", "COLOR_TEXT_SUBTLE", "COLOR_TEXT_HINT", "COLOR_MUTED", "COLOR_ACCENT",
               "COLOR_WARN", "COLOR_PASS", "COLOR_FAIL", "COLOR_LANE_LANDSCAPE", "COLOR_LANE_VEHICLE")]
     pairs += [("COLOR_TEXT_BODY", "COLOR_SELECT_BG"), ("COLOR_TEXT_BODY", "COLOR_SELECT_ACTIVE")]
-    for tokens in (dark, aps_theme._LIGHT_TOKENS):
-        assert contrast_audit(tokens, text_pairs=pairs,
-                              boundary_pairs=[("COLOR_ACCENT", "COLOR_PANEL_BG")]) == []
+    assert contrast_audit(dark, text_pairs=pairs,
+                          boundary_pairs=[("COLOR_ACCENT", "COLOR_PANEL_BG")]) == []
 
 
 # ------------------------------------------------------------------ C2
@@ -201,9 +199,8 @@ def test_old_page_drawings_use_tokens_and_grid_cells_stay_readable():
     folder = Path(footprint_canvas.__file__).parent
     for name in ("footprint_canvas", "atlas_preview_panel", "landscape_grammar_panel", "catalog"):
         assert not re.findall(r"""["']#[0-9a-fA-F]{3,6}["']""", (folder / f"{name}.py").read_text(encoding="utf-8")), name
-    for tokens in (aps_theme._DARK_TOKENS, aps_theme._LIGHT_TOKENS):
-        pairs = [("COLOR_CELL_INK", f"COLOR_CELL_{n}") for n in ("WALL", "DOOR", "CORNER", "ROOF", "YARD")]
-        assert contrast_audit(tokens, text_pairs=pairs, boundary_pairs=[]) == []
+    pairs = [("COLOR_CELL_INK", f"COLOR_CELL_{n}") for n in ("WALL", "DOOR", "CORNER", "ROOF", "YARD")]
+    assert contrast_audit(aps_theme.TOKENS, text_pairs=pairs, boundary_pairs=[]) == []
 
 
 def key(widget, sequence):

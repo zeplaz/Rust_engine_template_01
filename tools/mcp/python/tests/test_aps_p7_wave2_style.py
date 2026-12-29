@@ -110,13 +110,9 @@ def test_pipeline_pills_use_theme_backgrounds() -> None:
     import art_pipeline_suite.aps_theme as theme
     from art_pipeline_suite.pipeline_pills import pill_bg_map
 
-    theme.apply_theme("light")
     bg = pill_bg_map()
-    assert bg["valid"] == theme.COLOR_PASS_BG
-    assert bg["saved_qc_not_run"] == theme.COLOR_WARN_BG
-    theme.apply_theme("dark")
-    bg_dark = pill_bg_map()
-    assert bg_dark["valid"] == theme._DARK_TOKENS["COLOR_PASS_BG"]
+    assert bg["valid"] == theme.TOKENS["COLOR_PASS_BG"]
+    assert bg["saved_qc_not_run"] == theme.TOKENS["COLOR_WARN_BG"]
 
 
 def test_no_raw_hex_in_chrome_panels_except_allowlist() -> None:
@@ -201,24 +197,11 @@ def test_scrollable_uses_attach_wheel_area_not_recursive_bind() -> None:
     assert "_bind_wheel_recursive" not in text
 
 
-def test_dark_theme_is_default_and_applies_tokens() -> None:
-    import os
-
+def test_dark_theme_is_the_only_look() -> None:
     import art_pipeline_suite.aps_theme as theme
 
-    prev = os.environ.pop("APS_THEME", None)
-    try:
-        theme.apply_theme("dark")
-        assert theme.theme_mode() == "dark"
-        assert theme.COLOR_PANEL_BG == theme._DARK_TOKENS["COLOR_PANEL_BG"]
-        theme.apply_theme("light")
-        assert theme.COLOR_PANEL_BG == theme._LIGHT_TOKENS["COLOR_PANEL_BG"]
-        os.environ.pop("APS_THEME", None)
-        assert theme.load_theme_mode() in ("light", "dark")
-    finally:
-        if prev is not None:
-            os.environ["APS_THEME"] = prev
-        theme.apply_theme("light")
+    assert theme.apply_theme("light") == "dark"
+    assert theme.COLOR_PANEL_BG == "#111722"
 
 
 def test_assembly_generate_defaults_to_grammar_path() -> None:
@@ -232,9 +215,7 @@ def test_assembly_generate_defaults_to_grammar_path() -> None:
 def test_dark_theme_sets_readable_tk_defaults() -> None:
     import art_pipeline_suite.aps_theme as theme
 
-    theme.apply_theme("dark")
-    assert theme.COLOR_TEXT_BODY == theme._DARK_TOKENS["COLOR_TEXT_BODY"]
-    assert theme.COLOR_INPUT_BG == theme._DARK_TOKENS["COLOR_INPUT_BG"]
+    assert theme.COLOR_TEXT_BODY == theme.TOKENS["COLOR_TEXT_BODY"]
+    assert theme.COLOR_INPUT_BG == theme.TOKENS["COLOR_INPUT_BG"]
     # Body text must be light on dark surfaces (not legacy #333).
     assert theme.COLOR_TEXT_BODY.startswith("#e") or int(theme.COLOR_TEXT_BODY[1:3], 16) > 0xC0
-    theme.apply_theme("light")

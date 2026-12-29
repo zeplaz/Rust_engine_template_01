@@ -1,7 +1,7 @@
 """STU-FLOW: each tab walked through its real controls, counting steps and timing against the plan's table.
 
 A step is one click or one key press on a named control; typing a value and confirming it is one step.
-Time limits are loose so a busy computer does not fail the run; the measured values are printed (``-s``).
+Time limits leave headroom for a busy computer; the measured values are printed (``-s``).
 Everything written goes to temporary folders. Nothing is published into the repository.
 """
 
@@ -33,8 +33,8 @@ from test_vehicle_editor import roles, show  # noqa: F401
 tk = pytest.importorskip("tkinter")
 from tkinter import messagebox, ttk  # noqa: E402
 
-# Seconds. The plan asks 0.3 for a tab and 0.1 for an edit; the limits only catch something badly wrong.
-OPEN_GOAL, EDIT_GOAL, OPEN_LIMIT, EDIT_LIMIT = 0.3, 0.1, 6.0, 4.0
+# Seconds. The plan asks 0.3 for a tab and 0.1 for an edit; the limits fail a page that has slowed down.
+OPEN_GOAL, EDIT_GOAL, OPEN_LIMIT, EDIT_LIMIT = 0.3, 0.1, 1.0, 0.5
 TABS = ("Library", "Equipment kits", "Materials", "Vehicles", "Street lamps")
 
 
@@ -271,3 +271,76 @@ def test_review_new_art(lab, garage, roles, game, private_designs, monkeypatch):
     pump(window)
     assert files(vs.staging(), game) == before
     window.destroy()
+
+
+# The page standard's lines (plan_studio_editors_v1.md "Every Studio page").
+STANDARD = ("Header", "Next action", "Other actions", "State", "Preview", "Undo", "Words", "Reach", "Size",
+            "Look", "Speed")
+
+
+def shown_buttons(lab):
+    return [w for w in walk(lab) if isinstance(w, (tk.Button, ttk.Button)) and w.winfo_ismapped()]
+
+
+def checklist(lab, tab, opened):
+    """One result per line of the page standard. What only a person can judge says "operator"."""
+    from art_pipeline_suite import design_lab as ui
+    from test_studio_contrast import audit, stray_accent
+
+    buttons = shown_buttons(lab)
+    names = [str(b.cget("text")) for b in buttons]
+    lit = [str(b.cget("text")) for b in buttons if isinstance(b, tk.Button) and b.cget("bg") == ui.ACCENT]
+    unreachable = [str(b.cget("text")) for b in buttons if str(b.cget("takefocus")) == "0"]
+    clipped = [str(b.cget("text")) for b in buttons
+               if b.winfo_rootx() + b.winfo_width() > lab.winfo_rootx() + lab.winfo_width() + 1]
+    found: dict = {}
+    audit(lab, tab, found)
+    stray = stray_accent(lab)
+    return {
+        "Header": "ok" if lab.back_nav.winfo_ismapped() else "no Back",
+        "Next action": "ok" if len(lit) <= 1 else f"{len(lit)} highlighted: {', '.join(lit)}",
+        "Other actions": "operator",
+        "State": "operator",
+        "Preview": "operator",
+        "Undo": "ok" if any(n.startswith("Undo") for n in names) else "no Undo shown",
+        "Words": "operator",
+        "Reach": "ok" if not unreachable else f"not by keyboard: {', '.join(unreachable)}",
+        "Size": "ok" if not clipped else f"clipped: {', '.join(clipped)}",
+        "Look": "ok" if not found and not stray else f"low contrast {found}, stray accent {stray}",
+        "Speed": f"{opened:.2f} s" + ("" if opened <= OPEN_GOAL else " NOT MET"),
+    }
+
+
+def test_each_tab_has_a_page_standard_checklist(private_designs):
+    from art_pipeline_suite.aps_theme import init_aps_ttk
+    from art_pipeline_suite.design_lab import DesignLab
+
+    top = tk.Tk()
+    init_aps_ttk(top)  # As the Studio window does before the lab is built.
+    errors: list = []
+    top.report_callback_exception = lambda typ, value, tb: errors.append(value)
+    lab = DesignLab(top)
+    lab.pack(fill="both", expand=True)
+    lab.errors = errors
+    table = {}
+    try:
+        show(lab)
+        settle(lab)
+        for tab in TABS:
+            start = time.perf_counter()
+            lab.navigation[tab].invoke()
+            lab.update()
+            opened = time.perf_counter() - start
+            settle(lab)
+            table[tab] = checklist(lab, tab, opened)
+            assert tuple(table[tab]) == STANDARD
+            assert table[tab]["Look"] == "ok", (tab, table[tab]["Look"])
+            for line in ("Header", "Next action", "Reach"):
+                assert table[tab][line] == "ok", (tab, line, table[tab][line])
+        assert not errors, errors
+    finally:
+        settle(lab)
+        top.destroy()
+    print("\nPAGE STANDARD")
+    for tab, row in table.items():
+        print(f"{tab}: " + " | ".join(f"{line}: {result}" for line, result in row.items()))

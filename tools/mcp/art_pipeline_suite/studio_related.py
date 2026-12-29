@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from rust_engine_mcp import kit_document, studio_projects, study_equipment, vehicle_document
+from rust_engine_mcp import kit_document, studio_projects, study_equipment, vehicle_document, vehicle_roles
 from rust_engine_mcp.study_instances import id_at
 
 from . import studio_links
@@ -16,16 +16,18 @@ from .studio_shell import open_popup
 
 MAX_ROWS = 16
 NOTHING = "Nothing linked to what is open"
+ARROW = "  →"
+# The jobs that carry goods to and from buildings (truck_view.rs truck_role).
+FREIGHT = ("cargo_light", "cargo_heavy", "cargo_tanker")
 
 
 def open_links(lab):
     """The pop-up under the header's Links button."""
     found = links(lab)
+    rows = [(text + ARROW, action, False) for text, action in found[:MAX_ROWS]]
     if len(found) > MAX_ROWS:
-        more = len(found) - MAX_ROWS
-        found = [*found[:MAX_ROWS], (f"{more} more. Use search (Ctrl+F) to reach them.", lambda: None)]
-    rows = [(text, action, False) for text, action in found] or [(NOTHING, lambda: None, False)]
-    return open_popup(lab.links_button, rows)
+        rows.append((f"{len(found) - MAX_ROWS} more. Use search (Ctrl+F) to reach them.", lambda: None, False))
+    return open_popup(lab.links_button, rows or [(NOTHING, lambda: None, False)])
 
 
 def links(lab):
@@ -207,6 +209,7 @@ def _create_page(lab):
     study, names = lab.draft, _material_ids(lab)
     if study.catalog_id and lab.step == GAME:
         yield _open(lab, f"Open role {study.catalog_id}", "role", study.catalog_id)
+        yield from _freight_links(lab)
     piece = _piece_in_hand(lab)
     if piece is not None:
         x, y, pid = piece[:3]
@@ -219,13 +222,43 @@ def _create_page(lab):
         yield from _open_material(lab, names, finish.surface.material, "a local wall")
 
 
+def _vehicle_role_link(lab, roles, role):
+    family = roles.family(role)
+    if family in vehicle_document.families():
+        yield _open(lab, f"Open vehicle role {vehicle_roles.role_label(role)}  ·  {_vehicle_name(family)}",
+                    "vehicle_role", role)
+
+
+def _freight_links(lab):
+    roles = studio_links.vehicle_roles_of(lab)
+    for role in FREIGHT:
+        if roles is not None and role in roles.roles:
+            yield from _vehicle_role_link(lab, roles, role)
+
+
 def _vehicle_page(lab):
-    doc = getattr(lab.vehicle_page, "doc", None)
+    page = lab.vehicle_page
+    doc = getattr(page, "doc", None)
     if doc is None:
         return
     names = _material_ids(lab)
     for slot, material in doc.value.get("material_links", {}).items():
         yield from _open_material(lab, names, material, f"{vehicle_document.label(slot)} colour")
+    roles = page.role_doc
+    if roles is None:
+        return
+    if page.view.get() == "Role" and page.role_panel is not None:
+        role = page.role_panel.role
+        if role is None:
+            return
+        holder = roles.family(role)
+        if holder != page.family:
+            yield from _vehicle_role_link(lab, roles, role)
+        if role in FREIGHT and lab.drafts["Building"].catalog_id:
+            yield "Show the open design that freight serves", lambda: _to_plan(lab)
+        return
+    for role in roles.held_by(page.family):
+        yield from _vehicle_role_link(lab, roles, role)
 
 
 def _catalog_page(lab):
@@ -242,6 +275,8 @@ def _catalog_page(lab):
             studio_links.travel(lab, "role", rid, show)
 
         yield "Back to role step", back
+    if rid:
+        yield from _freight_links(lab)
 
 
 _PAGES = {"Create": _create_page, "Equipment kits": _kit_page, "Materials": _materials_page,

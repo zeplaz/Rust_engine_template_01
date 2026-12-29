@@ -145,7 +145,7 @@ class FieldPage(tk.Frame):
     def _heading(self, text, note=""):
         def make():
             ui = self.ui
-            made = [ui.label(self.fields, text, size=11, bold=True, color=ui.ACCENT)]
+            made = [ui.label(self.fields, text, size=11, bold=True, color=ui.INK)]
             made[0].pack(fill="x", pady=(8, 2))
             if note:
                 made.append(ui.label(self.fields, note, size=9, color=ui.MUTED, justify="left", wraplength=270))

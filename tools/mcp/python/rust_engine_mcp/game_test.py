@@ -31,6 +31,24 @@ from . import studio_promote
 from . import study_equipment
 from . import study_export_extent
 
+# Labour and grid power are not stores a plot can hand a plant. Everything else a catalog
+# consumes is kept in the copies so a served plant can run and show its smoke, steam and flare.
+_PLOT_STOCK_SKIP = {"Labour", "Electricity"}
+PLOT_STOCK_AMOUNT = 5000.0
+
+
+def plot_stock(catalog_id):
+    """Feedstock kept in each built copy, from the catalog row the plot links."""
+    if not catalog_id:
+        return {}
+    base = str(catalog_id).split(".", 1)[0]
+    path = repo_root() / "assets/configs/buildings" / f"{base}.json"
+    if not path.is_file():
+        return {}
+    row = json.loads(path.read_text(encoding="utf-8"))
+    return {tag: PLOT_STOCK_AMOUNT for tag in row.get("consumes_resources") or [] if tag not in _PLOT_STOCK_SKIP}
+
+
 # Engine limits mirrored from src/construction/voxel_massing.rs (checked by tests).
 MASSING_FLOORS_MAX = 4
 MASSING_MIN_PX_PER_TILE = 24.0
@@ -371,6 +389,9 @@ def prepare(study, name, *, time_of_day_secs=None, light_percent=100, quarter_tu
         plot["time_of_day_secs"] = time_of_day_secs % 86_400
     if strike:
         plot["strike"] = strike
+    stock = plot_stock(linked)
+    if stock:
+        plot["stock"] = stock
     (out/"studio_plot.json").write_text(json.dumps(plot), encoding="utf-8")
     focus = capture_focus(study, quarter_turns, close, tiles=tiles)
     if focus:

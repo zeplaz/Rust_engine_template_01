@@ -28,9 +28,8 @@ def test_contrast_ratio_matches_wcag_reference_values():
     assert contrast_ratio("#123456", "#123456") == 1.0
 
 
-@pytest.mark.parametrize("mode", ["light", "dark"])
-def test_studio_palette_pairs_meet_text_and_boundary_minimums(mode):
-    palette = studio_palette(mode)
+def test_studio_palette_pairs_meet_text_and_boundary_minimums():
+    palette = studio_palette()
     assert contrast_audit(palette) == []
     # The audit really fails a weak pair: disabled ink on the selected fill is not body text.
     assert contrast_audit(palette, text_pairs=(("DISABLED_INK", "ACTIVE"),), boundary_pairs=()) == [

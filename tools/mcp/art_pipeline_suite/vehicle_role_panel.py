@@ -6,7 +6,6 @@ hears back through ``on_changed`` and ``on_publish``.
 from __future__ import annotations
 
 import tkinter as tk
-from types import SimpleNamespace
 from tkinter import messagebox
 
 import numpy as np
@@ -23,16 +22,9 @@ BAY_LENGTH_M, BAY_WIDTH_M = 0.6875 * 16, 0.375 * 16
 RAIL_KINDS = {"train_engine", "train_wagon"}  # They never park in a yard.
 
 
-def panel_palette(mode=None):
-    """Match the active Studio tools, including keyboard focus and selected text."""
-    from . import aps_theme, studio_shell
-    mode = mode or aps_theme.theme_mode()
-    if mode == "dark":
-        return ui
-    tool = studio_shell.tool_colours(mode)
-    return SimpleNamespace(BG=tool["panel"], CARD=tool["bg"], INK=tool["text"],
-                           MUTED="#455669", ACCENT="#005c59", EDGE=tool["edge"],
-                           WARN=tool["warn"], DISABLED_INK="#596776")
+def panel_palette(_mode=None):
+    """Match the Studio tools, including keyboard focus and selected text. A named mode is ignored."""
+    return ui
 
 
 def sprite_factor(data):
@@ -77,8 +69,8 @@ class RolePanel(tk.Frame):
         self.family, self.data, self.fitting = "", None, []
         self.used = ui.label(self, "", color=c.INK, size=12, bold=True)
         self.used.pack(fill="x")
-        ui.label(self, "Roles that fit", color=c.ACCENT, bold=True).pack(fill="x", pady=(6, 2))
-        self.listing = tk.Listbox(self, bg=c.CARD, fg=c.INK, selectbackground=c.ACCENT, selectforeground=c.BG,
+        ui.label(self, "Roles that fit", color=c.INK, bold=True).pack(fill="x", pady=(6, 2))
+        self.listing = tk.Listbox(self, bg=c.CARD, fg=c.INK, selectbackground=c.INK, selectforeground=c.BG,
                                   exportselection=False, highlightthickness=2, highlightbackground=c.CARD,
                                   highlightcolor=c.ACCENT, borderwidth=0, height=4, font=("Segoe UI", 10),
                                   activestyle="none")
@@ -131,6 +123,18 @@ class RolePanel(tk.Frame):
             self.message.configure(text="")
         self.family, self.data = family, data
         self.refresh()
+
+    def pick(self, role: str) -> bool:
+        """Select one role of the list."""
+        if role not in self.fitting:
+            return False
+        at = self.fitting.index(role)
+        self.listing.selection_clear(0, "end")
+        self.listing.selection_set(at)
+        self.listing.activate(at)
+        self.listing.see(at)
+        self.picked()
+        return True
 
     @property
     def role(self) -> str | None:
@@ -227,7 +231,7 @@ class RolePanel(tk.Frame):
             head = canvas.create_text(centre, 4, anchor="n", text=title, fill=c.INK, font=("Segoe UI", 9, "bold"))
             canvas.create_text(centre, max(20, canvas.bbox(head)[3]), anchor="n", fill=c.MUTED, font=("Segoe UI", 9),
                                text=f"{length:.1f} long · {width:.1f} wide · {height:.1f} m high")
-            ink = c.ACCENT if tag == "mine" else c.INK
+            ink = c.INK if tag == "mine" else c.MUTED
             for face in faces:
                 for up, ys in (("side", floor - (face[:, 1] - y0) * scale), ("top", middle + (face[:, 2] - z0) * scale)):
                     xy = np.stack([centre + (face[:, 0] - x0) * scale, ys], 1)

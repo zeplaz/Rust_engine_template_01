@@ -32,7 +32,7 @@ class CopyPopup(Popup):
         say("Role", bold=True).pack(fill="x", pady=(6, 0))
         doc, kind = page.role_doc, page.doc.value.get("kind")
         self.roles = [None] + ([r for r in doc.roles if not vr.refusal(doc.roles[r], kind)] if doc else [])
-        self.listing = tk.Listbox(body, bg=ui.BG, fg=ui.INK, selectbackground=ui.ACCENT, selectforeground=ui.BG,
+        self.listing = tk.Listbox(body, bg=ui.BG, fg=ui.INK, selectbackground=ui.INK, selectforeground=ui.BG,
                                   exportselection=False, highlightthickness=2, highlightcolor=ui.ACCENT,
                                   highlightbackground=ui.ACTIVE, borderwidth=0, activestyle="none",
                                   height=min(6, len(self.roles)), font=("Segoe UI", 10))

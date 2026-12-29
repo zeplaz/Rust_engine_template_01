@@ -63,10 +63,10 @@ class ShapeEditor(tk.Toplevel):
         caption(row(), "", textvariable=self.summary)
         bottom = tk.Frame(self, bg=BG)
         bottom.pack(side="bottom", fill="x", pady=(10, 0))
-        tk.Button(bottom, text="Save & apply", command=self.save, bg=ACCENT, fg=BG,
+        tk.Button(bottom, text="Save & apply", command=self.save, bg=ACCENT, fg=BG, activebackground=ACCENT, activeforeground=BG,
                   font=("Segoe UI", 10, "bold"), relief="flat", padx=12, pady=6).pack(side="right")
         ttk.Button(bottom, text="Cancel", command=self.destroy).pack(side="right", padx=6)
-        tk.Label(bottom, textvariable=self.feedback, bg=BG, fg=ACCENT,
+        tk.Label(bottom, textvariable=self.feedback, bg=BG, fg=INK,
                  wraplength=260, justify="left").pack(side="left")
         tk.Label(self, text="Left click adds a storey. Right click removes one.   •   Arrows move, + / − edit.",
                  fg=MUTED, bg=BG, wraplength=495).pack(side="bottom")
@@ -176,7 +176,8 @@ class ShapeEditor(tk.Toplevel):
                 n = self.cells.get((x, y), 0)
                 fill = f"#1f{68+n*8:02x}{90+n*9:02x}" if n else "#293849"
                 canvas.create_rectangle(i, j, i+p-1, j+p-1, fill=fill,
-                                        outline=ACCENT if self.cursor == (x, y) else BG)
+                                        outline=ACCENT if self.cursor == (x, y) else BG,
+                                        width=3 if self.cursor == (x, y) else 1)
                 if n and p >= 11:
                     canvas.create_text(i+p/2, j+p/2, text=str(n), fill=INK,
                                        font=("Segoe UI", -min(17, p-3)))

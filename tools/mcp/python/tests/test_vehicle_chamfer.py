@@ -39,3 +39,20 @@ def test_studio_refuses_a_bad_chassis_chamfer():
     plain = vd.mesh({**doc.value, "chassis": {**doc.value["chassis"], "chamfers": []}, "schema_version": 1}, "empty")
     drawn = vd.mesh(doc.value, "empty")
     assert len(drawn) == len(plain)
+
+
+def test_chamfered_implement_boxes_are_counted_and_a_chamfered_hull_is_one_shape():
+    data = vd.parse((vd.grammar_dir() / "civ_truck_01.ron").read_text(encoding="utf-8"))
+    row = next(r for r in data["implements"] if r["name"] != "cargo_load")
+    data["schema_version"] = 2
+    part = row["parts"][0]
+    part["chamfers"] = [{"edge": "x+y+", "setback_m": [min(part["size_m"]) / 2] * 2}]
+    counts = vd.implement_faces(data, "empty")[row["name"]]
+    assert counts[0] > 6
+    quads = vd.mesh(data, "empty")
+    assert sum(q[3] == vd.IMPLEMENT + row["name"] for q in quads) == sum(counts)
+    tank = vd.parse((vd.grammar_dir() / "mbt_01.ron").read_text(encoding="utf-8"))
+    before = vd.gun_in_hull(vd.mesh(tank, "empty"))
+    tank["schema_version"] = 2
+    tank["chassis"]["chamfers"] = [{"edge": "x+y+", "setback_m": [0.2, 0.2]}]
+    assert vd.gun_in_hull(vd.mesh(tank, "empty")) == before

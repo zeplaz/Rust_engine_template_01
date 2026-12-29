@@ -18,6 +18,7 @@ from rust_engine_mcp.validators.assembly_grammar_verify import validate_assembly
 from .aps_history import undoable
 from .aps_collapsible import CollapsibleSection
 from .aps_inline_feedback import set_inline_status
+from .aps_theme import ink_on
 from .aps_tooltips import bind_aps_tooltip
 from .assembly_panel_common import MATERIAL_AUTHORITY_COPY, grammar_combo_maps, is_dark_color
 
@@ -93,7 +94,7 @@ class AssemblyPreviewSectionMixin:
         if profile_id:
             head = profile_id.split("_")[0]
             swatch_text = head[:3].upper() if head else profile_id[:3].upper()
-        fg = "#ffffff" if is_dark_color(color) else "#111111"
+        fg = ink_on(color)
         self._material_swatch.configure(bg=color, text=swatch_text, fg=fg)
 
     @undoable

@@ -107,7 +107,7 @@ class GameTestSection:
 
     def colour(self, status):
         u = self.ui
-        return {gt.READS: u["ACCENT"], gt.PARTLY: u["WARN"], gt.ERROR: u["WARN"]}.get(status, u["MUTED"])
+        return {gt.READS: u["INK"], gt.PARTLY: u["WARN"], gt.ERROR: u["WARN"]}.get(status, u["MUTED"])
 
     def row(self, item):
         u = self.ui

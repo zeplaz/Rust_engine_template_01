@@ -15,7 +15,8 @@ from rust_engine_mcp.study_plan import catalog_choices
 
 # Result group of each kind, in list order.
 GROUPS = (("Designs", ("design",)), ("Equipment kits", ("kit", "kit_draft")), ("Materials", ("material",)),
-          ("Vehicles", ("vehicle",)), ("Street lamps", ("lamp",)), ("Building roles", ("role",)))
+          ("Vehicles", ("vehicle",)), ("Vehicle roles", ("vehicle_role",)), ("Street lamps", ("lamp",)),
+          ("Building roles", ("role",)))
 PER_GROUP = 8
 
 
@@ -86,6 +87,17 @@ def _vehicles():
         yield _entry("vehicle", family, ("Vehicle", names(family)), (family,))
 
 
+def _vehicle_roles():
+    from .vehicle_editor import names
+
+    doc, known = vehicle_roles.RoleDocument.open(), set(vehicle_document.families())
+    for role in doc.roles:
+        family = doc.family(role)
+        if family in known:
+            yield _entry("vehicle_role", role, ("Vehicle role", vehicle_roles.role_label(role), names(family)),
+                         (role, family))
+
+
 def _lamps():
     for tier in TIERS:
         for state in STATES:
@@ -98,7 +110,8 @@ def _role_rows():
 
 
 SOURCES = (("Designs", _designs), ("Equipment kits", _kits), ("Materials", _materials),
-           ("Vehicles", _vehicles), ("Street lamps", _lamps), ("Building roles", _role_rows))
+           ("Vehicles", _vehicles), ("Vehicle roles", _vehicle_roles), ("Street lamps", _lamps),
+           ("Building roles", _role_rows))
 
 
 def stamp() -> frozenset:

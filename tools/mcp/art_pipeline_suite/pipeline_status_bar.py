@@ -7,7 +7,7 @@ from tkinter import ttk
 
 from typing import Callable
 
-from .aps_theme import COLOR_ACCENT, COLOR_FAIL, COLOR_MUTED, FONT_HINT, FONT_UI, FONT_UI_BOLD, track_wraplength
+from .aps_theme import COLOR_TEXT_BODY, COLOR_FAIL, COLOR_MUTED, FONT_HINT, FONT_UI, FONT_UI_BOLD, track_wraplength
 from .aps_tooltips import bind_aps_tooltip
 from .domain_router import flow_verb_label, next_action_for, pipeline_steps_for
 from .pipeline_pills import apply_pill
@@ -50,7 +50,7 @@ class PipelineStatusBar(ttk.Frame):
         next_row.pack(side=tk.TOP, fill=tk.X, pady=(2, 0))
         ttk.Label(next_row, text="Next step:", font=FONT_UI_BOLD).pack(side=tk.LEFT, padx=(0, 6))
         self._next_var = tk.StringVar(value="")
-        ttk.Label(next_row, textvariable=self._next_var, font=FONT_HINT, foreground=COLOR_ACCENT).pack(
+        ttk.Label(next_row, textvariable=self._next_var, font=FONT_HINT, foreground=COLOR_TEXT_BODY).pack(
             side=tk.LEFT
         )
         # B2 — reserve stable space: the advance button and the blocked-reason

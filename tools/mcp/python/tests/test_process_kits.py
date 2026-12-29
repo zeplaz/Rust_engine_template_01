@@ -71,11 +71,23 @@ def _broken(kits, family, piece_id, **change):
         ({"damage": "Wobbly"}, "damage class"),
         ({"ports": [{"id": "x", "kind": "Pipe", "local_m": [30.0, 0.0, 0.0], "facing": "West"}]}, "outside the piece"),
         ({"outlets": [{"outlet_id": "x", "kind": "glitter", "local_m": [1.0, 1.0, 1.0], "particles_per_s": 1}]}, "outlet kind"),
+        ({"outlets": [{"outlet_id": "fan_0", "kind": "vent_heat", "local_m": [4.0, 4.0, 12.0], "particles_per_s": 4.0}]}, "fan outlet"),
     ],
 )
 def test_validator_catches_bad_pieces(kits, change, words):
     problems = pk.validate(_broken(kits, "refinery", "cdu_column", **change))
     assert any(words in p for p in problems), problems
+
+
+def test_a_flare_piece_must_carry_a_burning_outlet(kits):
+    problems = pk.validate(_broken(
+        kits, "refinery", "flare_tall",
+        outlets=[{"outlet_id": "flame", "kind": "vent_heat", "local_m": [4.0, 4.0, 63.0], "particles_per_s": 4.0}],
+    ))
+    assert any("flare outlet" in p for p in problems), problems
+    pieces = {p["piece_id"]: p for kit in kits.values() for p in kit["pieces"]}
+    assert any(o["kind"] == "flare" for o in pieces["flare_tall"]["outlets"])
+    assert [o["outlet_id"] for o in pieces["cooling_cell_bank"]["outlets"]] == ["fan_0", "fan_1", "fan_2", "fan_3"]
 
 
 def test_validator_catches_missing_pieces_and_catalog_rows(kits):

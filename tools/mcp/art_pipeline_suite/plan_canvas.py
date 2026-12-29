@@ -12,6 +12,7 @@ from rust_engine_mcp import study_equipment
 from rust_engine_mcp.study_plan import connector_truck_lanes, paint_bay
 from rust_engine_mcp.study_instances import instances
 
+from .aps_theme import COLOR_ACCENT
 from .plan_layers import ACCESS_BRUSHES, PlanLayers, layer_of
 from .study_damage import damaged_heights
 
@@ -20,7 +21,7 @@ ZONE = {"Utility room":"#bf9bf6","Storage":"#e0ac73","Workshop":"#99c3ff","Reinf
 ICON = "#ffe390"
 DOOR = "#ffbd50"
 LIGHT_RIM = "#0b1119"
-LIGHT_PICKED = "#70e0c3"
+LIGHT_PICKED = "#edf3fc"
 LIGHT_KEY = "#ffdb38"
 STRIKE = "#ff5a48"
 EQUIP = "#9fd3ff"
@@ -33,7 +34,7 @@ LOCK = "#f2f5f8"
 CONNECT = "Connect:"
 CONNECTOR_COLOUR = "#f0b429"
 # Prospective edit target (pointer position) is bright cyan, kept distinct from the
-# committed-selection teal LIGHT_PICKED so hover and selected never read as the same state.
+# committed-selection white LIGHT_PICKED so hover and selected never read as the same state.
 HOVER = "#6ee7ff"
 # Restrained per-fill pattern over the region tint (Tk stipple), instead of dots.
 YARD_PATTERN = {"Trees": ("#1d4a25", "gray25"), "Pool": ("#2c6f96", "gray50"), "Paved": ("#d6d2c4", "gray12")}
@@ -98,7 +99,7 @@ SHORT_CELL = 12  # Pixels of bay, at 100 percent text, under which the key is le
 class PlanCanvas(tk.Canvas):
     def __init__(self, parent, paint):
         super().__init__(parent, bg="#111c29", highlightthickness=2, highlightbackground="#111c29",
-                         highlightcolor=LIGHT_PICKED, width=160, height=160, cursor="crosshair")
+                         highlightcolor=COLOR_ACCENT, width=160, height=160, cursor="crosshair")
         self._apply_paint = paint
         # The last layer refusal, shown first in the info line; the shell may also take it.
         self.blocked_note = ""
@@ -285,7 +286,7 @@ class PlanCanvas(tk.Canvas):
         p = max(1,int(min((w-24)//nx,(h-(100 if short else round(150*unit)))//ny)*zoom))
         ox,oy = (w-p*nx)//2+panx, (h-p*ny)//2-(0 if short else 22)+pany
         self.grid_box = ox,oy,p
-        self.create_text(12,16,text=f"PLAN    {nx} × {ny} bays    ·    {nx*4} × {ny*4} m",fill="#70e0c3",anchor="w",font=("Segoe UI",9,"bold"))
+        self.create_text(12,16,text=f"PLAN    {nx} × {ny} bays    ·    {nx*4} × {ny*4} m",fill="#edf3fc",anchor="w",font=("Segoe UI",9,"bold"))
         self.create_text(w/2,oy-12,text=f"{nx*4} m",fill="#b6c6dc")
         used_features, used_zones, lost = set(), set(), False
         used_yard = set()
@@ -632,8 +633,8 @@ class PlanCanvas(tk.Canvas):
         ox, oy, p = self.grid_box
         w, d = study_equipment.footprint(piece, turn)
         problem = study_equipment.placement_problem(self.study, x, y, pid, turn, skip_index=index)
-        self.create_rectangle(ox+x*p, oy+y*p, ox+(x+w)*p, oy+(y+d)*p, outline=EQUIP_BAD if problem else "#70e0c3",
-                              width=3, dash=(6, 3), tags="hover")
+        self.create_rectangle(ox+x*p, oy+y*p, ox+(x+w)*p, oy+(y+d)*p, outline=EQUIP_BAD if problem else HOVER,
+                              width=3, dash=(2, 2) if problem else (6, 3), tags="hover")
         return problem or f"Moving {study_equipment.piece_label(pid)}  ·  release to drop"
 
     def highlight_pick(self):
@@ -754,8 +755,8 @@ class PlanCanvas(tk.Canvas):
         if self.equip_color:
             self.create_rectangle(ox+x*p, oy+y*p, ox+(x+w)*p, oy+(y+d)*p,
                                   fill=self.equip_color, stipple="gray50", outline="", tags="hover")
-        self.create_rectangle(ox+x*p, oy+y*p, ox+(x+w)*p, oy+(y+d)*p, outline=EQUIP_BAD if problem else "#70e0c3",
-                              width=3, dash=(6, 3), tags="hover")
+        self.create_rectangle(ox+x*p, oy+y*p, ox+(x+w)*p, oy+(y+d)*p, outline=EQUIP_BAD if problem else HOVER,
+                              width=3, dash=(2, 2) if problem else (6, 3), tags="hover")
         turn = f"turn {self.turn*90}°  (R rotates)"
         return problem or f"{study_equipment.piece_label(pid)}  {w} × {d} bays  ·  {piece['game_height_m']:g} m  ·  {turn}"
 

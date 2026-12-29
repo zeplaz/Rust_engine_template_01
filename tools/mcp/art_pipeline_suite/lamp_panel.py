@@ -17,8 +17,7 @@ class LampPanel(FieldPage):
         self.lab, self.doc, self.ui, self.pending = lab, doc, design_lab, {}
         self.tier = lab.lamp_tier.get()
         self.picture = next((w for w in lab.page.winfo_children() if hasattr(w, "image")), None)
-        self.ui.label(self, f"Look of the lamps: {TIER_WORDS[self.tier].lower()}", size=11, bold=True,
-                      color=self.ui.ACCENT).pack(fill="x")
+        self.ui.label(self, f"Look of the lamps: {TIER_WORDS[self.tier].lower()}", size=11, bold=True).pack(fill="x")
         rows = [tk.Frame(self, bg=self.ui.CARD) for _ in range(2)]
         rows[0].pack(fill="x", pady=(2, 0))
         rows[1].pack(fill="x")
@@ -65,7 +64,9 @@ class LampPanel(FieldPage):
         problems = self.doc.problems()
         count = self.doc.changes()
         # Dimmed, not disabled: a value still being typed is only taken over when the button is pressed.
-        self.publish_button.configure(bg=self.ui.ACCENT if count else self.ui.CARD, fg=self.ui.BG if count else self.ui.INK)
+        self.publish_button.configure(bg=self.ui.ACCENT if count else self.ui.CARD, fg=self.ui.BG if count else self.ui.INK,
+                                      activebackground=self.ui.ACCENT_PRESSED if count else self.ui.CARD_PRESSED,
+                                      activeforeground=self.ui.BG if count else self.ui.INK)
         state = ("Matches the game." if not count else
                  f"● {count} change{'s' * (count > 1)} not published yet"
                  f"{'' if self.doc.dirty else ' (saved as a draft)'}.")

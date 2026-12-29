@@ -32,7 +32,7 @@ class AssemblyOnboardStrip(ttk.LabelFrame):
             head,
             text=ONBOARDING_INTRO,
             font=FONT_UI,
-            foreground=aps_theme.COLOR_ACCENT,
+            foreground=aps_theme.COLOR_TEXT_BODY,
             wraplength=680,
         )
         self._body = ttk.Frame(self)

@@ -70,7 +70,7 @@ class MetadataFlowPanel(ttk.LabelFrame):
             head,
             text="The Assembly is the source of truth — expand for how data flows.",
             font=FONT_UI,
-            foreground=aps_theme.COLOR_ACCENT,
+            foreground=aps_theme.COLOR_TEXT_BODY,
             wraplength=680,
         )
         self._body = ttk.Frame(self)

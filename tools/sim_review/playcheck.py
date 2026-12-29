@@ -147,6 +147,148 @@ def _mem_log(line: str) -> None:
         pass
 
 
+_STUDIO_PACKAGE_DIR = (
+    _REPO / "assets" / "buildings" / "studio"
+    / "industrial_fuel_refinery.pk7_twin_hc_successor" / "rev_1"
+)
+_STUDIO_PACKAGE = _STUDIO_PACKAGE_DIR / "building_bays.json"
+_STUDIO_VARIANT = "industrial_fuel_refinery.pk7_twin_hc_successor"
+_STUDIO_CATALOG = "industrial_fuel_refinery"
+_STUDIO_PACKAGE_FILES = (
+    "building_bays.json",
+    "albedo.png",
+    "emission_powered.png",
+    "emission_brownout.png",
+    "emission_off.png",
+)
+_STUDIO_STOCK = 5000.0
+_STUDIO_PLOT_SIDE = 64
+_STUDIO_SLOT_GAP = 3
+_STUDIO_FEED_MARGIN = 8
+_STUDIO_CAPTURE_PX = (1280, 720)
+_STUDIO_ZOOM = (1.5, 64.0)
+_STUDIO_MASSING_FLOORS = 4
+
+
+def _studio_footprint(package: dict) -> list[int]:
+    bays = max(1, int(package.get("tile_m", 16)) // max(1, int(package.get("bay_m", 4))))
+    return [
+        max(1, (int(package.get("width", 2)) + bays - 1) // bays),
+        max(1, (int(package.get("depth", 2)) + bays - 1) // bays),
+    ]
+
+
+def _studio_slots(footprint: list[int], side: int = _STUDIO_PLOT_SIDE) -> list[tuple[int, int]]:
+    """Slot origins in studio_plot::plot_slots order. The pad sits at the world origin."""
+    w, d = max(1, footprint[0]), max(1, footprint[1])
+    gap = _STUDIO_SLOT_GAP
+    for transposed in (False, True):
+        slot_w, slot_d = (d, w) if transposed else (w, d)
+        width = 3 * slot_w + 2 * gap
+        depth = 2 * slot_d + gap
+        if width + 2 * _STUDIO_FEED_MARGIN <= side and depth <= side:
+            x0, z0 = (side - width) // 2, (side - depth) // 2
+            slots = [(x0 + col * (slot_w + gap), z0 + row * (slot_d + gap))
+                     for row in range(2) for col in range(3)]
+            return [(z, x) for x, z in slots] if transposed else slots
+    if w <= side - 2 and d <= side - 2:
+        return [((side - w) // 2, (side - d) // 2)]
+    return []
+
+
+def studio_capture_focus(footprint: list[int]) -> str | None:
+    """Centre the capture on both plot rows. Matches game_test.capture_focus."""
+    w, d = max(1, footprint[0]), max(1, footprint[1])
+    slots = _studio_slots([w, d])
+    if not slots:
+        return None
+    x0, z0 = slots[0]
+    x1, z1 = slots[-1][0] + w, slots[-1][1] + d
+    transposed = len(slots) > 1 and slots[0][0] == slots[1][0]
+    margin_x, margin_z = (8, 2 * _STUDIO_FEED_MARGIN) if transposed else (2 * _STUDIO_FEED_MARGIN, 8)
+    span_x, span_z = x1 - x0 + margin_x, z1 - z0 + margin_z
+    zoom = min(_STUDIO_CAPTURE_PX[0] * 0.9 / span_x, _STUDIO_CAPTURE_PX[1] * 0.8 / span_z)
+    zoom = max(_STUDIO_ZOOM[0], min(_STUDIO_ZOOM[1], zoom))
+    return f"{(x0 + x1) / 2:.1f},{(z0 + z1) / 2:.1f},{zoom:.1f}"
+
+
+def studio_massing_columns(package: dict) -> list[dict]:
+    """One 16 m column per occupied tile, tallest bay, for slot 0."""
+    bays = max(1, int(package.get("tile_m", 16)) // max(1, int(package.get("bay_m", 4))))
+    tiles: dict[tuple[int, int], list[int]] = {}
+    for cell in package.get("cells") or []:
+        local = cell.get("local_tile")
+        if isinstance(local, list) and len(local) == 2:
+            tx, ty = int(local[0]), int(local[1])
+        else:
+            tx, ty = int(cell.get("x", 0)) // bays, int(cell.get("y", 0)) // bays
+        tiles.setdefault((tx, ty), []).append(max(1, int(cell.get("floors") or 1)))
+    return [
+        {"tile": [tx, ty], "floors": min(_STUDIO_MASSING_FLOORS, max(hs)),
+         "color_kind": "Valid", "weight": round(len(hs) / (bays * bays), 3)}
+        for (tx, ty), hs in sorted(tiles.items())
+    ]
+
+
+def _frame_studio_plot(env: dict[str, str], package: dict, footprint: list[int], folder: Path) -> None:
+    if not env.get("RUST_ENGINE_STUDIO_MASSING", "").strip():
+        massing = folder / "massing_preview.json"
+        massing.write_text(json.dumps({
+            "schema_version": 1,
+            "title": f"studio:{_STUDIO_CATALOG}",
+            "presentation_only": True,
+            "sim_occupation": False,
+            "pilot_id": _STUDIO_CATALOG,
+            "massing_columns": studio_massing_columns(package),
+        }), encoding="utf-8")
+        env["RUST_ENGINE_STUDIO_MASSING"] = str(massing)
+    if not env.get("VFX_CAPTURE_FOCUS", "").strip():
+        focus = studio_capture_focus(footprint)
+        if focus:
+            env["VFX_CAPTURE_FOCUS"] = focus
+
+
+def ensure_studio_plot(env: dict[str, str], scene: str) -> None:
+    """Bare `--scene studio` has no Studio request, so the pad stays empty. Seed the shipped refinery."""
+    if _scene_cli(scene) != "studio":
+        return
+    existing = env.get("RUST_ENGINE_STUDIO_PLOT", "").strip()
+    if existing:
+        request = Path(existing)
+        package_path = request.parent / "building_bays.json"
+        if request.is_file() and package_path.is_file():
+            plot = json.loads(request.read_text(encoding="utf-8"))
+            package = json.loads(package_path.read_text(encoding="utf-8"))
+            footprint = plot.get("footprint") or _studio_footprint(package)
+            _frame_studio_plot(env, package, [int(footprint[0]), int(footprint[1])], request.parent)
+        return
+    missing = [name for name in _STUDIO_PACKAGE_FILES if not (_STUDIO_PACKAGE_DIR / name).is_file()]
+    if missing:
+        say(f"studio plot package missing: {', '.join(missing)}")
+        return
+    folder = _OUT / "studio_default_plot"
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in _STUDIO_PACKAGE_FILES:
+        shutil.copy2(_STUDIO_PACKAGE_DIR / name, folder / name)
+    package = json.loads(_STUDIO_PACKAGE.read_text(encoding="utf-8"))
+    tiles = _studio_footprint(package)
+    stock = {}
+    catalog = _REPO / "assets" / "configs" / "buildings" / f"{_STUDIO_CATALOG}.json"
+    if catalog.is_file():
+        row = json.loads(catalog.read_text(encoding="utf-8"))
+        stock = {tag: _STUDIO_STOCK for tag in row.get("consumes_resources") or [] if tag not in ("Labour", "Electricity")}
+    # The bare role has no package folder. The published successor variant owns the art.
+    plot = {"catalog_id": _STUDIO_VARIANT, "footprint": tiles, "stock": stock}
+    request = folder / "studio_plot.json"
+    request.write_text(json.dumps(plot), encoding="utf-8")
+    env["RUST_ENGINE_STUDIO_PLOT"] = str(request)
+    rust_log = env.get("RUST_LOG", "")
+    if "studio_plot" not in rust_log:
+        env["RUST_LOG"] = f"{rust_log},studio_plot=info" if rust_log else "studio_plot=info"
+    _frame_studio_plot(env, package, tiles, folder)
+    say(f"studio plot seeded from {_STUDIO_VARIANT} footprint {tiles[0]}x{tiles[1]}")
+
+
 def run_game(
     exe: Path,
     seed: str,
@@ -159,6 +301,7 @@ def run_game(
     scenario: str | None = None,
 ) -> tuple[list[str], str]:
     env = dict(os.environ)
+    ensure_studio_plot(env, scene)
     # DamFlood isolation seed is fixed in harness (77); don't let a random WORLD_GEN_SEED fight it.
     # AD-9 `dam_flood_ad_*` scenarios intentionally vary seeds for band capture.
     scenario_l = (scenario or "").replace("\\", "/").lower()

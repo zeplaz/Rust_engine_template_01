@@ -19,7 +19,8 @@ from .undo_document import UndoDocument
 SCHEMA = "artist_vehicle_roles_v1"
 VERSION = 1
 LABELS = dict(
-    cargo_light="Light freight", cargo_heavy="Heavy freight", passenger="Passengers", rail_engine="Rail engine",
+    cargo_light="Light freight", cargo_heavy="Heavy freight", cargo_tanker="Fuel tanker", passenger="Passengers",
+    rail_engine="Rail engine",
     rail_wagon="Rail wagon", unit_armor="Armour unit", unit_mechanized="Mechanised unit",
     unit_artillery="Artillery unit", unit_air_defense="Air defence unit", unit_recon="Recon unit",
     unit_engineer="Engineer unit", machine_dozer="Dozer", machine_excavator="Excavator", machine_loader="Loader",

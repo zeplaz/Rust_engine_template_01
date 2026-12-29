@@ -18,10 +18,7 @@ from art_pipeline_suite.aps_theme import (
     PREVIEW_THUMB_LG,
     PREVIEW_THUMB_MD,
     PREVIEW_THUMB_SM,
-    apply_theme,
 )
-
-apply_theme("light")
 
 
 def test_preview_surface_states_non_black_backgrounds() -> None:

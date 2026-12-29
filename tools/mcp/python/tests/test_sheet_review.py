@@ -270,3 +270,31 @@ def test_it_opens_quickly_fits_the_screen_and_takes_larger_text(studio, game):
             assert button.winfo_rooty() + button.winfo_height() <= window.winfo_rooty() + window.winfo_height()
     finally:
         studio.tk.call("tk", "scaling", before)
+
+
+def test_game_size_pairs_come_first_and_f_flips_them_in_place(studio, game):
+    theme = window_module.theme
+    window, _button = open_window(studio, game)
+    choose(window, "ural_01")
+    assert window.zoom.get() == "game"
+    title = lambda: window.canvas.itemcget(window.canvas.find_withtag("title")[0], "text")
+    assert title().startswith("New  |  In the game now") and "game size" in title()
+    assert window.all_seen() and window.accept_button.cget("bg") == theme.COLOR_ACCENT
+    pairs = len(window.photos)
+    window.items_box.focus_force()
+    window.update()
+    window.items_box.event_generate("<f>")
+    assert window.flip == "new" and title().startswith("New  ·") and len(window.photos) == pairs - 8
+    window.items_box.event_generate("<f>")
+    assert window.flip == "now" and title().startswith("In the game now")
+    window.note.focus_force()
+    window.update()
+    window.note.event_generate("<f>")
+    assert window.flip == "now", "typing a note does not flip"
+    window.zoom.set("large")
+    window.draw()
+    assert "larger" in title()
+    window.seen.clear()
+    window.light_accept()
+    assert window.accept_button.cget("bg") == theme.COLOR_SELECT_BG, "not highlighted before every direction"
+    window.destroy()

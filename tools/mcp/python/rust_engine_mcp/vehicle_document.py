@@ -307,22 +307,38 @@ def _prism(out, centre, size, colour, bend, axis, profile):
         unit = np.empty((n, 3))
         unit[:, axis], unit[:, 1], unit[:, 2 - axis] = w, profile[:, 1], profile[:, 0]
         rings.append(np.asarray(lo + (hi - lo) * (unit + .5), _F))
-    faces = []
-    for ring, sign in zip(rings, (-1, 1)):
-        normal = tuple(sign * int(k == axis) for k in range(3))
-        faces += [(ring[[i, i + 1, n - 2 - i, n - 1 - i]], normal) for i in range(n // 2 - 1)]
-    for i in range(n):
-        j = (i + 1) % n
-        p = np.stack([rings[0][i], rings[0][j], rings[1][j], rings[1][i]])
-        normal = np.cross(p[1] - p[0], p[2] - p[0])
-        normal = normal / max(np.linalg.norm(normal), 1e-9)
-        if normal @ ((p[0] + p[2]) / 2 - (lo + hi) / 2) < 0:
-            normal = -normal
-        faces.append((p, tuple(float(v) for v in normal)))
-    for p, normal in faces:
-        if np.dot(np.cross(p[1] - p[0], p[2] - p[0]), normal) < 0:
-            p = p[[0, 3, 2, 1]]
-        out.append((p, normal, colour))
+    i = np.arange(n // 2 - 1)
+    caps = np.stack([i, i + 1, n - 2 - i, n - 1 - i], 1)
+    k = np.arange(n)
+    j = (k + 1) % n
+    sides = np.stack([rings[0][k], rings[0][j], rings[1][j], rings[1][k]], 1)
+    normals = _cross(sides[:, 1] - sides[:, 0], sides[:, 2] - sides[:, 0])
+    normals = normals / np.maximum(np.linalg.norm(normals, axis=1), 1e-9)[:, None]
+    inward = (normals * ((sides[:, 0] + sides[:, 2]) / 2 - (lo + hi) / 2)).sum(1) < 0
+    normals[inward] *= -1
+    quads = np.concatenate([rings[0][caps], rings[1][caps], sides])
+    ends = [tuple(sign * int(a == axis) for a in range(3)) for sign in (-1, 1)]
+    named = [ends[0]] * len(caps) + [ends[1]] * len(caps) + [tuple(v) for v in normals.astype(float).tolist()]
+    facing = np.concatenate([np.repeat(np.array(ends, float), len(caps), 0), normals.astype(float)])
+    _wound(out, quads, facing, named, colour)
+
+
+def _cross(a, b):
+    """``np.cross`` of rows of three, without its per-call overhead."""
+    return np.stack([a[..., 1] * b[..., 2] - a[..., 2] * b[..., 1], a[..., 2] * b[..., 0] - a[..., 0] * b[..., 2],
+                     a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]], -1)
+
+
+def _wound(out, quads, facing, named, colour):
+    """Append quads, each turned so its winding agrees with its normal."""
+    turn = (_cross(quads[:, 1] - quads[:, 0], quads[:, 2] - quads[:, 0]) * facing).sum(1) < 0
+    quads[turn] = quads[turn][:, [0, 3, 2, 1]]
+    out.extend((p, normal, colour) for p, normal in zip(quads, named))
+
+
+_BOX_FACES = np.array([(0, 1, 2, 3), (7, 6, 5, 4), (3, 2, 6, 7), (1, 0, 4, 5), (1, 5, 6, 2), (0, 3, 7, 4)])
+_BOX_NORMALS = ((0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1), (1, 0, 0), (-1, 0, 0))
+_BOX_FACING = np.array(_BOX_NORMALS, float)
 
 
 def _box(out, centre, size, colour, bend=0.0):
@@ -330,12 +346,7 @@ def _box(out, centre, size, colour, bend=0.0):
     (x0, y0, z0), (x1, y1, z1) = lo, hi
     c = np.array([(x0, y1, z0), (x1, y1, z0), (x1, y1, z1), (x0, y1, z1),
                   (x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1)], _F)
-    for corners, normal in (((0, 1, 2, 3), (0, 1, 0)), ((7, 6, 5, 4), (0, -1, 0)), ((3, 2, 6, 7), (0, 0, 1)),
-                            ((1, 0, 4, 5), (0, 0, -1)), ((1, 5, 6, 2), (1, 0, 0)), ((0, 3, 7, 4), (-1, 0, 0))):
-        p = c[list(corners)]
-        if np.dot(np.cross(p[1] - p[0], p[2] - p[0]), normal) < 0:
-            p = p[[0, 3, 2, 1]]
-        out.append((p, normal, colour))
+    _wound(out, c[_BOX_FACES], _BOX_FACING, _BOX_NORMALS, colour)
 
 
 def _socket(data, name):
@@ -388,6 +399,28 @@ def _carried(data: dict, name: str, angles: dict, points, normal):
     return points, normal
 
 
+def _implement_box(data, part, res, colour, bend) -> list[tuple]:
+    box: list[tuple] = []
+    shape = (_snap(part["center_m"], res), _snap(np.maximum(np.array(part["size_m"], _F), _F(res)), res),
+             colour, bend)
+    if _chamfers_apply(data, part):
+        _chamfer_box(box, *shape, part.get("chamfers") or [], res)
+    else:
+        _box(box, *shape)
+    return box
+
+
+def implement_faces(data: dict, state: str) -> dict[str, list[int]]:
+    """How many faces each box of each implement has in ``mesh``: six, or more when chamfered."""
+    rules = data["state_rules"]
+    rule = rules["night" if state == "night_full" else state]
+    res = max(data["voxel_resolution_m"], .05)
+    bend = min(1.0, max(0.0, rule.get("bend_factor", 0.0))) * .3
+    return {row["name"]: [len(_implement_box(data, part, res, None, bend)) if _chamfers_apply(data, part) else 6
+                          for part in row["parts"]]
+            for row in data.get("implements") or [] if row["name"] != "cargo_load"}
+
+
 def _implements(out, data, res, palette, angles, bend):
     """Implement boxes, snapped and bent like hull boxes at angle 0, then posed."""
     for row in data.get("implements") or []:
@@ -395,16 +428,13 @@ def _implements(out, data, res, palette, angles, bend):
         if name == "cargo_load":
             continue
         for part in row["parts"]:
-            box: list[tuple] = []
-            shape = (_snap(part["center_m"], res), _snap(np.maximum(np.array(part["size_m"], _F), _F(res)), res),
-                     _colour(data, part.get("color_slot", "body"), palette), bend)
-            if _chamfers_apply(data, part):
-                _chamfer_box(box, *shape, part.get("chamfers") or [], res)
-            else:
-                _box(box, *shape)
-            for corners, normal, colour in box:
-                corners, normal = _carried(data, name, angles, corners, normal)
-                out.append((np.asarray(corners, _F), normal, colour, IMPLEMENT + name))
+            colour = _colour(data, part.get("color_slot", "body"), palette)
+            box = _implement_box(data, part, res, colour, bend)
+            if not box:
+                continue
+            corners, normals = _carried(data, name, angles, np.array([q[0] for q in box]),
+                                        np.array([q[1] for q in box]))
+            out.extend((c, n, colour, IMPLEMENT + name) for c, n in zip(np.asarray(corners, _F), normals))
 
 
 def work_tip(data: dict, angles: dict | None = None, yaw: float = 0.0) -> list[float] | None:
@@ -579,20 +609,29 @@ def pose(data: dict, quads: list[tuple], yaw: float = 0.0, pitch: float = 0.0) -
 
     Returns new quads and leaves ``data`` and ``quads`` alone. The gun turns with the turret.
     """
+    out = [tuple(q) for q in quads]
+    if not (yaw or pitch):
+        return out
     turns = any(q[3] == "turret" for q in quads)
-    out = []
-    for corners, normal, colour, part in quads:
+    by_part: dict[str, list[int]] = {}
+    for i, q in enumerate(quads):
+        by_part.setdefault(q[3], []).append(i)
+    for part, rows in by_part.items():
         moves = []
-        if part == "barrel":
+        if part == "barrel" and pitch:
             moves.append((data["barrel"]["elevation_pivot_m"], 2, pitch))
         carried = part.startswith(IMPLEMENT) and on_house(data, part[len(IMPLEMENT):])
-        if (part in ("turret", "barrel") or carried) and turns:
+        if (part in ("turret", "barrel") or carried) and turns and yaw:
             moves.append((data["turret"]["pivot_m"], 1, yaw))
+        if not moves:
+            continue
+        corners = np.array([quads[i][0] for i in rows], float)
+        normals = np.array([quads[i][1] for i in rows], float)
         for pivot, axis, angle in moves:
-            if angle:
-                corners = _about(corners, pivot, axis, angle)
-                normal = _about(normal, 0, axis, angle)
-        out.append((corners, normal, colour, part))
+            corners = _about(corners, pivot, axis, angle)
+            normals = _about(normals, 0, axis, angle)
+        for i, c, n in zip(rows, corners, normals):
+            out[i] = (c, n, quads[i][2], part)
     return out
 
 
@@ -601,6 +640,13 @@ def gun_in_hull(quads: list[tuple]) -> bool:
     def boxes(*names):
         for name in names:
             own = [q for q in quads if q[3] == name]
+            if name != "barrel" and len(own) > 6:  # A chamfered hull counts as the box around it.
+                points = np.concatenate([q[0] for q in own])
+                lo, hi = points.min(0), points.max(0)
+                whole: list[tuple] = []
+                _box(whole, (lo + hi) / 2, hi - lo, None)
+                yield whole
+                continue
             faces = 6 if name != "barrel" else max(1, len(own))  # The barrel is one rounded shape.
             yield from (own[i:i + faces] for i in range(0, len(own), faces))
 
@@ -933,17 +979,21 @@ def project(quads, facing: int):
     turn = math.pi / 2 - 2 * math.pi * facing / 8
     cos, sin = math.cos(turn), math.sin(turn)
     light = np.array([-.35, .85, -.4]) / np.linalg.norm([-.35, .85, -.4])
-    out = []
-    for corners, normal, colour, part in quads:
-        x = corners[:, 0] * cos + corners[:, 2] * sin
-        away = corners[:, 0] * sin - corners[:, 2] * cos
-        n = np.array([normal[0] * cos + normal[2] * sin, normal[1], normal[0] * sin - normal[2] * cos])
-        if n[1] * .5 - n[2] * .866 <= 1e-6:
-            continue  # Faces away from the camera, which looks down at 30 degrees.
-        shade = .62 + .38 * max(0.0, float(n @ light))
-        points = np.stack([x, -(corners[:, 1] * .866 + away * .5), corners[:, 1] * .5 - away * .866], -1)
-        out.append((points.astype(float), tuple(min(255, round(255 * c * shade)) for c in colour[:3]), part))
-    return out
+    if not quads:
+        return []
+    corners = np.array([q[0] for q in quads], float)
+    normal = np.array([q[1] for q in quads], float)
+    n = np.stack([normal[:, 0] * cos + normal[:, 2] * sin, normal[:, 1], normal[:, 0] * sin - normal[:, 2] * cos], 1)
+    seen = np.flatnonzero(n[:, 1] * .5 - n[:, 2] * .866 > 1e-6)  # The camera looks down at 30 degrees.
+    corners, n = corners[seen], n[seen]
+    shade = .62 + .38 * np.maximum(0.0, n @ light)
+    x = corners[..., 0] * cos + corners[..., 2] * sin
+    away = corners[..., 0] * sin - corners[..., 2] * cos
+    y = corners[..., 1]
+    points = np.stack([x, -(y * .866 + away * .5), y * .5 - away * .866], -1)
+    colour = np.array([quads[i][2][:3] for i in seen], float).reshape(-1, 3)
+    rgb = np.minimum(255, np.rint(255 * colour * shade[:, None])).astype(int).tolist()
+    return [(p, tuple(c), quads[i][3]) for p, c, i in zip(points, rgb, seen.tolist())]
 
 
 def render(faces, size: tuple[int, int], origin: tuple[float, float], scale: float, picked: str | None = None,
@@ -954,37 +1004,93 @@ def render(faces, size: tuple[int, int], origin: tuple[float, float], scale: flo
     """
     wide, tall = size
     colour = np.zeros((tall, wide, 4), np.uint8)
-    near = np.full((tall, wide), -np.inf)
-    face_at = np.full((tall, wide), -1)
-    part_at = np.full((tall, wide), -1)
+    face_at = np.full(tall * wide, -1)
+    part_at = np.full(tall * wide, -1)
     names = [*PARTS, "cargo", "lights"]
     names += dict.fromkeys(f[2] for f in faces if f[2] not in names)
-    index, last = -1, None
-    for points, rgb, part in faces:
-        p = points[:, :2] * scale + origin
-        x0, y0 = np.maximum(np.floor(p.min(0)).astype(int), 0)
-        x1, y1 = np.minimum(np.ceil(p.max(0)).astype(int) + 1, (wide, tall))
-        a, b = p[1] - p[0], p[3] - p[0]
-        det = a[0] * b[1] - a[1] * b[0]
-        if x1 <= x0 or y1 <= y0 or abs(det) < 1e-9:
-            continue
-        gx, gy = np.arange(x0, x1) + .5 - p[0, 0], (np.arange(y0, y1) + .5 - p[0, 1])[:, None]
-        u, v = (gx * b[1] - gy * b[0]) / det, (gy * a[0] - gx * a[1]) / det
-        depth = points[0, 2] + u * (points[1, 2] - points[0, 2]) + v * (points[3, 2] - points[0, 2])
+    part_id = {name: i for i, name in enumerate(names)}
+    every = np.array([f[0] for f in faces], float).reshape(-1, 4, 3)
+    screen = every[:, :, :2] * scale + origin
+    low = np.maximum(np.floor(screen.min(1)).astype(int), 0)
+    high = np.minimum(np.ceil(screen.max(1)).astype(int) + 1, (wide, tall))
+    a, b = screen[:, 1] - screen[:, 0], screen[:, 3] - screen[:, 0]
+    det = a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]
+    drawn = np.flatnonzero((high > low).all(1) & (np.abs(det) >= 1e-9))
+    if len(drawn):
+        screen, z, low, high, a, b, det = (v[drawn] for v in (screen, every[:, :, 2], low, high, a, b, det))
+        rgb = np.array([faces[i][1] for i in drawn.tolist()], np.uint8)
+        part = np.array([part_id[faces[i][2]] for i in drawn.tolist()])
+        da, db = z[:, 1] - z[:, 0], z[:, 3] - z[:, 0]
         # Reuse the barycentric determinant instead of dispatching one solver per face.
-        da, db = points[1, 2] - points[0, 2], points[3, 2] - points[0, 2]
-        slope = ((da * b[1] - db * a[1]) / det, (db * a[0] - da * b[0]) / det)
-        flat = last and last[:2] == (part, rgb) and np.allclose(
-            points[:, 2], last[3] + (p - last[2]) @ last[4], atol=1e-4)
-        index += not flat
-        last = part, rgb, p[0], points[0, 2], slope
-        box = np.s_[y0:y1, x0:x1]
-        hit = depth > near[box] + 1e-6
-        for (x, y), (nx, ny) in zip(p, np.roll(p, -1, 0)):  # Inside every side.
-            hit &= np.sign(det) * ((nx - x) * (gy + p[0, 1] - y) - (ny - y) * (gx + p[0, 0] - x)) >= -1e-9
-        near[box][hit], face_at[box][hit], part_at[box][hit] = depth[hit], index, names.index(part)
-        colour[box][hit] = (*rgb, 255)
+        slope = np.stack([(da * b[:, 1] - db * a[:, 1]) / det, (db * a[:, 0] - da * b[:, 0]) / det], 1)
+        plane = z[:-1, :1] + ((screen[1:] - screen[:-1, :1]) * slope[:-1, None]).sum(2)
+        flat = ((part[1:] == part[:-1]) & (rgb[1:] == rgb[:-1]).all(1)
+                & (np.abs(z[1:] - plane) <= 1e-4 + 1e-5 * np.abs(plane)).all(1))
+        group = np.concatenate([[0], np.cumsum(~flat)])
+        span = high - low
+        area = span[:, 0] * span[:, 1]
+        near = np.full(tall * wide, -np.inf)
+        winner = np.full(tall * wide, -1)
+        sign = np.sign(det)
+        edges = np.roll(screen, -1, 1) - screen
+        # Large faces go one by one over their own rectangle; small ones together.
+        big = np.flatnonzero(area > 256)
+        small = np.flatnonzero(area <= 256)
+        grid, held = near.reshape(tall, wide), winner.reshape(tall, wide)
+        cols, rows = np.arange(wide) + .5, np.arange(tall) + .5
+        for i, (x0, y0), (x1, y1), quad, z0, (sx, sy), s in zip(
+                big.tolist(), low[big].tolist(), high[big].tolist(), screen[big].tolist(), z[big, 0].tolist(),
+                slope[big].tolist(), sign[big].tolist()):
+            cx, cy = cols[x0:x1], rows[y0:y1, None]
+            depth = z0 + (cx - quad[0][0]) * sx + (cy - quad[0][1]) * sy
+            box = np.s_[y0:y1, x0:x1]
+            inside = depth > grid[box] + 1e-6
+            for k in range(4):  # Inside every side.
+                (x, y), (nx, ny) = quad[k], quad[(k + 1) % 4]
+                inside &= s * ((nx - x) * (cy - y) - (ny - y) * (cx - x)) >= -1e-9
+            np.copyto(grid[box], depth, where=inside)
+            np.copyto(held[box], i, where=inside)
+        ends = np.cumsum(area[small])
+        start = 0
+        while start < len(small):
+            base = ends[start] - area[small[start]]
+            stop = max(start + 1, int(np.searchsorted(ends, base + 400_000, "right")))
+            batch = small[start:stop]
+            count = area[batch]
+            face = np.repeat(batch, count)
+            offset = np.arange(count.sum()) - np.repeat(np.cumsum(count) - count, count)
+            width = span[face, 0]
+            px = low[face, 0] + offset % width
+            py = low[face, 1] + offset // width
+            cx, cy = px + .5, py + .5
+            inside = np.ones(len(face), bool)
+            for k in range(4):
+                x, y = screen[face, k, 0], screen[face, k, 1]
+                ex, ey = edges[face, k, 0], edges[face, k, 1]
+                inside &= sign[face] * (ex * (cy - y) - ey * (cx - x)) >= -1e-9
+            face, px, py, cx, cy = face[inside], px[inside], py[inside], cx[inside], cy[inside]
+            depth = z[face, 0] + (cx - screen[face, 0, 0]) * slope[face, 0] + (cy - screen[face, 0, 1]) * slope[face, 1]
+            pixel = py * wide + px
+            top = near.copy()
+            np.maximum.at(top, pixel, depth)
+            # The earliest face within a hair of the nearest one keeps the pixel.
+            before = near[pixel]
+            keep = (depth >= top[pixel] - 1e-6) & ((depth > before + 1e-6)
+                                                   | ((np.abs(depth - before) <= 1e-6) & (face < winner[pixel])))
+            face, pixel, depth = face[keep][::-1], pixel[keep][::-1], depth[keep][::-1]
+            winner[pixel] = face
+            near[pixel] = depth
+            start = stop
+        hit = winner >= 0
+        won = winner[hit]
+        face_at[hit], part_at[hit] = group[won], part[won]
+        flat_colour = colour.reshape(-1, 4)
+        flat_colour[hit, :3] = rgb[won]
+        flat_colour[hit, 3] = 255
+    face_at, part_at = face_at.reshape(tall, wide), part_at.reshape(tall, wide)
     for at, chosen in ((face_at, None), (part_at, names.index(picked) if picked in names else None)):
+        if at is part_at and chosen is None:
+            continue
         edge = np.zeros_like(at, bool)
         for axis in (0, 1):
             step = np.diff(at, axis=axis) != 0

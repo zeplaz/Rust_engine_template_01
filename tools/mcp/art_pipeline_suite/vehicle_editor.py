@@ -36,7 +36,7 @@ def names(family: str) -> str:
     return {"aa_01": "Anti-air", "bus_01": "Bus", "civ_truck_01": "Civilian truck", "ifv_01": "Infantry vehicle",
             "mbt_01": "Battle tank", "recon_01": "Recon car", "spg_01": "Self-propelled gun",
             "train_engine_01": "Train engine", "train_wagon_01": "Train wagon",
-            "ural_01": "Ural truck"}.get(family, vd.label(family))
+            "tanker_01": "Fuel tanker", "ural_01": "Ural truck"}.get(family, vd.label(family))
 
 
 def sheets(family: str) -> list[dict]:
@@ -270,7 +270,7 @@ class VehiclePage(Picture, Inspector, Publishing, FieldPage):
         self.families = vd.families()
         choose = self.choose = tk.Frame(self.left, bg=ui.BG)
         choose.pack(fill="x")
-        self.listing = tk.Listbox(choose, bg=ui.CARD, fg=ui.INK, selectbackground=ui.ACCENT, selectforeground=ui.BG,
+        self.listing = tk.Listbox(choose, bg=ui.CARD, fg=ui.INK, selectbackground=ui.INK, selectforeground=ui.BG,
                                   exportselection=False, highlightthickness=2, highlightbackground=ui.BG,
                                   highlightcolor=ui.ACCENT, borderwidth=0, height=7, font=("Segoe UI", 11),
                                   activestyle="none")
@@ -696,6 +696,10 @@ class VehiclePage(Picture, Inspector, Publishing, FieldPage):
         """Reading the sheets takes a moment, so it waits until the vehicle is on screen."""
         if self._check_job:
             self.after_cancel(self._check_job)
+        # Counted from the next idle moment, so building the page does not use up the wait.
+        self._check_job = self.after_idle(self._wait_checks)
+
+    def _wait_checks(self):
         self._check_job = self.after(250, self.count_checks)
 
     def show_problem(self, kind, target):

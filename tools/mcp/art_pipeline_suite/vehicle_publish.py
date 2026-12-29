@@ -133,7 +133,11 @@ class Publishing:
             first = button is chosen
             button.configure(bg=ui.ACCENT if first else ui.CARD, fg=ui.BG if first else ui.INK,
                              activebackground=ui.ACCENT_PRESSED if first else ui.CARD_PRESSED,
+                             activeforeground=ui.BG if first else ui.INK,
                              font=("Segoe UI", 10, "bold" if first else "normal"))
+        for value, button in self.view_buttons.items():
+            on = value == self.view.get()
+            button.configure(font=("Segoe UI", 10, "bold underline" if on else "bold" if button is chosen else "normal"))
         self.primary = chosen
 
     def press_publish(self):

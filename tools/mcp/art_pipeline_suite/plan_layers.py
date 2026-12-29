@@ -72,7 +72,7 @@ class PlanLayers:
         self.canvas, self.ui, self.on_change = canvas, ui, on_change
         self.opener = None
         self.button = tk.Button(canvas, command=self.toggle, relief="flat", bd=0, bg=ui.CARD, fg=ui.INK,
-                                activebackground=ui.ACTIVE, activeforeground=ui.ACCENT, font=("Segoe UI", 9),
+                                activebackground=ui.ACTIVE, activeforeground=ui.INK, font=("Segoe UI", 9),
                                 padx=8, pady=4, cursor="hand2", takefocus=1, highlightthickness=2,
                                 highlightbackground=ui.BG, highlightcolor=ui.ACCENT)
         self.button.bind("<Return>", lambda _e: self.button.invoke())

@@ -163,7 +163,7 @@ def test_back_returns_to_the_page_item_and_scroll_place(lab):
     page.part = "bed_or_hull" if "bed_or_hull" in page.doc.value else page.part
     part = page.part
     pump(lab)
-    fields = [w for w in scrollers(lab.page) if isinstance(w, tk.Canvas)][0]
+    fields = [w for w in scrollers(page.right) if isinstance(w, tk.Canvas)][0]
     fields.yview_moveto(0.5)
     pump(lab)
     at = fields.yview()[0]
@@ -173,7 +173,7 @@ def test_back_returns_to_the_page_item_and_scroll_place(lab):
     assert str(lab.back_nav.cget("state")) == "normal" and "Vehicles" in lab.shell.back_tip()
     key(lab, "<Alt-Left>")
     assert lab.section == "Vehicles" and lab.vehicle_picked == "ural_01" and lab.vehicle_page.part == part
-    again = [w for w in scrollers(lab.page) if isinstance(w, tk.Canvas)][0]
+    again = [w for w in scrollers(lab.vehicle_page.right) if isinstance(w, tk.Canvas)][0]
     assert again.yview()[0] == pytest.approx(at, abs=0.02)
     lab.back_nav.invoke()  # the page before the vehicles was the design
     assert lab.section == "Create"

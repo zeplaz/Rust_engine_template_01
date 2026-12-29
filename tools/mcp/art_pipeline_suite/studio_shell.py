@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import tkinter as tk
 from tkinter import ttk
 
+from .aps_theme import BOUNDARY_MIN, TEXT_MIN, contrast_ratio
 from .aps_tooltips import _Tooltip
 from rust_engine_mcp import study_equipment
 from rust_engine_mcp.study_export_extent import wall_section_problems_for_study
@@ -35,11 +36,8 @@ ZOOM_LIMITS = (0.5, 4.0)
 SPACE = (0, 4, 8, 12, 16, 24)
 # Control boundary against the dark Studio ground (reuses the disabled-ink slate): clears 3:1.
 CONTROL_EDGE = "#69798b"
-# Landing strip on the production tools, per APS theme. Light: sash slate edge and the APS warn hue
-# (#865800, 4.5:1 on the selection fill; the theme token now matches). Dark: muted edge
-# and the stock warn token.
-TOOL_ACCENTS = {"light": dict(edge="#6b8299", warn="#865800"), "dark": dict(edge="#9aa0ad", warn="#e0b050")}
-TEXT_MIN, BOUNDARY_MIN = 4.5, 3.0
+# Landing strip on the production tools: muted edge and the stock warn token.
+TOOL_ACCENTS = dict(edge="#9aa0ad", warn="#e0b050")
 
 
 def brush_key(brush):
@@ -79,20 +77,6 @@ def layout_plan(width, height=0):
 
 # ------------------------------------------------------------------ readability audit (B1.12)
 
-def _luminance(colour):
-    h = colour.lstrip("#")
-    if len(h) == 3:
-        h = "".join(c*2 for c in h)
-    channels = [int(h[i:i+2], 16)/255 for i in (0, 2, 4)]
-    lin = [c/12.92 if c <= 0.03928 else ((c+0.055)/1.055)**2.4 for c in channels]
-    return 0.2126*lin[0] + 0.7152*lin[1] + 0.0722*lin[2]
-
-
-def contrast_ratio(fg, bg):
-    """WCAG 2 contrast ratio between two #rrggbb colours (1.0 – 21.0)."""
-    hi, lo = sorted((_luminance(fg), _luminance(bg)), reverse=True)
-    return (hi + 0.05) / (lo + 0.05)
-
 
 # (foreground, background, role) by palette name. Text needs 4.5:1, boundaries 3:1.
 STUDIO_TEXT_PAIRS = (
@@ -109,24 +93,23 @@ STUDIO_BOUNDARY_PAIRS = (
 )
 
 
-def tool_colours(mode=None):
-    """Landing-strip colours for the production tools in the given (default: active) APS theme."""
+def tool_colours(_mode=None):
+    """Landing-strip colours for the production tools. A named mode is ignored."""
     from . import aps_theme
 
-    mode = mode or aps_theme.theme_mode()
-    tokens = aps_theme._DARK_TOKENS if mode == "dark" else aps_theme._LIGHT_TOKENS
+    tokens = aps_theme.TOKENS
     return dict(bg=tokens["COLOR_SELECT_BG"], text=tokens["COLOR_TEXT_BODY"], panel=tokens["COLOR_PANEL_BG"],
-                **TOOL_ACCENTS["dark" if mode == "dark" else "light"])
+                **TOOL_ACCENTS)
 
 
-def studio_palette(mode=None):
-    """Named colours the Studio and its landing strip draw with (strip in the given APS theme)."""
+def studio_palette(_mode=None):
+    """Named colours the Studio and its landing strip draw with. A named mode is ignored."""
     from . import design_lab as d
 
     names = ("INK", "MUTED", "BG", "CARD", "ACTIVE", "ACCENT", "ACCENT_PRESSED", "CARD_PRESSED",
              "DISABLED_INK", "STAGE_BG", "WARN")
     palette = {n: getattr(d, n) for n in names}
-    tool = tool_colours(mode)
+    tool = tool_colours()
     palette.update(CONTROL_EDGE=CONTROL_EDGE, TOOL_TEXT=tool["text"], TOOL_SELECT=tool["bg"],
                    TOOL_PANEL=tool["panel"], TOOL_WARN=tool["warn"], TOOL_EDGE=tool["edge"])
     return palette
@@ -608,7 +591,8 @@ def capture_place(lab):
         page = _live(getattr(lab, "vehicle_page", None))
         place.update(item=getattr(lab, "vehicle_picked", None))
         if page:
-            place.update(part=page.part, point=page.point, facing=page.facing, view=page.view.get())
+            place.update(part=page.part, point=page.point, facing=page.facing, view=page.view.get(),
+                         role=page.role_panel.role if page.role_panel is not None else None)
     elif section == "Game buildings":
         place.update(item=getattr(getattr(lab, "game_page", None), "rid", None))
     return place
@@ -654,6 +638,8 @@ def open_place(lab, place):
             page.view.set(place["view"])
             page.refresh()
             page.show_view()
+            if place.get("role") and page.role_panel is not None:
+                page.role_panel.pick(place["role"])
     elif section == "Game buildings":
         lab.game_buildings(place["item"])
     else:
@@ -1058,7 +1044,7 @@ class StudioShell:
 
         # Open: bold and underlined, so it reads without colour. Unsaved: a dot.
         item.configure(text=(DIRTY_MARK if dirty else "") + text, bg=d.ACTIVE if is_open else d.CARD,
-                       fg=d.ACCENT if is_open else d.INK,
+                       fg=d.INK,
                        font=("Segoe UI", 10, "bold underline") if is_open else ("Segoe UI", 10))
 
     # -- center
@@ -1164,7 +1150,7 @@ class StudioShell:
         head = next(w for _y, t, w in heads if t == title)
         self.sticky_target = head
         self.sticky.configure(text=f"▲   {title}", bg=head.cget("bg"), fg=head.cget("fg"),
-                              activebackground=head.cget("bg"))
+                              activebackground=head.cget("bg"), activeforeground=head.cget("fg"))
         self.sticky.place(x=0, y=0, width=canvas.winfo_width() or 220)
         self.sticky.lift()
         return title

@@ -11,18 +11,9 @@ if str(APS_ROOT) not in sys.path:
 
 import art_pipeline_suite.aps_theme as theme
 
-theme.apply_theme("light")
-
 import pytest
 
 from art_pipeline_suite import aps_inline_feedback
-
-_LIGHT = theme._LIGHT_TOKENS
-
-
-@pytest.fixture(autouse=True)
-def _light_theme_for_token_tests() -> None:
-    theme.apply_theme("light")
 
 
 def test_typography_ramp() -> None:
@@ -38,14 +29,14 @@ def test_typography_ramp() -> None:
 
 
 def test_color_roles() -> None:
-    assert theme.COLOR_PASS == _LIGHT["COLOR_PASS"]
-    assert theme.COLOR_FAIL == _LIGHT["COLOR_FAIL"]
-    assert theme.COLOR_WARN == _LIGHT["COLOR_WARN"]
-    assert theme.COLOR_PASS_BG == _LIGHT["COLOR_PASS_BG"]
-    assert theme.COLOR_WARN_BG == _LIGHT["COLOR_WARN_BG"]
-    assert theme.COLOR_FAIL_BG == _LIGHT["COLOR_FAIL_BG"]
-    assert theme.COLOR_SELECT_BG == _LIGHT["COLOR_SELECT_BG"]
-    assert theme.COLOR_OUTLINE == _LIGHT["COLOR_OUTLINE"]
+    assert theme.COLOR_PASS == "#6ecf6e"
+    assert theme.COLOR_FAIL == "#ff8a8a"
+    assert theme.COLOR_WARN == "#f2b866"
+    assert theme.COLOR_PASS_BG == "#1e3324"
+    assert theme.COLOR_WARN_BG == "#3a3020"
+    assert theme.COLOR_FAIL_BG == "#3a2020"
+    assert theme.COLOR_SELECT_BG == "#263c50"
+    assert theme.COLOR_OUTLINE == "#69798b"
     assert theme.COLOR_LANE_LANDSCAPE != theme.COLOR_PASS
 
 
@@ -86,7 +77,7 @@ def test_status_atom_canonical() -> None:
 
     glyph, word, fg, bg = aps_inline_feedback.status_atom("working")
     assert glyph == "⟳"
-    assert fg == theme.COLOR_ACCENT
+    assert fg == theme.COLOR_TEXT_BODY
 
 
 @pytest.mark.aps_gui

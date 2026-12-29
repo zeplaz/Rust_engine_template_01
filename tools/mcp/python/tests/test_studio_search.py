@@ -26,10 +26,10 @@ def temp_lists(tmp_path, monkeypatch):
 def test_one_hit_of_each_kind(temp_lists):
     index = studio_search.build()
     assert not index.unreadable
-    assert {e.kind for e in index.entries} == {"design", "kit", "kit_draft", "material", "vehicle", "lamp", "role"}
+    assert {e.kind for e in index.entries} == {"design", "kit", "kit_draft", "material", "vehicle", "vehicle_role", "lamp", "role"}
     assert [r.kind for _, rows, _ in index.query("harbour depot") for r in rows] == ["design"]
     assert [title for title, _, _ in index.query("spare flare")] == ["Equipment kits"]
-    assert [r.key for _, rows, _ in index.query("vehicle bus") for r in rows] == ["bus_01"]
+    assert [r.key for _, rows, _ in index.query("vehicle bus") for r in rows] == ["bus_01", "passenger"]
     assert [r.key for _, rows, _ in index.query("lamp MOTORWAY fallen") for r in rows] == ["motorway/fallen"]
 
 

@@ -70,7 +70,7 @@ def draw_mini_plan(canvas, study, marks=(), selected=()):
         if pid in pieces:
             w, d = se.footprint(pieces[pid], turn)
             canvas.create_rectangle(ox + x * p + 1, oy + y * p + 1, ox + (x + w) * p - 1, oy + (y + d) * p - 1,
-                                    outline=theme.COLOR_ACCENT, width=1)
+                                    outline=theme.COLOR_TEXT_BODY, width=1)
     canvas.create_rectangle(ox, oy, ox + study.width * p, oy + study.depth * p, outline=theme.COLOR_OUTLINE)
     for x, y in marks:
         canvas.create_rectangle(ox + x * p + 1, oy + y * p + 1, ox + (x + 1) * p - 1, oy + (y + 1) * p - 1,

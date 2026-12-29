@@ -6,14 +6,14 @@ from pathlib import Path
 from tkinter import messagebox
 
 from rust_engine_mcp import game_catalog, kit_document, material_library, studio_projects, vehicle_document
-from rust_engine_mcp import study_equipment
+from rust_engine_mcp import study_equipment, vehicle_roles
 from rust_engine_mcp.street_lamp_preview import STATES, TIERS
 
 from .studio_shell import BACK_DEPTH, capture_place
 
 GONE = {"design": "That design", "kit": "That equipment kit", "kit_draft": "That kit draft",
         "material": "That material", "vehicle": "That vehicle", "lamp": "That street lamp",
-        "role": "That building role"}
+        "role": "That building role", "vehicle_role": "That vehicle role"}
 # Pages with typed fields that are lost if the page is rebuilt while one cannot be used.
 FIELD_PAGES = {"Materials": "material_page", "Vehicles": "vehicle_page"}
 
@@ -179,5 +179,35 @@ def _role(lab, key):
     return show
 
 
+def vehicle_roles_of(lab):
+    """The vehicle roles as the Vehicles page holds them, or None when the file cannot be read."""
+    doc = getattr(lab, "role_doc", None)
+    if doc is not None:
+        return doc
+    try:
+        return vehicle_roles.RoleDocument.open()
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _vehicle_role(lab, key):
+    doc = vehicle_roles_of(lab)
+    if doc is None or key not in doc.roles:
+        return None
+    family = doc.family(key)
+    if family not in vehicle_document.families():
+        return None
+
+    def show():
+        lab.vehicles(family)
+        page = lab.vehicle_page
+        if page.family != family:
+            return False
+        page.go("Role")
+        return page.role_panel is not None and page.role_panel.pick(key)
+
+    return show
+
+
 _FINDERS = {"design": _design, "kit": _kit, "kit_draft": _kit_draft, "material": _material,
-            "vehicle": _vehicle, "lamp": _lamp, "role": _role}
+            "vehicle": _vehicle, "lamp": _lamp, "role": _role, "vehicle_role": _vehicle_role}

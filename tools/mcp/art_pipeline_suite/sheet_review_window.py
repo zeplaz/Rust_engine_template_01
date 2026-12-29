@@ -14,14 +14,14 @@ from PIL import Image, ImageTk
 from rust_engine_mcp import sheet_review as sr
 
 from . import aps_theme as theme
-from .aps_tk import themed_text
+from .aps_tk import mark_choice, themed_text
 from .studio_shell import follow_popup_rules
 
 SIZE = (1240, 640)  # fits a 1280x720 screen
 LIST_PX, SIDE_PX = 230, 290  # at 100 percent text
 SMALL_PX_PER_M = 5  # about the size of a vehicle while playing
 GROUNDS = {"dark": ("#3d4438", "#f2f2ee"), "light": ("#c9c3ac", "#1d1d1b")}  # ground, ink on it
-STATE_COLOURS = {sr.WAITING: "COLOR_ACCENT", sr.IN_GAME: "COLOR_PASS", sr.ACCEPTED: "COLOR_WARN",
+STATE_COLOURS = {sr.WAITING: "COLOR_TEXT_BODY", sr.IN_GAME: "COLOR_PASS", sr.ACCEPTED: "COLOR_WARN",
                  sr.REJECTED: "COLOR_FAIL", sr.OUT_OF_DATE: "COLOR_WARN"}
 
 
@@ -77,6 +77,9 @@ class ReviewWindow(tk.Toplevel):
         self.load = tk.StringVar(self, "empty")
         self.light = tk.StringVar(self, "midday")
         self.ground = tk.StringVar(self, "dark")
+        self.zoom = tk.StringVar(self, "game")
+        self.flip = "both"  # both, new or now: F flips New and Now in place
+        self.seen: dict[tuple, set[int]] = {}  # directions drawn for each staged version
         self.choice = tk.StringVar(self)
         self.confirming = False
         self.pool = ThreadPoolExecutor(max_workers=1)
@@ -89,6 +92,8 @@ class ReviewWindow(tk.Toplevel):
         for keys, step in (("<Up> <Left>", -1), ("<Down> <Right>", 1)):
             for key in keys.split():
                 self.bind(key, lambda e, s=step: self.arrow(e, s))
+        for key in ("<f>", "<F>"):
+            self.bind(key, self.flip_key)
         self.bind("<Destroy>", lambda e: e.widget is self and self._stop(), add="+")
         self.refresh(thumbs=False)
         first = next((i for i in self.items if i.state == sr.WAITING), self.items[0] if self.items else None)
@@ -124,6 +129,7 @@ class ReviewWindow(tk.Toplevel):
                 highlightbackground=theme.COLOR_PANEL_BG, highlightcolor=theme.COLOR_ACCENT)
             made.bind("<Return>", lambda e: e.widget.invoke())
             made.pack(side="left")
+        mark_choice(group.winfo_children(), variable)
         return group
 
     def _build(self):
@@ -165,7 +171,7 @@ class ReviewWindow(tk.Toplevel):
         self.undo_button.pack(side="bottom", fill="x", pady=(4, 0))
         self.choices = tk.Frame(right, bg=bg)
         self.choices.pack(side="bottom", fill="x", pady=(6, 0))
-        self.accept_button = self.button(self.choices, "Accept", self.press_accept, primary=True)
+        self.accept_button = self.button(self.choices, "Accept", self.press_accept)
         self.reject_button = self.button(self.choices, "Reject", self.press_reject)
         self.confirm_button = self.button(self.choices, "Put it in the game", self.press_confirm, primary=True)
         self.cancel_button = self.button(self.choices, "Cancel", self.cancel_confirm)
@@ -184,6 +190,9 @@ class ReviewWindow(tk.Toplevel):
         first.pack(fill="x")
         self.toggles(first, self.light, (("midday", "Day"), ("night", "Night")), self.show).pack(side="left")
         self.toggles(first, self.load, (("empty", "Empty"), ("full", "Loaded")), self.show).pack(side="left", padx=8)
+        self.toggles(first, self.zoom, (("game", "Game size"), ("large", "Larger")), self.draw).pack(side="left")
+        self.flip_button = self.button(first, "Flip (F)", self.press_flip)
+        self.flip_button.pack(side="left", padx=8)
         second = tk.Frame(middle, bg=bg)
         second.pack(fill="x", pady=(4, 4))
         self.toggles(second, self.ground, (("dark", "Dark ground"), ("light", "Light ground")),
@@ -238,6 +247,7 @@ class ReviewWindow(tk.Toplevel):
             top = n * high
             if self.item is not None and item.family == self.item.family:
                 box.create_rectangle(0, top, width, top + high, fill=theme.COLOR_SELECT_ACTIVE, width=0)
+                box.create_rectangle(0, top, 3, top + high, fill=theme.COLOR_TEXT_BODY, width=0)
             key = ("thumb", item.versions[0].key, item.versions[0].sheets_sha)
             picture = self.pictures.get(key)
             if picture is not None:
@@ -286,6 +296,8 @@ class ReviewWindow(tk.Toplevel):
     def select(self, item, key: str | None = None):
         self.item = item
         self.confirming = False
+        self.flip = "both"
+        self.flip_button.configure(text="Flip (F)")
         self.version = None if item is None else next((v for v in item.versions if v.key == key), item.first())
         for child in self.versions.winfo_children():
             child.destroy()
@@ -315,11 +327,11 @@ class ReviewWindow(tk.Toplevel):
         version = self.version
         for button in (self.accept_button, self.reject_button, self.confirm_button, self.cancel_button):
             button.pack_forget()
-        # Ready: filled with an accent edge. Not ready: outlined, and it says why.
+        # Ready: filled. Not ready: outlined, and it says why.
         self.undo_button.configure(state="normal" if self.history else "disabled",
                                    text=f"Undo {self.history[-1].title}" if self.history else "Nothing to undo yet",
                                    bg=theme.COLOR_SELECT_BG if self.history else theme.COLOR_PANEL_BG,
-                                   highlightbackground=theme.COLOR_ACCENT if self.history else theme.COLOR_PANEL_BG,
+                                   highlightbackground=theme.COLOR_OUTLINE if self.history else theme.COLOR_PANEL_BG,
                                    relief="flat" if self.history else "solid", bd=0 if self.history else 1,
                                    disabledforeground=theme.COLOR_TEXT_BODY)
         if version is None:
@@ -340,6 +352,7 @@ class ReviewWindow(tk.Toplevel):
         self.accept_button.pack(side="left", expand=True, fill="x", padx=(0, 2))
         self.reject_button.pack(side="left", expand=True, fill="x", padx=(2, 0))
         self.accept_button.configure(state="disabled" if version.state == sr.OUT_OF_DATE else "normal")
+        self.light_accept()
         try:
             needed = "" if version.state == sr.IN_GAME else sr.blocker(version, self.root_dir)
         except (OSError, ValueError, KeyError) as error:
@@ -353,6 +366,28 @@ class ReviewWindow(tk.Toplevel):
         else:
             self.say("Accept shows what will change in the game before anything is written.\n\n"
                      "Reject keeps the pictures and records your note.")
+
+    def all_seen(self) -> bool:
+        v = self.version
+        return v is not None and len(self.seen.get((v.key, v.sheets_sha), ())) >= 8
+
+    def light_accept(self):
+        """Accept is highlighted only once every direction of this version has been on screen."""
+        on = self.all_seen() and str(self.accept_button.cget("state")) == "normal"
+        self.accept_button.configure(bg=theme.COLOR_ACCENT if on else theme.COLOR_SELECT_BG,
+                                     fg=theme.COLOR_PANEL_BG if on else theme.COLOR_TEXT_BODY,
+                                     font=theme.FONT_UI_BOLD if on else theme.FONT_UI)
+
+    def press_flip(self):
+        self.flip = {"both": "new", "new": "now", "now": "new"}[self.flip]
+        self.flip_button.configure(text=f"Flip (F): {'New' if self.flip == 'new' else 'Now'}")
+        self.draw()
+
+    def flip_key(self, event):
+        if event.widget is self.note:
+            return None
+        self.press_flip()
+        return "break"
 
     # ---- decisions ---------------------------------------------------------------------
 
@@ -537,59 +572,53 @@ class ReviewWindow(tk.Toplevel):
 
         head = round(20 * self.unit)
         widest = max(view["new_m"], view["now_m"], view["truck_m"])
-        small_ppm = SMALL_PX_PER_M * self.unit
-        small_row = max(round(widest * small_ppm * .6), head)
-        strip = 2 * small_row + head + 8
-        big_h = height - strip
-
-        # The arrangement that draws the vehicles largest: New and Now side by side or one over the other.
-        # With nothing in the game yet, the new sheet has the whole area.
-        panels = [("New", view["new"], view["new_m"])]
-        if view["now"] is not None:
-            panels.append(("In the game now", view["now"], view["now_m"]))
-        best = (0,)
-        for across in (True, False):
-            for columns in (2, 4, 8):
-                beside = len(panels) if across else 1
-                under = len(panels) // beside
-                wide = columns * beside + 1  # one more column for the truck
-                side = min((width - 24) / wide, (big_h - head * under) / (8 // columns * under) / .72)
-                if side > best[0]:
-                    best = (side, across, columns)
-        side, across, columns = best
-        ppm = side / widest
-        row_h = side * .72
-        panel_w, panel_h = columns * side, head + 8 // columns * row_h
-        used = side + 8 + (panel_w + 8) * (len(panels) if across else 1)
-        indent = max(0, (width - 8 - used) / 2)
+        now = view["now"]
+        self.flip_button.configure(state="normal" if now is not None else "disabled")
+        flip = self.flip if now is not None else "both"
+        paired = now is not None and flip == "both"
+        per = 2 if paired else 1
+        game_ppm = SMALL_PX_PER_M * self.unit
+        # The truck stands in the first column; each direction after it holds New and Now side by side.
+        best = (0, 4)
+        for columns in (2, 4, 8):
+            across = 1 + columns * per
+            side = min((width - 16) / across, (height - head * 2 - 8) / (8 // columns) / .8)
+            if side > best[0]:
+                best = (side, columns)
+        side, columns = best
+        if self.zoom.get() == "game":
+            side = min(side, max(widest * game_ppm, 48 * self.unit))
+            columns = next((c for c in (4, 2, 1) if (1 + c * per) * side + 16 <= width), 1)
+            ppm = min(game_ppm, side / widest)
+        else:
+            ppm = side / widest
+        row_h = max(side * .8, head)
+        title = {"both": "New  |  In the game now" if now is not None else "New (nothing in the game yet)",
+                 "new": "New", "now": "In the game now"}[flip]
+        size_words = "game size" if self.zoom.get() == "game" else "larger"
+        words(8, 4, f"{title}  ·  {size_words}", bold=True, tags="title")
+        used = (1 + columns * per) * side
+        left = max(8, (width - used) / 2)
+        top = head + 8
         if view["truck"] is not None:
-            words(indent + 8 + side / 2, 4, "Truck, for scale", anchor="n", width=max(60, side))
-            place(view["truck"], indent + 8 + side / 2, head * 2 + row_h / 2, round(view["truck_m"] * ppm))
-        for n, (title, cells, size) in enumerate(panels):
-            left = indent + 16 + side + (n * (panel_w + 8) if across else 0)
-            top = 4 + (0 if across else n * panel_h)
-            words(left, top, title if view["now"] is not None else "New (nothing in the game yet)", bold=True)
-            for f, cell in enumerate(cells):
-                place(cell, left + (f % columns + .5) * side, top + head + (f // columns + .5) * row_h,
-                      round(size * ppm))
-
-        # Small, about as in the game: truck first, then all eight directions.
-        base = height - strip
-        canvas.create_line(8, base, width - 8, base, fill=ink)
-        words(8, base + 4, "Small, about as in the game", bold=True)
-        label_w = round(70 * self.unit)
-        step = min((width - label_w - 16) / 9, widest * small_ppm)
-        for n, (title, cells, size) in enumerate((("New", view["new"], view["new_m"]),
-                                                  ("Now", view["now"], view["now_m"]))):
-            mid = base + head + 4 + small_row * (n + .5)
-            words(8, mid, title, anchor="w")
-            if view["truck"] is not None:
-                place(view["truck"], label_w + step / 2, mid, round(view["truck_m"] * small_ppm))
-            if cells is None:
-                words(label_w + step * 1.5, mid, "Nothing in the game yet", anchor="w")
-                continue
-            for f, cell in enumerate(cells):
-                place(cell, label_w + step * (f + 1.5), mid, round(size * small_ppm))
+            words(left + side / 2, top, "Truck", anchor="n")
+            place(view["truck"], left + side / 2, top + head + row_h / 2, round(view["truck_m"] * ppm))
+        seen = self.seen.setdefault((self.version.key, self.version.sheets_sha), set())
+        for f, cell in enumerate(view["new"]):
+            x = left + side + (f % columns) * per * side
+            y = top + head + (f // columns + .5) * row_h
+            if paired:
+                place(cell, x + side / 2, y, round(view["new_m"] * ppm))
+                place(now[f], x + side * 1.5, y, round(view["now_m"] * ppm))
+                canvas.create_line(x + 2 * side, y - row_h / 2 + 4, x + 2 * side, y + row_h / 2 - 4, fill=ink,
+                                   dash=(2, 4))
+            elif flip == "now":
+                place(now[f], x + side / 2, y, round(view["now_m"] * ppm))
+            else:
+                place(cell, x + side / 2, y, round(view["new_m"] * ppm))
+            if flip != "now" and width > 1 and 0 <= y <= height and x + side <= width + 1:
+                seen.add(f)
+        self.light_accept()
 
     def _stop(self):
         for job in (self.poll_job, self.draw_job):

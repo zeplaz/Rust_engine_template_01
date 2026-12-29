@@ -110,7 +110,7 @@ class LandscapeGrammarPanel(ttk.Frame):
             chosen = i == index
             for item in self._canvas.find_withtag(f"box:{i}"):
                 self._canvas.itemconfigure(item, width=3 if chosen else 1,
-                                           outline=aps_theme.COLOR_ACCENT if chosen else aps_theme.COLOR_OUTLINE)
+                                           outline=aps_theme.COLOR_TEXT_BODY if chosen else aps_theme.COLOR_OUTLINE)
         self._show_node(self._node_rows[index])
 
     def _on_canvas_click(self, event) -> None:

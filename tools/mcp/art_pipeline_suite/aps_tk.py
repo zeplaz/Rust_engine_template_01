@@ -50,6 +50,20 @@ def themed_label(master: tk.Misc, **kwargs: Any) -> tk.Label:
     return tk.Label(master, **defaults)
 
 
+def mark_choice(buttons, variable, size: int = 9) -> None:
+    """Underline the chosen one of a row of flat radio buttons, so the choice does not rest on colour."""
+    def mark(*_args) -> None:
+        chosen = str(variable.get())
+        for button in buttons:
+            if button.winfo_exists():
+                on = str(button.cget("value")) == chosen
+                button.configure(font=("Segoe UI", size, "bold underline" if on else "normal"))
+
+    trace = variable.trace_add("write", mark)
+    buttons[0].bind("<Destroy>", lambda _e: variable.trace_remove("write", trace), add="+")
+    mark()
+
+
 def focus_item(widget: tk.Widget, activate) -> None:
     """Make a clickable classic widget a keyboard item: ring, Enter/Space, arrows to its neighbours."""
     widget.configure(takefocus=1, highlightthickness=2, highlightcolor=aps_theme.COLOR_ACCENT,

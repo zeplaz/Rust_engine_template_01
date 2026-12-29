@@ -13,7 +13,7 @@ from .aps_paned import add_pane, horizontal_paned, set_initial_pane_widths
 from .aps_scroll import attach_wheel_area
 from .aps_tooltips import bind_aps_tooltip
 from .aps_theme import (
-    COLOR_ACCENT,
+    COLOR_TEXT_BODY,
     COLOR_MUTED,
     COLOR_PREVIEW_PLACEHOLDER,
     COLOR_TEXT_HINT,
@@ -79,7 +79,7 @@ class AssemblyPanelLayoutMixin:
             gen,
             textvariable=self._grammar_set_tier_var,
             font=FONT_UI_BOLD,
-            foreground=COLOR_ACCENT,
+            foreground=COLOR_TEXT_BODY,
         )
         self._grammar_tier_strip.pack(anchor=tk.W, pady=(0, 4))
 
@@ -153,7 +153,7 @@ class AssemblyPanelLayoutMixin:
             textvariable=self.next_step_var,
             wraplength=880,
             justify=tk.LEFT,
-            foreground=COLOR_ACCENT,
+            foreground=COLOR_TEXT_BODY,
             font=FONT_UI,
         )
         self._next_step_lbl.pack(anchor=tk.W)
@@ -165,7 +165,7 @@ class AssemblyPanelLayoutMixin:
             textvariable=self.save_hint_var,
             wraplength=880,
             justify=tk.LEFT,
-            foreground=COLOR_ACCENT,
+            foreground=COLOR_TEXT_BODY,
             font=FONT_SMALL,
         ).pack(anchor=tk.W, pady=(2, 0))
 

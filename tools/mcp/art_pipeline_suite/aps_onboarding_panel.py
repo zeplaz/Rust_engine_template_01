@@ -20,7 +20,7 @@ from rust_engine_mcp.aps_uiux_onboard import (
 )
 
 from .aps_theme import (
-    COLOR_ACCENT,
+    COLOR_TEXT_BODY,
     COLOR_EXPLAINER_BG,
     COLOR_OUTLINE,
     COLOR_TEXT_BODY,
@@ -62,7 +62,7 @@ class OnboardingPanel(ttk.Frame):
             text=ONBOARDING_TITLE,
             font=FONT_TITLE,
             background=COLOR_EXPLAINER_BG,
-            foreground=COLOR_ACCENT,
+            foreground=COLOR_TEXT_BODY,
         ).pack(anchor=tk.W)
         tk.Label(
             card,
@@ -85,7 +85,7 @@ class OnboardingPanel(ttk.Frame):
                 font=FONT_UI_BOLD,
                 width=2,
                 background=COLOR_EXPLAINER_BG,
-                foreground=COLOR_ACCENT,
+                foreground=COLOR_TEXT_BODY,
             ).pack(side=tk.LEFT, anchor=tk.N)
             text = tk.Frame(row, background=COLOR_EXPLAINER_BG)
             text.pack(side=tk.LEFT, fill=tk.X, expand=True)

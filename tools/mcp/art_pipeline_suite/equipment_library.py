@@ -15,6 +15,7 @@ from rust_engine_mcp import study_equipment_browser as eb
 from rust_engine_mcp.study_instances import id_at, index_of_id
 
 from . import studio_links
+from .aps_tk import mark_choice
 from .kit_workspace import confirm_leave, draw_piece, open_kits
 from .studio_shell import follow_popup_rules
 
@@ -66,7 +67,7 @@ def card_text(c) -> str:
 def open_library(lab, index=None, *, unit=None):
     """Library (index None) or instance inspector (index = equipment row). ``unit`` opens the
     library filtered to one missing requirement (from Role & Game Link)."""
-    from .design_lab import BG, CARD, ACCENT, MUTED, INK, WARN, PLAN, label, button
+    from .design_lab import BG, CARD, MUTED, INK, WARN, PLAN, label, button
 
     original = lab.draft.equipment
     if not lab.flush():
@@ -121,8 +122,9 @@ def open_library(lab, index=None, *, unit=None):
         filters.pack(fill="x", pady=2)
         for name in eb.FILTERS:
             tk.Radiobutton(filters, text=name, value=name, variable=show, bg=BG, fg=INK, selectcolor=CARD,
-                           activebackground=BG, activeforeground=ACCENT, indicatoron=False, relief="flat",
+                           activebackground=BG, activeforeground=INK, indicatoron=False, relief="flat",
                            padx=6, pady=2).pack(side="left", padx=1)
+        mark_choice(filters.winfo_children(), show)
         row = tk.Frame(left, bg=BG)
         row.pack(fill="x", pady=2)
         label(row, "Group by", size=9).pack(side="left")
@@ -130,7 +132,7 @@ def open_library(lab, index=None, *, unit=None):
     label(left, "Search by name, job or connection", size=9).pack(fill="x")
     entry = ttk.Entry(left, textvariable=search)
     entry.pack(fill="x", pady=4)
-    listing = tk.Listbox(left, bg=CARD, fg=INK, selectbackground=ACCENT, selectforeground=BG,
+    listing = tk.Listbox(left, bg=CARD, fg=INK, selectbackground=INK, selectforeground=BG,
                          exportselection=False, width=42, height=16, relief="flat", font=("Segoe UI", 10))
     scroll = ttk.Scrollbar(left, command=listing.yview)
     listing.configure(yscrollcommand=scroll.set)
@@ -138,7 +140,7 @@ def open_library(lab, index=None, *, unit=None):
     listing.pack(fill="both", expand=True)
     empty = label(left, "", size=9, color=WARN, wraplength=300, justify="left")
     empty.pack(fill="x")
-    title = label(right, "", bold=True, color=ACCENT)
+    title = label(right, "", bold=True, color=INK)
     title.pack(fill="x")
     view = tk.Canvas(right, width=320, height=212, bg=CARD, highlightthickness=0)
     view.pack(pady=5)

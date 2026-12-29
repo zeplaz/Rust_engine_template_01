@@ -54,7 +54,7 @@ LOOKS_NOTE = ("The game wraps the material's picture on the kit, not only its co
 
 def draw_piece(canvas, piece, turn, finish=None):
     """Shaded view of a kit, scaled to the canvas."""
-    from .design_lab import ACCENT, CARD
+    from .design_lab import CARD, MUTED
 
     canvas.delete("all")
     width, height = _size(canvas)
@@ -73,7 +73,7 @@ def draw_piece(canvas, piece, turn, finish=None):
         x, y = project(*p)
         return width / 2 + scale * (x - mid_x), height / 2 + scale * (y - mid_y)
 
-    canvas.create_polygon([screen(p) for p in base], fill=CARD, outline=ACCENT)
+    canvas.create_polygon([screen(p) for p in base], fill=CARD, outline=MUTED)
     for material, face in sorted(faces, key=lambda f: sum(x - y + z for x, y, z in f[1])):
         a, b, c = face[:3]
         u, v = [[p[i] - a[i] for i in range(3)] for p in (b, c)]
@@ -128,7 +128,7 @@ class KitChooser(tk.Frame):
     """Drafts and published kits, with search."""
 
     def __init__(self, parent, lab):
-        from .design_lab import ACCENT, BG, CARD, INK, MUTED, WARN, button, label
+        from .design_lab import BG, CARD, INK, MUTED, WARN, button, label
 
         super().__init__(parent, bg=BG)
         self.lab, self.label = lab, label
@@ -136,7 +136,7 @@ class KitChooser(tk.Frame):
         head.pack(fill="x")
         label(head, "Equipment kits", size=20, bold=True).pack(side="left")
         self.family = tk.StringVar(self, se.families()[0])
-        button(head, "New kit", self.new, primary=True).pack(side="right")
+        button(head, "New kit", self.new).pack(side="right")
         ttk.Combobox(head, textvariable=self.family, values=se.families(), state="readonly",
                      width=14).pack(side="right", padx=6)
         label(head, "Family", color=MUTED).pack(side="right")
@@ -150,7 +150,7 @@ class KitChooser(tk.Frame):
         self.entry.pack(side="left", padx=8)
         body = tk.Frame(self, bg=BG)
         body.pack(fill="both", expand=True)
-        self.listing = tk.Listbox(body, bg=CARD, fg=INK, selectbackground=ACCENT, selectforeground=BG,
+        self.listing = tk.Listbox(body, bg=CARD, fg=INK, selectbackground=INK, selectforeground=BG,
                                   exportselection=False, relief="flat", font=("Segoe UI", 11))
         scroll = ttk.Scrollbar(body, command=self.listing.yview)
         self.listing.configure(yscrollcommand=scroll.set)
@@ -284,7 +284,7 @@ class KitEditor(FieldPage):
                                 on_visibility=self.draw, on_lock=self.lock_changed)
         self.layers.pack(fill="both", expand=True)
         add = tk.Menubutton(below, text="Add  ▾", bg=ui.CARD, fg=ui.INK, takefocus=1, padx=10, pady=5,
-                            activebackground=ui.ACTIVE, activeforeground=ui.ACCENT)
+                            activebackground=ui.ACTIVE, activeforeground=ui.INK)
         self.add_menu = tk.Menu(add, tearoff=False)
         for group, title, kinds in GROUPS:
             sub = tk.Menu(self.add_menu, tearoff=False)
@@ -725,7 +725,7 @@ class KitEditor(FieldPage):
         scale, ox, oy = self._frame()
         px, py = (lambda x: ox + x * scale), (lambda y: oy + y * scale)
         w, d = (n * pk.BAY_M for n in piece["footprint_bays"])
-        canvas.create_rectangle(px(0), py(0), px(w), py(d), fill=ui.ACTIVE, outline=ui.ACCENT, width=2)
+        canvas.create_rectangle(px(0), py(0), px(w), py(d), fill=ui.ACTIVE, outline=ui.MUTED, width=2)
         for i in range(1, piece["footprint_bays"][0]):
             canvas.create_line(px(i * pk.BAY_M), py(0), px(i * pk.BAY_M), py(d), fill=ui.CARD)
         for i in range(1, piece["footprint_bays"][1]):
@@ -746,7 +746,7 @@ class KitEditor(FieldPage):
             make = canvas.create_rectangle if shape in ("Box", "Lattice", "Drum") else canvas.create_oval
             rgb = se.finish_rgb(part.get("material") or piece.get("material"))
             make(px(x0), py(y0), px(x1), py(y1), fill="#%02x%02x%02x" % tuple(rgb),
-                 outline=ui.ACCENT if chosen else ui.WARN if not fits else ui.BG, width=3 if chosen else 2 if not fits else 1)
+                 outline=ui.INK if chosen else ui.WARN if not fits else ui.BG, width=3 if chosen else 2 if not fits else 1)
         for group, colour in MARKER_COLOURS.items():
             for i, row in self._shown(group):
                 x, y = px(row["local_m"][0]), py(row["local_m"][1])
@@ -756,7 +756,7 @@ class KitEditor(FieldPage):
                 size = 6 if self.selected == (group, i) else 4
                 canvas.create_oval(x - size, y - size, x + size, y + size, fill=colour,
                                    outline=ui.INK if size == 6 else ui.BG, width=2 if size == 6 else 1)
-        canvas.create_rectangle(px(w) - 5, py(d) - 5, px(w) + 5, py(d) + 5, fill=ui.ACCENT, outline=ui.BG)
+        canvas.create_rectangle(px(w) - 5, py(d) - 5, px(w) + 5, py(d) + 5, fill=ui.INK, outline=ui.BG)
         try:
             seen = dict(piece, primitive={"Group": [part for _, part in self._shown("parts")]},
                         **{group: [row for _, row in self._shown(group)] for group in MARKER_COLOURS})

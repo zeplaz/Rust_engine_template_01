@@ -72,7 +72,7 @@ class GameBuildingsPage:
         list_frame = tk.Frame(left, bg=CARD)
         list_frame.pack(fill="both", expand=True)
         self.listbox = tk.Listbox(list_frame, width=29, height=14, activestyle="none", exportselection=False,
-                                  bg=self.t["ACTIVE"], fg=self.t["INK"], selectbackground=self.t["ACCENT"],
+                                  bg=self.t["ACTIVE"], fg=self.t["INK"], selectbackground=self.t["INK"],
                                   selectforeground=BG, highlightthickness=0, relief="flat")
         self.listbox.pack(side="left", fill="both", expand=True)
         scroll = ttk.Scrollbar(list_frame, orient="vertical", command=self.listbox.yview)

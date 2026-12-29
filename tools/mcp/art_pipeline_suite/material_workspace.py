@@ -94,7 +94,7 @@ class MaterialPage(FieldPage):
         head = tk.Frame(self, bg=ui.BG)
         head.pack(fill="x", pady=(0, 6))
         ui.label(head, "Materials", size=20, bold=True).pack(side="left")
-        self.new_button = ui.button(head, "New material", self.new, primary=True)
+        self.new_button = ui.button(head, "New material", self.new)
         self.new_button.pack(side="right")
         self.scan_button = ui.button(head, "Import scan…", self.scan)
         self.scan_button.pack(side="right", padx=(0, 4))
@@ -118,7 +118,7 @@ class MaterialPage(FieldPage):
         style = ttk.Style(self)
         style.configure("Material.Treeview", background=ui.CARD, fieldbackground=ui.CARD, foreground=ui.INK,
                         rowheight=THUMB + 6, borderwidth=0, font=("Segoe UI", 10))
-        style.map("Material.Treeview", background=[("selected", ui.ACCENT)], foreground=[("selected", ui.BG)])
+        style.map("Material.Treeview", background=[("selected", ui.INK)], foreground=[("selected", ui.BG)])
         body = tk.Frame(left, bg=ui.BG)
         body.pack(fill="both", expand=True)
         self.listing = ttk.Treeview(body, show="tree", style="Material.Treeview", selectmode="browse")
@@ -163,7 +163,7 @@ class MaterialPage(FieldPage):
                 self.buttons[name].pack(side="left", padx=(0, 4))
             if "Save" in dict(actions):
                 use = tk.Menubutton(row, text="Use on building  ▾", bg=ui.CARD, fg=ui.INK, takefocus=1, padx=10,
-                                    pady=5, activebackground=ui.ACTIVE, activeforeground=ui.ACCENT,
+                                    pady=5, activebackground=ui.ACTIVE, activeforeground=ui.INK,
                                     disabledforeground=ui.DISABLED_INK)
                 self.use_menu = tk.Menu(use, tearoff=False, postcommand=self.fill_use_menu)
                 use.configure(menu=self.use_menu)
@@ -288,8 +288,9 @@ class MaterialPage(FieldPage):
         pid, f = self.pid, self.library.fields(self.pid)
         edit = lambda key: lambda value: self.library.set_field(pid, key, value)
         for tab, button in self.tabs.items():
-            button.configure(bg=self.ui.ACCENT if tab == self.section else self.ui.BG,
-                             fg=self.ui.BG if tab == self.section else self.ui.INK)
+            on = tab == self.section
+            button.configure(bg=self.ui.ACTIVE if on else self.ui.BG, fg=self.ui.INK,
+                             font=("Segoe UI", 10, "bold underline" if on else "normal"))
         if self.section == "Water":
             self._heading("From this texture", "Separate the dark marks and bright crests into curves or layers.")
             self._action(self.fields, "Wave finder & layer motion…", self.waves)
@@ -302,7 +303,7 @@ class MaterialPage(FieldPage):
                     self._action(self.fields, "Assign " + label.lower() + "…",
                                  lambda r=role, old=current: self.assign_water(r, old))
                 elif current:
-                    self._note(self.fields, "Assigned to this material", color=self.ui.ACCENT)
+                    self._note(self.fields, "Assigned to this material", color=self.ui.INK)
             self._heading("Strokes  /  3D water", "The strokes slot also reads roughness, metal and specular "
                           "from Surface and Shading. Depth supplies the water colour.")
             for key, title in (("stroke_strength", "Stroke contrast"), ("ripple_strength", "Ripple strength"),

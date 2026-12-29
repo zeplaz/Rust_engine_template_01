@@ -104,7 +104,8 @@ def test_search_box_by_keyboard(lab, monkeypatch):
     assert box.popup is None and lab.focus_get() is home
     box.focus_search()
     box.query.set("zzzz nothing")
-    assert box.listing.get(0, "end") == ("Nothing matches",)
+    (said,) = box.listing.get(0, "end")
+    assert said.startswith("Nothing matches “zzzz nothing” in designs") and "building roles" in said
     box.query.set("lamp motorway fallen")
     press("<Return>")
     assert lab.section == "Street lamps" and lab.lamp_tier.get() == "motorway" and box.popup is None
@@ -178,7 +179,40 @@ def test_every_link_opens_and_back_returns_to_the_same_item(lab, tmp_path, monke
     assert "Open material" in said["vehicle"]
     assert "Open vehicle" in said["material"] and "Use on vehicle" in said["material"]
     assert "Back to role step" in said["catalogue"]
+    assert "Open vehicle role Light freight" in said["role"] and "Open vehicle role Passengers" in said["vehicle"]
     assert not lab.errors
+
+
+def test_a_vehicle_role_opens_and_links_on_to_its_holder(lab, tmp_path, monkeypatch):
+    monkeypatch.setattr(vehicle_document, "drafts_root", lambda: tmp_path / "vehicle_drafts")
+    assert studio_links.open(lab, "vehicle_role", "cargo_heavy")
+    settle(lab)
+    page = lab.vehicle_page
+    assert page.view.get() == "Role" and page.role_panel.role == "cargo_heavy"
+    assert page.role_panel.pick("cargo_light")
+    rows = dict(studio_related.links(lab))
+    text = next(t for t in rows if t.startswith("Open vehicle role Light freight"))
+    rows[text]()
+    settle(lab)
+    assert lab.vehicle_page.family == lab.role_doc.family("cargo_light")
+    assert lab.vehicle_page.role_panel.role == "cargo_light"
+    assert lab.shell.go_back()
+    settle(lab)
+    assert lab.vehicle_page.view.get() == "Role" and lab.vehicle_page.role_panel.role == "cargo_light"
+    popup = studio_related.open_links(lab)
+    assert all(item.cget("text").endswith(studio_related.ARROW) for item in popup.items)
+    popup.close()
+    assert not lab.errors
+
+
+def test_every_search_kind_has_a_picture(tmp_path):
+    path = tmp_path / "depot.json"
+    save_project(path, "Building", "depot", open_refinery())
+    for kind, key in (("vehicle", "civ_truck_01"), ("vehicle_role", "cargo_light"),
+                      ("material", material_library.MaterialLibrary().ids()[0]), ("lamp", "paved/flooded"),
+                      ("design", path), ("role", game_catalog.row_ids()[0])):
+        image = studio_search_box.preview_of(kind, key)
+        assert 0 < max(image.size) <= studio_search_box.PREVIEW_PX, kind
 
 
 def test_links_button_lists_them_and_says_when_there_are_none(lab):

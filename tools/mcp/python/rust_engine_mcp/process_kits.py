@@ -317,6 +317,11 @@ def validate(kits: dict[str, dict[str, Any]], catalog_ids: set[str] | None = Non
                 lx, ly, lz = o["local_m"]
                 if not (0 <= lx <= span_x and 0 <= ly <= span_y and lz <= p["game_height_m"] + 0.5):
                     errors.append(f"{pid}: outlet {o.get('outlet_id')} lies outside the piece")
+                oid = str(o.get("outlet_id") or "")
+                if "fan" in oid and o.get("kind") != "cooling_vapour":
+                    errors.append(f"{pid}: fan outlet {oid} must be cooling_vapour")
+            if "flare" in pid and not any(o.get("kind") == "flare" for o in p.get("outlets", [])):
+                errors.append(f"{pid}: a flare piece must burn from a flare outlet")
             for li in p.get("lights", []):
                 if li.get("kind") not in LIGHT_KINDS:
                     errors.append(f"{pid}: light kind {li.get('kind')} is unknown")

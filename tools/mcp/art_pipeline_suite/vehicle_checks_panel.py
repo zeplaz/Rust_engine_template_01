@@ -264,7 +264,7 @@ class VehicleChecksPanel(tk.Frame):
             sheet_names = {path: title.lower() for title, _tags, path in vehicle_sheet_rows(self.family)}
         except (OSError, ValueError, KeyError, TypeError):
             sheet_names = {}
-        self.verdict.configure(text=verdict, fg=ui.WARN if verdict == "Blocked" else ui.ACCENT)
+        self.verdict.configure(text=verdict, fg=ui.WARN if verdict == "Blocked" else ui.INK)
         shape = [item for item in items if item.title == "Shape"]
         sheets = [item for item in items if item.title != "Shape"]
         for heading, own in (("Shape", shape), ("Sheets", sheets), ("Role", self.roles)):
@@ -315,7 +315,7 @@ class VehicleChecksPanel(tk.Frame):
             self._text(f"{word}: {meaning}", color=self.ui.MUTED)
 
     def _heading(self, text: str) -> None:
-        self.ui.label(self.body, text, size=11, bold=True, color=self.ui.ACCENT).pack(fill="x", pady=(10, 2))
+        self.ui.label(self.body, text, size=11, bold=True, color=self.ui.INK).pack(fill="x", pady=(10, 2))
 
     def _text(self, text: str, *, color=None, bold=False) -> None:
         line = self.ui.label(self.body, text, size=9, bold=bold, color=color or self.ui.INK, justify="left",
@@ -327,10 +327,11 @@ class VehicleChecksPanel(tk.Frame):
         width = self.body.winfo_width() - 24
         if width > 100:
             for line in self._wrapped:
-                line.configure(wraplength=width)
+                if int(line.cget("wraplength")) != width:
+                    line.configure(wraplength=width)
 
     def _button(self, parent, title: str, action) -> tk.Button:
-        button = self.ui.button(parent, title, action, selected=True, pady=2)
+        button = self.ui.button(parent, title, action, pady=2)
         button.configure(takefocus=1, highlightthickness=2)
         button.bind("<Return>", lambda _e: button.invoke())
         return button

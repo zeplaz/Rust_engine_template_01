@@ -1048,6 +1048,8 @@ def export_plan(study, out):
         layout["access_status"] = status
     if yard is not None:
         layout["yard"] = yard
+    if study.expansion:
+        layout["expansion"] = {"rects": [list(rect) for rect in study.expansion]}
     from .study_wall_finish import is_library, material_id
     if is_library(study.surface.material):
         layout["wall_finish"] = material_id(study.surface)

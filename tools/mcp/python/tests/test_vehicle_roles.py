@@ -202,10 +202,9 @@ def test_sprite_preview_matches_game_limits(length, width, expected):
     assert vp.sprite_factor(data) * max(length, width) * 1.2 == pytest.approx(expected)
 
 
-@pytest.mark.parametrize("mode", ["light", "dark"])
-def test_role_panel_contrast(mode):
+def test_role_panel_contrast():
     from art_pipeline_suite.studio_shell import contrast_ratio
-    colours = vp.panel_palette(mode)
+    colours = vp.panel_palette()
     for surface in (colours.BG, colours.CARD):
         for ink in (colours.INK, colours.MUTED, colours.WARN, colours.ACCENT):
             assert contrast_ratio(ink, surface) >= 4.5
