@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 
 use crate::economy::logistics::orders::{
-    LogisticsOrderSimRes, LogisticsSiteRegistry, MachineKind, SiteId, VehicleId, VehicleMode, VehiclePhase,
+    CargoClassMask, LogisticsOrderSimRes, LogisticsSiteRegistry, MachineKind, SiteId, VehicleId, VehicleMode,
+    VehiclePhase,
 };
 use crate::entities::components::Waypoints;
 use crate::presentation::vehicle_atlas::{
@@ -312,10 +313,12 @@ fn voxel_mesh_state(load: VehicleLoadKey, lighting: VehicleLightingKey) -> super
     }
 }
 
-/// Job a vehicle of the order sim is drawn for, by its mode and load capacity.
-fn truck_role(is_rail: bool, capacity_units: u32) -> VehicleRole {
+/// Job a vehicle of the order sim is drawn for, by its mode, cargo class and load capacity.
+fn truck_role(is_rail: bool, class_mask: CargoClassMask, capacity_units: u32) -> VehicleRole {
     if is_rail {
         VehicleRole::RailEngine
+    } else if class_mask == CargoClassMask::TANKER {
+        VehicleRole::CargoTanker
     } else if capacity_units >= 40 {
         VehicleRole::Passenger
     } else if capacity_units >= 20 {
@@ -424,7 +427,7 @@ pub fn sync_truck_presentation(
             VehiclePhase::ToPickup(_) | VehiclePhase::Hauling(_) | VehiclePhase::Returning(_)
         );
         let is_rail = v.mode.is_rail();
-        let role = machine_role(v.mode).unwrap_or_else(|| truck_role(is_rail, v.capacity_units));
+        let role = machine_role(v.mode).unwrap_or_else(|| truck_role(is_rail, v.class_mask, v.capacity_units));
         let family = flat_family(role, &atlas, &roles);
         let load = load_key(&v.phase);
         let look = sim.sim.truck_damage.get(id).map(super::vehicle_voxel_mesher::DamageLook::from).unwrap_or_default();
@@ -1563,13 +1566,16 @@ mod spacing_tests {
             } else {
                 "civ_truck_01"
             };
-            let role = truck_role(false, capacity);
+            let role = truck_role(false, CargoClassMask::FREIGHT, capacity);
             assert_eq!(roles.family(role), road, "{capacity}");
             assert_eq!(flat_family(role, &atlas, &roles), road, "{capacity}");
-            let rail = truck_role(true, capacity);
+            let rail = truck_role(true, CargoClassMask::FREIGHT, capacity);
             assert_eq!(roles.family(rail), "train_engine_01", "{capacity}");
             assert_eq!(flat_family(rail, &atlas, &roles), "civ_truck_01", "{capacity}");
         }
+        let tanker = truck_role(false, CargoClassMask::TANKER, 20);
+        assert_eq!(roles.family(tanker), "tanker_01");
+        assert_eq!(flat_family(tanker, &atlas, &roles), "tanker_01");
         assert_eq!(roles.family(VehicleRole::RailWagon), "train_wagon_01");
     }
 }

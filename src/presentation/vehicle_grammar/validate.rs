@@ -18,6 +18,7 @@ pub const REQUIRED_FAMILIES: &[&str] = &[
     "civ_truck_01",
     "bus_01",
     "ural_01",
+    "tanker_01",
     "mbt_01",
     "ifv_01",
     "spg_01",

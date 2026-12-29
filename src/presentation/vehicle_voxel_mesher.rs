@@ -1166,7 +1166,7 @@ mod tests {
     #[test]
     fn night_keeps_the_load_of_a_full_vehicle() {
         let registry = load_vehicle_grammar_registry();
-        for id in ["civ_truck_01", "ural_01", "bus_01", "train_wagon_01"] {
+        for id in ["civ_truck_01", "ural_01", "tanker_01", "bus_01", "train_wagon_01"] {
             let g = registry.get(id).expect(id);
             let count = |state| mesh_vehicle_state(g, state).positions.len();
             let lamps = count(VehicleMeshState::Night) - count(VehicleMeshState::Empty);

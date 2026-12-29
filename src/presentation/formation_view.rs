@@ -236,7 +236,7 @@ pub(crate) fn living_member_set(
 }
 
 /// Sync member vehicle/squad sprites near zoom; despawn when zoomed out or member gone.
-pub fn sync_formation_presentation(
+pub(crate) fn sync_formation_presentation(
     mut commands: Commands,
     ctx: FormationPresentCtx,
     formations: Query<&Formation>,

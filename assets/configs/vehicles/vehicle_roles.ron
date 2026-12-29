@@ -4,6 +4,7 @@
     roles: [
         (id: "cargo_light", family: "civ_truck_01", kinds: [truck]),
         (id: "cargo_heavy", family: "ural_01", kinds: [truck]),
+        (id: "cargo_tanker", family: "tanker_01", kinds: [truck]),
         (id: "passenger", family: "bus_01", kinds: [bus]),
         (id: "rail_engine", family: "train_engine_01", kinds: [train_engine]),
         (id: "rail_wagon", family: "train_wagon_01", kinds: [train_wagon]),

@@ -15,6 +15,7 @@ pub const VEHICLE_ROLES_PATH: &str = "assets/configs/vehicles/vehicle_roles.ron"
 pub enum VehicleRole {
     CargoLight,
     CargoHeavy,
+    CargoTanker,
     Passenger,
     RailEngine,
     RailWagon,
@@ -32,9 +33,10 @@ pub enum VehicleRole {
 
 impl VehicleRole {
     /// In declaration order: a role's place here is its place in the table.
-    pub const ALL: [VehicleRole; 15] = [
+    pub const ALL: [VehicleRole; 16] = [
         Self::CargoLight,
         Self::CargoHeavy,
+        Self::CargoTanker,
         Self::Passenger,
         Self::RailEngine,
         Self::RailWagon,
@@ -56,6 +58,7 @@ impl VehicleRole {
         match self {
             Self::CargoLight => "cargo_light",
             Self::CargoHeavy => "cargo_heavy",
+            Self::CargoTanker => "cargo_tanker",
             Self::Passenger => "passenger",
             Self::RailEngine => "rail_engine",
             Self::RailWagon => "rail_wagon",
@@ -78,6 +81,7 @@ impl VehicleRole {
         match self {
             Self::CargoLight => "civ_truck_01",
             Self::CargoHeavy | Self::UnitEngineer => "ural_01",
+            Self::CargoTanker => "tanker_01",
             Self::Passenger => "bus_01",
             Self::RailEngine => "train_engine_01",
             Self::RailWagon => "train_wagon_01",
@@ -98,7 +102,7 @@ impl VehicleRole {
     pub const fn kinds(self) -> &'static [VehicleKind] {
         use VehicleKind as K;
         match self {
-            Self::CargoLight | Self::CargoHeavy => &[K::Truck],
+            Self::CargoLight | Self::CargoHeavy | Self::CargoTanker => &[K::Truck],
             Self::Passenger => &[K::Bus],
             Self::RailEngine => &[K::TrainEngine],
             Self::RailWagon => &[K::TrainWagon],
