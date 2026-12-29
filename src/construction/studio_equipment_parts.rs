@@ -4,8 +4,8 @@
 //! made of: one of five shared roles each, with a box on the piece, toughness, share of health,
 //! repair time and bill. A piece kind without a row keeps whole-piece health.
 //!
-//! Data and loading only: [`EquipmentComponentsTable`] is inserted as a resource and nothing reads
-//! it yet. The simulation never reads the kit art files; [`validate`] takes piece sizes and port
+//! [`EquipmentComponentsTable`] is the component authority. Damage and effects read it; the
+//! simulation never reads the kit art files. [`validate`] takes piece sizes and port
 //! names as plain data, and a test feeds it from the kit book to hold the two lists together.
 //! Reads like the vehicle part rules (`combat::formation_parts::PartsParams`), but the rows differ
 //! (boxes, shares and bills against hit weights), so no code is shared.

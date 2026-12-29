@@ -291,6 +291,7 @@ pub struct BuildingDefinitionRegistry {
     role_templates: HashMap<String, BuildingDefinitionFile>,
     equipment_specs: super::studio_entrance::EquipmentSpecBook,
     equipment_by_design: HashMap<String, Vec<super::studio_equipment_state::StudioEquipmentInstance>>,
+    expansion_by_design: HashMap<String, Vec<super::site_addition::ExpansionRect>>,
     pub by_id: HashMap<String, BuildingDefinition>,
     /// Pinned `-p<k>` definitions. Kept out of `by_id` so menus and package scans stay on bare ids.
     pub profile_defs: HashMap<String, BuildingDefinition>,
@@ -313,6 +314,23 @@ impl BuildingDefinitionRegistry {
 
     pub fn equipment_instances(&self, id: &str) -> &[super::studio_equipment_state::StudioEquipmentInstance] {
         self.equipment_by_design.get(studio_package_id(id)).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// Kit specs loaded with the catalog. Placement and install bills read this book.
+    #[must_use]
+    pub fn equipment_specs(&self) -> &super::studio_entrance::EquipmentSpecBook {
+        &self.equipment_specs
+    }
+
+    /// Published expansion rectangles for a design. Empty means no additions.
+    #[must_use]
+    pub fn expansion_mask(&self, id: &str) -> &[super::site_addition::ExpansionRect] {
+        self.expansion_by_design.get(studio_package_id(id)).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    /// Studio draft or package load publishes the mask for this session.
+    pub fn set_expansion_mask(&mut self, id: &str, mask: Vec<super::site_addition::ExpansionRect>) {
+        self.expansion_by_design.insert(studio_package_id(id).to_owned(), mask);
     }
 
     /// Backup generators of a design: the one built into its catalog row, then its placed units.
@@ -1042,7 +1060,7 @@ fn studio_variant_mask_error(w: u32, d: u32, cells: &[u8], bays: (u32, u32)) -> 
 }
 
 fn read_studio_variant(
-    registry: &BuildingDefinitionRegistry,
+    registry: &mut BuildingDefinitionRegistry,
     package: &Path,
 ) -> Result<(BuildingDefinition, Vec<super::studio_equipment_state::StudioEquipmentInstance>), String> {
     let read = |name| fs::read(package.join(name)).map_err(|err| format!("{name}: {err}"));
@@ -1129,6 +1147,7 @@ fn read_studio_variant(
         }
     }
     let instances = super::studio_equipment_state::parse_equipment_instances(&layout)?;
+    registry.set_expansion_mask(&def.id, super::site_addition::parse_expansion_mask(&layout));
     Ok((def, instances))
 }
 

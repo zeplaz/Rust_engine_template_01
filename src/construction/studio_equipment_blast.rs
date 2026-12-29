@@ -15,7 +15,8 @@ use bevy::prelude::*;
 
 use super::blast::BlastCraterBook;
 use super::building_definitions::BuildingDefinitionRegistry;
-use super::studio_entrance::EquipmentSpecBook;
+use super::studio_entrance::{EquipmentSpec, EquipmentSpecBook};
+use super::studio_equipment_parts::{ComponentBox, EquipmentComponentsTable};
 use super::studio_equipment_state::{
     EquipmentHitMark, StudioEquipmentRequest, StudioEquipmentRequestKind, StudioEquipmentRequestQueue,
     StudioEquipmentState,
@@ -75,6 +76,7 @@ pub(crate) fn site_unit_rects(
     site: &PlannedSite,
     registry: &BuildingDefinitionRegistry,
     specs: &EquipmentSpecBook,
+    added: Option<&crate::construction::SiteEquipmentAdditions>,
 ) -> Vec<(String, String, Vec2, Vec2)> {
     let Some(catalog_id) = site.catalog_id.as_deref() else { return Vec::new() };
     let origin = Vec2::new(site.origin.x as f32, site.origin.z as f32) * TILE_METRES_GAMEPLAY;
@@ -82,7 +84,8 @@ pub(crate) fn site_unit_rects(
     let mirror = site.placement.as_ref().is_some_and(|p| p.mirror_x);
     let (fw, fd) = (site.footprint.width as f32, site.footprint.depth as f32);
     let pkg_bays = if turns % 2 == 1 { Vec2::new(fd, fw) } else { Vec2::new(fw, fd) } * 4.0;
-    let mut instances: Vec<_> = registry.equipment_instances(catalog_id).iter().collect();
+    let owned = crate::construction::site_instances(registry.equipment_instances(catalog_id), added);
+    let mut instances: Vec<_> = owned.iter().collect();
     instances.sort_by(|a, b| a.instance_id.cmp(&b.instance_id));
     let mut out = Vec::new();
     for inst in instances {
@@ -92,6 +95,43 @@ pub(crate) fn site_unit_rects(
         out.push((inst.instance_id.clone(), inst.piece_id.clone(), origin + lo, origin + hi));
     }
     out
+}
+
+/// World-metre rectangle of one component box after the piece turn and the site placement.
+#[must_use]
+pub fn placed_component_rect(
+    spec: &EquipmentSpec,
+    pkg_bays: Vec2,
+    turns: u8,
+    mirror: bool,
+    piece_x: f32,
+    piece_y: f32,
+    piece_turn: u8,
+    box_m: ComponentBox,
+) -> (Vec2, Vec2) {
+    let corners = [
+        (box_m.min.0, box_m.min.1),
+        (box_m.min.0, box_m.max.1),
+        (box_m.max.0, box_m.min.1),
+        (box_m.max.0, box_m.max.1),
+    ];
+    let mut min = Vec2::splat(f32::INFINITY);
+    let mut max = Vec2::splat(f32::NEG_INFINITY);
+    for (x, y) in corners {
+        let (rx, ry) = spec.rotate_local(x, y, piece_turn);
+        let bay = Vec2::new(piece_x + rx / BAY_M, piece_y + ry / BAY_M);
+        min = min.min(bay);
+        max = max.max(bay);
+    }
+    placed_bay_rect(
+        pkg_bays,
+        turns,
+        mirror,
+        min.x,
+        min.y,
+        (max.x - min.x).max(0.01),
+        (max.y - min.y).max(0.01),
+    )
 }
 
 /// Package-bay point before mirror and quarter turns, from a placed metre point relative to the site origin.
@@ -155,7 +195,8 @@ pub fn enqueue_studio_equipment_blast_damage_system(
     craters: Res<BlastCraterBook>,
     registry: Res<BuildingDefinitionRegistry>,
     specs: Res<EquipmentSpecBook>,
-    sites: Query<(Entity, &PlannedSite), With<StudioEquipmentState>>,
+    table: Option<Res<EquipmentComponentsTable>>,
+    sites: Query<(Entity, &PlannedSite, Option<&crate::construction::SiteEquipmentAdditions>), With<StudioEquipmentState>>,
     mut queue: ResMut<StudioEquipmentRequestQueue>,
     mut last_seq: Local<u64>,
 ) {
@@ -165,16 +206,17 @@ pub fn enqueue_studio_equipment_blast_damage_system(
     };
     *last_seq = max_seq;
     let mut ordered: Vec<_> = sites.iter().collect();
-    ordered.sort_by_key(|(entity, _)| *entity);
+    ordered.sort_by_key(|(entity, _, _)| *entity);
     for (seq, center, radius, damage) in fresh {
-        for (entity, site) in &ordered {
+        for (entity, site, added) in &ordered {
             let Some(catalog_id) = site.catalog_id.as_deref() else { continue };
             let origin = Vec2::new(site.origin.x as f32, site.origin.z as f32) * TILE_METRES_GAMEPLAY;
             let turns = site.rotation_quarter_turns();
             let mirror = site.placement.as_ref().is_some_and(|p| p.mirror_x);
             let (fw, fd) = (site.footprint.width as f32, site.footprint.depth as f32);
             let pkg_bays = if turns % 2 == 1 { Vec2::new(fd, fw) } else { Vec2::new(fw, fd) } * 4.0;
-            let mut instances: Vec<_> = registry.equipment_instances(catalog_id).iter().collect();
+            let owned = crate::construction::site_instances(registry.equipment_instances(catalog_id), *added);
+            let mut instances: Vec<_> = owned.iter().collect();
             instances.sort_by(|a, b| a.instance_id.cmp(&b.instance_id));
             for inst in instances {
                 let Some(spec) = specs.pieces.get(&inst.piece_id) else { continue };
@@ -182,7 +224,33 @@ pub fn enqueue_studio_equipment_blast_damage_system(
                 let (lo, hi) =
                     placed_bay_rect(pkg_bays, turns, mirror, inst.x as f32, inst.y as f32, w as f32, d as f32);
                 let (min, max) = (origin + lo, origin + hi);
-                if let Some(amount) = crater_damage_permille(center, radius, damage, min, max) {
+                let rules = table.as_ref().and_then(|table| table.piece(&inst.piece_id));
+                if let Some(rules) = rules {
+                    for rule in &rules.components {
+                        let (clo, chi) = placed_component_rect(
+                            spec, pkg_bays, turns, mirror, inst.x as f32, inst.y as f32, inst.turn, rule.box_m,
+                        );
+                        let (cmin, cmax) = (origin + clo, origin + chi);
+                        let Some(raw) = crater_damage_permille(center, radius, damage, cmin, cmax) else {
+                            continue;
+                        };
+                        let amount = ((f32::from(raw) / rule.toughness.max(0.01)).round().clamp(1.0, FULL_HEALTH)) as u16;
+                        let mut mark = hit_mark_on_piece(
+                            center, radius, amount, seq, origin, pkg_bays, turns, mirror,
+                            inst.x as f32, inst.y as f32, cmin, cmax,
+                        );
+                        mark.component = rule.label().to_owned();
+                        queue.push(StudioEquipmentRequest {
+                            site: *entity,
+                            instance_id: inst.instance_id.clone(),
+                            kind: StudioEquipmentRequestKind::DamageComponent {
+                                component: rule.label().to_owned(),
+                                amount,
+                            },
+                            mark: Some(mark),
+                        });
+                    }
+                } else if let Some(amount) = crater_damage_permille(center, radius, damage, min, max) {
                     let mark = hit_mark_on_piece(
                         center, radius, amount, seq, origin, pkg_bays, turns, mirror,
                         inst.x as f32, inst.y as f32, min, max,
@@ -258,6 +326,140 @@ mod tests {
                 assert!(crater_damage_permille(Vec2::new(80.0, 80.0), 2.0, 1.0, lo, hi).is_none());
             }
         }
+    }
+
+    fn tank_spec() -> EquipmentSpec {
+        EquipmentSpec {
+            piece_id: "product_tank_pen".into(),
+            footprint_bays: (3, 3),
+            mount: crate::construction::studio_entrance::EquipmentMount::Ground,
+            ports: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn blast_beside_controls_hits_controls_harder_in_every_pose() {
+        let table = EquipmentComponentsTable::default();
+        let rules = table.piece("product_tank_pen").unwrap();
+        let controls = rules.components.iter().find(|rule| rule.label() == "Controls").unwrap();
+        let body = rules.components.iter().find(|rule| rule.label() == "Body").unwrap();
+        let spec = tank_spec();
+        let pkg = Vec2::new(8.0, 8.0);
+        for turns in 0..4 {
+            for mirror in [false, true] {
+                let (clo, chi) = placed_component_rect(&spec, pkg, turns, mirror, 0.0, 0.0, 0, controls.box_m);
+                let (blo, bhi) = placed_component_rect(&spec, pkg, turns, mirror, 0.0, 0.0, 0, body.box_m);
+                let aim = (clo + chi) * 0.5;
+                let control_hit = crater_damage_permille(aim, 3.0, 0.4, clo, chi).unwrap_or(0);
+                let body_hit = crater_damage_permille(aim, 3.0, 0.4, blo, bhi).unwrap_or(0);
+                assert!(control_hit > body_hit, "turns {turns} mirror {mirror}: {control_hit} <= {body_hit}");
+            }
+        }
+    }
+
+    #[test]
+    fn unmapped_piece_keeps_whole_piece_damage() {
+        let amount = crater_damage_permille(Vec2::new(2.0, 2.0), 10.0, 1.0, Vec2::ZERO, Vec2::splat(4.0));
+        assert_eq!(amount, Some(1000));
+        assert!(EquipmentComponentsTable::default().piece("no_such_piece").is_none());
+    }
+
+    #[test]
+    fn centred_blast_stays_near_whole_piece_health() {
+        let table = EquipmentComponentsTable::default();
+        let rules = table.piece("product_tank_pen").unwrap();
+        let spec = tank_spec();
+        let pkg = Vec2::new(8.0, 8.0);
+        let (lo, hi) = placed_bay_rect(pkg, 0, false, 0.0, 0.0, 3.0, 3.0);
+        let centre = (lo + hi) * 0.5;
+        let whole = crater_damage_permille(centre, 8.0, 0.5, lo, hi).unwrap();
+        let mut state = crate::construction::studio_equipment_state::StudioEquipmentState::new(&[
+            crate::construction::studio_equipment_state::StudioEquipmentInstance {
+                instance_id: "t".into(),
+                piece_id: "product_tank_pen".into(),
+                x: 0,
+                y: 0,
+                turn: 0,
+            },
+        ]);
+        for rule in &rules.components {
+            let (clo, chi) = placed_component_rect(&spec, pkg, 0, false, 0.0, 0.0, 0, rule.box_m);
+            if let Some(raw) = crater_damage_permille(centre, 8.0, 0.5, clo, chi) {
+                let amount = ((f32::from(raw) / rule.toughness.max(0.01)).round().clamp(1.0, FULL_HEALTH)) as u16;
+                state.apply_component_damage("t", rule.label(), amount, rules);
+            }
+        }
+        let piece = state.health("t").unwrap();
+        let today = 1000u16.saturating_sub(whole);
+        let margin = piece.abs_diff(today);
+        eprintln!("centred tank blast: today {today}, components {piece}, margin {margin}");
+        assert!(margin <= 250, "piece {piece} vs today {today}");
+        let mut shares = 0.0f32;
+        for rule in &rules.components {
+            shares += rule.share;
+        }
+        assert!((shares - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn five_refinery_strikes_record_piece_health_before_and_after() {
+        let table = EquipmentComponentsTable::default();
+        let spec = EquipmentSpec {
+            piece_id: "cdu_column".into(),
+            footprint_bays: (2, 2),
+            mount: crate::construction::studio_entrance::EquipmentMount::Ground,
+            ports: Vec::new(),
+        };
+        let rules = table.piece("cdu_column").unwrap();
+        let pkg = Vec2::new(8.0, 8.0);
+        let (lo, hi) = placed_bay_rect(pkg, 0, false, 0.0, 0.0, 2.0, 2.0);
+        let centre = (lo + hi) * 0.5;
+        let aims = [
+            ("centre", centre),
+            ("body", {
+                let body = rules.components.iter().find(|rule| rule.label() == "Body").unwrap();
+                let (clo, chi) = placed_component_rect(&spec, pkg, 0, false, 0.0, 0.0, 0, body.box_m);
+                (clo + chi) * 0.5
+            }),
+            ("drive", {
+                let drive = rules.components.iter().find(|rule| rule.label() == "Drive").unwrap();
+                let (clo, chi) = placed_component_rect(&spec, pkg, 0, false, 0.0, 0.0, 0, drive.box_m);
+                (clo + chi) * 0.5
+            }),
+            ("controls", {
+                let controls = rules.components.iter().find(|rule| rule.label() == "Controls").unwrap();
+                let (clo, chi) = placed_component_rect(&spec, pkg, 0, false, 0.0, 0.0, 0, controls.box_m);
+                (clo + chi) * 0.5
+            }),
+            ("edge", lo),
+        ];
+        let mut recorded = Vec::new();
+        for (name, aim) in aims {
+            let whole = crater_damage_permille(aim, 6.0, 0.45, lo, hi).unwrap_or(0);
+            let today = 1000u16.saturating_sub(whole);
+            let mut state = crate::construction::studio_equipment_state::StudioEquipmentState::new(&[
+                crate::construction::studio_equipment_state::StudioEquipmentInstance {
+                    instance_id: "cdu".into(),
+                    piece_id: "cdu_column".into(),
+                    x: 0,
+                    y: 0,
+                    turn: 0,
+                },
+            ]);
+            for rule in &rules.components {
+                let (clo, chi) = placed_component_rect(&spec, pkg, 0, false, 0.0, 0.0, 0, rule.box_m);
+                if let Some(raw) = crater_damage_permille(aim, 6.0, 0.45, clo, chi) {
+                    let amount = ((f32::from(raw) / rule.toughness.max(0.01)).round().clamp(1.0, FULL_HEALTH)) as u16;
+                    state.apply_component_damage("cdu", rule.label(), amount, rules);
+                }
+            }
+            let after = state.health("cdu").unwrap();
+            recorded.push((name, today, after));
+            assert!(after <= 1000, "{name} after {after}");
+        }
+        eprintln!("cdu five strikes today/after: {recorded:?}");
+        assert_eq!(recorded.len(), 5);
+        assert!(recorded.iter().any(|(_, today, after)| today != after || *today < 1000));
     }
 
     #[test]

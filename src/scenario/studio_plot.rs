@@ -1,8 +1,10 @@
 //! Artist Studio test plot (`--test studio`): one design on a small flat pad, nothing else.
 //!
 //! PLAN-STUDIO-ENGINE-INGEST-v1 SEI-1a. A building test must not pay for a full world, its towns,
-//! armies, fire or weather. The harness generates the smallest world ([`PLOT_SIDE`]², no rivers,
-//! lakes or settlements; see `engine::test_harness::world_gen_params_for_maneuver`). This scene then:
+//! armies, fire or weather. The harness generates a MediumSmall world with no rivers, lakes or
+//! settlements (`engine::test_harness::world_gen_params_for_maneuver`). The pad itself is
+//! [`plot_side`] tiles at the origin, so the entry camera frames that pad rather than the map centre.
+//! This scene then:
 //!
 //! 1. asks the terrain owner for one flat, dry stamp ([`TerrainStampRequest`] — it never writes
 //!    terrain itself);
@@ -99,6 +101,19 @@ pub fn plot_side() -> u32 {
 pub const SLOT_GAP_TILES: u32 = 3;
 /// Pad height above the world water line, so no plot cell reads as sea or lake.
 const PAD_ABOVE_WATER_LINE_M: f32 = 12.0;
+/// Leave a margin around the pad when the studio camera frames it.
+const PLOT_VIEW_MARGIN: f32 = 1.12;
+
+/// Map pose that frames the plot pad. The harness world is larger than the pad, and the pad
+/// sits at the origin, so a camera aimed at the world centre misses every copy.
+#[must_use]
+pub fn plot_camera_aim(viewport: Vec2) -> (Vec2, f32) {
+    let side = plot_side().max(1) as f32;
+    let zoom = (viewport.x / (side * PLOT_VIEW_MARGIN))
+        .min(viewport.y / (side * PLOT_VIEW_MARGIN))
+        .max(1.5);
+    (Vec2::splat(side * 0.5), zoom)
+}
 /// Path of the Studio's plot request (see module docs).
 pub const STUDIO_PLOT_ENV: &str = "RUST_ENGINE_STUDIO_PLOT";
 const FEED_MARGIN_TILES: u32 = 8;
@@ -689,6 +704,7 @@ pub fn register_plot_draft_system(
             warn!(target: "studio_plot", "draft access for {catalog_id}: {err}");
         }
     }
+    registry.set_expansion_mask(catalog_id, crate::construction::parse_expansion_mask(bays));
     match crate::construction::studio_equipment_state::parse_equipment_instances(bays) {
         Ok(instances) if !instances.is_empty() => {
             info!(target: "studio_plot", "draft equipment: {} units on {catalog_id}", instances.len());
@@ -2519,5 +2535,12 @@ mod tests {
             assert_eq!(plot_slots(footprint, side).len(), 6, "{footprint:?} on {side}");
         }
         assert_eq!(pad_side_for((400, 400), 0, 0), PLOT_SIDE_MAX);
+    }
+
+    #[test]
+    fn studio_camera_frames_the_origin_pad() {
+        let (at, zoom) = plot_camera_aim(Vec2::new(1280.0, 720.0));
+        assert_eq!(at, Vec2::splat(PLOT_SIDE as f32 * 0.5));
+        assert!(zoom > 4.0, "pad fit should be closer than a whole-map view, got {zoom}");
     }
 }

@@ -13,6 +13,8 @@ mod build_tool_authority;
 mod build_toolbox;
 mod building_catalog;
 pub mod building_definitions;
+pub mod studio_contents_release;
+pub mod studio_support_rubble;
 pub mod studio_equipment_blast;
 pub mod studio_equipment_parts;
 pub mod studio_equipment_repair;
@@ -158,6 +160,16 @@ pub use site_repair::{
     apply_clear_rubble_system, clear_rubble_grade_cells, clear_site_repairs_on_play_load, lost_tiles, repair_rate,
     repair_site_columns, ClearRubbleQueue, SavedSiteRepair, SiteRepair, SiteRepairBook, SiteRepairQueue,
 };
+mod site_addition;
+pub(crate) use site_addition::build_seconds as addition_build_seconds;
+pub use site_addition::{
+    addition_problem, addition_revision_problem, complete_site_additions_system,
+    execute_site_addition_requests_system, installed_capacity, parse_expansion_mask, site_instances,
+    supply_site_addition_works_system, sync_plot_placement_visual_requests,
+    sync_site_addition_works_sites_system, ExpansionRect, PlotPlacementPreview, SavedSiteAdditionWorks,
+    SavedSiteAdditions, SiteAdditionBook, SiteAdditionQueue, SiteAdditionRequest, SiteAdditionWorks,
+    SiteEquipmentAdditions,
+};
 mod site_upgrade;
 pub use site_upgrade::{
     complete_site_upgrades_system, execute_site_upgrade_requests_system,
@@ -240,7 +252,7 @@ pub use build_interaction::{
     build_refresh_placement_validation_system,
     build_rotate_mirror_ghost_system, build_sync_ghost_cursor_entity_system,
     construction_map_pick_allowed, two_click_lmb_commit_count, two_click_mode_lock_count, };
-pub use build_mode::{BuildEscCancelLatch, BuildMode, BuildModeState};
+pub use build_mode::{build_escape_cancel_system, BuildEscCancelLatch, BuildMode, BuildModeState};
 pub use build_overlays::BuildOverlayVisibility;
 pub use build_state::{
     BuildCommandActor, BuildGhostRoot, BuildGhostState, BuildPlacementMode, BuildPlacementPreview,
@@ -466,6 +478,7 @@ impl Plugin for BuildPlanningPlugin {
             .init_resource::<sessions::ActiveToolSession>()
             .init_resource::<roads::IntersectionRegistry>()
             .init_resource::<visual_authority::ConstructionVisualRequests>()
+            .init_resource::<site_addition::PlotPlacementPreview>()
             .init_resource::<voxel_massing::StudioMassingOverride>()
             .init_resource::<round4_corridor::ConstructionRound4ProductGate>()
             .init_resource::<footprint_tile_instances::FootprintTileStats>()
@@ -516,6 +529,8 @@ impl Plugin for BuildPlanningPlugin {
             .init_resource::<corridor_grading::CorridorGradingStats>()
             .init_resource::<SiteUpgradeQueue>()
             .init_resource::<SiteUpgradeBook>()
+            .init_resource::<SiteAdditionQueue>()
+            .init_resource::<SiteAdditionBook>()
             .add_systems(
                 Update,
                 (
@@ -545,6 +560,14 @@ impl Plugin for BuildPlanningPlugin {
                     )
                         .chain()
                         .after(corridor_works::supply_corridor_works_system),
+                    (
+                        execute_site_addition_requests_system,
+                        sync_site_addition_works_sites_system,
+                        supply_site_addition_works_system,
+                        complete_site_additions_system,
+                    )
+                        .chain()
+                        .after(complete_site_upgrades_system),
                     corridor_grading::grade_new_corridors_system.after(bridges::register_bridges_system),
                     (
                         driveway::queue_driveways_for_new_sites_system,
@@ -566,6 +589,8 @@ impl Plugin for BuildPlanningPlugin {
             .add_systems(Startup, hydro_coupling::register_construction_hydro_coupling_bridge)
             .add_message::<ConstructionQueueIntent>()
             .init_resource::<SessionBlueprintPresets>()
+            .init_resource::<crate::economy::resource_flow::ContentsReleaseQueue>()
+            .init_resource::<studio_support_rubble::EquipmentSupportHeapBook>()
             .init_resource::<studio_equipment_state::StudioEquipmentRequestQueue>()
             .init_resource::<studio_equipment_state::StudioEquipmentFrame>()
             .init_resource::<studio_equipment_repair::StudioEquipmentRepairBook>()
@@ -593,6 +618,23 @@ impl Plugin for BuildPlanningPlugin {
                 studio_equipment_state::apply_studio_equipment_requests_system
                     .in_set(studio_equipment_state::StudioEquipmentSet::Apply)
                     .run_if(in_simulation_or_editor),
+            )
+            .add_systems(
+                Update,
+                studio_contents_release::enqueue_studio_contents_release_system
+                    .after(studio_equipment_state::StudioEquipmentSet::Apply)
+                    .run_if(in_simulation_or_editor)
+                    .run_if(resource_exists::<BuildingDefinitionRegistry>)
+                    .run_if(resource_exists::<crate::economy::resource_flow::PlantContentsBook>),
+            )
+            .add_systems(
+                Update,
+                studio_support_rubble::request_support_rubble_system
+                    .after(studio_equipment_state::StudioEquipmentSet::Apply)
+                    .run_if(in_simulation_or_editor)
+                    .run_if(resource_exists::<BuildingDefinitionRegistry>)
+                    .run_if(resource_exists::<studio_entrance::EquipmentSpecBook>)
+                    .run_if(resource_exists::<crate::terrain::ground_deform::GroundDeformQueue>),
             )
             .add_systems(
                 Update,
@@ -669,6 +711,12 @@ impl Plugin for BuildPlanningPlugin {
                 )
                     .chain()
                     .after(crate::gui::hud::simulation_pointer_gate::PointerGateSet::Publish)
+                    .run_if(in_simulation_or_editor),
+            )
+            .add_systems(
+                Update,
+                site_addition::sync_plot_placement_visual_requests
+                    .after(visual_authority::sync_footprint_visual_requests)
                     .run_if(in_simulation_or_editor),
             )
             .add_systems(

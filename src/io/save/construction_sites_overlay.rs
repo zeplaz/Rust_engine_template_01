@@ -102,6 +102,12 @@ pub struct SavedConstructionSite {
     /// Dam sites only; absent in older saves (the dam keeps its default settings).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dam_control: Option<SavedDamControl>,
+    /// Commissioned plot additions. Older saves omit the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equipment_additions: Option<crate::construction::SiteEquipmentAdditions>,
+    /// Open addition works. Older saves omit the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addition_works: Option<crate::construction::SavedSiteAdditionWorks>,
     pub concrete_required: f32,
     pub steel_required: f32,
     pub fuel_required: f32,
@@ -281,6 +287,8 @@ impl ConstructionSitesOverlaySnapshot {
                 equipment_state: equipment.cloned(),
                 refinery_feed: None,
                 dam_control: None,
+                equipment_additions: None,
+                addition_works: None,
                 steel_required: m.steel_required,
                 fuel_required: m.fuel_required,
                 machinery_required: m.machinery_required,
@@ -376,6 +384,8 @@ pub fn write_construction_sites_overlay_on_save_flush(
     )>,
     refineries: Query<(&ConstructionSite, &RefineryOperation)>,
     dams: Query<(&ConstructionSite, &DamControl)>,
+    additions: Query<(Entity, &ConstructionSite, Option<&crate::construction::SiteEquipmentAdditions>)>,
+    addition_book: Option<Res<crate::construction::SiteAdditionBook>>,
 ) {
     if !flush.0 {
         return;
@@ -389,6 +399,30 @@ pub fn write_construction_sites_overlay_on_save_flush(
     for (site, control) in &dams {
         if let Some(row) = snap.sites.iter_mut().find(|row| row.site_id == site.site_id) {
             row.dam_control = Some(SavedDamControl::capture(control));
+        }
+    }
+    for (_, site, added) in &additions {
+        if let (Some(row), Some(added)) = (snap.sites.iter_mut().find(|row| row.site_id == site.site_id), added) {
+            row.equipment_additions = Some(added.clone());
+        }
+    }
+    if let Some(book) = addition_book {
+        for works in &book.works {
+            let Some((_, site, _)) = additions.iter().find(|(entity, _, _)| *entity == works.target) else {
+                continue;
+            };
+            if let Some(row) = snap.sites.iter_mut().find(|row| row.site_id == site.site_id) {
+                row.addition_works = Some(crate::construction::SavedSiteAdditionWorks {
+                    piece_id: works.piece_id.clone(),
+                    x: works.x,
+                    y: works.y,
+                    turn: works.turn,
+                    bill: works.bill.clone(),
+                    supplied: works.supplied,
+                    build_left_s: works.build_left_s,
+                    package_revision: works.package_revision,
+                });
+            }
         }
     }
     let path = settings.bundle_dir.join(CONSTRUCTION_SITES_OVERLAY_REL_PATH);
@@ -407,6 +441,8 @@ pub struct ConstructionSitesHydrateState {
     pub last_bundle_dir: Option<std::path::PathBuf>,
     pub hydrate_attempted: bool,
     pub hydrated: bool,
+    /// Addition rows waiting for their site to exist after a load.
+    pub pending_additions: Vec<(u64, Option<crate::construction::SiteEquipmentAdditions>, Option<crate::construction::SavedSiteAdditionWorks>)>,
 }
 
 type HydrateSiteData = (
@@ -492,6 +528,9 @@ pub fn try_hydrate_construction_sites_on_bundle_dir(
         if let Some(control) = &row.dam_control {
             pending_dams.push((row.site_id, control.clone()));
         }
+        if row.equipment_additions.is_some() || row.addition_works.is_some() {
+            state.pending_additions.push((row.site_id, row.equipment_additions.clone(), row.addition_works.clone()));
+        }
     }
     // Patch live site components that already exist (same-session reload).
     for (mut site, manifest, equipment, _) in &mut sites {
@@ -536,6 +575,67 @@ pub fn try_hydrate_construction_sites_on_bundle_dir(
         );
     }
     state.hydrated = true;
+}
+
+/// Put saved additions and open works back once the loaded site exists.
+pub fn apply_saved_site_additions_system(
+    mut commands: Commands,
+    mut state: ResMut<ConstructionSitesHydrateState>,
+    mut book: Option<ResMut<crate::construction::SiteAdditionBook>>,
+    mut sites: Query<(
+        Entity,
+        &ConstructionSite,
+        &PlannedSite,
+        Option<&mut StudioEquipmentState>,
+    )>,
+    owners: Query<&crate::economy::logistics::orders::plugin::FactionSlot>,
+) {
+    if state.pending_additions.is_empty() {
+        return;
+    }
+    let mut left = Vec::new();
+    for (site_id, added, works) in state.pending_additions.drain(..) {
+        let Some((entity, site, planned, equipment)) = sites.iter_mut().find(|(_, site, _, _)| site.site_id == site_id) else {
+            left.push((site_id, added, works));
+            continue;
+        };
+        if let Some(added) = added {
+            if let Some(mut equipment) = equipment {
+                for instance in &added.instances {
+                    equipment.adopt_instance(&instance.instance_id);
+                }
+            }
+            commands.entity(entity).insert(added);
+        }
+        if let (Some(works), Some(book)) = (works, book.as_mut()) {
+            if book.works.iter().any(|w| w.target == entity) {
+                continue;
+            }
+            book.next_works = book.next_works.saturating_add(1);
+            let works_id = book.next_works;
+            book.works.push(crate::construction::SiteAdditionWorks {
+                id: works_id,
+                request_id: works_id,
+                target: entity,
+                piece_id: works.piece_id,
+                x: works.x,
+                y: works.y,
+                turn: works.turn,
+                owner: crate::economy::logistics::orders::model::OwnerId(owners.get(site.owner).map_or(0, |slot| slot.0)),
+                at: Vec2::new(planned.origin.x as f32, planned.origin.z as f32),
+                bill: works.bill,
+                last_source: None,
+                site: None,
+                supplied: works.supplied,
+                build_left_s: works.build_left_s,
+                waiting: !works.supplied,
+                shortage: if works.supplied { String::new() } else { "Waiting for materials".into() },
+                package_revision: works.package_revision,
+            });
+            book.revision = book.revision.wrapping_add(1);
+        }
+    }
+    state.pending_additions = left;
 }
 
 #[cfg(test)]

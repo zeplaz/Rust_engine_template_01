@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 // Pure frontage DTOs live in the Bevy-free `studio_package` leaf (PAR-PKG); the private `Frontage`
 // and `Cell` definitions are gone. `DoorLayout` below keeps only the Bevy-side placement adapter.
-pub use studio_pkg::frontage::{Cell, Frontage};
+pub use studio_pkg::frontage::Frontage;
 
 #[derive(Clone, Debug, Deserialize)]
 struct AuthoredAccess {
@@ -459,21 +459,6 @@ impl DoorLayout {
     }
     pub(crate) fn has_authored_access(&self) -> bool {
         self.authored.is_some()
-    }
-    pub(crate) fn authored_doors(
-        &self,
-    ) -> Option<impl Iterator<Item = (&str, IVec2, usize, i32, bool)>> {
-        self.authored.as_ref().map(|access| {
-            access.doors.iter().map(|door| {
-                (
-                    door.id.as_str(),
-                    IVec2::new(door.x, door.y),
-                    door.face,
-                    door.span,
-                    door.primary,
-                )
-            })
-        })
     }
     pub fn placed(
         &self,
@@ -1306,6 +1291,12 @@ impl EquipmentSpecBook {
     #[must_use]
     pub fn backup(&self, piece_id: &str) -> Option<crate::economy::backup_power::BackupRating> {
         self.numbers.get(piece_id)?.backup
+    }
+
+    /// Kit numbers for one piece. Unknown ids have none.
+    #[must_use]
+    pub fn numbers(&self, piece_id: &str) -> Option<&EquipmentNumbers> {
+        self.numbers.get(piece_id)
     }
 
     /// Install cost and labour summed over placed piece ids (unknown ids add nothing).

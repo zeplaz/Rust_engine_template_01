@@ -127,7 +127,7 @@ pub fn compute_operation_with(
                 let capacity = if extra_offline == Some(instance.instance_id.as_str()) {
                     0
                 } else {
-                    state.capacity_permille(&instance.instance_id).unwrap_or(0)
+                    state.published_capacity_permille(&instance.instance_id).unwrap_or(0)
                 };
                 if capacity == 0 {
                     op.offline.push(instance.instance_id.clone());
@@ -177,13 +177,19 @@ pub fn update_refinery_operation_system(
             &BuildingDefinitionRef,
             Option<&ConstructionSite>,
             Option<&StudioEquipmentState>,
+            Option<&crate::construction::SiteEquipmentAdditions>,
             Option<&mut RefineryOperation>,
         ),
-        Or<(Added<ResourceFlowNode>, Changed<StudioEquipmentState>, Changed<RefineryOperation>)>,
+        Or<(
+            Added<ResourceFlowNode>,
+            Changed<StudioEquipmentState>,
+            Changed<crate::construction::SiteEquipmentAdditions>,
+            Changed<RefineryOperation>,
+        )>,
     >,
 ) {
     let kit = specs.as_deref().and_then(|s| s.kit_stages(REFINERY_CATALOG_ID));
-    for (entity, node, def_ref, site, state, current) in &mut sites {
+    for (entity, node, def_ref, site, state, sites_additions, current) in &mut sites {
         if node.catalog_id != REFINERY_CATALOG_ID {
             continue;
         }
@@ -193,8 +199,9 @@ pub fn update_refinery_operation_system(
                 .and_then(|site| pending.0.remove(&site.site_id))
                 .unwrap_or(CrudeGrade::LightSweet),
         };
-        let instances = registry.as_deref().map_or(&[][..], |r| r.equipment_instances(&def_ref.catalog_id));
-        let next = compute_operation(&data, feed, kit, state.map(|s| (s, instances)));
+        let design = registry.as_deref().map_or(&[][..], |r| r.equipment_instances(&def_ref.catalog_id));
+        let combined = crate::construction::site_instances(design, sites_additions);
+        let next = compute_operation(&data, feed, kit, state.map(|s| (s, combined.as_slice())));
         match current {
             Some(mut current) => {
                 if *current != next {
@@ -311,6 +318,29 @@ mod tests {
     }
 
     #[test]
+    fn storage_hit_keeps_sibling_stage_capacity() {
+        let rows = site(&[("tank", "product_tank_pen"), ("hc1", "hydrocracker")]);
+        let mut state = StudioEquipmentState::new(&rows);
+        let rules = crate::construction::studio_equipment_parts::EquipmentComponentsTable::default()
+            .piece("product_tank_pen")
+            .unwrap()
+            .clone();
+        state.apply_component_damage("tank", "Body", 800, &rules);
+        assert!(state.containment_breached("tank"));
+        assert_eq!(state.published_capacity_permille("cdu"), Some(1000));
+        assert_eq!(state.published_capacity_permille("hc1"), Some(1000));
+        let op = compute_operation(
+            &RefineryProcessData::load(),
+            CrudeGrade::LightSweet,
+            Some(&kit()),
+            Some((&state, &rows)),
+        );
+        assert_eq!(op.capacity_permille, 1000);
+        assert!(op.missing.is_empty());
+        assert!(!op.offline.iter().any(|id| id == "cdu" || id == "hc1"));
+    }
+
+    #[test]
     fn sibling_hydrocracker_keeps_stage_live() {
         let rows = site(&[("hc1", "hydrocracker"), ("hc2", "hydrocracker")]);
         let both = run(CrudeGrade::LightSweet, &rows, &[]);
@@ -372,6 +402,74 @@ mod tests {
         assert_eq!(op.shares_permille, [300, 250, 120, 330]);
         assert_eq!(op.capacity_permille, 1000);
         assert!(op.missing.is_empty() && op.offline.is_empty());
+    }
+
+    #[test]
+    fn lost_drive_stops_the_stage_and_healthy_ports_keep_parity() {
+        let rows = site(&[]);
+        let healthy = run(CrudeGrade::LightSweet, &rows, &[]);
+        let mut state = StudioEquipmentState::new(&rows);
+        let rules = crate::construction::studio_equipment_parts::EquipmentComponentsTable::default()
+            .piece("cdu_column")
+            .unwrap()
+            .clone();
+        state.apply_component_damage("cdu", "Drive", 800, &rules);
+        let stopped = compute_operation(
+            &RefineryProcessData::load(),
+            CrudeGrade::LightSweet,
+            Some(&kit()),
+            Some((&state, &rows)),
+        );
+        assert_eq!(stopped.capacity_permille, 0);
+        assert!(stopped.offline.iter().any(|id| id == "cdu"));
+        assert_eq!(healthy.capacity_permille, 1000);
+        assert_eq!(state.published_capacity_permille("fh"), Some(1000));
+    }
+
+    fn column_rules() -> crate::construction::studio_equipment_parts::PieceComponents {
+        crate::construction::studio_equipment_parts::EquipmentComponentsTable::default()
+            .piece("cdu_column")
+            .unwrap()
+            .clone()
+    }
+
+    fn operate(state: &StudioEquipmentState, rows: &[StudioEquipmentInstance]) -> RefineryOperation {
+        compute_operation(&RefineryProcessData::load(), CrudeGrade::LightSweet, Some(&kit()), Some((state, rows)))
+    }
+
+    #[test]
+    fn lost_body_connection_controls_and_support_follow_published_capacity() {
+        let rows = site(&[]);
+        let rules = column_rules();
+        let healthy = run(CrudeGrade::LightSweet, &rows, &[]);
+        assert_eq!(healthy.capacity_permille, 1000);
+
+        let mut body = StudioEquipmentState::new(&rows);
+        body.apply_component_damage("cdu", "Body", 800, &rules);
+        let wrecked = operate(&body, &rows);
+        assert_eq!(wrecked.capacity_permille, 0);
+        assert!(wrecked.offline.iter().any(|id| id == "cdu"));
+        assert!(body.containment_breached("cdu"));
+
+        let mut port = StudioEquipmentState::new(&rows);
+        port.apply_component_damage("cdu", "feed", 800, &rules);
+        let blocked = operate(&port, &rows);
+        assert_eq!(port.published_capacity_permille("cdu"), Some(0));
+        assert!(port.port_open("cdu", "products"));
+        assert_eq!(blocked.capacity_permille, 0);
+
+        let mut controls = StudioEquipmentState::new(&rows);
+        controls.apply_component_damage("cdu", "Controls", 800, &rules);
+        let slowed = operate(&controls, &rows);
+        assert_eq!(controls.capacity_permille("cdu"), Some(900));
+        assert_eq!(slowed.capacity_permille, 900);
+
+        let mut support = StudioEquipmentState::new(&rows);
+        support.apply_component_damage("cdu", "Support", 800, &rules);
+        let blocked_bay = operate(&support, &rows);
+        assert!(support.support_blocks_bay("cdu"));
+        assert_eq!(blocked_bay.capacity_permille, 0);
+        assert_eq!(operate(&StudioEquipmentState::new(&rows), &rows).capacity_permille, 1000);
     }
 
     #[test]

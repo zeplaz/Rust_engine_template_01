@@ -658,6 +658,7 @@ fn cancel_refit(book: &mut SiteUpgradeBook, site: Entity) {
 pub fn execute_site_upgrade_requests_system(
     mut queue: ResMut<SiteUpgradeQueue>,
     mut book: ResMut<SiteUpgradeBook>,
+    additions: Option<Res<crate::construction::SiteAdditionBook>>,
     registry: Option<Res<BuildingDefinitionRegistry>>,
     snapshot: Option<Res<LogisticsOrdersSnapshotRes>>,
     mut sites: Query<(
@@ -686,7 +687,8 @@ pub fn execute_site_upgrade_requests_system(
             continue;
         };
         let from = def_ref.map(|d| d.catalog_id.as_str());
-        let busy = book.busy_on(req.site);
+        let busy = book.busy_on(req.site)
+            || additions.as_ref().is_some_and(|book| book.busy_on(req.site));
         if matches!(req.kind, SiteUpgradeKind::LookUpdate { .. }) {
             let outcome = match (from, planned, pin) {
                 _ if busy => Err("Site works are already under way".into()),
