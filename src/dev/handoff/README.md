@@ -1,4 +1,30 @@
-# Handoff index (2026-12-17)
+# Handoff index
+
+## Current pickup
+
+Reviewed 28 December 2026 on master. [Active cards](../coder_todos_v1.md) own status. [UI audit](../plan_game_ui_redesign_v1.md#review-and-next-batch) identifies the current code and screenshot differences. This order separates blocked decisions from useful work.
+
+| Order | Assignment | First deliverable and stop condition |
+|---|---|---|
+| P0 owner | [PG-20](../coder_todos_v1.md#wave-1) before PG-19 | Read existing P4 evidence first. Report terminal node, eligible demand, served MW and spare margin on the same tick. Without a matching dump report the missing field. No snap changes. PG-19 waits for recovery above 80%. |
+| P0 evidence | [PLAY-UI-FLOW](../coder_todos_v1.md#wave-99) refit subcheck | With stock for one of two jobs, observe waiting, reason and keyboard removal. Compare footprint, pins, access, profile and bill before and after. Record this result separately from text size. Keep PLOT-INSTALL held. |
+| P0 evidence | [CLICK-OFFSET](../coder_todos_v1.md#wave-79) | Read only. Compare framed and full-screen picks at identical world targets. Report physical, logical and selected coordinates, OS scale and UI scale separately. No compensating offset. |
+| P1 bounded fixes | Wave 132 closed 2026-12-28 | UI-TRAY-HINTS, UI-LIB-COMPARE, UI-PLOT-ENTRY and UI-STRIP-UNITS closed on unit evidence and the studio voxel capture. UI-7 and PLAY-UI-FLOW stay open. |
+| P1 closure | [Wave 94](../coder_todos_v1.md#wave-94) and UI-7 | Review available evidence for CHECK-ROAD-RECOVERY, CHECK-DAM-OPERATIONS and CHECK-STUDIO-PARITY separately. Use the same HUD-visible run for UI-7, F7-F8, AD-11 and REV-FRONT only where the required state is visible. No automatic group closure. |
+| P2 measurement | [Road Lab](../coder_todos_v1.md#wave-42) | ROADLAB-ROUTE-PERF needs planner timing per frame. ROADLAB-ALLOC-PERF needs isolated allocator time and comparison counts. Report missing telemetry first. A whole-run duration proves neither. |
+| P2 tooling | [QUALITY-MUTATION-WORKSPACE](../coder_todos_v1.md#wave-131) | Establish an engine baseline and record input manifest, exclusions and cost before a broader mutation run. Keep heavy jobs serialized. |
+
+### Damage and contents
+
+[One adopted contract](../plan_damage_contents_v1.md#adopted-ownership-contract) governs [wave 133](../coder_todos_v1.md#wave-133). HAZ-BRIDGE, HAZ-SAVE, HAZ-FIRE, HAZ-VEHICLE, HAZ-SITE, HAZ-MAG and HAZ-HUD closed 2026-12-28. The parent stays partial until play identifies the affected compartment and the player can intervene before spread. Do not delegate the A parent for implementation. The integrator owns shared schedules, save schema and interface registration.
+
+### Worker handoff
+
+Run `node tools/validators/ticket_board.mjs <ID> --brief` and check `git status --short` for the named paths. Check cross-wave collisions manually. The validator checks scope overlap within a wave only. The four UI paths already have local work. Read the current diff and confirm ownership with the integrator. If unresolved, return a read-only finding. Never replace a file from HEAD.
+
+One worker takes one card. Return **ID · file and function · observed failure · change or evidence · command and nonzero test count · missing gate**. Include the capture path and input sequence when a visual claim is made. Only the integrator edits the board, schedules the shared capture and records closure. If an owner, schema, new writer or schedule decision is needed, return that exact question. Do not invent a fallback.
+
+## Historical notes (17 December)
 
 - [Studio and engine refinery handoff](studio_engine_refinery_v1.md) · Individual equipment health, graded crude, separate fuels, construction and measured operations. Signed off 2026-12-19. First pass carries equipment IDs into sites and saves; live economy stays on generic Fuel until PK-7.
 - [Big test round 2026-12-18](test_round_2026-12-18.md) · Every uncommitted change, grouped, with the commands and play checks for one joint round.

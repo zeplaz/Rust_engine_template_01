@@ -4,6 +4,10 @@ Single map of **planning → proof → implementation** for this repo.
 
 ## Program status and remaining tickets
 
+**Damage and fire** · [Stored contents, vehicles and secondary fires](plan_damage_contents_v1.md). [Ownership adopted](plan_damage_contents_v1.md#adopted-ownership-contract). [Parent](coder_todos_v1.md#wave-133) awaits a live storage-incident play check. HAZ-SITE, HAZ-MAG and HAZ-HUD closed 2026-12-28.
+
+**Game UI redesign** · [Plot editor pilot, bottom bar, left build rail and ticket inventory](plan_game_ui_redesign_v1.md). In progress. [Ranked pickup](handoff/README.md#current-pickup). Wave 132 refinements closed 2026-12-28; UI-7 and PLAY-UI-FLOW stay open.
+
 See the [ten architecture decisions and worker checks](plan_astra_handoffs_v1.md) for Wave 26.
 
 **Find a subject first in the [keyword index](keyword_index_v1.md)**: one row gives the plan anchor, code owner and tickets, so you can skip reading whole plans.

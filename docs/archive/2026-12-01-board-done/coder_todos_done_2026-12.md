@@ -3932,3 +3932,95 @@ Waiting preserves the order through shortage. execute_site_upgrade_requests_syst
 - **Decision (2026-12-26):** Operator: not reject. A refit goes into a refit queue, as a repair goes into the repair queue; an entry can be removed, and the building then goes back to its state before the refit. **Meaning of stock:** the materials on the refit's bill held by the faction that owns the site, in its depots and yards, which trucks can deliver to the site. A same-profile look has no bill and needs no stock. **Contract.** Ordering a refit adds an entry to the queue and changes nothing on the site. Work starts when the entry reaches the front and deliveries can be planned; until then the building runs as before. Materials are debited as they are delivered, once. The site keeps its identity, space, pins and access throughout. **Cancel.** Before any delivery: the entry is removed at no charge. After deliveries have begun: the entry is removed, the building returns to its pre-refit profile and look, and what was delivered stays at the site as stock, neither lost nor debited twice. (Keeping delivered materials at the site is the integrator's reading of "goes back to the pre-refit stage"; change it here if they should return to the depot.) **Failure behaviour.** Stock short: the entry waits and the card says which material is missing and how much; it is not refused. The site is destroyed or changes owner: the entry is dropped and delivered materials follow the site's normal rule. A footprint or role that does not fit is still refused as a whole at order time. **Verification.** One debit on success; identity unchanged after completion; cancel before delivery costs nothing; cancel after partial delivery restores the old profile with delivered stock on site. Carried out by REFIT-QUEUE.
 - **Contract / Entry Points:** `src/construction/site_upgrade.rs` → `fn validate_refit(`
 - **Acceptance & Verification Gate:** Trace order, delivery, debit and cancellation owners. Compare immediate rejection with waiting for supplies under ART-REFIT-CONTRACT. Preserve site space and identity. Issue scoped implementation for missing behavior under adopted policy. Require cancel before commitment without charge, shortage feedback, one debit on success and unchanged identity after completion.
+
+## 2026-12-28 - Stored contents review
+
+32 passed, zero failures across the shared run. See src/dev/plan_damage_contents_v1.md for command.
+
+### [HAZ-TRACE] Trace one physical balance through release, bridge and reload
+- **Track:** C | **Wave:** 134 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** Three orders/tests.rs haz_trace cases passed including tagged empty/partial/full/missing, 100-unit pickup and reload, typed signed deltas and alias gap. Spill and burn synthetic. Retry and alias normalization covered separately by HAZ-ALLOC. Reservations and uninterrupted replay remain downstream.
+
+### [HAZ-LOAD-TRACE] Trace physical cargo before vehicle loss
+- **Track:** C | **Wave:** 134 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** orders/vehicle_fire.rs and vehicle_blast.rs snapshot before assignment cleanup. vehicle_cargo_release.rs loaded_aboard requires loaded phase and positive assignment. vehicle_incident_xz prefers confirmed trip, stand, then site. Unknown legacy holds have no pose. publish_vehicle_cargo_releases takes the lost difference. Hit a parked load with both systems and assert one receipt without another source debit.
+
+### [HAZ-MAG-TRACE] Trace remaining rounds and resupply ownership
+- **Track:** C | **Wave:** 134 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** air_defense/engagement.rs spends SiteMagazine.take. sites.rs sync_mobile_air_defense mirrors saved MissilePackage before engagement. fire_mission/capable.rs take_shell spends ArtilleryMagazine restored in persistence.rs. Visual counts cannot issue rounds. magazine_loss.rs depleted and partial helper passed. Check reload and second loss plus fixed-site persistence independently of mobile stock.
+
+### [HAZ-VIEW-TRACE] Trace selected-site hazard display inputs
+- **Track:** C | **Wave:** 134 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** gui/hud/refinery_ops_card.rs publish_refinery_hazard_frame_system projects contents, breach, spills and orders by site. refresh_refinery_ops_text_system reads RefineryHazardFrame for the selected section. Empty and unknown text passed. Check mixed slots, compartment cause, available actions and focus between two sites.
+
+### [HAZ-ALLOC] Partition a canonical material balance and settle one release
+- **Track:** B | **Wave:** 135 | **Status:** [DONE] | **Depends On:** HAZ-TRACE
+- **Evidence:** Four economy/resource_flow.rs haz_alloc tests passed covering empty, over-request, duplicate and conflicting retries, unknown placement, stale identity, Diesel aliases and 60/40 conservation.
+
+## 2026-12-28 - Stored contents settlement, save, fire and cargo
+
+Shared lib run `logistics::orders:: facility_buffers systems::fire:: magazine refinery_ops_card studio_equipment studio_contents burning_spill`: 391 passed, 0 failed, 12 ignored. Quality `production.py` clones and probe passed. No live playcheck from this unit batch.
+
+### [HAZ-BRIDGE] Settle plant transfers before releases and repair depot commitments
+- **Track:** B | **Wave:** 136 | **Status:** [DONE] | **Depends On:** HAZ-ALLOC
+- **Evidence:** logistics::orders:: 238 passed. Four haz_bridge tests: fast path keeps 100.5, signed 110/95 deltas, first contact does not duplicate stock, simultaneous pickup 10 and A release 30 leave 60 physical / 10 aboard / 30 lost, replay does not debit twice, excess reservations trim with inbound, loaded 10 stays aboard after the plant runs short.
+
+### [HAZ-SAVE] Restore typed and tagged balances with pending transfers once
+- **Track:** B | **Wave:** 137 | **Status:** [DONE] | **Depends On:** HAZ-BRIDGE
+- **Evidence:** facility_buffers 6 passed; haz_trace 9 including two haz_save cases. Actual RON save before pickup, after pickup and after delivery; two reloads match uninterrupted 100.5 / 90.5 typed Diesel 20.5. Late second site stays unmatched until bound and is not reapplied. Inconsistent or absent authority is blocked without refill from the mirror. Facility hydrate after construction restore; order Step after facility hydrate.
+
+### [HAZ-FIRE] Consume finite releases through the existing fire owner
+- **Track:** B | **Wave:** 138 | **Status:** [DONE] | **Depends On:** HAZ-SAVE
+- **Evidence:** systems::fire:: 84 passed; contents_spill 4; fire overlay burning_spill 1. Empty release does not ignite. Paved 30 burns 12 and leaves 18; neighbour waits one tick; pause holds 18; rain suppresses; book and overlay RON keep one flash and 18 remaining; exhausted contents leave no spill.
+
+### [HAZ-VEHICLE] Bind cargo releases to actual vehicle losses
+- **Track:** B | **Wave:** 139 | **Status:** [DONE] | **Depends On:** HAZ-LOAD-TRACE, HAZ-BRIDGE
+- **Evidence:** vehicle_cargo 3, vehicle_fire 2, vehicle_blast 4. To-pickup, returning and parked release nothing; hauling, held and unloading release aboard cargo once at the stand pose. Fire then blast accepts one 12-unit release. A surviving tanker can load again after pickup clears cargo_release_done; sim RON keeps the spent identity until that pickup.
+
+## 2026-12-28 - Equipment components, magazine reload, UI refinements
+
+Focused lib run `site_magazine magazine studio_contents storage_hit five_refinery_strikes studio_equipment refinery_operation refinery_ops_card plot_editor sim_build_picker_panel sim_hud_copy context_tray ops_strip_chips`: 114 passed, 0 failed. Follow-up `repair_keys_order compare_pointer five_refinery_strikes`: 3 passed. Studio voxel playcheck seed 77 frame 300 ticks 1000: capture complete, panics 0, errors 0, 37 pass / 32 skip / 0 fail, debug avg 10.4 ms p95 20.5 ms. Quality clones 0 new Rust duplicate groups, probe 100. Operator residual: 1280 × 720 / 150% clip, strike-the-pump play, and live storage-incident identification stay on the operator list.
+
+### [EQ-RULES] Write the equipment component rules file and its checks
+- **Track:** B | **Wave:** 112 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** studio_equipment_parts 17 passed, including each refusal and `shipped_file_matches_kit_book_sizes_and_ports`. Operator accepted the first-pass 18-piece refinery table on 2026-12-28. Boxes remain in `assets/configs/construction/equipment_components_v1.ron`.
+
+### [EQ-DAMAGE] Damage the component a blast lands on
+- **Track:** B | **Wave:** 113 | **Status:** [DONE] | **Depends On:** EQ-RULES, DMG-MARKS
+- **Evidence:** studio_equipment_blast 11 passed: `blast_beside_controls_hits_controls_harder_in_every_pose`, `centred_blast_stays_near_whole_piece_health`, `unmapped_piece_keeps_whole_piece_damage`, `five_refinery_strikes_record_piece_health_before_and_after`. `component_damage_weights_piece_health_and_old_save_fills_components` keeps save/load and old-save fill. Published frame carries component rows.
+
+### [EQ-EFFECTS] Make a lost component do what its role says
+- **Track:** B | **Wave:** 114 | **Status:** [DONE] | **Depends On:** EQ-DAMAGE
+- **Evidence:** `lost_roles_stop_the_piece_and_name_the_cause`, `lost_body_connection_controls_and_support_follow_published_capacity`, `lost_drive_stops_the_stage_and_healthy_ports_keep_parity`. Support uses the existing rubble path. Residual play: strike one of two tanks and read which stops.
+
+### [EQ-REPAIR] Repair equipment one component at a time
+- **Track:** B | **Wave:** 115 | **Status:** [DONE] | **Depends On:** EQ-EFFECTS
+- **Evidence:** studio_equipment_repair 6 passed: debit once and restart before the rest, default order sooner than list order, missing materials wait, cancel drops undelivered demand. `repair_keys_order_default_and_one_component`: R repairs in default order, Digit1 names Drive. Residual play: repair only the pump of a struck tank.
+
+### [UI-PLOT-ENTRY] Show plot editing only on supported sites
+- **Track:** B | **Wave:** 132 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** plot_editor 4 passed. `plot_entry_hides_ineligible_sites_and_keeps_active_works` covers eligible, foreign, unfinished, missing mask, empty kit and active works. UI-7 and PLAY-UI-FLOW stay open.
+
+### [UI-LIB-COMPARE] Keep comparison usable by keyboard and across catalog changes
+- **Track:** B | **Wave:** 132 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** sim_build_picker_panel 22 passed. Keyboard compare keeps the reference while filtering, clears a removed key, and does not arm placement. Pointer compare sets a second reference without arming placement. Missing facts copy is `Comparison facts unavailable`.
+
+### [UI-TRAY-HINTS] Show only controls the active build tool supports
+- **Track:** B | **Wave:** 132 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** sim_hud_copy 4 and context_tray 3 passed. `tool_hints_follow_the_handler_not_the_label` switches building, road, power line and demolition from the handler, not the label. Idle and pending copy still pass.
+
+### [UI-STRIP-UNITS] Clarify rain intensity in the weather chip
+- **Track:** B | **Wave:** 132 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** ops_strip_chips 3 passed. `weather_chip_is_short_and_card_has_the_full_read` shows rain mm/h, wind m/s, unavailable when absent, and keeps snow/fog meaning.
+
+### [HAZ-SITE] Request a release from a damaged storage compartment
+- **Track:** B | **Wave:** 139 | **Status:** [DONE] | **Depends On:** HAZ-FIRE, EQ-RULES, EQ-DAMAGE, EQ-EFFECTS
+- **Evidence:** studio_contents 2 passed: empty, loaded, isolation, missing binding, eight poses, and `storage_hit_leaves_the_sibling_column_and_asks_only_for_the_tank`. `storage_hit_keeps_sibling_stage_capacity` keeps distillation and hydrocracking live after a tank body hit.
+
+### [HAZ-MAG] Account for finite magazine losses in the combat owner
+- **Track:** B | **Wave:** 139 | **Status:** [DONE] | **Depends On:** HAZ-MAG-TRACE, HAZ-ALLOC
+- **Evidence:** magazine_loss 2, sites magazine 1, site_magazine_overlay 3. Spent site 7 reloads at 0 rounds; partial site 8 reloads at 3. Missing overlay clears a stale spent book so a legacy save still fills a fresh magazine. ArtilleryMagazine persistence was already in fire-mission saves.
+
+### [HAZ-HUD] Explain a storage incident on the selected site card
+- **Track:** B | **Wave:** 140 | **Status:** [DONE] | **Depends On:** HAZ-VIEW-TRACE, HAZ-SITE
+- **Evidence:** refinery_ops_card 8 passed, including mixed known and unknown slots, unknown versus empty, suppression, grouped spill, 150% line length, and repair keys. Residual play: identify the affected compartment on the selected card during a live incident.
