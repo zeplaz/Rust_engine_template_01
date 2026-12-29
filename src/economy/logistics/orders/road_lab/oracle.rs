@@ -327,6 +327,7 @@ fn run_graph(tier: Tier) {
         0,
         json!({"expected_windows":1,"window_ticks":[1],
         "actual":f.counts(tier),"targets":{"tiles":cap.tiles,"nodes":cap.nodes,"depots":cap.depots,"sites":cap.sites},
+        "workload_limits":{"fleet":cap.fleet,"orders":cap.orders,"ticks":cap.ticks},
         "overview":f.overview(),"map":f.map(),"limitations":["road graph only; no live terrain, one-way permissions, dynamic traffic, truck motion or flood physics","plots are abstract tile parcels; not Studio/engine spawn validation","reachable pair totals count ordered distinct node pairs from component sizes"],
         "replay_command":format!("$env:ROAD_LAB_SEED='{seed}'; powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab_scale_{}_graph -- --nocapture --test-threads=1{}",tier_name,if matches!(tier,Tier::Small){""}else{" --ignored"})}),
     );

@@ -196,7 +196,7 @@ fn managed_road_save_pending_and_reopen_preserve_cursor() {
     assert_eq!(sim.stock.get(SITE, &cement()).inbound, 10);
     assert_eq!(sim.stock.get(SITE, &cement()).on_hand, 0);
 
-    let save = LogisticsOrdersSave { schema_version: LOGISTICS_ORDERS_SAVE_SCHEMA, sim, sites: vec![] };
+    let save = LogisticsOrdersSave { schema_version: LOGISTICS_ORDERS_SAVE_SCHEMA, sim, sites: vec![], plant_stock_mirror: Default::default() };
     let ron = logistics_orders_save_to_ron(&save).expect("save held managed cursor");
     let mut loaded = logistics_orders_save_from_ron(&ron).expect("load held cursor").sim;
     assert_eq!(loaded.vehicles[&vehicle].road_trip.as_ref(), Some(&held));
@@ -270,7 +270,7 @@ fn managed_road_suffix_exact_key_and_local_distance_preserve_ledger() {
     assert!(accepted.cumulative_driven_m() > before.cumulative_driven_m());
     assert!(accepted.driven_m < accepted.cumulative_driven_m());
     assert_eq!(sim.stock.get(SITE, &cement()).inbound, 10);
-    let ron = logistics_orders_save_to_ron(&LogisticsOrdersSave { schema_version: LOGISTICS_ORDERS_SAVE_SCHEMA, sim, sites: vec![] }).unwrap();
+    let ron = logistics_orders_save_to_ron(&LogisticsOrdersSave { schema_version: LOGISTICS_ORDERS_SAVE_SCHEMA, sim, sites: vec![], plant_stock_mirror: Default::default() }).unwrap();
     let mut loaded = logistics_orders_save_from_ron(&ron).unwrap().sim;
     legs.suffix_results.clear(); legs.suffix_clearance.clear();
     tick(&mut loaded, &legs);
@@ -299,7 +299,7 @@ fn a_flood_takes_a_truck_with_its_load_and_wears_the_others() {
     assert_eq!((sim.vehicles_lost_to_flood, sim.cargo_lost_to_flood), (1, 10));
     assert_eq!(sim.stock.get(SITE, &cement()).inbound, 10, "only the load still on its way");
 
-    let save = LogisticsOrdersSave { schema_version: LOGISTICS_ORDERS_SAVE_SCHEMA, sim, sites: vec![] };
+    let save = LogisticsOrdersSave { schema_version: LOGISTICS_ORDERS_SAVE_SCHEMA, sim, sites: vec![], plant_stock_mirror: Default::default() };
     let mut sim = logistics_orders_save_from_ron(&logistics_orders_save_to_ron(&save).unwrap()).unwrap().sim;
     assert!((sim.vehicle_flood_wear[&wet] - 0.5).abs() < 1e-6, "damage is saved");
     sim.apply_vehicle_flood(&[], 1.0);
@@ -322,7 +322,7 @@ fn managed_road_legacy_unknown_hold_is_atomic_and_conserves_claims() {
     step(&mut sim, &distance, 6);
     assert!(matches!(sim.vehicles[&vehicle].phase, VehiclePhase::Hauling(l) if l.remaining < l.total));
     assert!(sim.vehicles[&vehicle].road_trip.is_none());
-    let save = LogisticsOrdersSave { schema_version: LOGISTICS_ORDERS_SAVE_SCHEMA, sim, sites: vec![] };
+    let save = LogisticsOrdersSave { schema_version: LOGISTICS_ORDERS_SAVE_SCHEMA, sim, sites: vec![], plant_stock_mirror: Default::default() };
     let ron = logistics_orders_save_to_ron(&save).unwrap();
     let old = ron.lines().filter(|line| !line.contains("road_trip:") && !line.contains("unknown_legacy_held:")).collect::<Vec<_>>().join("\n");
     assert!(!old.contains("road_trip:") && !old.contains("unknown_legacy_held:"));
@@ -1271,6 +1271,7 @@ fn ron_round_trip_mid_run_continues_identically() {
         schema_version: LOGISTICS_ORDERS_SAVE_SCHEMA,
         sim: sim.clone(),
         sites: vec![],
+        plant_stock_mirror: Default::default(),
     };
     let text = logistics_orders_save_to_ron(&save).unwrap();
     let mut loaded = logistics_orders_save_from_ron(&text).unwrap().sim;
@@ -1318,9 +1319,13 @@ fn saved_sites_rebind_by_name_owner_role_within_a_tile() {
 #[test]
 fn legacy_lowercase_construction_tags_migrate_on_load() {
     let (mut sim, _) = world();
-    stock(&mut sim, SITE, CargoKind::new("steel"), 7);
-    stock(&mut sim, SITE, CargoKind::new("Steel"), 3);
+    // Live commands canonicalize tags. A legacy save can still hold the old spellings.
+    sim.stock.entry_mut(SITE, &CargoKind::new("steel")).on_hand = 7;
+    sim.stock.entry_mut(SITE, &CargoKind::new("Steel")).on_hand = 3;
     demand(&mut sim, SITE, CargoKind::new("concrete"), 100, 100, 0, Priority::Normal);
+    let mut saved = sim.demands.remove(&(SITE, CargoKind::new("Concrete"))).unwrap();
+    saved.cargo = CargoKind::new("concrete");
+    sim.demands.insert((SITE, CargoKind::new("concrete")), saved);
     sim.migrate_legacy_cargo_tags();
     assert_eq!(sim.stock.get(SITE, &CargoKind::new("Steel")).on_hand, 10);
     assert_eq!(sim.stock.get(SITE, &CargoKind::new("steel")).on_hand, 0);
@@ -1329,11 +1334,936 @@ fn legacy_lowercase_construction_tags_migrate_on_load() {
     assert_eq!(sim.stock.get(SITE, &CargoKind::new("Steel")).on_hand, 10, "idempotent");
 }
 
+fn tanker(sim: &mut LogisticsOrderSim) -> VehicleId {
+    match ok(sim.apply(LogisticsOrderCommand::AddVehicle {
+        owner: OwnerId::PLAYER,
+        home: DEPOT,
+        class_mask: CargoClassMask::TANKER,
+        capacity_units: 20,
+        speed_mps: 10.0,
+    })) {
+        CommandOutcome::CreatedVehicle(id) => id,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn load_for_attack(sim: &mut LogisticsOrderSim, vid: VehicleId, cargo: &str, load: u32, phase: VehiclePhase) {
+    let v = sim.vehicles.get_mut(&vid).unwrap();
+    v.phase = phase;
+    v.assignment = Some(Assignment {
+        order: OrderId(1),
+        source: DEPOT,
+        sink: SITE,
+        cargo: CargoKind::new(cargo),
+        load,
+    });
+}
+
+#[test]
+fn fuel_tanker_delivers_oil_and_diesel() {
+    for tag in ["Oil", "Diesel"] {
+        let (mut sim, d) = world();
+        tanker(&mut sim);
+        let cargo = CargoKind::new(tag);
+        stock(&mut sim, DEPOT, cargo.clone(), 20);
+        let id = run(&mut sim, cargo.clone(), SITE, 12);
+        run_until_done(&mut sim, &d, id, 200);
+        assert_eq!(sim.orders[&id].stats.delivered, 12, "{tag}");
+        assert_eq!(sim.stock.get(SITE, &cargo).on_hand, 12, "{tag}");
+        assert_eq!(sim.stock.get(DEPOT, &cargo).on_hand, 8, "{tag}");
+    }
+}
+
+#[test]
+fn fuel_tanker_freight_truck_leaves_oil_and_diesel() {
+    for tag in ["Oil", "Diesel"] {
+        let (mut sim, d) = world();
+        truck(&mut sim, OwnerId::PLAYER, 10);
+        let cargo = CargoKind::new(tag);
+        stock(&mut sim, DEPOT, cargo.clone(), 20);
+        let id = run(&mut sim, cargo.clone(), SITE, 12);
+        sim.tick(&d);
+        assert_eq!(
+            sim.orders[&id].status,
+            OrderStatus::Waiting(WaitReason::NoCompatibleVehicle),
+            "{tag}"
+        );
+        tanker(&mut sim);
+        run_until_done(&mut sim, &d, id, 200);
+        assert_eq!(sim.stock.get(SITE, &cargo).on_hand, 12, "{tag}");
+    }
+}
+
+#[test]
+fn fuel_tanker_same_blast_takes_loaded_tanker_and_freight() {
+    let (mut sim, _) = world();
+    let fuel = tanker(&mut sim);
+    let freight = truck(&mut sim, OwnerId::PLAYER, 10);
+    load_for_attack(&mut sim, fuel, "Diesel", 12, VehiclePhase::Hauling(Leg::new(20)));
+    load_for_attack(&mut sim, freight, "Steel", 5, VehiclePhase::Hauling(Leg::new(20)));
+    sim.stock.entry_mut(SITE, &CargoKind::new("Diesel")).inbound = 12;
+    sim.stock.entry_mut(SITE, &CargoKind::new("Steel")).inbound = 5;
+
+    sim.apply_vehicle_blast_losses(&[fuel, freight]);
+    assert!(!sim.vehicles.contains_key(&fuel) && !sim.vehicles.contains_key(&freight));
+    assert_eq!(sim.vehicles_lost_to_blast, 2);
+    assert_eq!(sim.cargo_lost_to_blast, 17);
+    assert_eq!(sim.stock.get(SITE, &CargoKind::new("Diesel")).inbound, 0);
+    assert_eq!(sim.stock.get(SITE, &CargoKind::new("Steel")).inbound, 0);
+    assert_eq!(sim.stock.get(DEPOT, &CargoKind::new("Diesel")).on_hand, 0, "loaded cargo was already aboard");
+
+    sim.apply_vehicle_blast_losses(&[fuel, freight]);
+    assert_eq!(sim.vehicles_lost_to_blast, 2, "a gone vehicle is not counted twice");
+    assert_eq!(sim.cargo_lost_to_blast, 17);
+}
+
+#[test]
+fn fuel_tanker_returning_or_unloaded_loses_no_cargo() {
+    let (mut sim, _) = world();
+    let returning = tanker(&mut sim);
+    {
+        let v = sim.vehicles.get_mut(&returning).unwrap();
+        v.phase = VehiclePhase::Returning(Leg::new(12));
+        v.assignment = None;
+    }
+    sim.apply_vehicle_blast_losses(&[returning]);
+    assert_eq!(sim.vehicles_lost_to_blast, 1);
+    assert_eq!(sim.cargo_lost_to_blast, 0);
+
+    let pickup = tanker(&mut sim);
+    load_for_attack(&mut sim, pickup, "Oil", 8, VehiclePhase::ToPickup(Leg::new(10)));
+    sim.stock.entry_mut(DEPOT, &CargoKind::new("Oil")).on_hand = 8;
+    sim.stock.entry_mut(DEPOT, &CargoKind::new("Oil")).reserved_out = 8;
+    sim.stock.entry_mut(SITE, &CargoKind::new("Oil")).inbound = 8;
+    sim.apply_vehicle_blast_losses(&[pickup]);
+    assert_eq!(sim.cargo_lost_to_blast, 0, "a reservation is not cargo aboard");
+    assert_eq!(sim.stock.get(DEPOT, &CargoKind::new("Oil")).on_hand, 8);
+    assert_eq!(sim.stock.get(DEPOT, &CargoKind::new("Oil")).reserved_out, 0);
+    assert_eq!(sim.stock.get(SITE, &CargoKind::new("Oil")).inbound, 0);
+}
+
+#[test]
+fn fuel_tanker_sustained_heat_destroys_loaded_tanker_and_freight() {
+    for (mask, cargo, load) in [
+        (CargoClassMask::TANKER, "Diesel", 12u32),
+        (CargoClassMask::FREIGHT, "Steel", 5u32),
+    ] {
+        let (mut sim, _) = world();
+        let vid = match ok(sim.apply(LogisticsOrderCommand::AddVehicle {
+            owner: OwnerId::PLAYER,
+            home: DEPOT,
+            class_mask: mask,
+            capacity_units: 20,
+            speed_mps: 10.0,
+        })) {
+            CommandOutcome::CreatedVehicle(id) => id,
+            other => panic!("{other:?}"),
+        };
+        load_for_attack(&mut sim, vid, cargo, load, VehiclePhase::Hauling(Leg::new(20)));
+        sim.stock.entry_mut(SITE, &CargoKind::new(cargo)).inbound = load;
+        for _ in 0..8 {
+            sim.apply_vehicle_fire_hits(&[(vid, 0.9)], 0.55);
+        }
+        assert!(!sim.vehicles.contains_key(&vid), "{cargo}");
+        assert!(sim.cargo_lost_to_fire >= u64::from(load), "{cargo}");
+    }
+}
+
 mod app {
     use bevy::prelude::*;
 
     use super::super::*;
     use crate::systems::sim_control::{SimStepClockPlugin, SimTimeMicros};
+
+    mod haz_trace {
+        use super::*;
+        use crate::economy::resource_flow::{
+            CanonicalSlot, CompartmentId, ContentsReleaseQueue, ContentsReleaseRequest, IncidentId,
+            PlantContentsBook, ReleaseRequest, ResourceFlowNode, ResourceRate, SlotBalance,
+            OUTPUT_BUFFER_CAP,
+        };
+        use crate::entities::types::p_enumz::ResourceType;
+        use crate::io::save::{
+            try_hydrate_facility_buffers_on_bundle_dir, write_facility_buffers_overlay_on_save_flush,
+            FacilityBuffersHydrateState, SaveFlushRequested, WorldSaveBundleSettings,
+            FACILITY_BUFFERS_OVERLAY_REL_PATH,
+        };
+        use crate::strategic::{ConstructionSite, SiteArchetype, SiteConstructionPhase};
+        use bevy::ecs::system::RunSystemOnce;
+        use plugin::{
+            apply_logistics_order_requests_system, settle_contents_releases_system,
+            sync_logistics_order_sites_system, PlantStockMirror,
+        };
+        use std::collections::BTreeMap;
+        use std::path::Path;
+
+        fn plant(app: &mut App, tagged: Option<f32>, typed: Option<f32>) -> Entity {
+            plant_at(app, "Trace plant", 100, tagged, typed, 0.0)
+        }
+
+        fn plant_at(
+            app: &mut App,
+            name: &str,
+            site_id: u64,
+            tagged: Option<f32>,
+            typed: Option<f32>,
+            x: f32,
+        ) -> Entity {
+            let entity = spawn_site(app, name, SiteRole::Plant, x);
+            app.world_mut().entity_mut(entity).insert((
+                ConstructionSite {
+                    site_id,
+                    owner: Entity::PLACEHOLDER,
+                    archetype: SiteArchetype::Factory,
+                    phase: SiteConstructionPhase::Operational,
+                    operational_readiness: 1.0,
+                },
+                ResourceFlowNode {
+                    catalog_id: "trace_plant".into(),
+                    inventory: typed.map(|amount| (ResourceType::Diesel, amount)).into_iter().collect(),
+                    buffer_by_tag: tagged.map(|amount| ("Cement".into(), amount)).into_iter().collect(),
+                    throughput_limit: 10.0,
+                    production: Vec::new(),
+                    consumption: Vec::new(),
+                    output_buffer_cap: OUTPUT_BUFFER_CAP,
+                },
+            ));
+            entity
+        }
+
+        fn register(app: &mut App, entity: Entity) -> SiteId {
+            app.world_mut().run_system_once(sync_logistics_order_sites_system).unwrap();
+            app.world().resource::<LogisticsSiteRegistry>().site_of(entity).unwrap()
+        }
+
+        fn bridge(app: &mut App) {
+            app.world_mut().run_system_once(apply_logistics_order_requests_system).unwrap();
+            // A one-shot system creates a fresh message reader on each call.
+            app.world_mut().resource_mut::<Messages<LogisticsOrderRequest>>().clear();
+        }
+
+        fn settle(app: &mut App) {
+            app.world_mut().run_system_once(settle_contents_releases_system).unwrap();
+        }
+
+        fn known_cement(site_id: u64, physical: f32, a: f32, b: f32) -> SlotBalance {
+            SlotBalance::known(
+                site_id,
+                1,
+                CanonicalSlot::Tag("Cement".into()),
+                physical,
+                BTreeMap::from([
+                    (CompartmentId("A".into()), a),
+                    (CompartmentId("B".into()), b),
+                ]),
+            )
+            .unwrap()
+        }
+
+        fn queue_release(app: &mut App, site_id: u64, compartment: &str, amount: f32, sequence: u64) {
+            app.world_mut().resource_mut::<ContentsReleaseQueue>().push(ContentsReleaseRequest {
+                site_id,
+                slot: CanonicalSlot::Tag("Cement".into()),
+                tile: IVec2::ZERO,
+                request: ReleaseRequest {
+                    incident: IncidentId { owner: site_id, instance_generation: 1, sequence },
+                    compartment: CompartmentId(compartment.into()),
+                    requested: amount,
+                },
+            });
+        }
+
+        fn tagged_balance(app: &App, entity: Entity, site: SiteId) -> (f32, u32, u32) {
+            let world = app.world();
+            let cargo = CargoKind::new("Cement");
+            (
+                world.get::<ResourceFlowNode>(entity).unwrap().buffer_by_tag["Cement"],
+                world.resource::<LogisticsOrderSimRes>().sim.stock.get(site, &cargo).on_hand,
+                world.resource::<PlantStockMirror>().0[&(site, cargo)],
+            )
+        }
+
+        fn capture(app: &mut App, bundle: &Path) {
+            app.insert_resource(WorldSaveBundleSettings { bundle_dir: bundle.to_path_buf() });
+            app.insert_resource(SaveFlushRequested(true));
+            app.world_mut().run_system_once(write_facility_buffers_overlay_on_save_flush).unwrap();
+            assert!(bundle.join(FACILITY_BUFFERS_OVERLAY_REL_PATH).is_file());
+            let world = app.world();
+            let save = plugin::capture_logistics_orders_save_with_mirror(
+                world.resource::<LogisticsOrderSimRes>(),
+                world.resource::<LogisticsSiteRegistry>(),
+                world.resource::<PlantStockMirror>(),
+            );
+            persistence::write_logistics_orders_overlay(bundle, &save).unwrap();
+        }
+
+        fn reload(bundle: &Path, site: SiteId) -> (App, Entity) {
+            let mut restored = app();
+            restored.world_mut().spawn_empty(); // Force a new entity ID.
+            let entity = plant(&mut restored, None, None);
+            spawn_site(&mut restored, "Trace sink", SiteRole::Front, 100.0);
+            restored.insert_resource(WorldSaveBundleSettings { bundle_dir: bundle.to_path_buf() });
+            restored.init_resource::<FacilityBuffersHydrateState>();
+            let save = persistence::read_logistics_orders_overlay(bundle).unwrap().unwrap();
+            restored.world_mut().resource_scope(|world, mut sim: Mut<LogisticsOrderSimRes>| {
+                world.resource_scope(|world, mut registry: Mut<LogisticsSiteRegistry>| {
+                    let mut mirror = world.resource_mut::<PlantStockMirror>();
+                    install_logistics_orders_save(&mut sim, &mut registry, &mut mirror, save, false)
+                        .unwrap();
+                    assert!(
+                        mirror.0.keys().any(|(saved, _)| *saved == site),
+                        "the last-published mirror restores from the save"
+                    );
+                });
+            });
+            assert_eq!(register(&mut restored, entity), site);
+            restored.world_mut().run_system_once(try_hydrate_facility_buffers_on_bundle_dir).unwrap();
+            assert!(restored.world().resource::<FacilityBuffersHydrateState>().hydrated);
+            (restored, entity)
+        }
+
+        #[test]
+        fn haz_trace_tagged_release_pickup_and_reload() {
+            trace_pickup(25);
+            trace_pickup(10);
+        }
+
+        fn trace_pickup(quantity: u32) {
+            let mut live = app();
+            let entity = plant(&mut live, Some(100.0), Some(20.5));
+            let sink = spawn_site(&mut live, "Trace sink", SiteRole::Front, 100.0);
+            let site = register(&mut live, entity);
+            let sink = live.world().resource::<LogisticsSiteRegistry>().site_of(sink).unwrap();
+            bridge(&mut live);
+            assert_eq!(tagged_balance(&live, entity, site), (100.0, 100, 100));
+
+            let cargo = CargoKind::new("Cement");
+            let (vehicle, travel) = {
+                let mut res = live.world_mut().resource_mut::<LogisticsOrderSimRes>();
+                let sim = &mut res.sim;
+                let CommandOutcome::CreatedVehicle(vehicle) = super::super::ok(sim.apply(
+                    LogisticsOrderCommand::AddVehicle {
+                        owner: OwnerId::PLAYER,
+                        home: site,
+                        class_mask: CargoClassMask::FREIGHT,
+                        capacity_units: quantity,
+                        speed_mps: 10.0,
+                    },
+                )) else { unreachable!() };
+                super::super::ok(sim.apply(LogisticsOrderCommand::CreateOneOffRun {
+                    owner: OwnerId::PLAYER,
+                    source: site,
+                    sink,
+                    cargo: cargo.clone(),
+                    quantity,
+                    priority: Priority::Normal,
+                    vehicle_cap: None,
+                }));
+                let travel = super::super::Distances::default().with(site.0, sink.0, 100.0);
+                sim.tick(&travel);
+                assert_eq!(sim.stock.get(site, &cargo).reserved_out, quantity);
+                assert!(!sim.vehicles[&vehicle].phase.is_loaded());
+                (vehicle, travel)
+            };
+
+            // Synthetic fixture input: from A=60 and B=40, A loses 30.
+            // The live API starts below the compartment and incident boundary.
+            live.world_mut().get_mut::<ResourceFlowNode>(entity).unwrap()
+                .buffer_by_tag.insert("Cement".into(), 70.0);
+            bridge(&mut live);
+            assert_eq!(tagged_balance(&live, entity, site), (70.0, 70, 70));
+            let sim = &live.world().resource::<LogisticsOrderSimRes>().sim;
+            assert_eq!(sim.stock.get(site, &cargo).reserved_out, quantity);
+            assert_eq!(sim.stock.get(sink, &cargo).inbound, quantity);
+
+            let bundle = std::env::temp_dir().join(format!("haz_trace_{}_{}", std::process::id(), quantity));
+            let _ = std::fs::remove_dir_all(&bundle);
+            std::fs::create_dir(&bundle).unwrap();
+            let settled = bundle.join("settled");
+            capture(&mut live, &settled);
+            let (mut restored, restored_plant) = reload(&settled, site);
+            assert_eq!(
+                restored.world().get::<ResourceFlowNode>(restored_plant).unwrap().inventory[&ResourceType::Diesel],
+                20.5,
+                "typed inventory restores with the facility overlay"
+            );
+            for _ in 0..2 {
+                bridge(&mut restored);
+                assert_eq!(tagged_balance(&restored, restored_plant, site), (70.0, 70, 70));
+            }
+            restored.world_mut().get_mut::<ResourceFlowNode>(restored_plant).unwrap()
+                .buffer_by_tag.insert("Cement".into(), 10.0);
+            bridge(&mut restored);
+            assert_eq!(tagged_balance(&restored, restored_plant, site), (10.0, 10, 10));
+            let sim = &restored.world().resource::<LogisticsOrderSimRes>().sim;
+            if quantity > 10 {
+                assert_eq!(sim.stock.get(site, &cargo).reserved_out, 0);
+                assert_eq!(sim.stock.get(sink, &cargo).inbound, 0);
+            } else {
+                assert_eq!(sim.stock.get(site, &cargo).reserved_out, quantity);
+                assert_eq!(sim.stock.get(sink, &cargo).inbound, quantity);
+            }
+            assert!(!sim.vehicles[&vehicle].phase.is_loaded());
+
+            // An actual pickup changes the order copy before the next bridge.
+            // The live order sim uses the default 20-tick load, so ten ticks is not enough.
+            {
+                let mut res = live.world_mut().resource_mut::<LogisticsOrderSimRes>();
+                let sim = &mut res.sim;
+                for _ in 0..40 {
+                    if sim.vehicles[&vehicle].phase.is_loaded() { break; }
+                    sim.tick(&travel);
+                }
+                assert!(
+                    sim.vehicles[&vehicle].phase.is_loaded(),
+                    "pickup stayed {}",
+                    sim.vehicles[&vehicle].phase.label()
+                );
+            }
+            assert_eq!(tagged_balance(&live, entity, site), (70.0, 70 - quantity, 70));
+            let pending = bundle.join("pending");
+            capture(&mut live, &pending);
+            bridge(&mut live);
+            let uninterrupted = tagged_balance(&live, entity, site);
+            assert_eq!(uninterrupted, (70.0 - quantity as f32, 70 - quantity, 70 - quantity));
+            for _ in 0..2 {
+                let (mut restored, restored_plant) = reload(&pending, site);
+                // With no saved baseline this case matches because the saved
+                // physical amount equals the published whole-unit count.
+                for _ in 0..2 {
+                    bridge(&mut restored);
+                    assert_eq!(tagged_balance(&restored, restored_plant, site), uninterrupted);
+                }
+                let sim = &restored.world().resource::<LogisticsOrderSimRes>().sim;
+                let loaded = &sim.vehicles[&vehicle];
+                assert!(loaded.phase.is_loaded());
+                let aboard = loaded.assignment.as_ref().unwrap().load;
+                assert_eq!(aboard, quantity);
+                assert_eq!(sim.stock.get(sink, &cargo).inbound, aboard);
+                assert_eq!(sim.stock.get(sink, &cargo).on_hand, 0);
+                // Synthetic spill/burn quantities. Inbound and mirror copies do not add mass.
+                assert_eq!(uninterrupted.0 + aboard as f32 + 18.0 + 12.0, 100.0);
+            }
+            std::fs::remove_dir_all(bundle).unwrap();
+        }
+
+        #[test]
+        fn haz_trace_empty_partial_full_and_missing_tagged_stock() {
+            for (input, whole) in [(Some(0.0), 0), (Some(35.5), 35), (Some(100.0), 100), (None, 0)] {
+                let mut app = app();
+                let entity = plant(&mut app, input, None);
+                let site = register(&mut app, entity);
+                bridge(&mut app);
+                let world = app.world();
+                let cargo = CargoKind::new("Cement");
+                assert_eq!(world.get::<ResourceFlowNode>(entity).unwrap().buffer_by_tag.get("Cement").copied(), input);
+                assert_eq!(world.resource::<LogisticsOrderSimRes>().sim.stock.get(site, &cargo).on_hand, whole);
+                assert_eq!(world.resource::<PlantStockMirror>().0.get(&(site, cargo)), input.map(|_| whole).as_ref());
+            }
+        }
+
+        #[test]
+        fn haz_trace_typed_deltas_and_alias_key_gap() {
+            let mut app = app();
+            let entity = plant(&mut app, None, Some(100.5));
+            let rate = |tag: &str| ResourceRate {
+                tag: tag.into(),
+                resource: Some(ResourceType::Diesel),
+                rate_per_tick: 0.0,
+            };
+            app.world_mut().get_mut::<ResourceFlowNode>(entity).unwrap().production =
+                ["Diesel", "Fuel", "fuel"].into_iter().map(rate).collect();
+            let site = register(&mut app, entity);
+            bridge(&mut app);
+            let diesel = CargoKind::new("Diesel");
+            for (order_stock, physical) in [(110, 110.5), (95, 95.5)] {
+                send(&mut app, LogisticsOrderCommand::SetStock {
+                    site, cargo: diesel.clone(), on_hand: order_stock,
+                });
+                for _ in 0..2 {
+                    bridge(&mut app);
+                    assert_eq!(app.world().get::<ResourceFlowNode>(entity).unwrap().inventory[&ResourceType::Diesel], physical);
+                    assert_eq!(app.world().resource::<PlantStockMirror>().0[&(site, diesel.clone())], order_stock);
+                }
+            }
+            send(&mut app, LogisticsOrderCommand::SetStock {
+                site, cargo: CargoKind::new("Fuel"), on_hand: 10,
+            });
+            bridge(&mut app);
+            let world = app.world();
+            let sim = &world.resource::<LogisticsOrderSimRes>().sim;
+            assert_eq!(world.resource::<PlantStockMirror>().0.len(), 1);
+            assert_eq!(sim.stock.get(site, &diesel).on_hand, 10);
+            assert_eq!(sim.stock.get(site, &CargoKind::new("Fuel")).on_hand, 0);
+            assert_eq!(world.get::<ResourceFlowNode>(entity).unwrap().inventory[&ResourceType::Diesel], 10.5);
+        }
+
+        #[test]
+        fn haz_bridge_fast_path_deltas_reservations_and_loaded_cargo() {
+            let mut app = app();
+            let entity = plant(&mut app, Some(100.5), None);
+            let sink_e = spawn_site(&mut app, "Bridge sink", SiteRole::Front, 100.0);
+            let site = register(&mut app, entity);
+            let sink = app.world().resource::<LogisticsSiteRegistry>().site_of(sink_e).unwrap();
+            bridge(&mut app);
+            assert_eq!(tagged_balance(&app, entity, site), (100.5, 100, 100));
+            bridge(&mut app);
+            assert_eq!(tagged_balance(&app, entity, site), (100.5, 100, 100), "fast path keeps fractions");
+
+            send(&mut app, LogisticsOrderCommand::SetStock {
+                site, cargo: CargoKind::new("Cement"), on_hand: 110,
+            });
+            bridge(&mut app);
+            assert_eq!(tagged_balance(&app, entity, site), (110.5, 110, 110));
+            send(&mut app, LogisticsOrderCommand::SetStock {
+                site, cargo: CargoKind::new("Cement"), on_hand: 95,
+            });
+            bridge(&mut app);
+            assert_eq!(tagged_balance(&app, entity, site), (95.5, 95, 95));
+
+            let cargo = CargoKind::new("Cement");
+            let vehicle = {
+                let mut res = app.world_mut().resource_mut::<LogisticsOrderSimRes>();
+                let CommandOutcome::CreatedVehicle(vehicle) = super::super::ok(res.sim.apply(
+                    LogisticsOrderCommand::AddVehicle {
+                        owner: OwnerId::PLAYER,
+                        home: site,
+                        class_mask: CargoClassMask::FREIGHT,
+                        capacity_units: 25,
+                        speed_mps: 10.0,
+                    },
+                )) else { unreachable!() };
+                super::super::ok(res.sim.apply(LogisticsOrderCommand::CreateOneOffRun {
+                    owner: OwnerId::PLAYER,
+                    source: site,
+                    sink,
+                    cargo: cargo.clone(),
+                    quantity: 25,
+                    priority: Priority::Normal,
+                    vehicle_cap: None,
+                }));
+                let travel = super::super::Distances::default().with(site.0, sink.0, 100.0);
+                res.sim.tick(&travel);
+                vehicle
+            };
+            assert_eq!(app.world().resource::<LogisticsOrderSimRes>().sim.stock.get(site, &cargo).reserved_out, 25);
+
+            app.world_mut().get_mut::<ResourceFlowNode>(entity).unwrap().buffer_by_tag.insert("Cement".into(), 10.5);
+            bridge(&mut app);
+            let sim = &app.world().resource::<LogisticsOrderSimRes>().sim;
+            assert_eq!(tagged_balance(&app, entity, site).1, 10);
+            assert_eq!(sim.stock.get(site, &cargo).reserved_out, 0);
+            assert_eq!(sim.stock.get(sink, &cargo).inbound, 0);
+            assert!(!sim.vehicles[&vehicle].phase.is_loaded());
+
+            // A loaded trip is not recalled when the plant later runs short.
+            let mut app = self::app();
+            let entity = plant(&mut app, Some(40.0), None);
+            let sink_e = spawn_site(&mut app, "Loaded sink", SiteRole::Front, 100.0);
+            let site = register(&mut app, entity);
+            let sink = app.world().resource::<LogisticsSiteRegistry>().site_of(sink_e).unwrap();
+            bridge(&mut app);
+            let cargo = CargoKind::new("Cement");
+            let (vehicle, travel) = {
+                let mut res = app.world_mut().resource_mut::<LogisticsOrderSimRes>();
+                let CommandOutcome::CreatedVehicle(vehicle) = super::super::ok(res.sim.apply(
+                    LogisticsOrderCommand::AddVehicle {
+                        owner: OwnerId::PLAYER,
+                        home: site,
+                        class_mask: CargoClassMask::FREIGHT,
+                        capacity_units: 10,
+                        speed_mps: 10.0,
+                    },
+                )) else { unreachable!() };
+                super::super::ok(res.sim.apply(LogisticsOrderCommand::CreateOneOffRun {
+                    owner: OwnerId::PLAYER,
+                    source: site,
+                    sink,
+                    cargo: cargo.clone(),
+                    quantity: 10,
+                    priority: Priority::Normal,
+                    vehicle_cap: None,
+                }));
+                let travel = super::super::Distances::default().with(site.0, sink.0, 100.0);
+                for _ in 0..40 {
+                    if res.sim.vehicles[&vehicle].phase.is_loaded() { break; }
+                    res.sim.tick(&travel);
+                }
+                assert!(res.sim.vehicles[&vehicle].phase.is_loaded());
+                (vehicle, travel)
+            };
+            bridge(&mut app);
+            app.world_mut().get_mut::<ResourceFlowNode>(entity).unwrap().buffer_by_tag.insert("Cement".into(), 0.0);
+            bridge(&mut app);
+            let sim = &app.world().resource::<LogisticsOrderSimRes>().sim;
+            assert!(sim.vehicles[&vehicle].phase.is_loaded());
+            assert_eq!(sim.vehicles[&vehicle].assignment.as_ref().unwrap().load, 10);
+            let _ = travel;
+        }
+
+        #[test]
+        fn haz_bridge_first_contact_does_not_duplicate_stock() {
+            let mut app = app();
+            let entity = plant(&mut app, Some(100.5), Some(20.5));
+            let site = register(&mut app, entity);
+            assert_eq!(
+                app.world().resource::<LogisticsOrderSimRes>().sim.stock.get(site, &CargoKind::new("Cement")).on_hand,
+                0,
+                "first contact starts from the physical node"
+            );
+            bridge(&mut app);
+            assert_eq!(tagged_balance(&app, entity, site), (100.5, 100, 100));
+            assert_eq!(
+                app.world().get::<ResourceFlowNode>(entity).unwrap().inventory[&ResourceType::Diesel],
+                20.5
+            );
+            send(&mut app, LogisticsOrderCommand::SetStock {
+                site, cargo: CargoKind::new("Cement"), on_hand: 100,
+            });
+            bridge(&mut app);
+            assert_eq!(
+                tagged_balance(&app, entity, site),
+                (100.5, 100, 100),
+                "a matching published copy is not added onto the node"
+            );
+
+            let mut seeded = self::app();
+            let seeded_entity = plant(&mut seeded, Some(100.5), None);
+            let seeded_site = register(&mut seeded, seeded_entity);
+            seeded.world_mut().resource_mut::<LogisticsOrderSimRes>().sim.apply(
+                LogisticsOrderCommand::SetStock {
+                    site: seeded_site,
+                    cargo: CargoKind::new("Cement"),
+                    on_hand: 100,
+                },
+            );
+            bridge(&mut seeded);
+            assert_eq!(
+                tagged_balance(&seeded, seeded_entity, seeded_site),
+                (100.5, 100, 100),
+                "first contact does not add an order copy onto stock the node already holds"
+            );
+        }
+
+        #[test]
+        fn haz_bridge_simultaneous_pickup_and_production_release() {
+            let mut app = app();
+            let entity = plant(&mut app, Some(100.0), None);
+            let sink_e = spawn_site(&mut app, "Simul sink", SiteRole::Front, 100.0);
+            let site = register(&mut app, entity);
+            let sink = app.world().resource::<LogisticsSiteRegistry>().site_of(sink_e).unwrap();
+            bridge(&mut app);
+            app.world_mut().resource_mut::<PlantContentsBook>().slots.insert(
+                (100, CanonicalSlot::Tag("Cement".into())),
+                known_cement(100, 100.0, 60.0, 40.0),
+            );
+            let cargo = CargoKind::new("Cement");
+            let (vehicle, travel) = {
+                let mut res = app.world_mut().resource_mut::<LogisticsOrderSimRes>();
+                let CommandOutcome::CreatedVehicle(vehicle) = super::super::ok(res.sim.apply(
+                    LogisticsOrderCommand::AddVehicle {
+                        owner: OwnerId::PLAYER,
+                        home: site,
+                        class_mask: CargoClassMask::FREIGHT,
+                        capacity_units: 10,
+                        speed_mps: 10.0,
+                    },
+                )) else { unreachable!() };
+                super::super::ok(res.sim.apply(LogisticsOrderCommand::CreateOneOffRun {
+                    owner: OwnerId::PLAYER,
+                    source: site,
+                    sink,
+                    cargo: cargo.clone(),
+                    quantity: 10,
+                    priority: Priority::Normal,
+                    vehicle_cap: None,
+                }));
+                let travel = super::super::Distances::default().with(site.0, sink.0, 100.0);
+                for _ in 0..40 {
+                    if res.sim.vehicles[&vehicle].phase.is_loaded() { break; }
+                    res.sim.tick(&travel);
+                }
+                assert!(res.sim.vehicles[&vehicle].phase.is_loaded());
+                (vehicle, travel)
+            };
+            assert_eq!(tagged_balance(&app, entity, site), (100.0, 90, 100));
+            queue_release(&mut app, 100, "A", 30.0, 1);
+            bridge(&mut app);
+            settle(&mut app);
+            let aboard = app.world().resource::<LogisticsOrderSimRes>().sim.vehicles[&vehicle]
+                .assignment.as_ref().unwrap().load;
+            assert_eq!(aboard, 10);
+            assert_eq!(tagged_balance(&app, entity, site), (60.0, 60, 60));
+            let book = app.world().resource::<PlantContentsBook>();
+            let slot = &book.slots[&(100, CanonicalSlot::Tag("Cement".into()))];
+            assert!((slot.compartments[&CompartmentId("A".into())] - 30.0).abs() < 1e-4);
+            // Pickup drains the last stable compartment ID before the later release from A.
+            assert!((slot.compartments[&CompartmentId("B".into())] - 30.0).abs() < 1e-4);
+            assert!((tagged_balance(&app, entity, site).0 + aboard as f32 + 30.0 - 100.0).abs() < 1e-4);
+            queue_release(&mut app, 100, "A", 30.0, 1);
+            bridge(&mut app);
+            settle(&mut app);
+            assert_eq!(tagged_balance(&app, entity, site), (60.0, 60, 60), "replay does not debit twice");
+            let _ = travel;
+        }
+
+        #[test]
+        fn haz_bridge_partial_reservation_and_inbound_trim() {
+            let mut app = app();
+            let entity = plant(&mut app, Some(100.0), None);
+            let sink_e = spawn_site(&mut app, "Trim sink", SiteRole::Front, 100.0);
+            let site = register(&mut app, entity);
+            let sink = app.world().resource::<LogisticsSiteRegistry>().site_of(sink_e).unwrap();
+            bridge(&mut app);
+            let cargo = CargoKind::new("Cement");
+            {
+                let mut res = app.world_mut().resource_mut::<LogisticsOrderSimRes>();
+                for _ in 0..2 {
+                    let CommandOutcome::CreatedVehicle(_) = super::super::ok(res.sim.apply(
+                        LogisticsOrderCommand::AddVehicle {
+                            owner: OwnerId::PLAYER,
+                            home: site,
+                            class_mask: CargoClassMask::FREIGHT,
+                            capacity_units: 25,
+                            speed_mps: 10.0,
+                        },
+                    )) else { unreachable!() };
+                }
+                super::super::ok(res.sim.apply(LogisticsOrderCommand::CreateOneOffRun {
+                    owner: OwnerId::PLAYER,
+                    source: site,
+                    sink,
+                    cargo: cargo.clone(),
+                    quantity: 50,
+                    priority: Priority::Normal,
+                    vehicle_cap: None,
+                }));
+                let travel = super::super::Distances::default().with(site.0, sink.0, 100.0);
+                res.sim.tick(&travel);
+            }
+            let reserved = app.world().resource::<LogisticsOrderSimRes>().sim.stock.get(site, &cargo).reserved_out;
+            let inbound = app.world().resource::<LogisticsOrderSimRes>().sim.stock.get(sink, &cargo).inbound;
+            assert_eq!(reserved, inbound);
+            assert!(reserved >= 25, "two unpicked loads reserved {reserved}");
+            app.world_mut().get_mut::<ResourceFlowNode>(entity).unwrap()
+                .buffer_by_tag.insert("Cement".into(), 30.0);
+            bridge(&mut app);
+            let sim = &app.world().resource::<LogisticsOrderSimRes>().sim;
+            assert_eq!(tagged_balance(&app, entity, site).1, 30);
+            assert_eq!(sim.stock.get(site, &cargo).reserved_out, sim.stock.get(sink, &cargo).inbound);
+            assert!(sim.stock.get(site, &cargo).reserved_out <= 30);
+            assert!(sim.vehicles.values().all(|vehicle| !vehicle.phase.is_loaded()));
+            let travel = super::super::Distances::default().with(site.0, sink.0, 100.0);
+            {
+                let mut res = app.world_mut().resource_mut::<LogisticsOrderSimRes>();
+                for _ in 0..40 {
+                    res.sim.tick(&travel);
+                    if res.sim.vehicles.values().any(|vehicle| vehicle.phase.is_loaded()) {
+                        break;
+                    }
+                }
+            }
+            bridge(&mut app);
+            let loaded: u32 = app.world().resource::<LogisticsOrderSimRes>().sim.vehicles.values()
+                .filter(|vehicle| vehicle.phase.is_loaded())
+                .map(|vehicle| vehicle.assignment.as_ref().map(|a| a.load).unwrap_or(0))
+                .sum();
+            assert!(loaded <= 30, "released goods cannot be picked up: {loaded}");
+            assert!(tagged_balance(&app, entity, site).0 + loaded as f32 <= 30.0 + 1e-3);
+        }
+
+        #[test]
+        fn haz_save_pickup_delivery_reload_matches_uninterrupted() {
+            let mut live = app();
+            let entity = plant(&mut live, Some(100.5), Some(20.5));
+            let sink_e = spawn_site(&mut live, "Trace sink", SiteRole::Front, 100.0);
+            let site = register(&mut live, entity);
+            let sink = live.world().resource::<LogisticsSiteRegistry>().site_of(sink_e).unwrap();
+            bridge(&mut live);
+            let cargo = CargoKind::new("Cement");
+            let (vehicle, travel) = {
+                let mut res = live.world_mut().resource_mut::<LogisticsOrderSimRes>();
+                let CommandOutcome::CreatedVehicle(vehicle) = super::super::ok(res.sim.apply(
+                    LogisticsOrderCommand::AddVehicle {
+                        owner: OwnerId::PLAYER,
+                        home: site,
+                        class_mask: CargoClassMask::FREIGHT,
+                        capacity_units: 10,
+                        speed_mps: 10.0,
+                    },
+                )) else { unreachable!() };
+                super::super::ok(res.sim.apply(LogisticsOrderCommand::CreateOneOffRun {
+                    owner: OwnerId::PLAYER,
+                    source: site,
+                    sink,
+                    cargo: cargo.clone(),
+                    quantity: 10,
+                    priority: Priority::Normal,
+                    vehicle_cap: None,
+                }));
+                let travel = super::super::Distances::default().with(site.0, sink.0, 100.0);
+                res.sim.tick(&travel);
+                (vehicle, travel)
+            };
+            assert_eq!(live.world().resource::<LogisticsOrderSimRes>().sim.stock.get(site, &cargo).reserved_out, 10);
+
+            let bundle = std::env::temp_dir().join(format!("haz_save_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&bundle);
+            std::fs::create_dir(&bundle).unwrap();
+            let before_pickup = bundle.join("before_pickup");
+            capture(&mut live, &before_pickup);
+            {
+                let mut res = live.world_mut().resource_mut::<LogisticsOrderSimRes>();
+                for _ in 0..40 {
+                    if res.sim.vehicles[&vehicle].phase.is_loaded() { break; }
+                    res.sim.tick(&travel);
+                }
+                assert!(res.sim.vehicles[&vehicle].phase.is_loaded());
+            }
+            assert_eq!(tagged_balance(&live, entity, site), (100.5, 90, 100));
+            let pending = bundle.join("pending_pickup");
+            capture(&mut live, &pending);
+            bridge(&mut live);
+            let after_pickup = tagged_balance(&live, entity, site);
+            assert_eq!(after_pickup, (90.5, 90, 90));
+            assert_eq!(
+                live.world().get::<ResourceFlowNode>(entity).unwrap().inventory[&ResourceType::Diesel],
+                20.5
+            );
+
+            for _ in 0..2 {
+                let (mut restored, restored_plant) = reload(&before_pickup, site);
+                bridge(&mut restored);
+                assert_eq!(tagged_balance(&restored, restored_plant, site), (100.5, 100, 100));
+                assert_eq!(
+                    restored.world().get::<ResourceFlowNode>(restored_plant).unwrap().inventory[&ResourceType::Diesel],
+                    20.5
+                );
+                assert_eq!(
+                    restored.world().resource::<LogisticsOrderSimRes>().sim.stock.get(site, &cargo).reserved_out,
+                    10
+                );
+            }
+            for _ in 0..2 {
+                let (mut restored, restored_plant) = reload(&pending, site);
+                for _ in 0..2 {
+                    bridge(&mut restored);
+                    assert_eq!(tagged_balance(&restored, restored_plant, site), after_pickup);
+                }
+                let aboard = restored.world().resource::<LogisticsOrderSimRes>().sim.vehicles[&vehicle]
+                    .assignment.as_ref().unwrap().load;
+                assert_eq!(aboard, 10);
+                assert!((after_pickup.0 + aboard as f32 - 100.5).abs() < 1e-4);
+            }
+
+            {
+                let mut res = live.world_mut().resource_mut::<LogisticsOrderSimRes>();
+                for _ in 0..80 {
+                    res.sim.tick(&travel);
+                    if res.sim.stock.get(sink, &cargo).on_hand == 10 {
+                        break;
+                    }
+                }
+                assert_eq!(res.sim.stock.get(sink, &cargo).on_hand, 10);
+            }
+            let delivered_pending = bundle.join("pending_delivery");
+            capture(&mut live, &delivered_pending);
+            bridge(&mut live);
+            assert_eq!(tagged_balance(&live, entity, site), (90.5, 90, 90));
+            assert_eq!(live.world().resource::<LogisticsOrderSimRes>().sim.stock.get(sink, &cargo).on_hand, 10);
+            for _ in 0..2 {
+                let (mut restored, restored_plant) = reload(&delivered_pending, site);
+                for _ in 0..2 {
+                    bridge(&mut restored);
+                    assert_eq!(tagged_balance(&restored, restored_plant, site), (90.5, 90, 90));
+                }
+                assert_eq!(
+                    restored.world().resource::<LogisticsOrderSimRes>().sim.stock.get(sink, &cargo).on_hand,
+                    10
+                );
+                assert!((90.5f32 + 10.0 - 100.5).abs() < 1e-4);
+            }
+            std::fs::remove_dir_all(bundle).unwrap();
+        }
+
+        #[test]
+        fn haz_save_late_second_site_and_missing_authority() {
+            let mut live = app();
+            let first = plant_at(&mut live, "Trace plant", 100, Some(12.5), Some(40.5), 0.0);
+            let second = plant_at(&mut live, "Trace plant B", 101, Some(8.0), Some(9.25), 40.0);
+            let site_a = register(&mut live, first);
+            let site_b = {
+                live.world_mut().run_system_once(sync_logistics_order_sites_system).unwrap();
+                live.world().resource::<LogisticsSiteRegistry>().site_of(second).unwrap()
+            };
+            bridge(&mut live);
+            let bundle = std::env::temp_dir().join(format!("haz_save_late_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&bundle);
+            std::fs::create_dir(&bundle).unwrap();
+            capture(&mut live, &bundle);
+
+            let mut restored = app();
+            restored.world_mut().spawn_empty();
+            let restored_a = plant_at(&mut restored, "Trace plant", 100, None, None, 0.0);
+            spawn_site(&mut restored, "Trace sink", SiteRole::Front, 100.0);
+            restored.insert_resource(WorldSaveBundleSettings { bundle_dir: bundle.clone() });
+            restored.init_resource::<FacilityBuffersHydrateState>();
+            let save = persistence::read_logistics_orders_overlay(&bundle).unwrap().unwrap();
+            restored.world_mut().resource_scope(|world, mut sim: Mut<LogisticsOrderSimRes>| {
+                world.resource_scope(|world, mut registry: Mut<LogisticsSiteRegistry>| {
+                    let mut mirror = world.resource_mut::<PlantStockMirror>();
+                    install_logistics_orders_save(&mut sim, &mut registry, &mut mirror, save, false).unwrap();
+                });
+            });
+            assert_eq!(register(&mut restored, restored_a), site_a);
+            restored.world_mut().run_system_once(try_hydrate_facility_buffers_on_bundle_dir).unwrap();
+            assert!(!restored.world().resource::<FacilityBuffersHydrateState>().hydrated);
+            assert_eq!(
+                restored.world().get::<ResourceFlowNode>(restored_a).unwrap().buffer_by_tag["Cement"],
+                12.5
+            );
+
+            let restored_b = plant_at(&mut restored, "Trace plant B", 101, None, None, 40.0);
+            restored.world_mut().run_system_once(sync_logistics_order_sites_system).unwrap();
+            restored.world_mut().run_system_once(try_hydrate_facility_buffers_on_bundle_dir).unwrap();
+            assert!(restored.world().resource::<FacilityBuffersHydrateState>().hydrated);
+            assert_eq!(
+                restored.world().get::<ResourceFlowNode>(restored_b).unwrap().inventory[&ResourceType::Diesel],
+                9.25
+            );
+            restored.world_mut().get_mut::<ResourceFlowNode>(restored_a).unwrap()
+                .buffer_by_tag.insert("Cement".into(), 1.0);
+            restored.world_mut().run_system_once(try_hydrate_facility_buffers_on_bundle_dir).unwrap();
+            assert_eq!(
+                restored.world().get::<ResourceFlowNode>(restored_a).unwrap().buffer_by_tag["Cement"],
+                1.0,
+                "a second hydrate does not reapply a saved row"
+            );
+
+            let mut missing = app();
+            let missing_plant = plant(&mut missing, None, None);
+            let missing_site = register(&mut missing, missing_plant);
+            missing.world_mut().resource_mut::<PlantStockMirror>().0.insert(
+                (missing_site, CargoKind::new("Cement")),
+                70,
+            );
+            missing.world_mut().resource_mut::<LogisticsOrderSimRes>().sim.apply(
+                LogisticsOrderCommand::SetStock {
+                    site: missing_site,
+                    cargo: CargoKind::new("Cement"),
+                    on_hand: 70,
+                },
+            );
+            bridge(&mut missing);
+            let node = missing.world().get::<ResourceFlowNode>(missing_plant).unwrap();
+            assert!(
+                node.buffer_by_tag.get("Cement").copied().unwrap_or(0.0) < 1.0,
+                "missing physical stock is not refilled from the mirror"
+            );
+            let _ = (site_b,);
+            std::fs::remove_dir_all(bundle).unwrap();
+        }
+    }
 
     fn app() -> App {
         let mut app = App::new();
@@ -2411,7 +3341,7 @@ fn managed_road_old_save_without_provenance_holds_changed_route_and_resumes_iden
     let sink = sim.stock.get(SITE, &cement());
     assert_eq!(sink.inbound, 10);
 
-    let save = LogisticsOrdersSave { schema_version: LOGISTICS_ORDERS_SAVE_SCHEMA, sim, sites: vec![] };
+    let save = LogisticsOrdersSave { schema_version: LOGISTICS_ORDERS_SAVE_SCHEMA, sim, sites: vec![], plant_stock_mirror: Default::default() };
     let mut old = logistics_orders_save_to_ron(&save).unwrap();
     for field in ["generation", "provenance", "caps_mps", "is_suffix", "prior_driven_m", "hold_reason"] {
         old = strip_road_trip_field(&old, field);
@@ -3128,7 +4058,7 @@ fn managed_road_two_reroutes_and_a_reload_keep_exact_pose_distance_and_ledger() 
             0 => { app.insert_resource(road_directory(&CHANGED_ROADS)); }
             4 => {
                 let sim = provenance_sim(&app).clone();
-                let save = LogisticsOrdersSave { schema_version: LOGISTICS_ORDERS_SAVE_SCHEMA, sim, sites: vec![] };
+                let save = LogisticsOrdersSave { schema_version: LOGISTICS_ORDERS_SAVE_SCHEMA, sim, sites: vec![], plant_stock_mirror: Default::default() };
                 let loaded = logistics_orders_save_from_ron(&logistics_orders_save_to_ron(&save).unwrap()).unwrap();
                 app.world_mut().resource_scope(|world, mut res: bevy::prelude::Mut<super::plugin::LogisticsOrderSimRes>| {
                     let mut registry = world.resource_mut::<LogisticsSiteRegistry>();
@@ -3630,7 +4560,7 @@ fn a_loaded_train_called_back_runs_home_over_the_real_blocks() {
     let before = metres_from_yard_one(&sim.vehicles[&train]);
 
     // A save from before the field existed loads with the train on its outward trip.
-    let save = LogisticsOrdersSave { schema_version: LOGISTICS_ORDERS_SAVE_SCHEMA, sim: sim.clone(), sites: vec![] };
+    let save = LogisticsOrdersSave { schema_version: LOGISTICS_ORDERS_SAVE_SCHEMA, sim: sim.clone(), sites: vec![], plant_stock_mirror: Default::default() };
     let text = logistics_orders_save_to_ron(&save).unwrap();
     let old: String = text.lines().filter(|l| !l.contains("turned_back:")).collect::<Vec<_>>().join("\n");
     assert_ne!(old.len(), text.len(), "the field was in the new save");

@@ -1096,6 +1096,7 @@ mod tests {
             last_bundle_dir: Some(dir.clone()),
             hydrate_attempted: true,
             hydrated: true,
+            pending_additions: Vec::new(),
         });
         b.world_mut().spawn((Chunk { coord: IVec2::ZERO }, {
             let mut m = ChunkCellMatrix::new(UVec2::new(32, 32));
@@ -1197,6 +1198,7 @@ mod tests {
             last_bundle_dir: Some(dir),
             hydrate_attempted: true,
             hydrated: true,
+            pending_additions: Vec::new(),
         });
         let dam = b
             .world_mut()

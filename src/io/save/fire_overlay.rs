@@ -9,6 +9,7 @@ use std::path::Path;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::systems::fire::contents_spill::ContentsSpillBook;
 use crate::systems::fire::{ChunkFireOverlay, ChunkSmokeField, ChunkSurfaceFire};
 use crate::terrain::generation::Chunk;
 
@@ -50,6 +51,9 @@ pub struct SavedFireChunkRow {
 pub struct ChunkFireStateSnapshot {
     pub schema_version: u32,
     pub rows: Vec<SavedFireChunkRow>,
+    /// Absent on older saves. Remaining spill keeps burning after reload.
+    #[serde(default)]
+    pub spills: Option<ContentsSpillBook>,
 }
 
 #[must_use]
@@ -214,6 +218,7 @@ pub fn capture_chunk_fire_state(
     ChunkFireStateSnapshot {
         schema_version: FIRE_STATE_SCHEMA_VERSION,
         rows: collect_fire_rows(query.iter()),
+        spills: None,
     }
 }
 
@@ -225,6 +230,7 @@ pub fn capture_chunk_fire_state_from_rows(rows: Vec<SavedFireChunkRow>) -> Chunk
     ChunkFireStateSnapshot {
         schema_version: FIRE_STATE_SCHEMA_VERSION,
         rows,
+        spills: None,
     }
 }
 
@@ -243,6 +249,7 @@ pub fn hash_surface_fire_rows(rows: &[SavedFireChunkRow]) -> u64 {
     hash_saved_fire_state(&ChunkFireStateSnapshot {
         schema_version: FIRE_STATE_SCHEMA_VERSION,
         rows: surface_only,
+        spills: None,
     })
 }
 
@@ -372,12 +379,15 @@ pub fn write_fire_overlay_on_save_flush(
         Option<&ChunkFireOverlay>,
         Option<&ChunkSmokeField>,
     )>,
+    spills: Option<Res<ContentsSpillBook>>,
 ) {
     if !flush.0 {
         return;
     }
-    let snap = capture_chunk_fire_state(&q);
-    if snap.rows.is_empty() {
+    let mut snap = capture_chunk_fire_state(&q);
+    snap.spills = spills.map(|book| book.clone());
+    let spills_done = snap.spills.as_ref().is_none_or(|book| book.spills.is_empty() && book.consumed_ids.is_empty());
+    if snap.rows.is_empty() && spills_done {
         return;
     }
     let path = settings.bundle_dir.join(FIRE_STATE_REL_PATH);
@@ -417,6 +427,9 @@ pub fn try_hydrate_fire_overlay_on_bundle_dir(world: &mut World) {
         return;
     };
     apply_chunk_fire_state(&snap, world);
+    if let Some(spills) = snap.spills {
+        world.insert_resource(spills);
+    }
     world
         .resource_mut::<FireOverlayHydrateState>()
         .hydrated_from_manifest = true;
@@ -516,6 +529,7 @@ mod tests {
         let snap = ChunkFireStateSnapshot {
             schema_version: FIRE_STATE_SCHEMA_VERSION,
             rows: collect_fire_rows(q.iter(&world)),
+            spills: None,
         };
         assert_eq!(snap.schema_version, 2);
         let row = &snap.rows[0];
@@ -531,6 +545,27 @@ mod tests {
         let old: ChunkFireStateSnapshot = ron::from_str(v1).expect("v1 fire overlay");
         assert!(old.rows[0].cell_heat.is_empty());
         assert_eq!(old.rows[0].smoke, 0.0);
+        assert!(old.spills.is_none());
+        let mut burning = snap.clone();
+        burning.spills = Some(ContentsSpillBook {
+            spills: vec![crate::systems::fire::contents_spill::ContentsSpill {
+                incident: crate::economy::resource_flow::IncidentId {
+                    owner: 5,
+                    instance_generation: 1,
+                    sequence: 1,
+                },
+                site_id: 5,
+                tile: IVec2::new(2, 3),
+                remaining: 18.0,
+                flashed: true,
+                consumed: 12.0,
+                neighbour_exposed: false,
+                suppressed: false,
+            }],
+            consumed_ids: [(5, 1, 1)].into_iter().collect(),
+        });
+        let kept: ChunkFireStateSnapshot = ron::from_str(&ron::ser::to_string(&burning).unwrap()).unwrap();
+        assert!((kept.spills.unwrap().spills[0].remaining - 18.0).abs() < 1e-4);
 
         world.clear_entities();
         apply_chunk_fire_state(&loaded, &mut world);
@@ -567,5 +602,46 @@ mod tests {
         assert!((surface.heat - 0.2).abs() < 1e-5);
         assert!((ovl.heat[0] - 0.7).abs() < 1e-5);
         assert_eq!(ovl.burn_hold[0], 3);
+    }
+
+    #[test]
+    fn burning_spill_survives_overlay_ron_hydrate() {
+        let dir = std::env::temp_dir().join(format!("fire_spill_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("overlays")).unwrap();
+        let snap = ChunkFireStateSnapshot {
+            schema_version: FIRE_STATE_SCHEMA_VERSION,
+            rows: Vec::new(),
+            spills: Some(ContentsSpillBook {
+                spills: vec![crate::systems::fire::contents_spill::ContentsSpill {
+                    incident: crate::economy::resource_flow::IncidentId {
+                        owner: 5,
+                        instance_generation: 1,
+                        sequence: 1,
+                    },
+                    site_id: 5,
+                    tile: IVec2::new(2, 3),
+                    remaining: 18.0,
+                    flashed: true,
+                    consumed: 12.0,
+                    neighbour_exposed: true,
+                    suppressed: false,
+                }],
+                consumed_ids: [(5, 1, 1)].into_iter().collect(),
+            }),
+        };
+        write_chunk_fire_state_ron(dir.join(FIRE_STATE_REL_PATH), &snap).unwrap();
+        let mut world = World::new();
+        world.insert_resource(crate::io::save::WorldSaveBundleSettings { bundle_dir: dir.clone() });
+        world.init_resource::<FireOverlayHydrateState>();
+        world.init_resource::<ContentsSpillBook>();
+        try_hydrate_fire_overlay_on_bundle_dir(&mut world);
+        let book = world.resource::<ContentsSpillBook>();
+        assert!((book.spills[0].remaining - 18.0).abs() < 1e-4);
+        assert!(book.spills[0].flashed);
+        assert!(book.consumed_ids.contains(&(5, 1, 1)));
+        try_hydrate_fire_overlay_on_bundle_dir(&mut world);
+        assert_eq!(world.resource::<ContentsSpillBook>().spills.len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

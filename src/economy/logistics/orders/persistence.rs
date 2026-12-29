@@ -45,6 +45,9 @@ pub struct LogisticsOrdersSave {
     pub schema_version: u32,
     pub sim: LogisticsOrderSim,
     pub sites: Vec<SavedSite>,
+    /// Last published plant mirror. Absent on older saves; those rebase from physical stock.
+    #[serde(default)]
+    pub plant_stock_mirror: std::collections::BTreeMap<(SiteId, super::model::CargoKind), u32>,
 }
 
 /// Same endpoint after a reload: same name, owner and role, within one tile. Older saves name a

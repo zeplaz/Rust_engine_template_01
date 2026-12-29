@@ -12,7 +12,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use bevy::prelude::*;
 
-use crate::economy::resource_flow::{resource_type_from_tag, ResourceFlowNode};
+use crate::economy::resource_flow::{
+    node_slot_amount, resource_type_from_tag, AcceptedReleaseEvent, AcceptedReleaseInbox,
+    CanonicalSlot, ContentsReleaseQueue, PlantContentsBook, ResourceFlowNode, SlotBalance,
+};
+use crate::strategic::ConstructionSite;
 use crate::entities::production::core::{
     LogisticsSiteRoot, ManufacturingNode, ManufacturingOutputBuffers,
 };
@@ -158,7 +162,7 @@ pub struct LogisticsOrdersSnapshotRes(pub LogisticsOrdersSnapshot);
 
 /// Last order-sim on-hand written from a plant's [`ResourceFlowNode`] buffer, per `(site, tag)`.
 ///
-/// Sole writer: [`step_logistics_orders_system`] (via [`bridge_plant_stock`]).
+/// Sole writer: [`apply_logistics_order_requests_system`] (via [`bridge_plant_stock`]).
 /// The second field holds plant sites restored by a load and not yet bridged: their saved
 /// stock replaces what the plant holds, instead of being added to it.
 #[derive(Resource, Debug, Default, Clone)]
@@ -210,7 +214,7 @@ impl NodeSlot {
     }
 }
 
-/// Reconcile every plant site's buffers with the order sim (sole caller: step system).
+/// Reconcile every plant site's buffers with the order sim (sole caller: apply_logistics_order_requests_system).
 ///
 /// Tags that alias one typed resource (`Fuel` / `Diesel`) share a slot; the first tag the node
 /// itself names (production, consumption, buffer) is the one the order sim sees.
@@ -254,7 +258,10 @@ pub fn bridge_plant_stock(
             }
         }
         for (tag, slot) in slots {
-            let cargo = CargoKind::new(tag);
+            let cargo = match &slot {
+                NodeSlot::Typed(ResourceType::Diesel) => CargoKind::new("Diesel"),
+                _ => CargoKind::new(tag),
+            };
             let key = (site, cargo.clone());
             let node_amount = slot.amount(&node);
             let sim_on_hand = sim.stock.get(site, &cargo).on_hand;
@@ -262,7 +269,17 @@ pub fn bridge_plant_stock(
             if last == Some(sim_on_hand) && node_amount.floor() as u32 == sim_on_hand {
                 continue;
             }
-            let base = last.or_else(|| mirror.1.contains(&site).then(|| node_amount.max(0.0).floor() as u32));
+            // First contact: a node that already holds stock is authoritative. An empty node
+            // still accepts a pre-existing order copy. A restored plant rebases from the node.
+            let base = last.or_else(|| {
+                if mirror.1.contains(&site) {
+                    Some(node_amount.max(0.0).floor() as u32)
+                } else if node_amount > 0.0 {
+                    Some(sim_on_hand)
+                } else {
+                    None
+                }
+            });
             let (node_new, sim_new, mirror_new) = reconcile_plant_stock(node_amount, sim_on_hand, base);
             if (node_new - node_amount).abs() > f32::EPSILON {
                 slot.set(&mut node, node_new);
@@ -270,12 +287,185 @@ pub fn bridge_plant_stock(
             if sim_new != sim_on_hand {
                 sim.apply(LogisticsOrderCommand::SetStock {
                     site,
-                    cargo,
+                    cargo: cargo.clone(),
                     on_hand: sim_new,
                 });
             }
             mirror.0.insert(key, mirror_new);
+            if sim_new < sim.stock.get(site, &cargo).reserved_out {
+                sim.trim_unpicked_reservations(site, &cargo, sim_new);
+            }
         }
+    }
+}
+
+fn publish_canonical_slot(
+    sim: &mut LogisticsOrderSim,
+    site: SiteId,
+    cargo: &CargoKind,
+    node_amount: f32,
+    mirror: &mut PlantStockMirror,
+) {
+    let whole = node_amount.max(0.0).floor().min(u32::MAX as f32) as u32;
+    if sim.stock.get(site, cargo).on_hand != whole {
+        sim.apply(LogisticsOrderCommand::SetStock {
+            site,
+            cargo: cargo.clone(),
+            on_hand: whole,
+        });
+    }
+    mirror.0.insert((site, cargo.clone()), whole);
+    if whole < sim.stock.get(site, cargo).reserved_out {
+        sim.trim_unpicked_reservations(site, cargo, whole);
+    }
+}
+
+fn cargo_for_slot(slot: &CanonicalSlot) -> CargoKind {
+    match slot {
+        CanonicalSlot::Typed(ResourceType::Diesel) => CargoKind::new("Diesel"),
+        CanonicalSlot::Typed(resource) => CargoKind::new(format!("{resource:?}")),
+        CanonicalSlot::Tag(tag) => CargoKind::new(tag.clone()),
+    }
+}
+
+/// After the order delta is bridged, settle pending releases and republish surviving stock.
+pub fn settle_contents_releases_system(
+    mut book: ResMut<PlantContentsBook>,
+    mut requests: Option<ResMut<ContentsReleaseQueue>>,
+    mut inbox: ResMut<AcceptedReleaseInbox>,
+    mut nodes: Query<(&ConstructionSite, &mut ResourceFlowNode)>,
+    registry: Res<LogisticsSiteRegistry>,
+    mut sim: ResMut<LogisticsOrderSimRes>,
+    mut mirror: ResMut<PlantStockMirror>,
+) {
+    for (site, node) in &nodes {
+        let keys: Vec<(u64, CanonicalSlot)> = book
+            .slots
+            .keys()
+            .filter(|(owner, _)| *owner == site.site_id)
+            .cloned()
+            .collect();
+        for key in keys {
+            if book.blocked.contains(&key) {
+                continue;
+            }
+            let physical = node_slot_amount(&node, &key.1);
+            if let Some(balance) = book.slots.get_mut(&key) {
+                let _ = balance.follow_physical(physical);
+            }
+        }
+    }
+    let mut logistics_of = BTreeMap::new();
+    for (&sid, &entity) in &registry.entity_of {
+        if let Ok((site, _)) = nodes.get(entity) {
+            logistics_of.insert(site.site_id, sid);
+        }
+    }
+    let pending = requests.as_mut().map(|queue| queue.drain()).unwrap_or_default();
+    for queued in pending {
+        let mut matched = false;
+        for (site, mut node) in &mut nodes {
+            if site.site_id != queued.site_id {
+                continue;
+            }
+            matched = true;
+            let key = (queued.site_id, queued.slot.clone());
+            if book.blocked.contains(&key) {
+                bevy::log::warn!("contents release blocked: inconsistent stock at site {}", queued.site_id);
+                break;
+            }
+            let Some(balance) = book.slots.get_mut(&key) else {
+                bevy::log::warn!("contents release with unknown placement at site {}", queued.site_id);
+                break;
+            };
+            let replay = balance.has_receipt(&queued.request.compartment, queued.request.incident.sequence);
+            match balance.release(&queued.request, Some(&mut node)) {
+                Ok(receipt) => {
+                    book.closed.insert((queued.site_id, queued.request.compartment.0.clone()));
+                    book.breached.insert((queued.site_id, queued.request.compartment.0.clone()));
+                    if receipt.accepted > 0.0 && !replay {
+                        inbox.pending.push(AcceptedReleaseEvent {
+                            receipt,
+                            site_id: queued.site_id,
+                            slot: queued.slot.clone(),
+                            tile: queued.tile,
+                        });
+                        if let Some(&logistics) = logistics_of.get(&queued.site_id) {
+                            let cargo = cargo_for_slot(&queued.slot);
+                            let amount = node_slot_amount(&node, &queued.slot);
+                            publish_canonical_slot(&mut sim.sim, logistics, &cargo, amount, &mut mirror);
+                        }
+                    }
+                }
+                Err(why) => {
+                    bevy::log::warn!("contents release rejected at site {}: {why:?}", queued.site_id);
+                }
+            }
+            break;
+        }
+        if !matched {
+            bevy::log::warn!("contents release for unknown site {}", queued.site_id);
+        }
+    }
+}
+
+/// Partition known plant stock onto authored storage identities.
+pub fn allocate_plant_contents_system(
+    mut book: ResMut<PlantContentsBook>,
+    nodes: Query<(
+        &ConstructionSite,
+        &ResourceFlowNode,
+        Option<&crate::construction::studio_equipment_state::StudioEquipmentState>,
+        Option<&crate::economy::activation::BuildingDefinitionRef>,
+        Option<&crate::construction::SiteEquipmentAdditions>,
+    )>,
+    registry: Option<Res<crate::construction::BuildingDefinitionRegistry>>,
+) {
+    let Some(registry) = registry else {
+        return;
+    };
+    for (site, node, equipment, def, added) in &nodes {
+        let Some(def) = def else {
+            continue;
+        };
+        let instances = crate::construction::site_instances(registry.equipment_instances(&def.catalog_id), added);
+        let mut by_slot: BTreeMap<CanonicalSlot, Vec<(crate::economy::resource_flow::CompartmentId, f32)>> = BTreeMap::new();
+        for instance in instances {
+            let Some(slot) = crate::economy::resource_flow::storage_slot_for_piece(&instance.piece_id) else {
+                continue;
+            };
+            by_slot
+                .entry(slot)
+                .or_default()
+                .push((crate::economy::resource_flow::CompartmentId(instance.instance_id), 1.0));
+        }
+        for (slot, tanks) in by_slot {
+            let physical = node_slot_amount(node, &slot);
+            let key = (site.site_id, slot.clone());
+            let closed: BTreeSet<_> = tanks
+                .iter()
+                .filter(|(id, _)| book.closed.contains(&(site.site_id, id.0.clone())))
+                .map(|(id, _)| id.clone())
+                .collect();
+            if book.blocked.contains(&key) {
+                continue;
+            }
+            if let Some(existing) = book.slots.get(&key) {
+                if existing.placement == crate::economy::resource_flow::PlacementState::Known {
+                    continue;
+                }
+            }
+            let held = book
+                .slots
+                .get(&key)
+                .map(|balance| balance.compartments.clone())
+                .unwrap_or_default();
+            let compartments = crate::economy::resource_flow::allocate_by_stable_ids(physical, &tanks, &closed, &held);
+            if let Ok(balance) = SlotBalance::known(site.site_id, 1, slot, physical, compartments) {
+                book.slots.insert(key, balance);
+            }
+        }
+        let _ = equipment;
     }
 }
 
@@ -344,6 +534,16 @@ pub fn capture_logistics_orders_save(
     res: &LogisticsOrderSimRes,
     registry: &LogisticsSiteRegistry,
 ) -> LogisticsOrdersSave {
+    capture_logistics_orders_save_with_mirror(res, registry, &PlantStockMirror::default())
+}
+
+/// Capture order state together with the last published plant mirror.
+#[must_use]
+pub fn capture_logistics_orders_save_with_mirror(
+    res: &LogisticsOrderSimRes,
+    registry: &LogisticsSiteRegistry,
+    mirror: &PlantStockMirror,
+) -> LogisticsOrdersSave {
     let mut sites: Vec<SavedSite> = registry
         .meta
         .iter()
@@ -356,6 +556,7 @@ pub fn capture_logistics_orders_save(
         schema_version: LOGISTICS_ORDERS_SAVE_SCHEMA,
         sim: res.sim.clone(),
         sites,
+        plant_stock_mirror: mirror.0.clone(),
     }
 }
 
@@ -383,8 +584,20 @@ pub fn install_logistics_orders_save(
     registry.rebind_frames_left = REBIND_GRACE_FRAMES;
     registry.revision += 1;
     registry.restore_epoch = registry.restore_epoch.wrapping_add(1);
-    mirror.0.clear();
-    mirror.1 = registry.pending_rebind.iter().filter(|s| s.role == SiteRole::Plant).map(|s| s.id).collect();
+    if save.plant_stock_mirror.is_empty() {
+        // Legacy save: rebase copies from physical stock after rebind. Do not invent a transfer.
+        mirror.0.clear();
+        mirror.1 = registry.pending_rebind.iter().filter(|s| s.role == SiteRole::Plant).map(|s| s.id).collect();
+    } else {
+        mirror.0 = save.plant_stock_mirror;
+        let published: BTreeSet<SiteId> = mirror.0.keys().map(|(site, _)| *site).collect();
+        mirror.1 = registry
+            .pending_rebind
+            .iter()
+            .filter(|s| s.role == SiteRole::Plant && !published.contains(&s.id))
+            .map(|s| s.id)
+            .collect();
+    }
     Ok(())
 }
 
@@ -415,6 +628,9 @@ impl Plugin for LogisticsOrdersPlugin {
             .init_resource::<DepotFleetSeed>()
             .init_resource::<LogisticsOrdersSnapshotRes>()
             .init_resource::<PlantStockMirror>()
+            .init_resource::<PlantContentsBook>()
+            .init_resource::<AcceptedReleaseInbox>()
+            .init_resource::<ContentsReleaseQueue>()
             .init_resource::<LogisticsOrdersHydrateState>()
             .init_resource::<super::cargo_registry::CargoKindRegistry>()
             .init_resource::<super::construction_demand::ConstructionDemandBook>()
@@ -437,7 +653,8 @@ impl Plugin for LogisticsOrdersPlugin {
                     LogisticsOrdersSet::TagSites,
                     LogisticsOrdersSet::Step
                         .after(LogisticsOrdersSet::TagSites)
-                        .after(SimControlSystemSet::AdvanceSimTick),
+                        .after(SimControlSystemSet::AdvanceSimTick)
+                        .after(crate::io::save::try_hydrate_facility_buffers_on_bundle_dir),
                     LogisticsOrdersSet::Snapshot.after(LogisticsOrdersSet::Step),
                 ),
             )
@@ -505,6 +722,8 @@ impl Plugin for LogisticsOrdersPlugin {
                         drop_queued_requests_on_play_load_system,
                         super::sim::machines::sync_machine_yards_system,
                         apply_logistics_order_requests_system,
+                        allocate_plant_contents_system,
+                        settle_contents_releases_system,
                         super::sim::machines::publish_machine_stops_system,
                         super::fleet_arrival::arrive_waiting_fleets_system,
                         super::fleet_arrival::report_waiting_trucks_system,
@@ -972,6 +1191,7 @@ pub fn write_logistics_orders_overlay_on_save_flush(
     settings: Option<Res<crate::io::save::WorldSaveBundleSettings>>,
     res: Res<LogisticsOrderSimRes>,
     registry: Res<LogisticsSiteRegistry>,
+    mirror: Res<PlantStockMirror>,
 ) {
     let (Some(flush), Some(settings)) = (flush, settings) else {
         return;
@@ -979,7 +1199,7 @@ pub fn write_logistics_orders_overlay_on_save_flush(
     if !flush.0 {
         return;
     }
-    let save = capture_logistics_orders_save(&res, &registry);
+    let save = capture_logistics_orders_save_with_mirror(&res, &registry, &mirror);
     if let Err(err) = write_logistics_orders_overlay(&settings.bundle_dir, &save) {
         bevy::log::warn!("logistics orders overlay write failed: {err}");
     }

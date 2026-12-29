@@ -12,7 +12,9 @@ use bevy::prelude::*;
 use super::model::{VehicleId, VehicleMode};
 use super::plugin::{LogisticsOrderSimRes, LogisticsSiteRegistry};
 use super::truck_parts::TruckPart;
+use super::vehicle_cargo_release::{publish_vehicle_cargo_releases, snapshot_loaded_vehicles};
 use super::vehicle_fire::travel_xz;
+use crate::economy::resource_flow::AcceptedReleaseInbox;
 use crate::construction::{blast_radius_falloff, BlastCraterBook};
 
 /// Effective blast damage (after falloff) that destroys a loaded or empty truck (a building needs 50).
@@ -64,6 +66,7 @@ pub fn apply_order_sim_vehicle_blast_system(
     mut sim: ResMut<LogisticsOrderSimRes>,
     registry: Res<LogisticsSiteRegistry>,
     craters: Option<Res<BlastCraterBook>>,
+    mut inbox: ResMut<AcceptedReleaseInbox>,
     mut cursor: Local<u64>,
 ) {
     let Some(craters) = craters else {
@@ -80,7 +83,9 @@ pub fn apply_order_sim_vehicle_blast_system(
             .collect();
         let victims = blast_victims(&positions, centre_m, radius_m, damage);
         if !victims.is_empty() {
+            let loaded = snapshot_loaded_vehicles(&sim, &registry);
             sim.sim.apply_vehicle_blast_losses(&victims);
+            publish_vehicle_cargo_releases(&mut sim, &registry, &mut inbox, &loaded);
         }
         let hits = blast_part_hits(&positions, seq, centre_m, radius_m, damage);
         if !hits.is_empty() {
@@ -190,5 +195,14 @@ mod tests {
         // A vehicle that is already gone is not counted twice.
         sim.apply_vehicle_blast_losses(&[vid]);
         assert_eq!(sim.vehicles_lost_to_blast, 1);
+    }
+
+    #[test]
+    fn fuel_tanker_lethal_blast_picks_tanker_and_freight_the_same_way() {
+        let tanker = (VehicleId(1), Vec2::new(104.0, 100.0));
+        let freight = (VehicleId(2), Vec2::new(106.0, 100.0));
+        let far = (VehicleId(3), Vec2::new(900.0, 100.0));
+        let victims = blast_victims(&[tanker, freight, far], Vec2::new(100.0, 100.0), 100.0, 80.0);
+        assert_eq!(victims, vec![VehicleId(1), VehicleId(2)]);
     }
 }

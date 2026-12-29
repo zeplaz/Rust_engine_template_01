@@ -90,12 +90,14 @@ impl Plugin for AirDefensePlugin {
             // The AI planner queues its waves here (the salvo domain drains them); apps without
             // the scenario runner still need the queue.
             .init_resource::<crate::scenario::launch_salvo::LaunchSalvoBook>()
+            .init_resource::<crate::io::save::SiteMagazineHydrateState>()
             .add_systems(
                 Update,
                 (
                     (
                         invalidate_radar_los_cache_system,
                         ensure_air_defense_sites_system,
+                        crate::io::save::try_hydrate_site_magazines_on_bundle_dir,
                         sites::sync_mobile_air_defense,
                         sync_air_defense_site_power_system,
                         drain_air_defense_site_commands_system,

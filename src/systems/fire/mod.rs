@@ -7,6 +7,7 @@
 //! + [`ChunkSmokeField`](chunk_smoke_field::ChunkSmokeField) (`prompts/guides/base_fire_sim.md`).
 
 mod cell_spread;
+pub mod contents_spill;
 mod chunk_fire_overlay;
 mod chunk_fuel_profile;
 mod chunk_smoke_field;
@@ -80,6 +81,8 @@ pub struct FirePlugin;
 impl Plugin for FirePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ecology_metrics::FireEcologyStats>()
+            .init_resource::<contents_spill::ContentsSpillBook>()
+            .init_resource::<crate::economy::resource_flow::AcceptedReleaseInbox>()
             .init_resource::<entity_exposure::FireCollapseQueue>()
             .init_resource::<entity_exposure::FireEntityExposureStats>()
             .init_resource::<entity_exposure::SiteBurnWashFrame>()
@@ -145,6 +148,13 @@ impl Plugin for FirePlugin {
                     entity_exposure::apply_site_fire_ops_derate
                         .after(crate::entities::production::core::tick_manufacturing_nodes),
                 ),
+            )
+            .add_systems(
+                Update,
+                contents_spill::consume_accepted_releases_system
+                    .after(chunk_fire_overlay_tick)
+                    .before(entity_exposure::site_fire_exposure_tick)
+                    .in_set(ChunkEnvironmentSet::Fire),
             );
     }
 }

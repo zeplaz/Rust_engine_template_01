@@ -500,6 +500,31 @@ impl LogisticsOrderCommand {
     pub fn automatic(cmd: Self) -> Self {
         Self::Automatic(Box::new(cmd))
     }
+
+    /// `Fuel` and `fuel` share the Diesel order key.
+    pub fn canonicalize_cargo(&mut self) {
+        fn fix(cargo: &mut CargoKind) {
+            if let Some(next) = cargo.legacy_catalog_spelling() {
+                *cargo = next;
+            }
+        }
+        match self {
+            Self::BuildVehicle { cost, .. } | Self::BuildTrain { cost, .. } => {
+                for (cargo, _) in cost {
+                    fix(cargo);
+                }
+            }
+            Self::SetStock { cargo, .. }
+            | Self::AddStock { cargo, .. }
+            | Self::ConsumeStock { cargo, .. }
+            | Self::CreateStandingLine { cargo, .. }
+            | Self::CreateOneOffRun { cargo, .. }
+            | Self::PublishDemand { cargo, .. }
+            | Self::RetractDemand { cargo, .. } => fix(cargo),
+            Self::Automatic(inner) => inner.canonicalize_cargo(),
+            _ => {}
+        }
+    }
 }
 
 /// Result of [`LogisticsOrderSim::apply`].
@@ -568,6 +593,9 @@ pub struct LogisticsOrderSim {
     /// FIRE-ENTITY-1: cumulative heat×suscept per vehicle (fleet loss ladder).
     #[serde(skip)]
     pub vehicle_fire_accum: BTreeMap<VehicleId, f32>,
+    /// Vehicles whose aboard cargo has already been released once.
+    #[serde(default)]
+    pub cargo_release_done: BTreeSet<VehicleId>,
     #[serde(skip)]
     pub fire_delayed_trips: u64,
     #[serde(skip)]
@@ -690,14 +718,16 @@ impl LogisticsOrderSim {
                 continue;
             };
             if v.unknown_legacy_held { continue; }
-            let hauling = matches!(v.phase, VehiclePhase::Hauling(_));
             let travel = matches!(
                 v.phase,
                 VehiclePhase::ToPickup(_) | VehiclePhase::Hauling(_) | VehiclePhase::Returning(_)
             );
-            if !travel {
+            let parked_or_held = v.signal_hold
+                || matches!(v.phase, VehiclePhase::Idle | VehiclePhase::Loading(_) | VehiclePhase::Unloading(_));
+            if !travel && !parked_or_held {
                 continue;
             }
+            if travel {
             if let VehiclePhase::ToPickup(leg) | VehiclePhase::Hauling(leg) | VehiclePhase::Returning(leg) = &mut v.phase {
                 // The order step runs after this and subtracts 1 from `remaining`. A
                 // guaranteed +1 cancelled that step, so a truck in mild front-line heat
@@ -714,7 +744,8 @@ impl LogisticsOrderSim {
                     self.fire_delayed_trips = self.fire_delayed_trips.saturating_add(1);
                 }
             }
-            let dump_asg = if exposure >= 0.28 && hauling {
+            }
+            let dump_asg = if exposure >= 0.28 && v.phase.is_loaded() {
                 v.assignment.clone()
             } else {
                 None
@@ -935,7 +966,8 @@ impl LogisticsOrderSim {
         back.inbound = back.inbound.saturating_add(load);
     }
 
-    pub fn apply(&mut self, cmd: LogisticsOrderCommand) -> CommandOutcome {
+    pub fn apply(&mut self, mut cmd: LogisticsOrderCommand) -> CommandOutcome {
+        cmd.canonicalize_cargo();
         self.command_seq = self.command_seq.wrapping_add(1);
         let out = self.apply_inner(cmd);
         let why = match &out {
@@ -1398,6 +1430,39 @@ impl LogisticsOrderSim {
         if let Some(o) = self.orders.get_mut(&a.order) {
             o.stats.in_flight = o.stats.in_flight.saturating_sub(a.load);
             o.stats.trips_in_flight = o.stats.trips_in_flight.saturating_sub(1);
+        }
+    }
+
+    /// Drop newest unpicked reservations until `reserved_out` fits `on_hand`. Loaded trips stay.
+    pub fn trim_unpicked_reservations(&mut self, site: SiteId, cargo: &CargoKind, on_hand: u32) {
+        let reserved = self.stock.get(site, cargo).reserved_out;
+        if reserved <= on_hand {
+            return;
+        }
+        let mut trips: Vec<VehicleId> = self
+            .vehicles
+            .values()
+            .filter(|v| {
+                v.assignment
+                    .as_ref()
+                    .is_some_and(|a| a.source == site && &a.cargo == cargo)
+                    && !v.phase.is_loaded()
+            })
+            .map(|v| v.id)
+            .collect();
+        trips.sort_by_key(|id| id.0);
+        let mut keep = 0u32;
+        let mut abort = Vec::new();
+        for id in trips {
+            let load = self.vehicles[&id].assignment.as_ref().map(|a| a.load).unwrap_or(0);
+            if keep.saturating_add(load) <= on_hand {
+                keep = keep.saturating_add(load);
+            } else {
+                abort.push(id);
+            }
+        }
+        for id in abort {
+            self.abort_unloaded_trip(id);
         }
     }
 
@@ -2153,6 +2218,8 @@ impl LogisticsOrderSim {
                 // Reachability checked just above (same tick, same travel model).
                 let t = mode_travel_ticks(travel, mode, a.source, a.sink, speed).unwrap_or(UNREACHABLE_RETRY_TICKS);
                 v.phase = VehiclePhase::Hauling(Leg::new(t));
+                // A new load is a new cargo identity on this vehicle.
+                self.cargo_release_done.remove(&vid);
             }
             VehiclePhase::Hauling(_) => {
                 v.stop_trip();

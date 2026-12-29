@@ -1,8 +1,10 @@
 //! Resource flow graph — nodes, edges, propagation, starvation (Phase 4 I2 / I4).
 
-use std::collections::HashMap;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
 
 use crate::construction::BuildingDefinition;
 use crate::economy::facility_inputs::FacilityInputs;
@@ -149,6 +151,405 @@ pub fn resource_type_from_tag(tag: &str) -> Option<ResourceType> {
         "Alumina" => None,
         "Bauxite" | "Gravel" | "Limestone" | "Cement" => None,
         _ => None,
+    }
+}
+
+/// One canonical material slot. `Fuel`, `fuel` and `Diesel` share [`ResourceType::Diesel`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CanonicalSlot {
+    Typed(ResourceType),
+    Tag(String),
+}
+
+impl PartialOrd for CanonicalSlot {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for CanonicalSlot {
+    fn cmp(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            (Self::Typed(a), Self::Typed(b)) => format!("{a:?}").cmp(&format!("{b:?}")),
+            (Self::Typed(_), Self::Tag(_)) => Ordering::Less,
+            (Self::Tag(_), Self::Typed(_)) => Ordering::Greater,
+            (Self::Tag(a), Self::Tag(b)) => a.cmp(b),
+        }
+    }
+}
+
+/// Map a designer or order tag onto the one physical slot that owns it.
+#[must_use]
+pub fn canonical_slot_from_tag(tag: &str) -> CanonicalSlot {
+    match resource_type_from_tag(tag) {
+        Some(resource) => CanonicalSlot::Typed(resource),
+        None => CanonicalSlot::Tag(tag.trim().to_owned()),
+    }
+}
+
+/// Stable compartment identity inside one owner slot.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct CompartmentId(pub String);
+
+/// Persistent incident identity: owner, instance generation and sequence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct IncidentId {
+    pub owner: u64,
+    pub instance_generation: u32,
+    pub sequence: u64,
+}
+
+/// Whether compartment quantities are known for this slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlacementState {
+    Known,
+    Unknown,
+}
+
+/// Why a release was refused. A refusal never changes the balance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReleaseReject {
+    UnknownPlacement,
+    UnknownCompartment,
+    InvalidAmount,
+    StaleTarget,
+    Conflict,
+    InconsistentBalance,
+}
+
+/// One accepted or capped release. Identical retries return this same receipt.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReleaseReceipt {
+    pub incident: IncidentId,
+    pub compartment: CompartmentId,
+    pub requested: f32,
+    pub accepted: f32,
+    pub physical_after: f32,
+    pub compartment_after: f32,
+}
+
+/// Request to release stock from one compartment.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReleaseRequest {
+    pub incident: IncidentId,
+    pub compartment: CompartmentId,
+    pub requested: f32,
+}
+
+/// Partitions of one authoritative slot. These quantities are not extra inventory.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SlotBalance {
+    pub owner: u64,
+    pub generation: u32,
+    pub slot: CanonicalSlot,
+    pub physical: f32,
+    pub compartments: BTreeMap<CompartmentId, f32>,
+    pub unplaced: f32,
+    pub placement: PlacementState,
+    #[serde(default)]
+    receipts: BTreeMap<(CompartmentId, u64), ReleaseReceipt>,
+}
+
+impl SlotBalance {
+    /// Known placement. Compartment quantities plus the unplaced remainder equal `physical`.
+    pub fn known(
+        owner: u64,
+        generation: u32,
+        slot: CanonicalSlot,
+        physical: f32,
+        compartments: BTreeMap<CompartmentId, f32>,
+    ) -> Result<Self, ReleaseReject> {
+        if !physical.is_finite() || physical < 0.0 {
+            return Err(ReleaseReject::InvalidAmount);
+        }
+        let mut placed = 0.0;
+        for amount in compartments.values() {
+            if !amount.is_finite() || *amount < 0.0 {
+                return Err(ReleaseReject::InvalidAmount);
+            }
+            placed += *amount;
+        }
+        if placed - physical > 1e-4 {
+            return Err(ReleaseReject::InconsistentBalance);
+        }
+        Ok(Self {
+            owner,
+            generation,
+            slot,
+            physical,
+            compartments,
+            unplaced: (physical - placed).max(0.0),
+            placement: PlacementState::Known,
+            receipts: BTreeMap::new(),
+        })
+    }
+
+    /// Legacy or missing allocation. The physical amount stays unplaced and cannot be released.
+    #[must_use]
+    pub fn unknown(owner: u64, generation: u32, slot: CanonicalSlot, physical: f32) -> Self {
+        let physical = if physical.is_finite() { physical.max(0.0) } else { 0.0 };
+        Self {
+            owner,
+            generation,
+            slot,
+            physical,
+            compartments: BTreeMap::new(),
+            unplaced: physical,
+            placement: PlacementState::Unknown,
+            receipts: BTreeMap::new(),
+        }
+    }
+
+    /// Compartment quantities plus the unplaced remainder equal the physical balance.
+    #[must_use]
+    pub fn conserved(&self) -> bool {
+        let placed: f32 = self.compartments.values().copied().sum();
+        (placed + self.unplaced - self.physical).abs() <= 1e-4
+    }
+
+    /// Settle one release. The node stays authoritative when a node is supplied.
+    pub fn release(
+        &mut self,
+        request: &ReleaseRequest,
+        node: Option<&mut ResourceFlowNode>,
+    ) -> Result<ReleaseReceipt, ReleaseReject> {
+        if request.incident.owner != self.owner || request.incident.instance_generation != self.generation {
+            return Err(ReleaseReject::StaleTarget);
+        }
+        if !request.requested.is_finite() || request.requested < 0.0 {
+            return Err(ReleaseReject::InvalidAmount);
+        }
+        if self.placement == PlacementState::Unknown {
+            return Err(ReleaseReject::UnknownPlacement);
+        }
+        if let Some(node) = node.as_ref() {
+            let held = node_slot_amount(node, &self.slot);
+            if (held - self.physical).abs() > 1e-4 {
+                return Err(ReleaseReject::InconsistentBalance);
+            }
+        }
+        let key = (request.compartment.clone(), request.incident.sequence);
+        if let Some(prior) = self.receipts.get(&key) {
+            if prior.incident == request.incident
+                && prior.compartment == request.compartment
+                && (prior.requested - request.requested).abs() <= 1e-4
+            {
+                return Ok(prior.clone());
+            }
+            return Err(ReleaseReject::Conflict);
+        }
+        let Some(available) = self.compartments.get(&request.compartment).copied() else {
+            return Err(ReleaseReject::UnknownCompartment);
+        };
+        let accepted = request.requested.min(available);
+        let compartment_after = available - accepted;
+        self.compartments.insert(request.compartment.clone(), compartment_after);
+        self.physical -= accepted;
+        let receipt = ReleaseReceipt {
+            incident: request.incident,
+            compartment: request.compartment.clone(),
+            requested: request.requested,
+            accepted,
+            physical_after: self.physical,
+            compartment_after,
+        };
+        self.receipts.insert(key, receipt.clone());
+        if let Some(node) = node {
+            set_node_slot_amount(node, &self.slot, self.physical);
+        }
+        debug_assert!(self.conserved());
+        Ok(receipt)
+    }
+
+    /// Follow a later physical balance after production, use or transfer.
+    /// New stock goes to the unplaced remainder. A drop drains unplaced stock first,
+    /// then compartments from the last stable ID. Closed tanks are not refilled here.
+    pub fn follow_physical(&mut self, physical: f32) -> Result<(), ReleaseReject> {
+        if !physical.is_finite() || physical < 0.0 {
+            return Err(ReleaseReject::InvalidAmount);
+        }
+        if self.placement == PlacementState::Unknown {
+            self.physical = physical;
+            self.unplaced = physical;
+            self.compartments.clear();
+            return Ok(());
+        }
+        if physical > self.physical {
+            self.unplaced += physical - self.physical;
+            self.physical = physical;
+            debug_assert!(self.conserved());
+            return Ok(());
+        }
+        let mut drop = self.physical - physical;
+        let from_unplaced = drop.min(self.unplaced);
+        self.unplaced -= from_unplaced;
+        drop -= from_unplaced;
+        let ids: Vec<CompartmentId> = self.compartments.keys().rev().cloned().collect();
+        for id in ids {
+            if drop <= 1e-6 {
+                break;
+            }
+            let have = self.compartments.get(&id).copied().unwrap_or(0.0);
+            let take = drop.min(have);
+            self.compartments.insert(id, have - take);
+            drop -= take;
+        }
+        self.physical = physical;
+        if drop > 1e-4 {
+            return Err(ReleaseReject::InconsistentBalance);
+        }
+        debug_assert!(self.conserved());
+        Ok(())
+    }
+
+    /// Mark tanks that may no longer receive new stock. Existing contents stay put.
+    pub fn close_compartment(&mut self, id: &CompartmentId) {
+        self.compartments.entry(id.clone()).or_insert(0.0);
+    }
+
+    #[must_use]
+    pub fn has_receipt(&self, compartment: &CompartmentId, sequence: u64) -> bool {
+        self.receipts.contains_key(&(compartment.clone(), sequence))
+    }
+}
+
+/// Fill healthy compartments in stable ID order. Closed tanks keep `held` and take nothing new.
+#[must_use]
+pub fn allocate_by_stable_ids(
+    physical: f32,
+    tanks: &[(CompartmentId, f32)],
+    closed: &BTreeSet<CompartmentId>,
+    held: &BTreeMap<CompartmentId, f32>,
+) -> BTreeMap<CompartmentId, f32> {
+    let physical = if physical.is_finite() { physical.max(0.0) } else { 0.0 };
+    let mut out = BTreeMap::new();
+    let mut reserved = 0.0;
+    for (id, _) in tanks {
+        if closed.contains(id) {
+            let keep = held.get(id).copied().unwrap_or(0.0).max(0.0);
+            reserved += keep;
+            out.insert(id.clone(), keep);
+        }
+    }
+    let mut remain = (physical - reserved).max(0.0);
+    let open: Vec<&(CompartmentId, f32)> = tanks.iter().filter(|(id, _)| !closed.contains(id)).collect();
+    let weight: f32 = open.iter().map(|(_, cap)| cap.max(0.0)).sum();
+    for (id, cap) in open {
+        let share = if weight > 0.0 {
+            remain.min(physical * (cap.max(0.0) / weight)).min(remain)
+        } else {
+            0.0
+        };
+        let qty = share.min(remain);
+        out.insert(id.clone(), qty);
+        remain -= qty;
+    }
+    out
+}
+
+/// Game materials that can feed a local spill fire.
+#[must_use]
+pub fn slot_feeds_fire(slot: &CanonicalSlot) -> bool {
+    match slot {
+        CanonicalSlot::Typed(
+            ResourceType::Oil
+            | ResourceType::Diesel
+            | ResourceType::Gasoline
+            | ResourceType::JetFuel
+            | ResourceType::Coal
+            | ResourceType::Wood,
+        ) => true,
+        CanonicalSlot::Tag(tag) => matches!(
+            tag.as_str(),
+            "Fuel" | "fuel" | "Diesel" | "Oil" | "Gasoline" | "JetFuel" | "Coal" | "Wood"
+        ),
+        _ => false,
+    }
+}
+
+/// Authored storage that may hold plant stock. A decorative or unlisted piece grants none.
+#[must_use]
+pub fn storage_slot_for_piece(piece_id: &str) -> Option<CanonicalSlot> {
+    match piece_id {
+        "crude_tank_floating" | "crude_tank_large" | "tank_battery" => {
+            Some(CanonicalSlot::Typed(ResourceType::Oil))
+        }
+        "product_tank_pen" | "product_tank_large" | "prop_tank" | "bullet_tank" | "pressure_sphere" => {
+            Some(CanonicalSlot::Typed(ResourceType::Diesel))
+        }
+        _ => None,
+    }
+}
+
+/// Pending containment releases. Construction writes requests; the stock owner drains them.
+#[derive(Resource, Debug, Default)]
+pub struct ContentsReleaseQueue {
+    pub pending: Vec<ContentsReleaseRequest>,
+}
+
+impl ContentsReleaseQueue {
+    pub fn push(&mut self, request: ContentsReleaseRequest) {
+        self.pending.push(request);
+    }
+
+    pub fn drain(&mut self) -> Vec<ContentsReleaseRequest> {
+        std::mem::take(&mut self.pending)
+    }
+}
+
+/// One live request, including the site tile that will receive a positive spill.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContentsReleaseRequest {
+    pub site_id: u64,
+    pub slot: CanonicalSlot,
+    pub tile: IVec2,
+    pub request: ReleaseRequest,
+}
+
+/// Accepted positive releases waiting for the next fire tick.
+#[derive(Resource, Debug, Default)]
+pub struct AcceptedReleaseInbox {
+    pub pending: Vec<AcceptedReleaseEvent>,
+}
+
+/// A release that actually removed stock. Fire consumes this once.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AcceptedReleaseEvent {
+    pub receipt: ReleaseReceipt,
+    pub site_id: u64,
+    pub slot: CanonicalSlot,
+    pub tile: IVec2,
+}
+
+/// Compartment partitions keyed by construction site and canonical slot.
+#[derive(Resource, Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlantContentsBook {
+    pub slots: BTreeMap<(u64, CanonicalSlot), SlotBalance>,
+    pub next_sequence: BTreeMap<(u64, String), u64>,
+    pub breached: BTreeSet<(u64, String)>,
+    pub closed: BTreeSet<(u64, String)>,
+    /// Slots whose saved partitions disagree with physical stock. Settlement stays blocked.
+    #[serde(default)]
+    pub blocked: BTreeSet<(u64, CanonicalSlot)>,
+}
+
+/// Physical quantity of one canonical slot on the authoritative node.
+#[must_use]
+pub fn node_slot_amount(node: &ResourceFlowNode, slot: &CanonicalSlot) -> f32 {
+    match slot {
+        CanonicalSlot::Typed(resource) => node.inventory.get(resource).copied().unwrap_or(0.0),
+        CanonicalSlot::Tag(tag) => node.buffer_by_tag.get(tag).copied().unwrap_or(0.0),
+    }
+}
+
+fn set_node_slot_amount(node: &mut ResourceFlowNode, slot: &CanonicalSlot, value: f32) {
+    match slot {
+        CanonicalSlot::Typed(resource) => {
+            node.inventory.insert(*resource, value);
+        }
+        CanonicalSlot::Tag(tag) => {
+            node.buffer_by_tag.insert(tag.clone(), value);
+        }
     }
 }
 
@@ -1136,5 +1537,106 @@ mod tests {
         def.utility_share = 0.5;
         def.power_consumption *= 1.5;
         assert!((flow_node_from_definition(&def).throughput_limit - base).abs() < 1e-3);
+    }
+
+    fn diesel_node(amount: f32) -> ResourceFlowNode {
+        ResourceFlowNode {
+            catalog_id: "store".into(),
+            inventory: HashMap::from([(ResourceType::Diesel, amount)]),
+            buffer_by_tag: HashMap::new(),
+            throughput_limit: 10.0,
+            production: vec![],
+            consumption: vec![],
+            output_buffer_cap: OUTPUT_BUFFER_CAP,
+        }
+    }
+
+    fn tanks_60_40() -> BTreeMap<CompartmentId, f32> {
+        BTreeMap::from([
+            (CompartmentId("A".into()), 60.0),
+            (CompartmentId("B".into()), 40.0),
+        ])
+    }
+
+    fn incident(sequence: u64) -> IncidentId {
+        IncidentId { owner: 7, instance_generation: 1, sequence }
+    }
+
+    #[test]
+    fn haz_alloc_empty_over_request_and_conservation() {
+        let slot = CanonicalSlot::Typed(ResourceType::Diesel);
+        let mut empty = SlotBalance::known(7, 1, slot.clone(), 0.0, BTreeMap::from([(CompartmentId("A".into()), 0.0)])).unwrap();
+        let mut node = diesel_node(0.0);
+        let receipt = empty.release(&ReleaseRequest { incident: incident(1), compartment: CompartmentId("A".into()), requested: 10.0 }, Some(&mut node)).unwrap();
+        assert_eq!(receipt.accepted, 0.0);
+        assert!(empty.conserved());
+        assert_eq!(node.inventory[&ResourceType::Diesel], 0.0);
+
+        let mut balance = SlotBalance::known(7, 1, slot, 100.0, tanks_60_40()).unwrap();
+        let mut node = diesel_node(100.0);
+        let receipt = balance.release(&ReleaseRequest { incident: incident(2), compartment: CompartmentId("A".into()), requested: 80.0 }, Some(&mut node)).unwrap();
+        assert_eq!(receipt.accepted, 60.0);
+        assert_eq!(balance.compartments[&CompartmentId("A".into())], 0.0);
+        assert_eq!(balance.compartments[&CompartmentId("B".into())], 40.0);
+        assert!((balance.physical - 40.0).abs() < 1e-4);
+        assert!(balance.conserved());
+        assert!((node.inventory[&ResourceType::Diesel] - 40.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn haz_alloc_duplicate_and_conflicting_retries() {
+        let slot = CanonicalSlot::Typed(ResourceType::Diesel);
+        let mut balance = SlotBalance::known(7, 1, slot, 100.0, tanks_60_40()).unwrap();
+        let mut node = diesel_node(100.0);
+        let request = ReleaseRequest { incident: incident(3), compartment: CompartmentId("A".into()), requested: 30.0 };
+        let first = balance.release(&request, Some(&mut node)).unwrap();
+        assert_eq!(first.accepted, 30.0);
+        assert!((first.physical_after - 70.0).abs() < 1e-4);
+        let retry = balance.release(&request, Some(&mut node)).unwrap();
+        assert_eq!(retry, first);
+        assert!((node.inventory[&ResourceType::Diesel] - 70.0).abs() < 1e-4);
+        let conflict = balance.release(&ReleaseRequest { incident: incident(3), compartment: CompartmentId("A".into()), requested: 10.0 }, Some(&mut node));
+        assert_eq!(conflict, Err(ReleaseReject::Conflict));
+        assert!((balance.physical - 70.0).abs() < 1e-4);
+        assert!(balance.conserved());
+    }
+
+    #[test]
+    fn haz_alloc_unknown_placement_and_aliases() {
+        let mut unknown = SlotBalance::unknown(7, 1, CanonicalSlot::Typed(ResourceType::Diesel), 100.0);
+        let mut node = diesel_node(100.0);
+        let rejected = unknown.release(&ReleaseRequest { incident: incident(4), compartment: CompartmentId("A".into()), requested: 30.0 }, Some(&mut node));
+        assert_eq!(rejected, Err(ReleaseReject::UnknownPlacement));
+        assert!((node.inventory[&ResourceType::Diesel] - 100.0).abs() < 1e-4);
+        assert!(unknown.conserved());
+        assert_eq!(canonical_slot_from_tag("Fuel"), CanonicalSlot::Typed(ResourceType::Diesel));
+        assert_eq!(canonical_slot_from_tag("fuel"), CanonicalSlot::Typed(ResourceType::Diesel));
+        assert_eq!(canonical_slot_from_tag("Diesel"), CanonicalSlot::Typed(ResourceType::Diesel));
+        let stale = unknown.release(&ReleaseRequest { incident: IncidentId { owner: 7, instance_generation: 2, sequence: 4 }, compartment: CompartmentId("A".into()), requested: 1.0 }, None);
+        assert_eq!(stale, Err(ReleaseReject::StaleTarget));
+    }
+
+    #[test]
+    fn haz_alloc_sixty_forty_split_survives_release() {
+        let slot = CanonicalSlot::Typed(ResourceType::Diesel);
+        let mut balance = SlotBalance::known(7, 1, slot, 100.0, tanks_60_40()).unwrap();
+        assert_eq!(balance.compartments[&CompartmentId("A".into())], 60.0);
+        assert_eq!(balance.compartments[&CompartmentId("B".into())], 40.0);
+        assert!(balance.conserved());
+        let mut node = diesel_node(100.0);
+        let receipt = balance.release(&ReleaseRequest { incident: incident(5), compartment: CompartmentId("A".into()), requested: 30.0 }, Some(&mut node)).unwrap();
+        assert_eq!(receipt.accepted, 30.0);
+        assert_eq!(balance.compartments[&CompartmentId("A".into())], 30.0);
+        assert_eq!(balance.compartments[&CompartmentId("B".into())], 40.0);
+        assert!((balance.physical - 70.0).abs() < 1e-4);
+        assert!(balance.conserved());
+        let allocated = allocate_by_stable_ids(
+            100.0,
+            &[(CompartmentId("A".into()), 60.0), (CompartmentId("B".into()), 40.0)],
+            &BTreeSet::new(),
+            &BTreeMap::new(),
+        );
+        assert!((allocated[&CompartmentId("A".into())] - 60.0).abs() < 1e-3);
+        assert!((allocated[&CompartmentId("B".into())] - 40.0).abs() < 1e-3);
     }
 }

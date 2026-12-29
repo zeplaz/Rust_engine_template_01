@@ -12,17 +12,22 @@ use crate::terrain::generation::{Chunk, ChunkCellMatrix};
 
 use super::model::{Vehicle, VehicleId};
 use super::plugin::{LogisticsOrderSimRes, LogisticsSiteRegistry};
+use super::vehicle_cargo_release::{
+    publish_vehicle_cargo_releases, snapshot_loaded_vehicles, vehicle_incident_xz,
+};
+use crate::economy::resource_flow::AcceptedReleaseInbox;
 
 /// World xz (m) of a vehicle that is mid-leg on a haul (interpolated along its trip); `None` when
 /// it is parked or its sites have no position.
 pub(super) fn travel_xz(v: &Vehicle, registry: &LogisticsSiteRegistry) -> Option<Vec2> {
-    super::stuck_watchdog::vehicle_trip_position_m(v, None, registry)
+    vehicle_incident_xz(v, registry).or_else(|| super::stuck_watchdog::vehicle_trip_position_m(v, None, registry))
 }
 
 /// Sample heat at mid-leg vehicles and apply delay → cargo → fleet ladder inside the sim.
 pub fn apply_order_sim_vehicle_fire_system(
     mut sim: ResMut<LogisticsOrderSimRes>,
     registry: Res<LogisticsSiteRegistry>,
+    mut inbox: ResMut<AcceptedReleaseInbox>,
     mut stats: Option<ResMut<FireEntityExposureStats>>,
     chunks: Query<(
         &Chunk,
@@ -52,8 +57,10 @@ pub fn apply_order_sim_vehicle_fire_system(
     let before_d = sim.sim.fire_delayed_trips;
     let before_l = sim.sim.vehicles_lost_to_fire;
     let before_c = sim.sim.cargo_lost_to_fire;
+    let loaded = snapshot_loaded_vehicles(&sim, &registry);
     sim.sim
         .apply_vehicle_fire_hits(&hits, TRUCK_FIRE_SUSCEPTIBILITY);
+    publish_vehicle_cargo_releases(&mut sim, &registry, &mut inbox, &loaded);
     if let Some(ref mut s) = stats {
         s.vehicles_delayed = s
             .vehicles_delayed
@@ -69,7 +76,6 @@ pub fn apply_order_sim_vehicle_fire_system(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::economy::logistics::orders::model::{
         Assignment, CargoClassMask, CargoKind, Leg, OrderId, OwnerId, SiteId, VehiclePhase,
     };

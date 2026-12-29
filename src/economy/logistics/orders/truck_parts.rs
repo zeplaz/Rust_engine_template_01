@@ -167,7 +167,7 @@ mod tests {
     }
 
     fn steel() -> CargoKind {
-        CargoKind::new("steel")
+        CargoKind::new("Steel")
     }
 
     /// One truck at a player depot holding 10 steel.

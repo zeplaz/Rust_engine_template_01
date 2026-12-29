@@ -192,6 +192,7 @@ fn kind_from_catalog(id: &str) -> Option<(Option<RadarKind>, Option<InterceptorK
 /// Attach AD site components when catalog buildings become sites.
 pub fn ensure_air_defense_sites_system(
     mut commands: Commands,
+    losses: Option<Res<crate::combat::magazine_loss::MagazineLossBook>>,
     q: Query<
         (
             Entity,
@@ -237,7 +238,12 @@ pub fn ensure_air_defense_sites_system(
         }
         if has_ix.is_none() {
             if let Some(k) = ix {
-                let mag = SiteMagazine::fresh(k);
+                let spent = losses.as_ref().is_some_and(|book| book.spent.contains(&format!("site:{}", site.site_id)));
+                let mag = if spent {
+                    SiteMagazine { kind: k, rounds: 0 }
+                } else {
+                    SiteMagazine::fresh(k)
+                };
                 let mut pkg = MissilePackage::default();
                 pkg.counts[k.missile_class().index()] = mag.rounds;
                 commands

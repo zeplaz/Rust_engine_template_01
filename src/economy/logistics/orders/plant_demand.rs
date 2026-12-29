@@ -257,7 +257,7 @@ mod collapsed_dam_tests {
                 DamBody::default(),
             ))
             .id();
-        let mut sent = |app: &mut App| -> Vec<LogisticsOrderCommand> {
+        let sent = |app: &mut App| -> Vec<LogisticsOrderCommand> {
             app.update();
             app.world_mut().resource_mut::<Messages<LogisticsOrderRequest>>().drain().map(|r| r.0).collect()
         };

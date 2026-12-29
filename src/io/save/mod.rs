@@ -32,6 +32,7 @@ mod wire_format;
 mod play_session;
 mod construction_sites_overlay;
 mod facility_buffers_overlay;
+mod site_magazine_overlay;
 mod destruction_overlay;
 mod street_lamps_overlay;
 mod truck_lots_overlay;
@@ -175,7 +176,7 @@ pub use play_session::{
     PlayHydrateResetRequested, PlayLoadPending, DEFAULT_PLAY_SAVE_BUNDLE_DIR,
 };
 pub use construction_sites_overlay::{
-    build_construction_sites_overlay_refs, try_hydrate_construction_sites_on_bundle_dir,
+    apply_saved_site_additions_system, build_construction_sites_overlay_refs, try_hydrate_construction_sites_on_bundle_dir,
     write_construction_sites_overlay_on_save_flush, ConstructionSitesHydrateState,
     ConstructionSitesOverlaySnapshot, ConstructionSitesRestoreSet, CONSTRUCTION_SITES_OVERLAY_NAME,
     CONSTRUCTION_SITES_OVERLAY_REL_PATH,
@@ -195,6 +196,12 @@ pub use facility_buffers_overlay::{
     build_facility_buffers_overlay_refs, try_hydrate_facility_buffers_on_bundle_dir,
     write_facility_buffers_overlay_on_save_flush, FacilityBuffersHydrateState,
     FacilityBuffersOverlaySnapshot, FACILITY_BUFFERS_OVERLAY_NAME, FACILITY_BUFFERS_OVERLAY_REL_PATH,
+};
+pub use site_magazine_overlay::{
+    apply_play_hydrate_reset_c_system, build_site_magazine_overlay_refs,
+    try_hydrate_site_magazines_on_bundle_dir, write_site_magazine_overlay_on_save_flush,
+    SiteMagazineHydrateState, SiteMagazineOverlaySnapshot, SITE_MAGAZINE_OVERLAY_NAME,
+    SITE_MAGAZINE_OVERLAY_REL_PATH,
 };
 pub use street_lamps_overlay::{
     build_street_lamps_overlay_refs, clear_street_lamp_books_on_hydrate_reset,

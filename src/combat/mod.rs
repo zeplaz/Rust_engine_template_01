@@ -19,6 +19,7 @@ pub mod flight_kinematics;
 pub mod air_vehicle_catalog;
 pub mod missile_catalog;
 pub mod blast_casualties;
+pub mod magazine_loss;
 pub mod capability_toe;
 pub mod drone_doctrine;
 pub mod drone_missions;
@@ -175,6 +176,12 @@ impl Plugin for CombatPlugin {
         // What the combat systems read / write but other domains own: declared here so the plugin
         // stands on its own (registering an existing resource or message is a no-op).
         app.init_resource::<crate::construction::BlastCraterBook>()
+            .init_resource::<magazine_loss::MagazineLossBook>()
+            .add_systems(
+                Update,
+                magazine_loss::apply_magazine_blast_losses_system
+                    .after(crate::systems::sim_control::SimControlSystemSet::AdvanceSimTick),
+            )
             .init_resource::<crate::systems::weather::AirOpsTuning>()
             .init_resource::<crate::systems::weather::WeatherPollingStations>()
             .init_resource::<crate::systems::weather::WeatherPollSiteBook>()

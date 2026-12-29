@@ -194,6 +194,9 @@ pub fn facility_report_lines(
             let reasons = stall_reasons(node, state, inputs);
             if !reasons.is_empty() {
                 lines.push(format!("Held back: {}", reasons.join("; ")));
+                lines.push(format!("Next: {}", reasons[0]));
+            } else if rate <= 0.0 && !outputs.is_empty() && !feeds_grid {
+                lines.push("Next: check feed, power and workers before expanding the plant".into());
             }
         }
         _ => {
