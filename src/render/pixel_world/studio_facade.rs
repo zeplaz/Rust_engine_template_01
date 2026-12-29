@@ -38,6 +38,32 @@ pub(super) struct Facade<'a> {
     looks: &'a [StudioEquipmentPieceFrame],
     /// Reduced motion holds smoke still by leaving it out.
     still: bool,
+    /// Whether the zoom is close enough to carve hit damage out of pieces.
+    carve: bool,
+    /// Commissioned additions for this site. Drawn with the package pieces.
+    extra: Vec<PlacedPiece>,
+}
+
+/// Resolve commissioned additions against the kit book. Unknown pieces are skipped.
+pub(super) fn placed_additions(
+    rows: &[crate::construction::studio_equipment_state::StudioEquipmentInstance],
+) -> Vec<PlacedPiece> {
+    use std::sync::OnceLock;
+    static KITS: OnceLock<super::super::equipment_kits::EquipmentKitBook> = OnceLock::new();
+    let kits = KITS.get_or_init(super::super::equipment_kits::EquipmentKitBook::load_default);
+    rows.iter()
+        .filter_map(|row| {
+            let piece = kits.pieces.get(&row.piece_id)?.clone();
+            Some(PlacedPiece {
+                piece,
+                x: row.x,
+                y: row.y,
+                turn: row.turn,
+                material: None,
+                instance_id: Some(row.instance_id.clone()),
+            })
+        })
+        .collect()
 }
 
 /// Voxel edge used when a hit removes material from a piece, metres.
@@ -163,23 +189,17 @@ fn slot_uv(slot: &[Vec2; 4], s: f32, t: f32) -> Vec2 {
 fn sign_slot_uvs(slot: &[Vec2; 4], mirror: bool) -> [Vec2; 4] {
     if mirror { [slot[1], slot[0], slot[3], slot[2]] } else { *slot }
 }
-/// Quads tiling one face at [`FINISH_TILE_M`]: `corner(a, b)` maps face metres to a world point.
+/// One quad for a face whose finish the site shader repeats every [`FINISH_TILE_M`]:
+/// `corner(a, b)` maps face metres to a world point.
 fn tile_face(buf: &mut MeshBuf, len_a: f32, len_b: f32, n: Vec3, slot: &[Vec2; 4], c: [f32; 4], corner: impl Fn(f32, f32) -> Vec3) {
-    let steps = |len: f32| (len / FINISH_TILE_M).ceil().clamp(1., 64.) as u32;
-    let (na, nb) = (steps(len_a), steps(len_b));
-    for i in 0..na {
-        let (a0, a1) = (i as f32 * FINISH_TILE_M, ((i + 1) as f32 * FINISH_TILE_M).min(len_a));
-        for j in 0..nb {
-            let (b0, b1) = (j as f32 * FINISH_TILE_M, ((j + 1) as f32 * FINISH_TILE_M).min(len_b));
-            let (s1, t1) = ((a1 - a0) / FINISH_TILE_M, (b1 - b0) / FINISH_TILE_M);
-            buf.quad(
-                [corner(a0, b0), corner(a1, b0), corner(a1, b1), corner(a0, b1)],
-                n,
-                [slot_uv(slot, 0., 0.), slot_uv(slot, s1, 0.), slot_uv(slot, s1, t1), slot_uv(slot, 0., t1)],
-                c,
-            );
-        }
-    }
+    let (s, t) = (len_a / FINISH_TILE_M, len_b / FINISH_TILE_M);
+    buf.tiled_quad(
+        [corner(0., 0.), corner(len_a, 0.), corner(len_a, len_b), corner(0., len_b)],
+        n,
+        [slot_uv(slot, 0., 0.), slot_uv(slot, 1., 0.), slot_uv(slot, 1., 1.), slot_uv(slot, 0., 1.)],
+        [Vec2::ZERO, Vec2::new(s, 0.), Vec2::new(s, t), Vec2::new(0., t)],
+        c,
+    );
 }
 /// Open box (no bottom) textured with a finish slot repeating every 4 m. `lo`/`hi` are tactical
 /// corners in tiles, `z0`/`z1` display heights and `h_m` the height in metres.
@@ -361,12 +381,26 @@ impl<'a> Facade<'a> {
             glb: None,
             looks: &[],
             still: true,
+            carve: true,
+            extra: Vec::new(),
         })
+    }
+    /// Draw commissioned additions with the authored package pieces.
+    pub fn with_additions(mut self, extra: Vec<PlacedPiece>) -> Self {
+        self.extra = extra;
+        self
+    }
+    fn pieces(&self) -> impl Iterator<Item = &PlacedPiece> {
+        self.package.equipment.iter().chain(self.extra.iter())
     }
     /// Published looks and the reduced-motion hold. Pick boxes leave both unset.
     pub fn with_looks(mut self, looks: &'a [StudioEquipmentPieceFrame], still: bool) -> Self {
         self.looks = looks;
         self.still = still;
+        self
+    }
+    pub fn with_carve(mut self, carve: bool) -> Self {
+        self.carve = carve;
         self
     }
     fn look_for(&self, p: &PlacedPiece) -> Option<&StudioEquipmentPieceFrame> {
@@ -577,7 +611,7 @@ impl<'a> Facade<'a> {
         }
         let dim = dim * state_dim(look);
         let base = self.piece_base(p, floors);
-        if carve && !coarse {
+        if carve && !coarse && self.carve {
             self.draw_carved_piece(buf, p, base, dim, look.unwrap());
             self.draw_piece_cues(buf, p, base, dim, look);
             return;
@@ -611,8 +645,18 @@ impl<'a> Facade<'a> {
                 p.x as f32 + bounds[2] / BAY_M,
                 p.y as f32 + bounds[3] / BAY_M,
             );
-            column(buf, lo.x, lo.y, hi.x, hi.y, base, base + height * self.upm,
-                shade(body, dim, 1.), shade(body, dim * 0.8, 1.));
+            // The far volume wears its largest body's finish, so the swap to the full shape keeps
+            // its colour.
+            let area = |b: &equipment_kits::KitBox| (b.rect[2] - b.rect[0]) * (b.rect[3] - b.rect[1]) * (b.z[1] - b.z[0]);
+            let slot = boxes.iter().filter(|b| b.body).max_by(|a, b| area(a).total_cmp(&area(b)))
+                .and_then(|b| equipment_kits::box_finish(&p.piece, b, p.material.as_deref()))
+                .and_then(|f| self.finishes.get(f));
+            if let Some(slot) = slot {
+                textured_box(buf, lo, hi, base, base + height * self.upm, height, slot, dim);
+            } else {
+                column(buf, lo.x, lo.y, hi.x, hi.y, base, base + height * self.upm,
+                    shade(body, dim, 1.), shade(body, dim * 0.8, 1.));
+            }
             self.draw_piece_cues(buf, p, base, dim, look);
             return;
         }
@@ -756,7 +800,7 @@ impl<'a> Facade<'a> {
         floors: &HashMap<(u32, u32), u32>,
     ) -> Vec<StudioEquipmentGlbSpawn> {
         let mut out = Vec::new();
-        for p in &self.package.equipment {
+        for p in self.pieces() {
             let Some(module_id) = self.piece_glb_key(p) else {
                 continue;
             };
@@ -928,7 +972,7 @@ impl<'a> Facade<'a> {
             }
             // Kit pieces: a broken or gone origin tile hides the piece (PK-0 damage rule).
             let floors: HashMap<(u32, u32), u32> = self.package.cells.iter().map(|b| ((b.x, b.y), b.floors)).collect();
-            for p in &self.package.equipment {
+            for p in self.pieces() {
                 let tile = self.cell_min(p.x, p.y).floor().as_ivec2();
                 if tiles.contains(&tile) && damage.get(&tile).copied().unwrap_or(1.) >= 0.999 {
                     self.draw_piece(buf, p, &floors, dim, coarse);
@@ -940,7 +984,7 @@ impl<'a> Facade<'a> {
                 let point_tile = |p: &[f32; 2]| self.point(p[0], p[1]).floor().as_ivec2();
                 let intact = |tile| damage.get(&tile).copied().unwrap_or(1.) >= 0.999;
                 let visible = if let Some(pins) = &c.pins {
-                    pins.iter().all(|pin| self.package.equipment.iter().any(|piece| {
+                    pins.iter().all(|pin| self.pieces().any(|piece| {
                         let tile = self.cell_min(piece.x, piece.y).floor().as_ivec2();
                         piece.instance_id.as_deref() == Some(pin.instance_id.as_str())
                             && piece.piece.piece_id == pin.piece_id && tiles.contains(&tile) && intact(tile)
@@ -1178,6 +1222,7 @@ pub(crate) fn sync_studio_equipment_glbs(
         Option<&crate::construction::DestructibleDamage>,
         Option<&crate::construction::SiteStageProgress>,
         Option<&SitePackagePin>,
+        Option<&crate::construction::SiteEquipmentAdditions>,
     )>,
     mut state: Local<StudioEquipmentGlbState>,
 ) {
@@ -1219,14 +1264,15 @@ pub(crate) fn sync_studio_equipment_glbs(
             }
         }
     }
-    for (entity, _planned, site, fp, dam, cols, damage, _stage, pin) in &sites {
+    for (entity, _planned, site, fp, dam, cols, damage, _stage, pin, additions) in &sites {
         let dmg = col_fracs(dam, cols, damage, &fp.tiles)
             .map_or(0u64, |f| f.iter().fold(0u64, |h, x| mix64(h ^ (x * 20.0) as u64)));
         key = mix64(
             key ^ dmg
                 ^ entity.to_bits()
                 ^ ((site.phase as u64) << 48)
-                ^ (pin.map_or(0, |p| u64::from(p.package_revision)) << 32),
+                ^ (pin.map_or(0, |p| u64::from(p.package_revision)) << 32)
+                ^ additions.map_or(0, |added| added.instances.len() as u64),
         );
     }
     let Some(to_despawn) = state.take_on_key_change(key) else {
@@ -1236,7 +1282,7 @@ pub(crate) fn sync_studio_equipment_glbs(
         commands.entity(e).despawn();
     }
 
-    for (entity, planned, site, fp, dam, cols, damage, stage, pin) in &sites {
+    for (entity, planned, site, fp, dam, cols, damage, stage, pin, additions) in &sites {
         if !props_visible(site.phase) {
             continue;
         }
@@ -1255,7 +1301,13 @@ pub(crate) fn sync_studio_equipment_glbs(
             field.as_ref(),
             0.0,
         )
-        .map(|facade| facade.with_looks(looks, true)) else {
+        .map(|facade| {
+            let facade = facade.with_looks(looks, true);
+            match additions {
+                Some(added) => facade.with_additions(placed_additions(&added.instances)),
+                None => facade,
+            }
+        }) else {
             continue;
         };
         // Owned, mask-filtered footprint tiles (same rule as `build_site`).
@@ -1276,19 +1328,23 @@ pub(crate) fn sync_studio_equipment_glbs(
             let Some(scene) = scene_for_module(&catalog, &registry, &spawn.module_id).cloned() else {
                 continue;
             };
+            let module = StudioEquipmentGlb {
+                module_id: spawn.module_id.clone(),
+                instance_id: spawn.instance_id.clone(),
+                site: entity,
+            };
+            let name = Name::new(format!("Studio {:?} / {} / {}", module.site,
+                module.module_id, module.instance_id.as_deref().unwrap_or("unassigned")));
             let e = commands
                 .spawn((
+                    name,
                     WorldAssetRoot(scene),
                     equipment_glb_transform(&spawn, upm),
                     Visibility::Inherited,
                     layer(),
                     Pickable::IGNORE,
                     crate::render::mig_a_static_bulk_bundle(),
-                    StudioEquipmentGlb {
-                        module_id: spawn.module_id,
-                        instance_id: spawn.instance_id,
-                        site: entity,
-                    },
+                    module,
                 ))
                 .id();
             state.entities.push(e);
@@ -1343,6 +1399,8 @@ mod tests {
             glb: None,
             looks: &[],
             still: true,
+            carve: true,
+            extra: Vec::new(),
         }
     }
 
@@ -1670,9 +1728,15 @@ mod tests {
         assert!(!piece.is_empty());
         assert!(piece.iter().all(|uv| (0.5 - 1e-5..=1.0 + 1e-5).contains(&uv[0]) && (0.5 - 1e-5..=1.0 + 1e-5).contains(&uv[1])),
             "every vertex stays in the slot");
-        // A 45 m side face splits into 12 tiles (11 full + 1 of 1 m): the piece needs far more quads.
+        // One quad per face: the shader repeats the finish, 11.25 times up a 45 m side.
         let plain = draw(&facade(&pkg, 1), &footprint(1), &HashMap::new());
-        assert!(buf.positions.len() > plain.positions.len() * 2, "{} vs {}", buf.positions.len(), plain.positions.len());
+        assert_eq!(buf.positions.len(), plain.positions.len());
+        let repeats = buf.tiles.iter().map(|t| t[1]).fold(0f32, f32::max);
+        assert!(repeats > 10. && repeats <= 45. / FINISH_TILE_M + 1e-3, "{repeats}");
+        // The far volume wears the same finish.
+        let mut far = MeshBuf::default();
+        f.draw_piece(&mut far, &pkg.equipment[0], &HashMap::new(), 1., true);
+        assert!(!far.tiles.is_empty() && far.tiles.iter().all(|t| t[0] >= 0.));
         assert!((top_of(&buf) - top_of(&plain)).abs() < 1e-4, "same silhouette height");
         // Without the slot the piece falls back to the flat look.
         assert!(plain.uvs.iter().all(|uv| uv == &[0.0, 0.0]));
@@ -2289,6 +2353,10 @@ mod tests {
             health,
             isolated,
             marks,
+            components: Default::default(),
+            stopped_by: None,
+            lost_ports: Vec::new(),
+            blocks_bay: false,
         }
     }
 

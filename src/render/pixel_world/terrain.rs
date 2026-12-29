@@ -39,7 +39,13 @@ pub(crate) struct MeshBuf {
     pub uvs: Vec<[f32; 2]>,
     pub colors: Vec<[f32; 4]>,
     pub indices: Vec<u32>,
+    /// Repeat position of a tiled finish, per vertex. Empty unless a quad tiles; other vertices
+    /// hold [`UNTILED`].
+    pub tiles: Vec<[f32; 2]>,
 }
+
+/// [`MeshBuf::tiles`] entry of a vertex that samples its texture coordinates as they are.
+pub(crate) const UNTILED: [f32; 2] = [-1.0, -1.0];
 
 impl MeshBuf {
     /// Turn a mesh drawn on a dam's own axes (river toward −y) onto the map.
@@ -56,6 +62,10 @@ impl MeshBuf {
     /// Append another buffer (indices re-based).
     pub fn append(&mut self, other: MeshBuf) {
         let base = self.positions.len() as u32;
+        if !other.tiles.is_empty() {
+            self.tiles.resize(self.positions.len(), UNTILED);
+            self.tiles.extend(other.tiles);
+        }
         self.positions.extend(other.positions);
         self.normals.extend(other.normals);
         self.uvs.extend(other.uvs);
@@ -75,6 +85,16 @@ impl MeshBuf {
             self.colors.push(c);
         }
         self.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+
+    /// [`Self::quad`] whose texture repeats inside its atlas slot: `tile` is the repeat position
+    /// of each corner, in whole repeats.
+    pub fn tiled_quad(&mut self, p: [Vec3; 4], n: Vec3, uv: [Vec2; 4], tile: [Vec2; 4], c: [f32; 4]) {
+        self.tiles.resize(self.positions.len(), UNTILED);
+        let face = (p[1] - p[0]).cross(p[2] - p[0]);
+        let order: [usize; 4] = if face.dot(n) >= 0.0 { [0, 1, 2, 3] } else { [0, 3, 2, 1] };
+        self.quad(p, n, uv, c);
+        self.tiles.extend(order.map(|k| tile[k].to_array()));
     }
 
     /// [`Self::quad`] with one colour per corner (soft gradients: halos, glows).
@@ -131,8 +151,12 @@ impl MeshBuf {
         self.indices.is_empty()
     }
 
-    pub fn into_mesh(self) -> Mesh {
+    pub fn into_mesh(mut self) -> Mesh {
         let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+        if !self.tiles.is_empty() {
+            self.tiles.resize(self.positions.len(), UNTILED);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, self.tiles);
+        }
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.positions);
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals);
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs);

@@ -321,7 +321,7 @@ pub(crate) fn sync_pixel_world_dam_jets(
             if site.phase == SiteConstructionPhase::UnderConstruction || fp.tiles.is_empty() {
                 continue;
             }
-            let Some((lo, hi)) = site_vertical_extent(planned, site, 1.0, fp.tiles.iter(), field) else {
+            let Some((lo, _)) = site_vertical_extent(planned, site, 1.0, fp.tiles.iter(), field) else {
                 continue;
             };
             let frame = (dam.powerhouse && dam.powerhouse_integrity_01 > 0.5)

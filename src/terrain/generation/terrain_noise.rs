@@ -221,7 +221,6 @@ pub fn sample_height_field(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::terrain::generation::world_generator_enhanced::{
         build_world_noise_kernels, sample_fields_at_world_tile, WorldGenParams,
     };

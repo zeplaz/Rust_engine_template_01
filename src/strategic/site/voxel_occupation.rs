@@ -68,12 +68,6 @@ impl VoxelOccupationConfig {
     }
 }
 
-/// Explicit kill-switch after Default-on (mirror / commit authority).
-#[must_use]
-pub fn env_flag_force_off(key: &str) -> bool {
-    env_value_forces_off(std::env::var(key).ok().as_deref())
-}
-
 /// CQ-22: pure parse for kill-switch env values (tests must not `set_var`).
 fn env_value_forces_off(value: Option<&str>) -> bool {
     value.is_some_and(|v| {

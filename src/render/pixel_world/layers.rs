@@ -32,6 +32,7 @@ use super::tree_gpu::{
     PixelWorldTreeGpuReady, ResidentTreeBook,
 };
 use super::tree_growth::{crown_scale, tree_material, GrowBand, ShownGrowth, TreeMaterial, TreeMesh};
+use super::site_material::{site_material, SiteDetail, SiteMaterial};
 use super::studio_package::{StudioPackageBook, StudioPackage};
 #[path = "studio_facade.rs"]
 mod studio_facade;
@@ -549,7 +550,7 @@ pub struct PixelWorldSiteLayer;
 
 #[derive(Default)]
 pub(crate) struct SiteLayerState {
-    material: Option<Handle<StandardMaterial>>,
+    material: Option<Handle<SiteMaterial>>,
     entity: Option<Entity>,
     /// Kept so remesh replaces the asset in place (no despawn gap → no blink).
     mesh: Option<Handle<Mesh>>,
@@ -1408,10 +1409,11 @@ fn build_site(
     column_frac: Option<&[f32]>,
     night_factor: f32,
     supply: PowerLightState,
-    coarse: bool,
+    detail: SiteDetail,
     glb: Option<(&ProceduralModuleSceneCatalog, &ProceduralModuleRegistry)>,
     looks: &[crate::construction::studio_equipment_state::StudioEquipmentPieceFrame],
     still: bool,
+    additions: Option<&crate::construction::SiteEquipmentAdditions>,
 ) {
     if fp.tiles.is_empty() {
         return;
@@ -1468,14 +1470,17 @@ fn build_site(
     if let Some((catalog, registry)) = glb {
         facade = facade.map(|f| f.with_glb(catalog, registry));
     }
-    facade = facade.map(|f| f.with_looks(looks, still));
+    facade = facade.map(|f| f.with_looks(looks, still).with_carve(detail == SiteDetail::Carved));
+    if let Some(added) = additions {
+        facade = facade.map(|f| f.with_additions(studio_facade::placed_additions(&added.instances)));
+    }
     if let Some(facade) = facade {
         let open_yard_tile = |tile: IVec2| {
             field.index(tile.x, tile.y).is_some()
                 && !occupied_by_sites.contains(&tile)
                 && mask.is_none_or(|m| m.cell(tile.x, tile.y) < super::MASK_DESTROYED)
         };
-        facade.draw(buf, &tiles, &col_frac, open_yard_tile, dim, night_factor, supply, site.phase, coarse);
+        facade.draw(buf, &tiles, &col_frac, open_yard_tile, dim, night_factor, supply, site.phase, detail.coarse());
         return;
     }
     let top_of = |t: &IVec2| -> f32 {
@@ -1647,6 +1652,7 @@ pub(crate) struct SiteMeshCache<'w, 's> {
     scenes: Res<'w, ProceduralModuleSceneCatalog>,
     registry: Res<'w, ProceduralModuleRegistry>,
     previous: Local<'s, Option<u64>>,
+    detail: Local<'s, SiteDetail>,
     equipment: Option<Res<'w, crate::construction::studio_equipment_state::StudioEquipmentFrame>>,
     motion: Option<Res<'w, ReducedMotionSettings>>,
 }
@@ -1668,13 +1674,14 @@ pub(crate) fn sync_pixel_world_sites(
         Option<&crate::construction::DestructibleDamage>,
         Option<&crate::construction::SiteStageProgress>,
         Option<&SitePackagePin>,
+        Option<&crate::construction::SiteEquipmentAdditions>,
     )>,
     mut cache: SiteMeshCache,
 ) -> Option<MeshBuf> {
     if !pixel_world_on(&mode, &cam, &field) {
         return None;
     }
-    let SiteMeshCache {packages, scenes, registry, previous, equipment, motion} = &mut cache;
+    let SiteMeshCache {packages, scenes, registry, previous, detail: shown, equipment, motion} = &mut cache;
     let still = motion_still(motion.as_deref());
     // Per-column remaining height: dams (DW-3) → blast-carved SiteColumnIntegrity → stage pattern
     // (D-1 fallback when fire/flood stamped a ladder without a carve).
@@ -1697,10 +1704,11 @@ pub(crate) fn sync_pixel_world_sites(
     // rebuild and was despawn/respawn remeshing the whole site layer each tick (blink).
     let night_rev = night.as_ref().map_or(0, |n| n.revision);
     let night_factor = night.as_ref().map_or(0.0, |n| n.night_factor);
-    let coarse = cam.px_per_tile < 24.;
-    let mut key = mix64(packages.as_ref().map_or(0, |p| p.revision.rotate_left(27)) ^ field.ground_revision ^ mask.as_ref().map_or(0, |m| m.revision) ^ night_rev ^ u64::from(coarse));
+    let detail = shown.next(cam.px_per_tile);
+    **shown = detail;
+    let mut key = mix64(packages.as_ref().map_or(0, |p| p.revision.rotate_left(27)) ^ field.ground_revision ^ mask.as_ref().map_or(0, |m| m.revision) ^ night_rev ^ detail as u64);
     key = mix64(key ^ lights.revision.rotate_left(17) ^ u64::from(crate::render::night_read_active(night_factor)));
-    for (e, planned, site, fp, dam, cols, damage, stage, pin) in &sites {
+    for (e, planned, site, fp, dam, cols, damage, stage, pin, additions) in &sites {
         // Damage in 5 % steps re-meshes the layer (erosion moves every tick).
         let dmg = col_fracs(dam, cols, damage, &fp.tiles)
             .map_or(0u64, |f| f.iter().fold(0u64, |h, x| mix64(h ^ (x * 20.0) as u64)));
@@ -1721,7 +1729,8 @@ pub(crate) fn sync_pixel_world_sites(
                 ^ (site.phase as u64) << 48
                 ^ (planned.archetype as u64) << 56
                 ^ (fp.tiles.len() as u64) << 32
-                ^ fp.tiles.first().map_or(0, |t| (t.x as u32 as u64) ^ (t.y as u32 as u64) << 16),
+                ^ fp.tiles.first().map_or(0, |t| (t.x as u32 as u64) ^ (t.y as u32 as u64) << 16)
+                ^ additions.map_or(0, |added| added.instances.len() as u64).rotate_left(5),
         );
     }
     if **previous == Some(key) {
@@ -1733,7 +1742,7 @@ pub(crate) fn sync_pixel_world_sites(
     let lit = night.as_ref().map(|n| n.lit_world_xy.as_slice()).unwrap_or(&[]);
     let dark = night.as_ref().map(|n| n.dark_world_xy.as_slice()).unwrap_or(&[]);
     let occupied_by_sites = sites.iter().flat_map(|(_, _, _, fp, ..)| fp.tiles.iter().copied()).collect();
-    for (entity, planned, site, fp, dam, cols, damage, stage, pin) in &sites {
+    for (entity, planned, site, fp, dam, cols, damage, stage, pin, additions) in &sites {
         let progress = stage.map_or(0.0, |s| s.progress);
         let fr = col_fracs(dam, cols, damage, &fp.tiles);
         let mut acc = Vec2::ZERO;
@@ -1769,7 +1778,7 @@ pub(crate) fn sync_pixel_world_sites(
             fr.as_deref(),
             night_factor,
             supply,
-            coarse,
+            detail,
             Some((scenes.as_ref(), registry.as_ref())),
             equipment
                 .as_ref()
@@ -1777,6 +1786,7 @@ pub(crate) fn sync_pixel_world_sites(
                 .map(|row| row.pieces.as_slice())
                 .unwrap_or(&[]),
             still,
+            additions,
         );
         // A hydro dam's powerhouse is part of the dam: drawn at its downstream toe once built.
         if let Some(dam) = dam.filter(|d| d.powerhouse) {
@@ -1795,28 +1805,20 @@ pub(crate) fn apply_site_mesh(
     In(update): In<Option<MeshBuf>>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<SiteMaterial>>,
     mut state: Local<SiteLayerState>,
     packages: Option<Res<StudioPackageBook>>,
 ) {
     let Some(buf) = update else { return };
-    let material = state
-        .material
-        .get_or_insert_with(|| {
-            materials.add(StandardMaterial {
-                base_color: Color::WHITE,
-                perceptual_roughness: 0.8,
-                reflectance: 0.15,
-                ..default()
-            })
-        })
-        .clone();
-    if let Some(mut mat) = materials.get_mut(&material) {
+    let material = state.material.get_or_insert_with(|| materials.add(site_material())).clone();
+    if let Some(mut site) = materials.get_mut(&material) {
+        site.extension.slot_means = packages.as_ref().and_then(|book| book.slot_means.clone()).unwrap_or_default();
+        let mat = &mut site.base;
         mat.base_color_texture = packages.as_ref().and_then(|book| book.atlas.clone());
         if let Some(book) = packages.as_ref() {
-            book.finish_response.bind(&mut mat);
+            book.finish_response.bind(mat);
         } else {
-            super::studio_package::finish_response::FinishMaps::default().bind(&mut mat);
+            super::studio_package::finish_response::FinishMaps::default().bind(mat);
         }
         mat.emissive_texture = packages.as_ref().and_then(|book| book.emission.clone());
         mat.emissive = if mat.emissive_texture.is_some() {
@@ -1833,10 +1835,11 @@ pub(crate) fn apply_site_mesh(
         return;
     }
     let mut mesh = buf.into_mesh();
-    if materials.get(&material).is_some_and(|m| m.normal_map_texture.is_some() || m.anisotropy_texture.is_some()) {
+    if materials.get(&material).is_some_and(|m| m.base.normal_map_texture.is_some() || m.base.anisotropy_texture.is_some()) {
         if let Err(error) = mesh.generate_tangents() {
             warn!("Site tangents unavailable: {error:?}");
-            if let Some(mut mat) = materials.get_mut(&material) {
+            if let Some(mut site) = materials.get_mut(&material) {
+                let mat = &mut site.base;
                 mat.normal_map_texture = None;
                 mat.anisotropy_strength = 0.;
                 mat.anisotropy_texture = None;
@@ -3820,7 +3823,7 @@ mod whole_deck_tests {
 
 #[cfg(test)]
 mod dw3_dam_column_tests {
-    use super::{build_site, power_building_look, MeshBuf, PowerBuildingLook, PowerLightState};
+    use super::{build_site, power_building_look, MeshBuf, PowerBuildingLook, PowerLightState, SiteDetail};
     use crate::render::pixel_world::PixelWorldTerrainField;
     use crate::strategic::*;
     use bevy::prelude::*;
@@ -3845,7 +3848,7 @@ mod dw3_dam_column_tests {
         let fp = SiteFootprint { tiles: vec![IVec2::ZERO, IVec2::X], layer: LayerType::Surface };
         let draw = |supply, night| {
             let mut buf = MeshBuf::default();
-            build_site(None, None, &mut buf, &planned, &site, 1.0, &fp, &field, None, &Default::default(), Some(&[1.0, 0.0]), night, supply, false, None, &[], true);
+            build_site(None, None, &mut buf, &planned, &site, 1.0, &fp, &field, None, &Default::default(), Some(&[1.0, 0.0]), night, supply, SiteDetail::Carved, None, &[], true, None);
             buf
         };
         let lit = draw(PowerLightState::Powered, 1.0);
@@ -3891,7 +3894,7 @@ mod dw3_dam_column_tests {
         let fp = SiteFootprint { tiles: tiles.clone(), layer: LayerType::Surface };
         let top_over = |fracs: Option<&[f32]>, x: f32| {
             let mut buf = MeshBuf::default();
-            build_site(None, None, &mut buf, &planned, &site, 0.0, &fp, &f, None, &Default::default(), fracs, 0.0, PowerLightState::Powered, false, None, &[], true);
+            build_site(None, None, &mut buf, &planned, &site, 0.0, &fp, &f, None, &Default::default(), fracs, 0.0, PowerLightState::Powered, SiteDetail::Carved, None, &[], true, None);
             buf.positions
                 .iter()
                 .filter(|p| p[0] > x + 0.1 && p[0] < x + 0.9 || (p[0] - x).abs() < 1e-4 || (p[0] - x - 1.0).abs() < 1e-4)
@@ -3902,7 +3905,7 @@ mod dw3_dam_column_tests {
         // Up-facing tops wholly inside column x=2.
         let tops_in_2 = |fracs: &[f32]| -> Vec<f32> {
             let mut buf = MeshBuf::default();
-            build_site(None, None, &mut buf, &planned, &site, 0.0, &fp, &f, None, &Default::default(), Some(fracs), 0.0, PowerLightState::Powered, false, None, &[], true);
+            build_site(None, None, &mut buf, &planned, &site, 0.0, &fp, &f, None, &Default::default(), Some(fracs), 0.0, PowerLightState::Powered, SiteDetail::Carved, None, &[], true, None);
             buf.positions
                 .chunks(4)
                 .zip(buf.normals.chunks(4))
@@ -3998,7 +4001,7 @@ mod sei2_package_height_tests {
             column,
             entrance_face: None,
             door_hint: None,
-            bay_in_tile: [x % 4, y % 4],
+            _bay_in_tile: [x % 4, y % 4],
             prop_hint: None,
         }
     }

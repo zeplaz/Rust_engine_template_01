@@ -210,6 +210,11 @@ fn drive_from_table(kind: &str) -> OutletDrive {
     }
 }
 
+/// A cooling-cell fan is named `fan_0` … or, on an older bank, `fans`.
+fn outlet_is_fan(id: &str) -> bool {
+    id.split('_').any(|part| part == "fan" || part == "fans" || part.strip_prefix("fan").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())))
+}
+
 fn kind_from_table(kind: &str) -> Option<EmitterKind> {
     match kind {
         // Diesel smokes; a gas unit leaves only pale hot exhaust.
@@ -243,7 +248,7 @@ fn exported_outlets_for_row(
             xy: studio_outlet_xy(origin, local),
             height_m: rec.local_m[1],
             rate_per_s: rec.particles_per_s,
-            fan: rec.id.contains("_fan_"),
+            fan: outlet_is_fan(&rec.id),
             drive: drive_from_table(&rec.kind),
             load: 0.0,
         });
@@ -875,10 +880,15 @@ mod tests {
             id: id.into(), kind: "cooling_vapour".into(), local_m: [2.0, 12.0, 2.0], particles_per_s: 6.0,
         };
         let placed = exported_outlets_for_row(
-            Vec2::ZERO, &[anchor("cooling_cells_10_01_fan_2"), anchor("cooling_tower_hyperbolic_01_01_plume")],
+            Vec2::ZERO,
+            &[
+                anchor("cooling_cells_10_01_fan_2"),
+                anchor("cooling_cell_bank_112_56_fans"),
+                anchor("cooling_tower_hyperbolic_01_01_plume"),
+            ],
             |x, y| Some(Vec2::new(x, y)),
         );
-        assert_eq!(placed.iter().map(|o| o.fan).collect::<Vec<_>>(), [true, false]);
+        assert_eq!(placed.iter().map(|o| o.fan).collect::<Vec<_>>(), [true, true, false]);
     }
 
     #[test]

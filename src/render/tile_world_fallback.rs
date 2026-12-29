@@ -54,22 +54,6 @@ use super::tile_world_fallback_minimap::{
 #[derive(Component)]
 pub struct TileWorldFallbackSprite;
 
-#[derive(SystemParam)]
-struct TileFallbackGpuStampInputs<'w> {
-    authority: Res<'w, TerrainRenderAuthority>,
-    gpu_stamps: ResMut<'w, crate::gui::map_tile_atlas_stamp::TerrainGpuStampIndices>,
-}
-
-/// Dual-view presentation + tile atlas stamp cache (one fallback-raster domain).
-#[derive(SystemParam)]
-struct TileFallbackDualViewAtlasInputs<'w> {
-    world_mode: Option<Res<'w, crate::gui::WorldPresentationMode>>,
-    consume: Option<ResMut<'w, crate::gui::PixelWorldLandscapeConsume>>,
-    atlas_cache: ResMut<'w, crate::gui::map_tile_atlas_stamp::TileAtlasGpuCache>,
-    tile_registry: Option<Res<'w, crate::construction::procedural::TileAtlasRegistry>>,
-    catalog: Option<Res<'w, crate::construction::procedural::VariantCatalog>>,
-}
-
 #[derive(Resource, Default)]
 pub struct TileWorldFallbackState {
     pub sprite_entity: Option<Entity>,
@@ -419,8 +403,6 @@ pub struct TileWorldFallbackRasterCtrl {
     last_fire_overlay_mark_frame: u32,
     /// Re-raster on zoom band change only (CPU tint uses zoom α).
     last_raster_zoom_band: Option<u8>,
-    /// Building iso stamps for tactical map material swap (from [`TileAtlasRegistry`]).
-    pub atlas_stamps: Vec<crate::gui::map_tile_atlas_stamp::TileAtlasStampRequest>,
     /// PixelWorld landscape LG-5 atlas stamps (same RTT hole; cleared in Tactical).
     pub landscape_atlas_stamps: Vec<crate::gui::map_tile_atlas_stamp::TileAtlasStampRequest>,
 }
@@ -553,7 +535,6 @@ impl Plugin for TileWorldFallbackPlugin {
             .init_resource::<crate::render::TileRasterSpikeFeedback>()
             .init_resource::<crate::gui::ZoomFrame>()
             .init_resource::<crate::gui::map_tile_atlas_stamp::TileAtlasGpuCache>()
-            .init_resource::<crate::gui::map_tile_atlas_stamp::TerrainGpuStampIndices>()
             .init_resource::<crate::systems::fire::SiteBurnWashFrame>()
             .configure_sets(
                 Update,
@@ -631,8 +612,8 @@ fn focus_main_camera_on_world_params(
     if params.width == 0 || params.height == 0 {
         return;
     }
-    let cx = params.width as f32 * 0.5;
-    let cy = params.height as f32 * 0.5;
+    let mut cx = params.width as f32 * 0.5;
+    let mut cy = params.height as f32 * 0.5;
     let world_w = params.width as f32;
     let world_h = params.height as f32;
     let window_px = windows
@@ -688,6 +669,17 @@ fn focus_main_camera_on_world_params(
                 zoom_hi,
             ),
         }
+    };
+    let zoom = if test_scene
+        .as_ref()
+        .is_some_and(|s| matches!(s.0, TestScene::StudioPlot))
+    {
+        let (at, fit) = crate::scenario::studio_plot::plot_camera_aim(viewport);
+        cx = at.x.min(world_w);
+        cy = at.y.min(world_h);
+        fit.clamp(zoom_lo, zoom_hi)
+    } else {
+        zoom
     };
     let pose = MapCameraDesired {
         translation: Vec3::new(cx, cy, 999.0),
@@ -978,41 +970,11 @@ struct TileFallbackPolicyBudgetInputs<'w> {
     spike_guard: Option<Res<'w, crate::engine::UxFrameSpikeGuard>>,
     raster_spike_feedback: Option<Res<'w, crate::render::TileRasterSpikeFeedback>>,
     raster_budget: ResMut<'w, crate::render::TileRasterBudget>,
-    asset_server: Res<'w, AssetServer>,
-}
-
-/// Site / overlay reads that feed atlas stamp policy.
-#[derive(SystemParam)]
-struct TileFallbackPolicySiteInputs<'w, 's> {
-    sites: Query<
-        'w,
-        's,
-        (
-            &'static crate::strategic::PlannedSite,
-            &'static crate::strategic::ConstructionSite,
-            &'static crate::strategic::SiteFootprint,
-            Option<&'static crate::strategic::ProceduralBuildingSpec>,
-            Option<&'static crate::systems::fire::SiteFireState>,
-            Option<&'static crate::construction::DestructibleDamage>,
-        ),
-    >,
-    sim_tick: Option<Res<'w, crate::systems::sim_control::SimTick>>,
-    overlay: Option<Res<'w, crate::render::SharedOverlayFieldBuffers>>,
-}
-
-/// Policy + raster-ctrl writers for stamp queue sync.
-#[derive(SystemParam)]
-struct TileFallbackPolicyWriters<'w> {
-    policy: ResMut<'w, TileFallbackRasterPolicy>,
-    raster_ctrl: ResMut<'w, TileWorldFallbackRasterCtrl>,
 }
 
 fn sync_tile_fallback_raster_policy(
     budget: TileFallbackPolicyBudgetInputs,
-    dual_view: TileFallbackDualViewAtlasInputs,
-    site_inputs: TileFallbackPolicySiteInputs,
-    writers: TileFallbackPolicyWriters,
-    mut gpu_stamp_inputs: TileFallbackGpuStampInputs,
+    mut policy: ResMut<TileFallbackRasterPolicy>,
 ) {
     let TileFallbackPolicyBudgetInputs {
         minimap_shell,
@@ -1021,25 +983,7 @@ fn sync_tile_fallback_raster_policy(
         spike_guard,
         raster_spike_feedback,
         mut raster_budget,
-        asset_server,
     } = budget;
-    let TileFallbackPolicySiteInputs {
-        sites,
-        sim_tick,
-        overlay,
-    } = site_inputs;
-    let TileFallbackPolicyWriters {
-        mut policy,
-        mut raster_ctrl,
-    } = writers;
-    let TileFallbackDualViewAtlasInputs {
-        world_mode,
-        mut consume,
-        mut atlas_cache,
-        tile_registry,
-        catalog,
-    } = dual_view;
-    let authority = gpu_stamp_inputs.authority.as_ref();
     let spike_active = spike_guard
         .as_deref()
         .is_some_and(|g| g.spike_active)
@@ -1056,62 +1000,6 @@ fn sync_tile_fallback_raster_policy(
     policy.defer_zoom_dirty = spike_active;
     policy.minimap_cadence_hz = 10.0;
     raster_budget.minimap_cpu_allowed = policy.cpu_minimap_pass;
-
-    crate::gui::map_tile_atlas_stamp::preload_tile_atlas_gpu_cache(
-        tile_registry.as_deref(),
-        asset_server.as_ref(),
-        atlas_cache.as_mut(),
-    );
-    raster_ctrl.atlas_stamps.clear();
-    // Dual-view: building iso atlases are PixelWorld art home only.
-    // Tactical keeps occupation/icons — no APS module-kit dump (plan_dual_view_pixel_world_v1).
-    let pixel_world = world_mode.as_ref().is_some_and(|m| m.is_pixel_world());
-    if pixel_world {
-        if let Some(registry) = tile_registry.as_deref() {
-            let tick = sim_tick.as_deref().map(|t| t.0).unwrap_or(0);
-            let overlay_heat = overlay
-                .as_deref()
-                .map(|o| {
-                    o.chunk_fire_heat
-                        .values()
-                        .copied()
-                        .fold(0.0f32, f32::max)
-                })
-                .unwrap_or(0.0);
-            for (planned, site, footprint, spec, fire, damage) in &sites {
-                // PT-5 Option B: prefer SiteFireState wash; fall back to chunk overlay max.
-                let fire_heat = fire
-                    .map(|f| f.stage.burn_wash01().max(f.heat_mean))
-                    .unwrap_or(overlay_heat);
-                if let Some(stamp) = crate::gui::map_tile_atlas_stamp::stamp_request_for_site(
-                    registry,
-                    catalog.as_deref(),
-                    tick,
-                    fire_heat,
-                    damage.map(|d| d.stage),
-                    planned,
-                    site,
-                    footprint,
-                    spec,
-                ) {
-                    raster_ctrl.atlas_stamps.push(stamp);
-                }
-            }
-        }
-    }
-    if let Some(ref mut c) = consume {
-        c.building_stamp_count = raster_ctrl.atlas_stamps.len();
-    }
-    // Landscape stamps are queued by `queue_pixel_world_landscape_atlas_stamps` (PixelWorld only).
-    // Write only on a real change: the GPU bake index map re-collects every terrain tile when
-    // these indices are marked changed (rewriting them each run cost ~5 ms every frame).
-    if authority.is_gpu() {
-        let mut next = crate::gui::map_tile_atlas_stamp::TerrainGpuStampIndices::default();
-        crate::gui::map_tile_atlas_stamp::queue_gpu_terrain_stamp_indices(&raster_ctrl.atlas_stamps, &mut next);
-        gpu_stamp_inputs.gpu_stamps.set_if_neq(next);
-    } else if !gpu_stamp_inputs.gpu_stamps.tiles.is_empty() {
-        gpu_stamp_inputs.gpu_stamps.tiles.clear();
-    }
 }
 
 /// Terrain / road / site change queries that bump fallback raster dirty.
@@ -1657,11 +1545,7 @@ fn tile_world_fallback_rasterize(
     }
 
     let mut atlas_owned: HashMap<String, (Vec<u8>, usize, usize)> = HashMap::new();
-    let stamp_iters = raster_ctrl
-        .atlas_stamps
-        .iter()
-        .chain(raster_ctrl.landscape_atlas_stamps.iter());
-    for req in stamp_iters {
+    for req in &raster_ctrl.landscape_atlas_stamps {
         if atlas_owned.contains_key(&req.atlas_id) {
             continue;
         }
@@ -1825,18 +1709,6 @@ fn tile_world_fallback_rasterize(
             {
                 if let Some(mut dest_image) = images.get_mut(&state.image) {
                     if let Some(data) = dest_image.data.as_mut() {
-                        if !raster_ctrl.atlas_stamps.is_empty() {
-                            crate::gui::map_tile_atlas_stamp::apply_atlas_stamps_to_rgba_subregion(
-                                data,
-                                tex_w,
-                                x0,
-                                y0,
-                                x1,
-                                y1,
-                                &raster_ctrl.atlas_stamps,
-                                &atlas_slices,
-                            );
-                        }
                         if !raster_ctrl.landscape_atlas_stamps.is_empty() {
                             crate::gui::map_tile_atlas_stamp::apply_atlas_stamps_to_rgba_subregion(
                                 data,

@@ -13,7 +13,6 @@ use bevy::render::render_resource::{
     Extent3d, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
 };
 
-use crate::gui::map_tile_atlas_stamp::TerrainGpuStampIndices;
 use crate::render::pipelines::terrain_gpu_bake_rtt::{
     atlas_tile_px, bake_mip_level_count, register_terrain_gpu_bake_rtt, TerrainBakeRttParamsGpu,
     TerrainGpuBakeRttDispatch, TERRAIN_BAKE_RTT_EXECUTE_COUNT,
@@ -222,13 +221,12 @@ pub fn collect_material_bake_instances(
     handles: Option<&TerrainRegistriesHandles>,
     chunks: &[(Chunk, ChunkCellMatrix)],
     dense: Option<&WorldGenDenseTerrainCache>,
-    gpu_stamps: &TerrainGpuStampIndices,
 ) -> Vec<TerrainTileInstance> {
     // No registry yet → no bake feed (index 0 would be a water material); re-collected once loaded.
     let Some(reg) = handles.and_then(|h| materials.get(&h.material_registry)) else {
         return Vec::new();
     };
-    collect_material_bake_instances_with_registry(params, reg, chunks, dense, gpu_stamps)
+    collect_material_bake_instances_with_registry(params, reg, chunks, dense)
 }
 
 /// Registry-explicit core of [`collect_material_bake_instances`].
@@ -238,7 +236,6 @@ pub fn collect_material_bake_instances_with_registry(
     reg: &MaterialRegistry,
     chunks: &[(Chunk, ChunkCellMatrix)],
     dense: Option<&WorldGenDenseTerrainCache>,
-    gpu_stamps: &TerrainGpuStampIndices,
 ) -> Vec<TerrainTileInstance> {
     let tex_w = params.width;
     let tex_h = params.height;
@@ -265,7 +262,6 @@ pub fn collect_material_bake_instances_with_registry(
                 _pad: 0,
             });
         }
-        crate::gui::map_tile_atlas_stamp::apply_gpu_stamps_to_terrain_instances(gpu_stamps, &mut out);
         return out;
     }
     for (chunk, matrix) in chunks {
@@ -301,7 +297,6 @@ pub fn collect_material_bake_instances_with_registry(
         }
     }
 
-    crate::gui::map_tile_atlas_stamp::apply_gpu_stamps_to_terrain_instances(gpu_stamps, &mut out);
     out
 }
 
@@ -549,7 +544,6 @@ fn sync_gpu_bake_indices_from_chunks(
     params: Res<WorldGenParams>,
     handles: Option<Res<TerrainRegistriesHandles>>,
     materials: Res<Assets<MaterialRegistry>>,
-    gpu_stamps: Res<TerrainGpuStampIndices>,
     chunks: Query<(&Chunk, Ref<ChunkCellMatrix>)>,
     dense: Option<Res<WorldGenDenseTerrainCache>>,
     mut map: ResMut<TerrainGpuBakeIndexMap>,
@@ -568,7 +562,6 @@ fn sync_gpu_bake_indices_from_chunks(
     // (`state` is touched every frame by the enabled-flag sync; re-enabling empties the map.)
     let inputs_changed = params.is_changed()
         || materials.is_changed()
-        || gpu_stamps.is_changed()
         || handles.as_ref().is_some_and(|h| h.is_changed())
         || dense.as_ref().is_some_and(|d| d.is_changed())
         || (!dense_live && (chunks.iter().len() != *seen_chunks || chunks.iter().any(|(_, m)| m.is_changed())));
@@ -589,7 +582,6 @@ fn sync_gpu_bake_indices_from_chunks(
         handles.as_deref(),
         &owned,
         dense.as_deref(),
-        gpu_stamps.as_ref(),
     );
 
     if map.instances.len() != out.len()
@@ -942,7 +934,6 @@ mod tests {
             &reg,
             &[(Chunk { coord: IVec2::ZERO }, m.clone())],
             None,
-            &TerrainGpuStampIndices::default(),
         );
         assert_eq!(out.len(), names.len());
         for (i, inst) in out.iter().enumerate() {
@@ -983,11 +974,86 @@ mod tests {
             &reg,
             &[(Chunk { coord: IVec2::ZERO }, m)],
             Some(&dense),
-            &TerrainGpuStampIndices::default(),
         );
         assert_eq!(out.len(), 2);
         for inst in &out {
             assert_eq!(reg.materials[inst.material_index as usize].name, "loam_wet");
+        }
+    }
+
+    /// The ground under a building is the terrain's own material. A building stamp once wrote its
+    /// animation frame here as a material index, and frame 0 is deep water.
+    #[test]
+    fn ground_under_a_building_keeps_its_terrain_material() {
+        use crate::strategic::{
+            BuildSiteTile, ConstructionSite, FootprintTiles, LayerType, PlannedSite, SiteArchetype,
+            SiteConstructionPhase, SiteFootprint, SiteId,
+        };
+        let fams = crate::terrain::default_terrain_families();
+        let mut world = World::new();
+        let mut materials = Assets::<MaterialRegistry>::default();
+        let material_registry = materials.add(test_registry());
+        world.insert_resource(materials);
+        world.insert_resource(TerrainRegistriesHandles {
+            terrain_families: Handle::default(),
+            material_registry,
+            tag_registry: Handle::default(),
+            rule_set: Handle::default(),
+            mobility_profiles: Handle::default(),
+        });
+        world.insert_resource(TerrainGpuBakeSpikeState { enabled: true, ..Default::default() });
+        world.insert_resource(WorldGenParams { width: 2, height: 2, ..Default::default() });
+        world.insert_resource(WorldGenDenseTerrainCache {
+            width: 2,
+            height: 2,
+            elevation: vec![0.5; 4],
+            moisture: vec![0.5; 4],
+            temperature: vec![0.5; 4],
+            family: vec![fams.id("Grassland").unwrap(); 4],
+            region_index: vec![0; 4],
+        });
+        world.init_resource::<TerrainGpuBakeIndexMap>();
+        world.insert_resource(crate::construction::procedural::load_tile_atlas_registry());
+        world.spawn((
+            PlannedSite {
+                site_id: SiteId::UNASSIGNED,
+                origin: BuildSiteTile { x: 0, z: 0 },
+                footprint: FootprintTiles { width: 2, depth: 2 },
+                archetype: SiteArchetype::Factory,
+                layer: LayerType::Surface,
+                catalog_id: Some("industrial_fuel_refinery".into()),
+                placement: None,
+            },
+            ConstructionSite {
+                site_id: 1,
+                owner: Entity::PLACEHOLDER,
+                archetype: SiteArchetype::Factory,
+                phase: SiteConstructionPhase::Operational,
+                operational_readiness: 1.0,
+            },
+            SiteFootprint {
+                tiles: vec![IVec2::ZERO, IVec2::X, IVec2::Y, IVec2::ONE],
+                layer: LayerType::Surface,
+            },
+        ));
+        let mut schedule = Schedule::default();
+        schedule.add_systems(sync_gpu_bake_indices_from_chunks);
+        schedule.run(&mut world);
+        let reg = test_registry();
+        let map = world.resource::<TerrainGpuBakeIndexMap>();
+        assert_eq!(map.instances.len(), 4);
+        for inst in &map.instances {
+            assert_eq!(reg.materials[inst.material_index as usize].name, "loam_wet");
+        }
+        // Neither ground path may take building art again.
+        let building_stamp = format!("{}_{}", "stamp_request_for", "site");
+        let gpu_stamp = format!("{}{}", "TerrainGpu", "StampIndices");
+        for src in [
+            include_str!("terrain_gpu_bake_spike.rs"),
+            include_str!("../tile_world_fallback.rs"),
+            include_str!("../../gui/map_tile_atlas_stamp.rs"),
+        ] {
+            assert!(!src.contains(&building_stamp) && !src.contains(&gpu_stamp));
         }
     }
 
@@ -999,8 +1065,7 @@ mod tests {
             ..Default::default()
         };
         let materials = Assets::<MaterialRegistry>::default();
-        let stamps = TerrainGpuStampIndices::default();
-        let out = collect_material_bake_instances(&params, &materials, None, &[], None, &stamps);
+        let out = collect_material_bake_instances(&params, &materials, None, &[], None);
         assert!(out.is_empty());
     }
 

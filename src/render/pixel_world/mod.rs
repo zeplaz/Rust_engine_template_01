@@ -50,6 +50,7 @@ pub(crate) use road_mesh::drawn_half_width;
 mod instance_cull;
 mod roads;
 mod selection_halo;
+mod site_material;
 mod terrain;
 mod tree_growth;
 pub(crate) mod tree_gpu;
@@ -172,6 +173,7 @@ impl Plugin for PixelWorldViewPlugin {
             water_gpu::PixelWorldWaterGpuPlugin,
             ground_material::PixelWorldGroundMaterialPlugin,
             tree_growth::TreeGrowthPlugin,
+            site_material::SiteMaterialPlugin,
         ))
             .init_resource::<PixelWorldTerrainField>()
             .init_resource::<PixelWorldCameraRig>()
@@ -242,8 +244,11 @@ impl Plugin for PixelWorldViewPlugin {
                     )
                         .chain(),
                     layers::sync_pixel_world_trees,
-                    layers::sync_pixel_world_sites
-                        .pipe(layers::apply_site_mesh)
+                    (
+                        layers::sync_pixel_world_sites.pipe(layers::apply_site_mesh),
+                        site_material::sync_site_finish_fade,
+                    )
+                        .chain()
                         .after(PixelWorldViewSet::BuildingSupply),
                     dam_look::sync_pixel_world_dam_jets,
                     layers::publish_pixel_world_site_pick_boxes,

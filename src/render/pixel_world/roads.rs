@@ -528,6 +528,7 @@ fn blank_unused_buckets(known: &HashMap<TruckLookKey, TruckBucketGpu>, stamped: 
                     uvs: vec![[0.0; 2]; 3],
                     colors: vec![[1.0; 4]; 3],
                     indices: vec![0, 1, 2],
+                    tiles: Vec::new(),
                 },
             );
         }

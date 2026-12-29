@@ -25,7 +25,8 @@ pub(super) struct Bay {
     pub column: u32,
     pub entrance_face: Option<u32>,
     pub door_hint: Option<String>,
-    pub bay_in_tile: [u32; 2],
+    #[serde(rename = "bay_in_tile")]
+    pub _bay_in_tile: [u32; 2],
     /// Studio equipment module id on this bay's roof (`study_plan.PROP_MODULES`), e.g.
     /// `prop_vent`, `stack_chimney_1u`, `prop_tank`, `prop_transformer`, `prop_ac`.
     #[serde(default)]
@@ -448,7 +449,7 @@ fn parse_outlets(bays: &Value, size: UVec2, cells: &[Bay], equipment: &[Equipmen
 }
 impl StudioPackage {
     /// Bays carrying an entrance: hinted doors and the street-row door spans.
-    pub fn is_door_bay(&self, b: &Bay) -> bool {
+    fn is_door_bay(&self, b: &Bay) -> bool {
         (b.door_hint.is_some() && b.entrance_face.is_some())
             || (b.y + 1 == self.size.y
                 && self
@@ -651,6 +652,8 @@ pub(crate) struct StudioPackageBook {
     pub(super) emission: Option<Handle<Image>>,
     pub(super) finish_response: finish_response::FinishMaps,
     pub(super) atlas_side: f32,
+    /// One texel per atlas slot: the slot's mean colour, what a finish fades in from.
+    pub(super) slot_means: Option<Handle<Image>>,
     pub(crate) reports: BTreeMap<String, Value>,
     /// Prop hint -> registry module, for every hint any package uses (missing = proxy).
     pub(super) prop_modules: BTreeMap<String, PropModule>,
@@ -881,6 +884,24 @@ fn resolve_id_revisions(
     out
 }
 
+/// Mean colour of each 128 px atlas slot, averaged in linear light.
+fn slot_means(atlas: &RgbaImage, stride: u32) -> RgbaImage {
+    let linear: Vec<f32> = (0..=255u8).map(|c| LinearRgba::from(Srgba::rgb_u8(c, c, c)).red).collect();
+    RgbaImage::from_fn(stride, stride, |sx, sy| {
+        let mut sum = [0f32; 3];
+        for y in sy * 128..(sy + 1) * 128 {
+            for x in sx * 128..(sx + 1) * 128 {
+                let p = atlas.get_pixel(x, y);
+                for (s, c) in sum.iter_mut().zip(p.0) {
+                    *s += linear[usize::from(c)];
+                }
+            }
+        }
+        let [r, g, b] = sum.map(|s| s / (128. * 128.));
+        image::Rgba(Srgba::from(LinearRgba::rgb(r, g, b)).to_u8_array())
+    })
+}
+
 pub(super) fn refresh_packages(
     reg: Option<Res<BuildingDefinitionRegistry>>,
     mut book: ResMut<StudioPackageBook>,
@@ -1030,6 +1051,13 @@ pub(super) fn refresh_packages(
         // Slot zero is untextured white. The companion map holds a linear
         // intensity ramp inside that slot. Legacy UV (0,0) stays black.
         next.atlas_side = side as f32;
+        next.slot_means = Some(images.add(Image::new(
+            Extent3d { width: stride, height: stride, depth_or_array_layers: 1 },
+            TextureDimension::D2,
+            slot_means(&atlas, stride).into_raw(),
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        )));
         next.finish_response = response.upload(&mut images);
         let mut emission = RgbaImage::new(side, side);
         for x in 1..=126 {

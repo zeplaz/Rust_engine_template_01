@@ -124,14 +124,6 @@ pub(crate) struct ResidentTreeBook {
     still: bool,
 }
 
-impl ResidentTreeBook {
-    pub fn clear(&mut self) {
-        self.chunks.clear();
-        self.rows.clear();
-        self.ground_rev = 0;
-    }
-}
-
 fn cover_code(cover: Cover) -> f32 {
     match cover {
         Cover::Grass => 0.0,
