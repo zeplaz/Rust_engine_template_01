@@ -93,7 +93,7 @@ pub use front_controls::{
 };
 pub use input_bindings::InputBindings;
 pub use minimap_shell::{
-    minimap_cursor_logical, minimap_uv_to_world_tile, minimap_window_logical_size,
+    minimap_cursor_layout, minimap_cursor_logical, minimap_uv_to_world_tile, minimap_window_logical_size,
     native_minimap_window_supported, simulation_minimap_bootstrap_rect,
     minimap_overlay_witness_harness, simulation_minimap_overlay_defaults, MinimapCameraBookmark, MinimapEdge, MinimapFollowMode,
     MinimapOverlayMask, MinimapPresentationMode, MinimapPresentationSource, MinimapShellState,

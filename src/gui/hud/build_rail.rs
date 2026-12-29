@@ -1,5 +1,5 @@
 //! Build rail (left tool column): tool slots, hover/selection chrome, slot anchors for the picker and
-//! line-tool sheets, and the petroleum industry tab.
+//! line-tool sheets.
 
 use bevy::prelude::*;
 use crate::gui::DeprecatedInteraction;
@@ -8,10 +8,6 @@ use crate::construction::{BuildStripState, ToolContext};
 use crate::gui::ui_gates::in_simulation_or_editor;
 use crate::gui::UiPalette;
 use crate::gui::style::UiSpacing;
-use super::panel_state::HudPanelState;
-use super::icon_atlas::{IconAtlasManifest, IconAtlasUi, IconId};
-
-use super::context_tray::{ContextTrayState};
 
 pub struct BuildRailPlugin;
 
@@ -22,7 +18,6 @@ impl Plugin for BuildRailPlugin {
             (
                 build_rail_tool_click_system,
                 sync_build_rail_from_strip_system,
-                sync_petroleum_panel_tab_system,
             )
                 .run_if(in_simulation_or_editor),
         );
@@ -30,13 +25,13 @@ impl Plugin for BuildRailPlugin {
 }
 
 /// UI-4 — wide enough for "Defense" / "Industry" at [`UiSpacing::TYPE_SMALL`] without clip.
-pub const BUILD_RAIL_W_PX: f32 = 72.0;
+pub const BUILD_RAIL_W_PX: f32 = 96.0;
 
 /// Build rail container + slot geometry (must match `in_game_hud` spawn).
 pub const BUILD_RAIL_CONTAINER_PAD_PX: f32 = UiSpacing::SPACE_XS;
 
 /// Hit target height (HUD-A-001) — token-aligned.
-pub const BUILD_RAIL_SLOT_MIN_H_PX: f32 = 44.0;
+pub const BUILD_RAIL_SLOT_MIN_H_PX: f32 = 52.0;
 
 pub const BUILD_RAIL_SLOT_PAD_Y_PX: f32 = UiSpacing::SPACE_XS;
 
@@ -97,16 +92,6 @@ pub struct BuildRailRoot;
 
 #[derive(Component, Clone, Copy)]
 pub struct BuildRailToolSlot(pub ToolContext);
-
-/// Petroleum industry panel tab (Phase 4.2 — `IconId::P5Br` + label).
-#[derive(Component)]
-pub struct PetroleumPanelTabRoot;
-
-#[derive(Component)]
-pub struct PetroleumPanelTabIcon;
-
-#[derive(Component)]
-pub struct PetroleumPanelTabLabel;
 
 #[derive(Component)]
 pub struct BuildRailToolLabel;
@@ -247,55 +232,6 @@ fn sync_build_rail_from_strip_system(
     }
 }
 
-/// P4-P5-01: petroleum panel tab visible when Industry build context + expanded tray.
-#[must_use]
-pub fn petroleum_panel_tab_visible(strip: &BuildStripState, tray: &ContextTrayState) -> bool {
-    strip.active == ToolContext::Industry && tray.panel_state != HudPanelState::Collapsed
-}
-
-/// P4-P5-01: petroleum panel tab icon when Industry build context is active.
-fn sync_petroleum_panel_tab_system(
-    strip: Res<BuildStripState>,
-    tray: Res<ContextTrayState>,
-    palette: Res<UiPalette>,
-    atlas_ui: Option<Res<IconAtlasUi>>,
-    manifests: Res<Assets<IconAtlasManifest>>,
-    mut roots: Query<
-        (&DeprecatedInteraction, &mut Visibility, &mut Node),
-        With<PetroleumPanelTabRoot>,
-    >,
-    mut icons: Query<
-        &mut bevy::ui::widget::ImageNode,
-        (With<PetroleumPanelTabIcon>, Without<PetroleumPanelTabRoot>),
-    >,
-) {
-    let show = petroleum_panel_tab_visible(&strip, &tray);
-    let mut icon_tint = palette.bevy_primary_text();
-    for (interaction, mut vis, mut node) in &mut roots {
-        if show {
-            *vis = Visibility::Visible;
-            node.display = Display::Flex;
-        } else {
-            *vis = Visibility::Hidden;
-            node.display = Display::None;
-        }
-        if show {
-            icon_tint = build_rail_icon_tint(&palette, interaction, false);
-        }
-    }
-    if !show {
-        return;
-    }
-    let Some(atlas) = atlas_ui.as_ref() else {
-        return;
-    };
-    if let Ok(mut icon) = icons.single_mut() {
-        if let Some(node) = atlas.image_node_for_id(&manifests, IconId::P5Br) {
-            *icon = node.with_color(icon_tint);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -318,24 +254,4 @@ mod tests {
             assert!((pair[1] - pair[0] - build_rail_slot_step_px()).abs() < 1e-3, "{ys:?}");
         }
     }
-
-    #[test]
-    fn p4_p5_01_petroleum_panel_tab_visible_when_industry_and_tray_open() {
-        let strip = BuildStripState {
-            active: ToolContext::Industry,
-            ..Default::default()
-        };
-        let mut tray = ContextTrayState::default();
-        tray.panel_state = HudPanelState::Expanded;
-        assert!(petroleum_panel_tab_visible(&strip, &tray));
-        tray.panel_state = HudPanelState::Collapsed;
-        assert!(!petroleum_panel_tab_visible(&strip, &tray));
-        let strip_roads = BuildStripState {
-            active: ToolContext::Roads,
-            ..Default::default()
-        };
-        tray.panel_state = HudPanelState::Expanded;
-        assert!(!petroleum_panel_tab_visible(&strip_roads, &tray));
-    }
-
 }

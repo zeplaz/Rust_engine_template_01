@@ -69,8 +69,8 @@ pub fn power_chip_view(
     let share = (demand > f32::EPSILON).then(|| (served / demand).clamp(0.0, 1.0));
     let alarm = trip.is_some() || offline > 0 || share.is_some_and(|s| s < 0.9);
     let chip = match share {
-        Some(s) => format!("PWR {:>3.0}%{}", s * 100.0, if alarm { " !" } else { "  " }),
-        None => "PWR   —   ".to_owned(),
+        Some(s) => format!("Power {:>3.0}%{}", s * 100.0, if alarm { " !" } else { "" }),
+        None => "Power —".to_owned(),
     };
     let mut detail = Vec::new();
     if let Some(msg) = trip {
@@ -133,17 +133,17 @@ pub fn sync_power_chip_system(
 #[must_use]
 pub fn weather_chip_view(read: Option<&WeatherPlayerReadFrame>) -> (String, Vec<String>) {
     let Some(r) = read.filter(|r| r.ready) else {
-        return ("WX   —     ".to_owned(), vec!["Weather field not ready".to_owned()]);
+        return ("Weather —".to_owned(), vec!["Weather field not ready".to_owned()]);
     };
     let s = &r.display;
     let chip = if s.snow {
-        "WX snow".to_owned()
+        "Weather snow".to_owned()
     } else if s.rain_mm_h > 0.05 {
-        format!("WX rain {:.0}", s.rain_mm_h)
+        format!("Weather rain {:.0} mm/h", s.rain_mm_h)
     } else if s.fog > 0.25 {
-        "WX fog".to_owned()
+        "Weather fog".to_owned()
     } else {
-        format!("WX {:.0} m/s", s.wind_mps.length())
+        format!("Weather {:.0} m/s", s.wind_mps.length())
     };
     let detail = vec![
         format_tactical_wx_line(s),
@@ -265,14 +265,11 @@ mod tests {
         let short = power_chip_view(Some(&book(100.0, 62.0)), 1.0, 1.0, 0, None);
         let trip = power_chip_view(Some(&book(100.0, 100.0)), 1.0, 1.0, 0, Some("xfmr 12 tripped"));
         let none = power_chip_view(None, 1.0, 1.0, 0, None);
-        assert_eq!(ok.chip, "PWR 100%  ");
+        assert_eq!(ok.chip, "Power 100%");
         assert!(!ok.alarm);
-        assert_eq!(short.chip, "PWR  62% !");
+        assert_eq!(short.chip, "Power  62% !");
         assert!(short.alarm && trip.alarm);
-        // The strip never changes width with the value.
-        for v in [&ok, &short, &trip, &none] {
-            assert_eq!(v.chip.chars().count(), ok.chip.chars().count(), "{:?}", v.chip);
-        }
+        assert!(none.chip.starts_with("Power"));
         assert!(trip.detail[0].contains("xfmr 12 tripped"), "trip leads the card: {:?}", trip.detail);
         assert!(short.detail.iter().any(|l| l.contains("62 of 100 MW")));
     }
@@ -283,11 +280,23 @@ mod tests {
         read.display.wind_mps = Vec2::new(6.0, 0.0);
         read.display.visibility_m = 9000.0;
         let (chip, detail) = weather_chip_view(Some(&read));
-        assert_eq!(chip.trim_end(), "WX 6 m/s");
-        assert_eq!(chip.chars().count(), 11);
+        assert_eq!(chip.trim_end(), "Weather 6 m/s");
+        assert!(chip.starts_with("Weather"));
         assert!(detail[0].contains("vis 9.0 km"), "{detail:?}");
         read.display.rain_mm_h = 4.0;
-        assert_eq!(weather_chip_view(Some(&read)).0.trim_end(), "WX rain 4");
+        assert_eq!(weather_chip_view(Some(&read)).0.trim_end(), "Weather rain 4 mm/h");
+        read.display.rain_mm_h = 120.0;
+        let long = weather_chip_view(Some(&read)).0;
+        assert!(long.contains("120 mm/h"), "{long}");
+        read.display.snow = true;
+        assert_eq!(weather_chip_view(Some(&read)).0.trim_end(), "Weather snow");
+        read.display.snow = false;
+        read.display.rain_mm_h = 0.0;
+        read.display.fog = 0.4;
+        assert_eq!(weather_chip_view(Some(&read)).0.trim_end(), "Weather fog");
+        let (missing, detail) = weather_chip_view(None);
+        assert_eq!(missing, "Weather —");
+        assert_eq!(detail, vec!["Weather field not ready".to_string()]);
     }
 
     #[test]

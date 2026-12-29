@@ -89,6 +89,7 @@ pub fn sync_simulation_map_pointer_gate_system(
     minimap: Res<MinimapShellState>,
     context_tray: Res<ContextTrayState>,
     base: Option<Res<State<BaseState>>>,
+    ui_scale: Res<bevy::ui::UiScale>,
     mut gate: ResMut<SimulationMapPointerGate>,
 ) {
     let Ok(w) = window.single() else {
@@ -110,13 +111,22 @@ pub fn sync_simulation_map_pointer_gate_system(
     let window_logical = Vec2::new(w.width(), w.height());
     gate.cursor = cursor;
     gate.window_logical = window_logical;
+    // Chrome rects are laid out in UI pixels; Bevy then multiplies them by UiScale.
+    let (layout_cursor, layout_window) = layout_pointer(cursor, window_logical, ui_scale.0);
     gate.chrome_blocks = simulation_chrome_blocks_map_pointer(
-        cursor,
-        window_logical,
+        layout_cursor,
+        layout_window,
         left_stack.as_ref(),
         minimap.as_ref(),
         context_tray.as_ref(),
     );
+    if !gate.chrome_blocks && minimap.visible {
+        if let Some(rect) = minimap.last_window_rect {
+            if rect_contains(rect, layout_cursor) {
+                gate.chrome_blocks = true;
+            }
+        }
+    }
     gate.chrome_blocks_pre_egui = gate.chrome_blocks;
     // Play clears the editor's last egui capture. Editor keeps it so tools can
     // see the previous finalize pass without calling `ctx_mut` themselves.
@@ -245,21 +255,28 @@ pub fn resolve_map_world_pick_system(
 /// (editor dock / toolbox / map-editor shell / road popup, floating dev panels, F1 / F3 and
 /// logistics panels). Presence alone never blocks (R-H4).
 type PointerBlockingPanelRoots = Or<(
-    With<crate::gui::splash::LoadingCover>,
-    With<crate::construction::BuildToolboxBevyRoot>,
-    With<crate::gui::editor::map_editor::MapEditorBevyShell>,
-    With<crate::construction::RoadToolPopupBevyRoot>,
-    With<crate::gui::ai_explainability_ui::AiExplainabilityBevyRoot>,
-    With<crate::gui::options_keybindings_ui::KeybindingsBevyRoot>,
-    With<crate::gui::logistics_orders_panel::LogisticsOrdersBevyRoot>,
-    With<crate::gui::world_presentation_mode::WorldPresentationToggleRoot>,
-    With<crate::gui::front_controls::FrontSelectionPanelRoot>,
-    With<crate::gui::hud::sim_build_picker_panel::SimBuildPickerPanelRoot>,
-    With<crate::gui::hud::sim_road_power_sheets_bevy::SimRoadSheetRoot>,
-    With<crate::gui::hud::sim_road_power_sheets_bevy::SimPowerSheetRoot>,
-    With<crate::gui::hud::growth_approve_panel::GrowthApprovePanelRoot>,
-    // Any movable panel or card (site card, …) keeps clicks and drags off the map under it.
-    With<crate::gui::hud::panel_drag::HudPanelDrag>,
+    Or<(
+        With<crate::gui::in_game_hud::OperationsStripRoot>,
+        With<crate::gui::hud::context_tray::ContextTrayRoot>,
+        With<crate::gui::hud::plot_editor::PlotEditorRoot>,
+        With<crate::gui::splash::LoadingCover>,
+        With<crate::construction::BuildToolboxBevyRoot>,
+        With<crate::gui::editor::map_editor::MapEditorBevyShell>,
+        With<crate::construction::RoadToolPopupBevyRoot>,
+        With<crate::gui::ai_explainability_ui::AiExplainabilityBevyRoot>,
+    )>,
+    Or<(
+        With<crate::gui::options_keybindings_ui::KeybindingsBevyRoot>,
+        With<crate::gui::logistics_orders_panel::LogisticsOrdersBevyRoot>,
+        With<crate::gui::world_presentation_mode::WorldPresentationToggleRoot>,
+        With<crate::gui::front_controls::FrontSelectionPanelRoot>,
+        With<crate::gui::hud::sim_build_picker_panel::SimBuildPickerPanelRoot>,
+        With<crate::gui::hud::sim_road_power_sheets_bevy::SimRoadSheetRoot>,
+        With<crate::gui::hud::sim_road_power_sheets_bevy::SimPowerSheetRoot>,
+        With<crate::gui::hud::growth_approve_panel::GrowthApprovePanelRoot>,
+        // Any movable panel or card (site card, …) keeps clicks and drags off the map under it.
+        With<crate::gui::hud::panel_drag::HudPanelDrag>,
+    )>,
 )>;
 
 /// True when `physical_cursor` (window physical px — the space `ComputedNode` /
@@ -374,7 +391,13 @@ fn rect_contains(rect: bevy::prelude::Rect, cursor: Vec2) -> bool {
     rect.contains(bevy::prelude::Vec2::new(cursor.x, cursor.y))
 }
 
-/// Bottom context tray height when visible (logical px).
+/// Window cursor and size converted into the UI layout space that chrome constants use.
+#[must_use]
+pub fn layout_pointer(cursor: Vec2, window_logical: Vec2, ui_scale: f32) -> (Vec2, Vec2) {
+    let scale = ui_scale.max(1e-3);
+    (cursor / scale, window_logical / scale)
+}
+
 /// Tab strip is always shown in play; Collapsed only drops the body.
 #[must_use]
 pub fn context_tray_chrome_height(tray: &ContextTrayState) -> f32 {
@@ -454,6 +477,32 @@ mod tests {
         assert!(simulation_chrome_blocks_map_pointer(
             cursor,
             Vec2::new(1280.0, 720.0),
+            &left,
+            &minimap,
+            &tray,
+        ));
+    }
+
+    #[test]
+    fn chrome_hit_test_uses_ui_layout_space() {
+        let left = CommandLeftStackState { collapsed: true };
+        let minimap = MinimapShellState::default();
+        let tray = ContextTrayState::default();
+        let window = Vec2::new(1280.0, 720.0);
+        // At 150% text a visual click on the tray sits above the unscaled bottom band.
+        let scale = 1.5;
+        let visual_tray = Vec2::new(640.0, 685.0);
+        assert!(!simulation_chrome_blocks_map_pointer(
+            visual_tray,
+            window,
+            &left,
+            &minimap,
+            &tray,
+        ));
+        let (layout_cursor, layout_window) = layout_pointer(visual_tray, window, scale);
+        assert!(simulation_chrome_blocks_map_pointer(
+            layout_cursor,
+            layout_window,
             &left,
             &minimap,
             &tray,

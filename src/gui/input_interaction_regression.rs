@@ -442,6 +442,53 @@ fn play_ui_flow_place_building_keyboard() {
     assert_eq!(h.commits(), 1, "lock, then Enter commits the ghost");
 }
 
+/// Lock a factory ghost, then cancel it on the real Esc or right-click path.
+fn locked_factory_with_cancel() -> InteractionHarness {
+    let mut h = InteractionHarness::building_placement();
+    h.app
+        .init_resource::<crate::construction::ActiveToolSession>()
+        .init_resource::<crate::construction::BuildEscCancelLatch>()
+        .init_resource::<crate::construction::ActiveRoadPlacement>()
+        .init_resource::<crate::construction::ActivePowerLinePlacement>()
+        .init_resource::<crate::construction::ActiveRailPlacement>()
+        .init_resource::<crate::construction::ActiveZonePaint>()
+        .init_resource::<crate::construction::StagedPlacementBook>();
+    h.add_update(crate::construction::build_escape_cancel_system.into_configs());
+    h.add_update(crate::construction::build_cancel_ghost_system.into_configs());
+    h.arm_factory();
+    h.set_cursor(h.screen_for_world(Vec2::new(100.5, 200.5)));
+    h.step();
+    h.click(MouseButton::Left);
+    assert_eq!(h.commits(), 0, "first click locks the ghost and does not commit");
+    assert_eq!(h.res::<BuildGhostState>().placement_mode, BuildPlacementMode::Adjust);
+    h
+}
+
+#[test]
+fn play_ui_flow_place_building_escape_cancels_the_lock() {
+    let mut h = locked_factory_with_cancel();
+    h.press_key(KeyCode::Escape);
+    h.step();
+    within("place building escape cancel", 2, 2);
+    assert_eq!(h.commits(), 0);
+    assert_eq!(h.res::<BuildGhostState>().placement_mode, BuildPlacementMode::Place);
+    assert_ne!(h.res::<ActiveBuildTool>().tool, BuildTool::None, "first Esc unlocks the ghost and keeps the tool");
+    // Preview follows the cursor again, so the ghost is no longer locked in place.
+    let unlocked = h.res::<BuildGhostState>().origin;
+    h.set_cursor(h.screen_for_world(Vec2::new(140.5, 240.5)));
+    h.step();
+    assert_ne!(h.res::<BuildGhostState>().origin, unlocked);
+}
+
+#[test]
+fn play_ui_flow_place_building_right_click_cancels_the_lock() {
+    let mut h = locked_factory_with_cancel();
+    h.click(MouseButton::Right);
+    within("place building right-click cancel", 2, 2);
+    assert_eq!(h.commits(), 0);
+    assert_eq!(h.res::<BuildGhostState>().placement_mode, BuildPlacementMode::Place);
+}
+
 #[test]
 fn play_ui_flow_draw_and_confirm_road() {
     let mut h = InteractionHarness::new();
@@ -567,4 +614,284 @@ fn play_ui_flow_machine_keyboard_cancel() {
     let _ = h.app.world_mut().run_system_once(machine_send_pick_system);
     within("machine cancel with no pick", 1, 4);
     assert!(h.res::<MachineCardUi>().picking.is_none());
+}
+
+/// Two built sites, stock for one bill. The second refit waits with a named shortage,
+/// Backspace removes that waiting entry, and the original site stays as it was.
+#[test]
+fn play_ui_flow_two_refits_stock_for_one() {
+    use crate::construction::building_definitions::{VariantPin, VariantRevision};
+    use crate::construction::{
+        default_buildings_dir, execute_site_upgrade_requests_system, load_building_definitions_from_dir,
+        parametric_placement_snapshot, supply_site_upgrade_works_system, BuildingDefinitionRegistry,
+        BuildingFamily, FootprintMatrix, SiteRepairBook, SiteUpgradeBook, SiteUpgradeKind,
+        SiteUpgradeQueue, SiteUpgradeRequest,
+    };
+    use crate::economy::activation::{BuildingDefinitionRef, IndustrialFacilityActivated};
+    use crate::economy::logistics::orders::{
+        LogisticsOrdersSnapshot, LogisticsOrdersSnapshotRes, OwnerId, SiteId, SiteRole, SiteRow, StockRow,
+    };
+    use crate::gui::hud::panel_drag::HudCardPlacements;
+    use crate::gui::hud::repair_window::{
+        repair_window_escape_system, sync_repair_window_system, RepairWindow,
+    };
+    use crate::gui::style::{CmdUiMonoFont, UiPalette};
+    use crate::strategic::{
+        BuildSiteTile, ConstructionSite, FootprintTiles, LayerType, PlannedSite,
+        SiteConstructionPhase, SiteFootprint, SiteId as StrategicSiteId, SitePackagePin,
+    };
+    use crate::systems::sim_control::SimStepClock;
+
+    /// Same paid-refit pair the construction queue tests use: revision 1 / profile 1 to
+    /// revision 2 / profile 2. Live Studio packages currently offer no same-cell cross-profile target.
+    fn refit_registry() -> BuildingDefinitionRegistry {
+        let mut registry = load_building_definitions_from_dir(default_buildings_dir());
+        let mut base = registry
+            .by_id
+            .values()
+            .find(|d| d.family == BuildingFamily::Industry)
+            .cloned()
+            .or_else(|| registry.by_id.values().next().cloned())
+            .expect("builtin catalog row");
+        base.family = BuildingFamily::Industry;
+        base.footprint = FootprintMatrix::from_size(2, 2, true);
+        let mut p1 = base.clone();
+        p1.id = "test.refit-p1".into();
+        p1.power_consumption = 40.0;
+        p1.power_generation = 0.0;
+        p1.workers_required = 5;
+        p1.construction_cost = 400;
+        registry.profile_defs.insert(p1.id.clone(), p1);
+        let mut p2 = base;
+        p2.id = "test.refit-p2".into();
+        p2.power_consumption = 60.0;
+        p2.power_generation = 0.0;
+        p2.workers_required = 8;
+        p2.construction_cost = 500;
+        registry.profile_defs.insert(p2.id.clone(), p2);
+        let row = |revision, profile, status: &str| VariantRevision {
+            revision,
+            profile,
+            status: status.into(),
+            reason: None,
+            fix_revision: None,
+        };
+        registry.variant_pins.insert(
+            "test.refit".into(),
+            VariantPin {
+                live_profile_id: "test.refit-p2".into(),
+                live_revision: 2,
+                revisions: vec![row(1, 1, "published"), row(2, 2, "published")],
+                replaced_by: None,
+            },
+        );
+        registry
+    }
+
+    fn spawn_site(
+        app: &mut App,
+        registry: &BuildingDefinitionRegistry,
+        catalog: &str,
+        revision: u32,
+        site_id: u64,
+        origin: BuildSiteTile,
+    ) -> Entity {
+        let def = registry.get(catalog).expect("catalog row").clone();
+        let tiles: Vec<IVec2> = parametric_placement_snapshot(
+            &def.footprint,
+            def.family,
+            origin,
+            0,
+            false,
+            None,
+        )
+        .weights
+        .into_iter()
+        .map(|(tile, _)| tile)
+        .collect();
+        app.world_mut()
+            .spawn((
+                ConstructionSite {
+                    site_id,
+                    owner: Entity::PLACEHOLDER,
+                    archetype: def.site_archetype,
+                    phase: SiteConstructionPhase::Operational,
+                    operational_readiness: 1.0,
+                },
+                SiteFootprint { tiles, layer: LayerType::Surface },
+                BuildingDefinitionRef { catalog_id: catalog.into() },
+                PlannedSite {
+                    site_id: StrategicSiteId(site_id),
+                    origin,
+                    footprint: FootprintTiles { width: def.footprint.width, depth: def.footprint.depth },
+                    archetype: def.site_archetype,
+                    layer: LayerType::Surface,
+                    catalog_id: Some(catalog.into()),
+                    placement: None,
+                },
+                SitePackagePin { package_revision: revision, recall_from: None, recall_reason: None },
+                IndustrialFacilityActivated,
+            ))
+            .id()
+    }
+
+    fn order(app: &mut App, site: Entity, from_revision: u32, to_revision: u32, to_catalog: &str) {
+        app.world_mut().resource_mut::<SiteUpgradeQueue>().requests.push(SiteUpgradeRequest {
+            site,
+            owner_slot: 0,
+            kind: SiteUpgradeKind::Refit { from_revision, to_revision },
+            to_catalog: Some(to_catalog.into()),
+        });
+    }
+
+    fn stocked(bill: &[(String, u32)]) -> LogisticsOrdersSnapshotRes {
+        LogisticsOrdersSnapshotRes(LogisticsOrdersSnapshot {
+            sites: vec![SiteRow {
+                id: SiteId(1),
+                name: "depot".into(),
+                owner: OwnerId::PLAYER,
+                role: SiteRole::Depot,
+                world_xz: [0.0, 0.0],
+                tile: [0, 0],
+                stock: bill
+                    .iter()
+                    .map(|(cargo, on_hand)| StockRow {
+                        cargo: cargo.clone(),
+                        unit: "t",
+                        on_hand: *on_hand,
+                        reserved_out: 0,
+                        inbound: 0,
+                    })
+                    .collect(),
+                priority: 8,
+            }],
+            ..Default::default()
+        })
+    }
+
+    fn hauled_bill(book: &SiteUpgradeBook, site: Entity) -> Vec<(String, u32)> {
+        let bill = book
+            .waiting_for(site)
+            .map(|w| w.bill.as_slice())
+            .or_else(|| book.for_site(site).map(|w| w.bill.as_slice()))
+            .expect("refit bill");
+        bill.iter()
+            .filter(|m| m.needed > 0.0 && m.cargo != "Labour")
+            .map(|m| (m.cargo.clone(), m.needed.ceil() as u32))
+            .collect()
+    }
+
+    fn window_text(app: &mut App) -> String {
+        let mut q = app.world_mut().query::<&Text>();
+        q.iter(app.world()).map(|t| t.0.as_str()).collect::<Vec<_>>().join("\n")
+    }
+
+    let registry = refit_registry();
+    let (catalog, from_revision, to_catalog, to_revision) =
+        ("test.refit-p1", 1, "test.refit-p2", 2);
+
+    let mut probe = InteractionHarness::new();
+    probe
+        .app
+        .init_resource::<SiteUpgradeBook>()
+        .init_resource::<SiteUpgradeQueue>()
+        .insert_resource(refit_registry())
+        .insert_resource(SimStepClock::default())
+        .insert_resource(LogisticsOrdersSnapshotRes(LogisticsOrdersSnapshot::default()))
+        .add_systems(Update, execute_site_upgrade_requests_system);
+    let probe_site = spawn_site(
+        &mut probe.app,
+        &registry,
+        &catalog,
+        from_revision,
+        1,
+        BuildSiteTile { x: 0, z: 0 },
+    );
+    order(&mut probe.app, probe_site, from_revision, to_revision, &to_catalog);
+    probe.step();
+    let bill = hauled_bill(probe.res::<SiteUpgradeBook>(), probe_site);
+    assert!(!bill.is_empty(), "refit bill needs hauled cargo");
+
+    let mut h = InteractionHarness::new();
+    h.app
+        .init_resource::<SiteUpgradeBook>()
+        .init_resource::<SiteUpgradeQueue>()
+        .init_resource::<SiteRepairBook>()
+        .init_resource::<RepairWindow>()
+        .init_resource::<HudCardPlacements>()
+        .insert_resource(refit_registry())
+        .insert_resource({
+            let mut clock = SimStepClock::default();
+            clock.due = 1;
+            clock
+        })
+        .insert_resource(stocked(&bill))
+        .insert_resource(UiPalette::default())
+        .insert_resource(CmdUiMonoFont(Handle::default()))
+        .add_message::<crate::economy::logistics::orders::LogisticsOrderRequest>()
+        .add_systems(
+            Update,
+            (
+                execute_site_upgrade_requests_system,
+                supply_site_upgrade_works_system.after(execute_site_upgrade_requests_system),
+                repair_window_escape_system,
+                sync_repair_window_system,
+            ),
+        );
+    let first = spawn_site(&mut h.app, &registry, &catalog, from_revision, 1, BuildSiteTile { x: 0, z: 0 });
+    let second = spawn_site(&mut h.app, &registry, &catalog, from_revision, 2, BuildSiteTile { x: 24, z: 24 });
+    let before_tiles = h.app.world().get::<SiteFootprint>(second).unwrap().tiles.clone();
+    let before_origin = h.app.world().get::<PlannedSite>(second).unwrap().origin;
+    let before_turns = h.app.world().get::<PlannedSite>(second).unwrap().rotation_quarter_turns();
+
+    order(&mut h.app, first, from_revision, to_revision, &to_catalog);
+    h.step();
+    assert!(
+        h.res::<SiteUpgradeBook>().for_site(first).is_some(),
+        "stock for one bill starts the first refit: {:?}",
+        h.res::<SiteUpgradeBook>().last_refusal
+    );
+
+    order(&mut h.app, second, from_revision, to_revision, &to_catalog);
+    h.step();
+    let wait = h
+        .res::<SiteUpgradeBook>()
+        .waiting_for(second)
+        .cloned()
+        .unwrap_or_else(|| {
+            panic!(
+                "second refit should wait with stock for one; works={} waiting={} refusal={:?}",
+                h.res::<SiteUpgradeBook>().works.len(),
+                h.res::<SiteUpgradeBook>().waiting.len(),
+                h.res::<SiteUpgradeBook>().last_refusal
+            )
+        });
+    assert!(
+        wait.shortage.contains("waiting for"),
+        "waiting entry names the shortage: {}",
+        wait.shortage
+    );
+    assert!(h.res::<SiteUpgradeBook>().for_site(second).is_none(), "waiting refit opens no works row");
+
+    h.app.world_mut().resource_mut::<RepairWindow>().0 = Some(second);
+    h.step();
+    let listed = window_text(&mut h.app);
+    assert!(
+        listed.contains("Waiting") && listed.contains(&wait.shortage) && listed.contains("Remove refit"),
+        "repair window lists the waiting refit and its reason: {listed}"
+    );
+
+    h.press_key(KeyCode::Backspace);
+    h.step();
+    h.step();
+    within("remove waiting refit by keyboard", 1, 1);
+    let book = h.res::<SiteUpgradeBook>();
+    assert!(book.waiting_for(second).is_none() && book.for_site(second).is_none());
+    assert!(book.for_site(first).is_some(), "first refit stays under way");
+    assert_eq!(h.app.world().get::<BuildingDefinitionRef>(second).unwrap().catalog_id, catalog);
+    assert_eq!(h.app.world().get::<SitePackagePin>(second).unwrap().package_revision, from_revision);
+    assert_eq!(h.app.world().get::<SiteFootprint>(second).unwrap().tiles, before_tiles);
+    assert_eq!(h.app.world().get::<PlannedSite>(second).unwrap().origin, before_origin);
+    assert_eq!(h.app.world().get::<PlannedSite>(second).unwrap().rotation_quarter_turns(), before_turns);
+    assert_eq!(wait.bill.iter().map(|m| m.delivered).sum::<f32>(), 0.0, "removed wait costs nothing");
 }

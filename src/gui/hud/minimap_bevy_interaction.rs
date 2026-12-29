@@ -57,8 +57,8 @@ pub fn bevy_minimap_gpu_active(shell: &MinimapShellState) -> bool {
 }
 
 #[inline]
-fn cursor_logical(window: &Window) -> Option<Vec2> {
-    crate::gui::minimap_cursor_logical(window)
+fn cursor_logical(window: &Window, ui_scale: f32) -> Option<Vec2> {
+    crate::gui::minimap_cursor_layout(window, ui_scale)
 }
 
 #[inline]
@@ -169,6 +169,7 @@ pub fn minimap_bevy_active_input_system(
     shell: Res<MinimapShellState>,
     mut active: ResMut<ActiveMapViewInput>,
     window: Query<&Window, With<PrimaryWindow>>,
+    ui_scale: Res<bevy::ui::UiScale>,
 ) {
     if !matches!(base.get(), BaseState::Simulation) || !bevy_minimap_gpu_active(&shell) {
         return;
@@ -176,7 +177,7 @@ pub fn minimap_bevy_active_input_system(
     let Ok(window) = window.single() else {
         return;
     };
-    let Some(cursor) = cursor_logical(window) else {
+    let Some(cursor) = cursor_logical(window, ui_scale.0) else {
         return;
     };
     if cursor_in_minimap_chrome(cursor, &shell) {
@@ -196,6 +197,7 @@ pub fn minimap_bevy_pointer_system(
     mouse: Res<ButtonInput<MouseButton>>,
     params: Res<WorldGenParams>,
     window: Query<&Window, With<PrimaryWindow>>,
+    ui_scale: Res<bevy::ui::UiScale>,
 ) {
     // Title-bar drag also works while minimized (title bar only); map + resize need the body.
     if !matches!(base.get(), BaseState::Simulation) || !shell.visible {
@@ -205,7 +207,7 @@ pub fn minimap_bevy_pointer_system(
     let Ok(window) = window.single() else {
         return;
     };
-    let Some(cursor) = cursor_logical(window) else {
+    let Some(cursor) = cursor_logical(window, ui_scale.0) else {
         *pointer = MinimapBevyPointerState { last_click_at: pointer.last_click_at, ..default() };
         return;
     };
@@ -293,7 +295,7 @@ pub fn minimap_bevy_pointer_system(
         let delta = cursor - pointer.last_cursor;
         pointer.last_cursor = cursor;
         if delta.length_squared() > 0.0 {
-            let win_size = crate::gui::minimap_window_logical_size(window);
+            let win_size = crate::gui::minimap_window_logical_size(window) / ui_scale.0.max(1e-3);
             shell.ensure_panel_screen_origin(win_size.x, win_size.y);
             if let Some(origin) = shell.panel_screen_origin.as_mut() {
                 origin.x += delta.x;
@@ -356,6 +358,7 @@ pub fn minimap_bevy_scroll_zoom_system(
     mut map_views: ResMut<MapViewInstances>,
     mut scroll: MessageReader<MouseWheel>,
     window: Query<&Window, With<PrimaryWindow>>,
+    ui_scale: Res<bevy::ui::UiScale>,
 ) {
     if !matches!(base.get(), BaseState::Simulation) || !bevy_minimap_gpu_active(&shell) {
         return;
@@ -363,7 +366,7 @@ pub fn minimap_bevy_scroll_zoom_system(
     let Ok(window) = window.single() else {
         return;
     };
-    let Some(cursor) = cursor_logical(window) else {
+    let Some(cursor) = cursor_logical(window, ui_scale.0) else {
         return;
     };
     if !cursor_in_minimap_chrome(cursor, &shell) {
@@ -516,6 +519,7 @@ pub fn minimap_resize_cursor_system(
     shell: Res<MinimapShellState>,
     pointer: Res<MinimapBevyPointerState>,
     windows: Query<(Entity, &Window), With<PrimaryWindow>>,
+    ui_scale: Res<bevy::ui::UiScale>,
     mut commands: Commands,
     mut we_set: Local<bool>,
 ) {
@@ -523,7 +527,7 @@ pub fn minimap_resize_cursor_system(
     let Ok((entity, window)) = windows.single() else {
         return;
     };
-    let hovered = window.cursor_position().and_then(|c| {
+    let hovered = crate::gui::minimap_cursor_layout(window, ui_scale.0).and_then(|c| {
         if !shell.visible {
             return None;
         }

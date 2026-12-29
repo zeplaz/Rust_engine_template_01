@@ -95,7 +95,7 @@ pub fn apply_simulation_map_presentation_defaults(
     mut presentation: ResMut<crate::gui::MapViewPresentationStates>,
     params: Res<crate::terrain::generation::world_generator_enhanced::WorldGenParams>,
     test_scene: Option<Res<ActiveTestScene>>,
-    _scenario: Option<Res<crate::engine::ActivePlayScenario>>,
+    ui_scale: Res<bevy::ui::UiScale>,
     primary_window: Query<&Window, With<PrimaryWindow>>,
 ) {
     minimap.visible = true;
@@ -137,7 +137,8 @@ pub fn apply_simulation_map_presentation_defaults(
         tray.fire_heat = true;
     }
     if let Ok(window) = primary_window.single() {
-        minimap.bootstrap_simulation_layout_rect(window.width(), window.height());
+        let scale = ui_scale.0.max(1e-3);
+        minimap.bootstrap_simulation_layout_rect(window.width() / scale, window.height() / scale);
     }
 }
 
@@ -274,6 +275,7 @@ pub fn maintain_simulation_minimap_shell(
     base: Res<State<BaseState>>,
     primary_window: Query<&Window, With<PrimaryWindow>>,
     mut minimap: ResMut<MinimapShellState>,
+    ui_scale: Res<bevy::ui::UiScale>,
 ) {
     if !matches!(base.get(), BaseState::Simulation) {
         return;
@@ -285,7 +287,8 @@ pub fn maintain_simulation_minimap_shell(
 
     if let Ok(window) = primary_window.single() {
         if minimap.panel_screen_origin.is_none() || minimap.last_window_rect.is_none() {
-            minimap.bootstrap_simulation_layout_rect(window.width(), window.height());
+            let scale = ui_scale.0.max(1e-3);
+            minimap.bootstrap_simulation_layout_rect(window.width() / scale, window.height() / scale);
         }
     }
     if minimap.panel_screen_origin.is_some() {

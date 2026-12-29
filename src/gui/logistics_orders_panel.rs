@@ -120,6 +120,8 @@ pub struct LogisticsOrdersPanelState {
     pub always_show_routes: bool,
     /// Mirror of `AutoSupplyPolicy::enabled(draft.owner)` (the policy resource is the authority).
     pub auto_supply: bool,
+    /// Player drag offset, kept while the window is closed.
+    pub panel_offset: Vec2,
 }
 
 impl LogisticsOrdersPanelState {
@@ -701,7 +703,7 @@ impl Plugin for LogisticsOrdersPanelPlugin {
                     remember_orders_panel_focus,
                     sync_logistics_orders_bevy_panel,
                     logistics_orders_panel_scroll,
-                    position_orders_panel,
+                    position_orders_panel.after(crate::gui::hud::panel_drag::drag_hud_panels_system),
                     sync_orders_haul_notice,
                     sync_orders_site_picker,
                     restore_orders_panel_focus,
@@ -1493,6 +1495,7 @@ fn spawn_orders_panel(commands: &mut Commands, look: &Look) -> Entity {
     let root = commands
         .spawn((
             LogisticsOrdersBevyRoot,
+            crate::gui::hud::panel_drag::HudPanelDrag::default(),
             Node {
                 position_type: PositionType::Absolute,
                 padding: UiRect::all(Val::Px(10.0)),
@@ -1518,7 +1521,7 @@ fn spawn_orders_panel(commands: &mut Commands, look: &Look) -> Entity {
             flex_shrink: 0.0,
             ..default()
         }).with_children(|bar| {
-            heading(bar, look, "Logistics");
+            heading(bar, look, "Logistics  ·  drag the title bar");
             wrap_row(bar, |actions| {
                 button(actions, look, "New order", PanelAction::Tab(OrdersTab::New), BtnStyle::Act);
                 button(actions, look, "Close", PanelAction::Close, BtnStyle::Act);
@@ -1590,6 +1593,10 @@ fn refresh_orders_panel(
     });
 }
 
+fn orders_panel_placed(left: f32, tray_height: f32, offset: Vec2) -> (f32, f32) {
+    (left + offset.x, (tray_height - offset.y).max(0.0))
+}
+
 fn orders_panel_bounds(window_size: Vec2, tray_height: f32) -> (Vec2, f32) {
     let left = crate::gui::in_game_hud::CONTEXT_TRAY_LEFT_INSET_PX;
     let width = (window_size.x - left - 12.0).clamp(1.0, 660.0);
@@ -1600,13 +1607,33 @@ fn orders_panel_bounds(window_size: Vec2, tray_height: f32) -> (Vec2, f32) {
 fn position_orders_panel(
     windows: Query<&Window, With<PrimaryWindow>>,
     tray: Res<crate::gui::hud::context_tray::ContextTrayState>,
-    mut roots: Query<&mut Node, With<LogisticsOrdersBevyRoot>>,
+    tray_nodes: Query<&ComputedNode, With<crate::gui::hud::context_tray::ContextTrayRoot>>,
+    mut state: ResMut<LogisticsOrdersPanelState>,
+    mut roots: Query<(&mut Node, &mut crate::gui::hud::panel_drag::HudPanelDrag), With<LogisticsOrdersBevyRoot>>,
 ) {
     let Ok(window) = windows.single() else { return };
-    let rail = crate::gui::hud::simulation_pointer_gate::context_tray_chrome_height(&tray);
+    let fallback = crate::gui::hud::simulation_pointer_gate::context_tray_chrome_height(&tray);
+    let rail = tray_nodes
+        .single()
+        .ok()
+        .filter(|node| !node.is_empty())
+        .map(|node| node.size().y * node.inverse_scale_factor)
+        .unwrap_or(fallback);
     let (size, left) = orders_panel_bounds(Vec2::new(window.width(), window.height()), rail);
-    let geometry = (Val::Px(left), Val::Px(rail), Val::Px(size.x), Val::Px(size.y));
-    for mut node in &mut roots {
+    for (mut node, mut drag) in &mut roots {
+        if drag.offset == Vec2::ZERO && state.panel_offset != Vec2::ZERO {
+            drag.offset = state.panel_offset;
+        }
+        if state.panel_offset != drag.offset {
+            state.panel_offset = drag.offset;
+        }
+        let (placed_left, placed_bottom) = orders_panel_placed(left, rail, drag.offset);
+        let geometry = (
+            Val::Px(placed_left),
+            Val::Px(placed_bottom),
+            Val::Px(size.x),
+            Val::Px(size.y),
+        );
         if (node.left, node.bottom, node.width, node.max_height) != geometry {
             (node.left, node.bottom, node.width, node.max_height) = geometry;
         }
@@ -2020,6 +2047,14 @@ mod tests {
             assert!(left + panel.x < size.x);
             assert!(size.y - 90.0 - panel.y >= 64.0);
         }
+    }
+
+    #[test]
+    fn dragged_orders_panel_keeps_the_title_bar_on_screen() {
+        let (left, bottom) = orders_panel_placed(104.0, 28.0, Vec2::new(40.0, -12.0));
+        assert_eq!((left, bottom), (144.0, 40.0));
+        let (_, floored) = orders_panel_placed(104.0, 28.0, Vec2::new(0.0, 80.0));
+        assert_eq!(floored, 0.0);
     }
 
     #[test]

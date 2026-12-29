@@ -14,6 +14,7 @@ pub mod hud_chrome;
 pub mod sim_play_bevy_chrome;
 pub mod shell_framework;
 pub mod plant_info_card;
+pub mod plot_editor;
 pub mod site_map_pick;
 pub mod repair_card_section;
 pub mod repair_window;
@@ -91,8 +92,7 @@ pub use minimap_window::{
     MinimapChromeTitleText, MinimapGpuImageNode, MinimapWindowPlugin, MINIMAP_CHROME_STROKE_PAD_PX,
 };
 pub use build_rail::{
-    BuildRailPlugin, BuildRailRoot, BuildRailToolLabel, BuildRailToolSlot, PetroleumPanelTabIcon,
-    PetroleumPanelTabLabel, PetroleumPanelTabRoot, BUILD_RAIL_W_PX,
+    BuildRailPlugin, BuildRailRoot, BuildRailToolLabel, BuildRailToolSlot, BUILD_RAIL_W_PX,
 };
 pub use context_tray::{
     collapse_context_tray_on_escape, ContextTrayBodyLine, ContextTrayBodyRoot, ContextTrayPlugin,
@@ -137,6 +137,7 @@ impl bevy::prelude::Plugin for SimHudPlugin {
             sim_play_bevy_chrome::SimPlayChromePlugin,
             plant_focus_card::PlantFocusCardPlugin,
         ))
+        .add_plugins(plot_editor::PlotEditorPlugin)
         // Nested: Bevy Plugin tuple cap is 15.
         .add_plugins((
             AirDefenseHudPlugin,

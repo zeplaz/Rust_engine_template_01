@@ -33,17 +33,27 @@ pub fn pick_construction_site_at_tile(
         .map(|(e, _)| *e)
 }
 
+/// Front-lane gates that decide whether a map click may change site focus.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct SitePickHold<'w> {
+    tool: Option<Res<'w, ActiveBuildTool>>,
+    selected: Res<'w, SelectedFormation>,
+    filter: Option<Res<'w, crate::gui::selection_filter::SelectionFilter>>,
+}
+
 /// Idle LMB on a site footprint → logistics/plant focus card.
 pub fn map_pick_site_focus_system(
     buttons: Res<ButtonInput<MouseButton>>,
     cursor: Res<FrontMapCursor>,
-    tool: Option<Res<ActiveBuildTool>>,
-    selected: Res<SelectedFormation>,
+    hold: SitePickHold,
     sites: Query<(Entity, &SiteFootprint), With<ConstructionSite>>,
     mut focus: ResMut<HudLogisticsFocus>,
     gate: Option<Res<crate::gui::hud::simulation_pointer_gate::SimulationMapPointerGate>>,
-    filter: Option<Res<crate::gui::selection_filter::SelectionFilter>>,
+    editor: Option<Res<crate::gui::hud::plot_editor::PlotEditorState>>,
 ) {
+    if editor.as_ref().is_some_and(|editor| editor.holds_map_pick()) {
+        return;
+    }
     if !buttons.just_released(MouseButton::Left) {
         return;
     }
@@ -53,11 +63,11 @@ pub fn map_pick_site_focus_system(
     if simulation_tool_pointer(gate.as_deref()) != SimulationToolPointer::Free {
         return;
     }
-    if build_tool_blocks_front_orders(tool.as_deref()) {
+    if build_tool_blocks_front_orders(hold.tool.as_deref()) {
         return;
     }
     // Formation click already handled selection; leave focus alone if a unit is selected.
-    if !selected.0.is_empty() {
+    if !hold.selected.0.is_empty() {
         return;
     }
     let Some(xy) = cursor.xy else {
@@ -67,7 +77,7 @@ pub fn map_pick_site_focus_system(
     let list: Vec<(Entity, &SiteFootprint)> = sites.iter().collect();
     // Hit → focus that site (any faction) when the selection filter takes buildings.
     // Miss (or buildings filtered out) → clear so cards dismiss.
-    let takes_buildings = filter.as_deref().is_none_or(|f| f.buildings());
+    let takes_buildings = hold.filter.as_deref().is_none_or(|f| f.buildings());
     focus.tracked_entity = takes_buildings.then(|| pick_construction_site_at_tile(&list, tile)).flatten();
 }
 

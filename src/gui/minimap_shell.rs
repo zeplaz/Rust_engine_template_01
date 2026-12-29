@@ -26,6 +26,15 @@ pub fn minimap_cursor_logical(window: &Window) -> Option<Vec2> {
     window.cursor_position()
 }
 
+/// Cursor in the same `Val::Px` space the minimap chrome is laid out in.
+/// Bevy multiplies those pixels by [`bevy::ui::UiScale`], so a hit test has to undo that scale.
+#[inline]
+#[must_use]
+pub fn minimap_cursor_layout(window: &Window, ui_scale: f32) -> Option<Vec2> {
+    let scale = ui_scale.max(1e-3);
+    window.cursor_position().map(|cursor| cursor / scale)
+}
+
 /// Which border of the minimap window the pointer is on (resize handles). The top edge is the title
 /// bar (drag to move), so it never resizes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

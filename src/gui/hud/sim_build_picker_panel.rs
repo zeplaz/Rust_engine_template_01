@@ -45,9 +45,9 @@ use crate::gui::hud::build_rail::build_rail_slot_anchor_xy;
 use crate::gui::hud::shell_persistence::LibraryPicksR8;
 use crate::gui::hud::power_hud_icon_atlas::{PowerHudDrawnIcon, PowerHudIconId};
 use crate::gui::style::widgets::{
-    panel_bundle, scroll_column_bundle, spawn_button, spawn_header, spawn_list_button, spawn_note,
+    panel_bundle, scroll_column_bundle, spawn_button, spawn_header, spawn_label_row, spawn_list_button, spawn_note,
     spawn_section_header, ui_button_fired, UiButton, UiButtonLabel, UiButtonVariant, UiKit,
-    UiTooltip, FONT_SMALL, GAP, SECTION_GAP,
+    UiTooltip, FONT_BODY, FONT_SMALL, GAP, SECTION_GAP,
 };
 use crate::gui::style::CmdUiMonoFont;
 use crate::gui::UiPalette;
@@ -56,14 +56,17 @@ use crate::gui::UiPalette;
 pub const BUILD_PICKER_ROW_MIN_H_PX: f32 = 40.0;
 const PICKER_ICON_PX: f32 = 20.0;
 const GRID_COLS: usize = 3;
-const CARD_W_PX: f32 = 156.0;
-const CARD_H_PX: f32 = 168.0;
+const CARD_W_PX: f32 = 176.0;
+const CARD_H_PX: f32 = 228.0;
 const THUMB_PX: f32 = 56.0;
 const SUBS_W_PX: f32 = 140.0;
-const DETAIL_W_PX: f32 = 180.0;
+const DETAIL_W_PX: f32 = 228.0;
+const FOOTPRINT_PREVIEW_PX: f32 = 96.0;
 const RECENT_MAX: usize = 5;
 /// Pins the selected card. Not a default binding: P stays the pause key while the window is open.
 const LIB_PIN_KEY: KeyCode = KeyCode::KeyI;
+/// Compare stays inside the open library. It is not a global binding.
+const LIB_COMPARE_KEY: KeyCode = KeyCode::KeyC;
 /// Space kept between the window and the right / bottom screen edges.
 const WINDOW_MARGIN_PX: f32 = 8.0;
 /// Narrowest window that still holds the list, one card column and the detail pane.
@@ -125,6 +128,7 @@ pub enum LibraryControl {
     Style,
     Unit,
     Pin(usize),
+    Compare(usize),
     Activate(usize),
 }
 
@@ -274,6 +278,8 @@ pub struct LibTab {
 #[derive(Clone, Debug, Default)]
 struct CardFacts {
     footprint: (u32, u32),
+    /// Row-major occupancy. Empty means a filled rectangle of `footprint`.
+    footprint_cells: Vec<u8>,
     cost: u32,
     power_draw: f32,
     power_generation: f32,
@@ -323,6 +329,7 @@ fn facts_of(
 ) -> CardFacts {
     let mut facts = CardFacts {
         footprint: (preview.footprint.width, preview.footprint.depth),
+        footprint_cells: preview.footprint.cells.clone(),
         cost: preview.construction_cost,
         power_draw: preview.power_consumption,
         workers: preview.workers_required,
@@ -580,6 +587,8 @@ pub struct SimLibraryView {
     detail: Option<usize>,
     recent: Vec<String>,
     pinned: Vec<String>,
+    /// Second card kept for a side-by-side comparison. At most one.
+    compare: Option<String>,
     request: Option<LibraryControl>,
     shown: bool,
     slot: ToolContext,
@@ -695,6 +704,7 @@ enum LibNav {
     Prev,
     Activate,
     Pin,
+    Compare,
 }
 
 /// Keyboard focus model: tabs, subcategory list, grid. Selection follows focus in the first two.
@@ -744,6 +754,7 @@ fn navigate(view: &mut SimLibraryView, tab: &mut String, model: &LibraryModel, n
             view.request = visible.get(g).map(|i| LibraryControl::Activate(*i));
         }
         (Z::Grid, LibNav::Pin) => view.request = visible.get(g).map(|i| LibraryControl::Pin(*i)),
+        (Z::Grid, LibNav::Compare) => view.request = visible.get(g).map(|i| LibraryControl::Compare(*i)),
         _ => {}
     }
     if view.zone == Z::Grid {
@@ -752,7 +763,7 @@ fn navigate(view: &mut SimLibraryView, tab: &mut String, model: &LibraryModel, n
     }
 }
 
-type ListStamp = (u64, String, LibraryFilter, bool, Vec<String>, Vec<String>);
+type ListStamp = (u64, String, LibraryFilter, bool, Vec<String>, Vec<String>, Option<String>);
 
 /// The model and what was last painted from it.
 #[derive(Resource, Default)]
@@ -762,7 +773,7 @@ pub struct SimBuildPickerCache {
     revision: u64,
     built: Option<ListStamp>,
     visible: Vec<usize>,
-    detail_built: Option<(u64, usize, bool, Option<String>)>,
+    detail_built: Option<(u64, usize, bool, Option<String>, Option<String>)>,
 }
 
 pub fn spawn_sim_build_picker_panel(
@@ -845,7 +856,13 @@ pub fn spawn_sim_build_picker_panel(
                     overflow: Overflow::scroll_y(),
                     ..default()
                 });
-                body.spawn((column(DETAIL_W_PX), LibraryPane::Detail));
+                body.spawn((column(DETAIL_W_PX), LibraryPane::Detail))
+                    .insert(Node {
+                        width: Val::Px(DETAIL_W_PX),
+                        overflow: Overflow::scroll_y(),
+                        min_height: Val::Px(0.0),
+                        ..default()
+                    });
             });
         });
 }
@@ -946,12 +963,98 @@ pub fn refresh_sim_library_model(
     registry: Res<BuildingDefinitionRegistry>,
     library: Res<BuildingLibrary>,
     mut cache: ResMut<SimBuildPickerCache>,
+    mut view: ResMut<SimLibraryView>,
 ) {
     if cache.revision == library.revision {
         return;
     }
     cache.model = library_model(&registry, &library);
     cache.revision = library.revision;
+    clear_missing_compare_key(&mut view, &cache.model);
+}
+
+/// Keep a comparison reference while it is only filtered out. Drop it when the model no longer has that key.
+pub fn clear_missing_compare_key(view: &mut SimLibraryView, model: &LibraryModel) {
+    if view
+        .compare
+        .as_ref()
+        .is_some_and(|key| !model.entries.iter().any(|entry| entry.key == *key))
+    {
+        view.compare = None;
+    }
+}
+
+fn footprint_occupied(facts: &CardFacts, x: u32, y: u32) -> bool {
+    let (width, depth) = facts.footprint;
+    if width == 0 || depth == 0 || x >= width || y >= depth {
+        return false;
+    }
+    if facts.footprint_cells.len() == (width * depth) as usize {
+        facts.footprint_cells[(y * width + x) as usize] != 0
+    } else {
+        true
+    }
+}
+
+fn spawn_footprint_preview(
+    parent: &mut ChildSpawnerCommands<'_>,
+    kit: &UiKit,
+    facts: &CardFacts,
+    caption: &str,
+    max_px: f32,
+) {
+    let (width, depth) = facts.footprint;
+    parent.spawn((
+        Text::new(caption),
+        kit.text_font(FONT_SMALL),
+        TextColor(kit.palette.bevy_primary_text()),
+        Node { width: Val::Percent(100.0), ..default() },
+    ));
+    if width == 0 || depth == 0 {
+        parent.spawn((
+            Text::new("Footprint unavailable"),
+            kit.text_font(FONT_SMALL),
+            TextColor(kit.palette.bevy_text_muted()),
+        ));
+        return;
+    }
+    let cell = (max_px / width.max(depth) as f32).clamp(3.0, 10.0);
+    parent
+        .spawn(Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(1.0),
+            padding: UiRect::all(Val::Px(2.0)),
+            border: UiRect::all(Val::Px(1.0)),
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .insert(BorderColor::all(kit.palette.bevy_border_subtle()))
+        .with_children(|grid| {
+            for y in 0..depth {
+                grid.spawn(Node {
+                    flex_direction: FlexDirection::Row,
+                    column_gap: Val::Px(1.0),
+                    ..default()
+                })
+                .with_children(|row| {
+                    for x in 0..width {
+                        let filled = footprint_occupied(facts, x, y);
+                        row.spawn((
+                            Node {
+                                width: Val::Px(cell),
+                                height: Val::Px(cell),
+                                ..default()
+                            },
+                            BackgroundColor(if filled {
+                                kit.palette.bevy_accent_terminal()
+                            } else {
+                                kit.palette.bevy_hud_panel_fill()
+                            }),
+                        ));
+                    }
+                });
+            }
+        });
 }
 
 fn spawn_card(
@@ -960,31 +1063,10 @@ fn spawn_card(
     idx: usize,
     entry: &LibEntry,
     thumbnail: Option<Handle<Image>>,
+    pinned: bool,
+    comparing: bool,
 ) {
-    let muted = kit.palette.bevy_text_muted();
-    let mut lines = Vec::new();
-    if let Some(why) = &entry.locked {
-        lines.push(format!("Locked. {why}"));
-    }
-    if !entry.caption.is_empty() {
-        lines.push(entry.caption.clone());
-    }
-    if let Some(f) = &entry.facts {
-        lines.push(format!("{}x{} tiles · cost {}", f.footprint.0, f.footprint.1, f.cost));
-        let power = if f.power_generation > 0.0 {
-            format!("makes {:.0} MW", f.power_generation)
-        } else {
-            format!("draws {:.0} MW", f.power_draw)
-        };
-        lines.push(format!("{power} · {} wk", f.workers));
-        if !f.outputs.is_empty() {
-            lines.push(format!("out: {}", f.outputs.join(", ")));
-        }
-        if !f.units.is_empty() {
-            let units: Vec<_> = f.units.iter().map(|(n, c)| format!("{n} x{c}")).collect();
-            lines.push(format!("units: {}", units.join(", ")));
-        }
-    }
+    let text = kit.palette.bevy_primary_text();
     let bill = match &entry.action {
         PickerAction::Menu(m) => m.bill.clone(),
         _ => Vec::new(),
@@ -993,14 +1075,14 @@ fn spawn_card(
     card.insert((
         Node {
             width: Val::Px(CARD_W_PX),
-            height: Val::Px(CARD_H_PX),
-            min_height: Val::Px(BUILD_PICKER_ROW_MIN_H_PX),
+            min_height: Val::Px(CARD_H_PX),
             flex_direction: FlexDirection::Column,
             justify_content: JustifyContent::FlexStart,
             align_items: AlignItems::FlexStart,
             padding: UiRect::all(Val::Px(GAP)),
+            row_gap: Val::Px(GAP),
             border: UiRect::all(Val::Px(1.0)),
-            overflow: Overflow::clip(),
+            overflow: Overflow::visible(),
             ..default()
         },
         Outline::new(Val::Px(2.0), Val::Px(0.0), Color::NONE),
@@ -1009,14 +1091,21 @@ fn spawn_card(
         card.insert(UiTooltip(entry.tip.clone()));
     }
     card.with_children(|b| {
-        // The shortfall goes first so a clipped card still says why it is disabled.
+        if let Some(why) = &entry.locked {
+            b.spawn((
+                UiButtonLabel,
+                Text::new(format!("Locked. {why}")),
+                kit.text_font(FONT_SMALL),
+                TextColor(kit.palette.bevy_accent_hot()),
+            ));
+        }
         if !bill.is_empty() {
             b.spawn((
                 UiButtonLabel,
                 PickerReq(idx),
                 Text::new(affordability(&bill, None).text),
                 kit.text_font(FONT_SMALL),
-                TextColor(muted),
+                TextColor(text),
             ));
         }
         let picture = |size: f32| Node { width: Val::Px(size), height: Val::Px(size), flex_shrink: 0.0, ..default() };
@@ -1025,9 +1114,64 @@ fn spawn_card(
         } else if let Some(icon) = entry.icon {
             b.spawn((picture(PICKER_ICON_PX), PowerHudDrawnIcon(icon), ImageNode::default()));
         }
-        for line in lines {
-            b.spawn((UiButtonLabel, Text::new(line), kit.text_font(FONT_SMALL), TextColor(muted)));
+        if let Some(f) = &entry.facts {
+            spawn_footprint_preview(
+                b,
+                kit,
+                f,
+                &format!("{} × {} tiles", f.footprint.0, f.footprint.1),
+                64.0,
+            );
+            b.spawn((
+                UiButtonLabel,
+                Text::new(format!("Cost {}", f.cost)),
+                kit.text_font(FONT_BODY),
+                TextColor(text),
+            ));
+            let power = if f.power_generation > 0.0 {
+                format!("Makes {:.0} MW · {} workers", f.power_generation, f.workers)
+            } else {
+                format!("Draws {:.0} MW · {} workers", f.power_draw, f.workers)
+            };
+            b.spawn((
+                UiButtonLabel,
+                Text::new(power),
+                kit.text_font(FONT_SMALL),
+                TextColor(text),
+            ));
+        } else if !entry.caption.is_empty() {
+            b.spawn((
+                UiButtonLabel,
+                Text::new(entry.caption.clone()),
+                kit.text_font(FONT_SMALL),
+                TextColor(text),
+            ));
         }
+        b.spawn(Node {
+            width: Val::Percent(100.0),
+            flex_direction: FlexDirection::Row,
+            column_gap: Val::Px(GAP),
+            flex_wrap: FlexWrap::Wrap,
+            ..default()
+        })
+        .with_children(|actions| {
+            spawn_control(
+                actions,
+                kit,
+                if pinned { "Unpin" } else { "Pin" },
+                UiButtonVariant::Normal,
+                pinned,
+                LibraryControl::Pin(idx),
+            );
+            spawn_control(
+                actions,
+                kit,
+                if comparing { "Clear" } else { "Compare" },
+                UiButtonVariant::Normal,
+                comparing,
+                LibraryControl::Compare(idx),
+            );
+        });
     });
 }
 
@@ -1068,6 +1212,7 @@ pub fn rebuild_sim_build_picker_panel_list(
         view.searching,
         view.recent.clone(),
         view.pinned.clone(),
+        view.compare.clone(),
     );
     if cache.built.as_ref() == Some(&stamp) {
         return;
@@ -1145,7 +1290,9 @@ pub fn rebuild_sim_build_picker_panel_list(
                         .and_then(|f| f.thumbnail.clone())
                         .zip(assets.as_deref())
                         .map(|(path, server)| server.load::<Image>(path));
-                    spawn_card(p, &kit, i, entry, thumbnail);
+                    let pinned = view.pinned.iter().any(|k| k == &entry.key);
+                    let comparing = view.compare.as_deref() == Some(entry.key.as_str());
+                    spawn_card(p, &kit, i, entry, thumbnail, pinned, comparing);
                 }
             }
             LibraryPane::Detail => {}
@@ -1183,56 +1330,108 @@ pub fn sync_sim_library_detail(
     let stock = snapshot.as_deref().and_then(|s| player_depot_stock(&s.0));
     let pinned = view.pinned.contains(&entry.key);
     let reason = entry_block(entry, stock.as_ref());
-    let stamp = (cache.revision, idx, pinned, reason.clone());
+    let stamp = (cache.revision, idx, pinned, reason.clone(), view.compare.clone());
     if cache.detail_built.as_ref() == Some(&stamp) {
         return;
     }
-    let mut lines = Vec::new();
-    if !entry.caption.is_empty() {
-        lines.push(entry.caption.clone());
-    }
-    if let Some(f) = &entry.facts {
-        lines.push(format!("Footprint {}x{} tiles", f.footprint.0, f.footprint.1));
-        lines.push(format!("Cost {}", f.cost));
-        lines.push(format!("Power draw {:.0} MW", f.power_draw));
-        if f.power_generation > 0.0 {
-            lines.push(format!("Generates {:.0} MW", f.power_generation));
-        }
-        lines.push(format!("Workers {}", f.workers));
-        if let Some(chain) = &f.chain {
-            lines.push(format!("Supply chain: {chain}"));
-        }
-        if !f.outputs.is_empty() {
-            lines.push(format!("Outputs: {}", f.outputs.join(", ")));
-        }
-        for (name, count) in &f.units {
-            lines.push(format!("Unit: {name} x{count}"));
-        }
-        if let Some(style) = &f.style {
-            lines.push(format!("Style: {style}"));
-        }
-        if !f.research.is_empty() {
-            lines.push(format!("Research: {}", f.research.join(", ")));
-        }
-        if !f.description.is_empty() && f.description != entry.label {
-            lines.push(f.description.clone());
-        }
-    }
     let kit = UiKit::new(&palette, mono.0.clone());
+    let comparing = view.compare.as_deref() == Some(entry.key.as_str());
+    let compare_entry = view.compare.as_ref().and_then(|key| {
+        cache.model.entries.iter().find(|other| other.key == *key && other.key != entry.key)
+    });
     commands.entity(pane).despawn_related::<Children>();
     commands.entity(pane).with_children(|p| {
         spawn_section_header(p, &kit, &entry.label);
         if let Some(reason) = &reason {
             spawn_note(p, &kit, &format!("Unavailable: {reason}"), false, ());
         }
-        for line in &lines {
-            spawn_note(p, &kit, line, true, ());
+        if !entry.caption.is_empty() {
+            spawn_note(p, &kit, &entry.caption, false, ());
         }
-        let pin = if pinned { "Unpin (I)" } else { "Pin (I)" };
+        if let Some(f) = &entry.facts {
+            spawn_footprint_preview(
+                p,
+                &kit,
+                f,
+                &format!("Footprint {} × {} tiles", f.footprint.0, f.footprint.1),
+                FOOTPRINT_PREVIEW_PX,
+            );
+            spawn_label_row(p, &kit, "Cost", &f.cost.to_string(), ());
+            spawn_label_row(p, &kit, "Power draw", &format!("{:.0} MW", f.power_draw), ());
+            if f.power_generation > 0.0 {
+                spawn_label_row(p, &kit, "Makes", &format!("{:.0} MW", f.power_generation), ());
+            }
+            spawn_label_row(p, &kit, "Workers", &f.workers.to_string(), ());
+            if let Some(chain) = &f.chain {
+                spawn_label_row(p, &kit, "Supply", chain, ());
+            }
+            if !f.outputs.is_empty() {
+                spawn_label_row(p, &kit, "Outputs", &f.outputs.join(", "), ());
+            }
+            for (name, count) in &f.units {
+                spawn_label_row(p, &kit, name, &format!("×{count}"), ());
+            }
+            if let Some(style) = &f.style {
+                spawn_label_row(p, &kit, "Style", style, ());
+            }
+            if !f.research.is_empty() {
+                spawn_label_row(p, &kit, "Research", &f.research.join(", "), ());
+            }
+            if let Some(other) = compare_entry {
+                spawn_section_header(p, &kit, &format!("Compare with {}", other.label));
+                if let (Some(a), Some(b)) = (&entry.facts, &other.facts) {
+                    spawn_footprint_preview(
+                        p,
+                        &kit,
+                        b,
+                        &format!("{} · {} × {} tiles", other.label, b.footprint.0, b.footprint.1),
+                        FOOTPRINT_PREVIEW_PX,
+                    );
+                    spawn_label_row(
+                        p,
+                        &kit,
+                        "Footprint",
+                        &format!("{}×{} vs {}×{}", a.footprint.0, a.footprint.1, b.footprint.0, b.footprint.1),
+                        (),
+                    );
+                    spawn_label_row(p, &kit, "Cost", &format!("{} vs {}", a.cost, b.cost), ());
+                    spawn_label_row(
+                        p,
+                        &kit,
+                        "Power",
+                        &format!("{:.0} vs {:.0} MW", a.power_draw, b.power_draw),
+                        (),
+                    );
+                    spawn_label_row(p, &kit, "Workers", &format!("{} vs {}", a.workers, b.workers), ());
+                } else {
+                    spawn_note(p, &kit, "Comparison facts unavailable", false, ());
+                }
+            } else if view.compare.is_some() && compare_entry.is_none() && !comparing {
+                spawn_note(p, &kit, "Comparison reference is no longer in the catalog", false, ());
+            }
+            if !f.description.is_empty() && f.description != entry.label {
+                spawn_note(p, &kit, &f.description, false, ());
+            }
+        }
         if reason.is_none() {
             spawn_control(p, &kit, "Use", UiButtonVariant::Primary, false, LibraryControl::Activate(idx));
         }
-        spawn_control(p, &kit, pin, UiButtonVariant::Normal, pinned, LibraryControl::Pin(idx));
+        spawn_control(
+            p,
+            &kit,
+            if pinned { "Unpin  (I)" } else { "Pin  (I)" },
+            UiButtonVariant::Normal,
+            pinned,
+            LibraryControl::Pin(idx),
+        );
+        spawn_control(
+            p,
+            &kit,
+            if comparing { "Clear compare  (C)" } else { "Compare  (C)" },
+            UiButtonVariant::Normal,
+            comparing,
+            LibraryControl::Compare(idx),
+        );
     });
     cache.detail_built = Some(stamp);
 }
@@ -1431,8 +1630,14 @@ pub fn apply_sim_library_request(
             let values = facts().flat_map(|f| f.units.iter().map(|u| u.0.clone())).collect();
             view.filter.unit = cycle(view.filter.unit.as_ref(), values);
         }
+        LibraryControl::Compare(idx) => {
+            let Some(key) = cache.model.entries.get(idx).map(|e| e.key.clone()) else { return };
+            view.compare = if view.compare.as_deref() == Some(key.as_str()) { None } else { Some(key) };
+            view.detail = Some(idx);
+        }
         LibraryControl::Pin(idx) => {
             let Some(key) = cache.model.entries.get(idx).map(|e| e.key.clone()) else { return };
+            view.detail = Some(idx);
             if let Some(at) = view.pinned.iter().position(|k| *k == key) {
                 view.pinned.remove(at);
             } else {
@@ -1511,6 +1716,7 @@ pub fn sim_library_keyboard(
         (KeyCode::ArrowDown, LibNav::Down),
         (KeyCode::Enter, LibNav::Activate),
         (LIB_PIN_KEY, LibNav::Pin),
+        (LIB_COMPARE_KEY, LibNav::Compare),
     ] {
         if keys.just_pressed(code) {
             keys.reset(code);
@@ -1780,6 +1986,86 @@ mod tests {
         assert!(keys.just_pressed(KeyCode::KeyP), "pause key reaches the game");
         assert!(!keys.just_pressed(LIB_PIN_KEY));
         assert!(matches!(world.resource::<SimLibraryView>().request, Some(LibraryControl::Pin(_))));
+    }
+
+    #[test]
+    fn pin_selects_the_card_so_its_footprint_stays_visible() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = library_world(SimLibraryView { shown: true, zone: FocusZone::Grid, ..default() }, true);
+        let idx = world
+            .resource::<SimBuildPickerCache>()
+            .model
+            .entries
+            .iter()
+            .position(|entry| entry.facts.as_ref().is_some_and(|facts| facts.footprint.0 > 0))
+            .expect("a catalog card with a footprint");
+        world.resource_mut::<SimLibraryView>().request = Some(LibraryControl::Pin(idx));
+        world.run_system_once(apply_sim_library_request).expect("pin");
+        let view = world.resource::<SimLibraryView>();
+        assert_eq!(view.detail, Some(idx));
+        assert!(view.pinned.iter().any(|key| key == &world.resource::<SimBuildPickerCache>().model.entries[idx].key));
+        assert!(matches!(world.resource::<ActiveBuildTool>().tool, BuildTool::None));
+        let facts = world.resource::<SimBuildPickerCache>().model.entries[idx]
+            .facts
+            .as_ref()
+            .expect("pinned card facts");
+        assert!(facts.footprint.0 > 0 && facts.footprint.1 > 0);
+        assert!(footprint_occupied(facts, 0, 0));
+    }
+
+    #[test]
+    fn hollow_footprint_preview_keeps_empty_cells() {
+        let facts = CardFacts {
+            footprint: (2, 2),
+            footprint_cells: vec![1, 0, 1, 1],
+            ..default()
+        };
+        assert!(footprint_occupied(&facts, 0, 0));
+        assert!(!footprint_occupied(&facts, 1, 0));
+        assert!(footprint_occupied(&facts, 1, 1));
+    }
+
+    #[test]
+    fn compare_key_sets_a_reference_without_arming_placement() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = library_world(SimLibraryView { shown: true, zone: FocusZone::Grid, ..default() }, true);
+        world.resource_mut::<ButtonInput<KeyCode>>().press(LIB_COMPARE_KEY);
+        world.run_system_once(sim_library_keyboard).expect("compare");
+        let request = world.resource::<SimLibraryView>().request.clone();
+        assert!(matches!(request, Some(LibraryControl::Compare(_))));
+        world.run_system_once(apply_sim_library_request).expect("apply");
+        let view = world.resource::<SimLibraryView>();
+        assert!(view.compare.is_some());
+        assert!(matches!(world.resource::<ActiveBuildTool>().tool, BuildTool::None));
+        let kept = view.compare.clone();
+        let model = world.resource::<SimBuildPickerCache>().model.clone();
+        let mut filtered = view.clone();
+        filtered.filter.query = "no-such-variant".into();
+        clear_missing_compare_key(&mut filtered, &model);
+        assert_eq!(filtered.compare, kept, "filtering keeps the reference");
+        let mut removed = filtered;
+        let mut empty = model;
+        empty.entries.clear();
+        clear_missing_compare_key(&mut removed, &empty);
+        assert_eq!(removed.compare, None);
+    }
+
+    #[test]
+    fn compare_pointer_sets_a_second_reference_without_arming_placement() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = library_world(SimLibraryView { shown: true, zone: FocusZone::Grid, ..default() }, true);
+        let visible = world.resource::<SimBuildPickerCache>().visible.clone();
+        assert!(visible.len() >= 2, "need two variants to compare");
+        world.resource_mut::<SimLibraryView>().request = Some(LibraryControl::Compare(visible[0]));
+        world.run_system_once(apply_sim_library_request).expect("pointer compare");
+        let first = world.resource::<SimLibraryView>().compare.clone();
+        assert!(first.is_some());
+        world.resource_mut::<SimLibraryView>().request = Some(LibraryControl::Compare(visible[1]));
+        world.run_system_once(apply_sim_library_request).expect("second compare");
+        let view = world.resource::<SimLibraryView>();
+        assert_ne!(view.compare, first);
+        assert!(view.compare.is_some());
+        assert!(matches!(world.resource::<ActiveBuildTool>().tool, BuildTool::None));
     }
 
     #[test]

@@ -277,7 +277,7 @@ fn fire_control_unit_snap_system(
     specs: Option<Res<EquipmentSpecBook>>,
     player_owner: Option<Res<crate::ai::faction::LocalPlayerOwner>>,
     sites: Query<
-        (Entity, &PlannedSite, Option<&crate::strategic::ConstructionSite>),
+        (Entity, &PlannedSite, Option<&crate::strategic::ConstructionSite>, Option<&crate::construction::SiteEquipmentAdditions>),
         With<StudioEquipmentState>,
     >,
 ) {
@@ -294,13 +294,13 @@ fn fire_control_unit_snap_system(
     let local = player_owner.as_ref().and_then(|o| o.0);
     let mut ordered: Vec<_> = sites
         .iter()
-        .filter(|(_, _, cs)| !matches!((local, cs), (Some(me), Some(cs)) if cs.owner == me))
-        .map(|(e, s, _)| (e, s))
+        .filter(|(_, _, cs, _)| !matches!((local, cs), (Some(me), Some(cs)) if cs.owner == me))
+        .map(|(e, s, _, added)| (e, s, added))
         .collect();
-    ordered.sort_by_key(|(e, _)| *e);
+    ordered.sort_by_key(|(e, _, _)| *e);
     let per_site: Vec<_> = ordered
         .iter()
-        .map(|(e, s)| (*e, site_unit_rects(s, &registry, &specs)))
+        .map(|(e, s, added)| (*e, site_unit_rects(s, &registry, &specs, *added)))
         .collect();
     for intent in intents.intents.iter_mut() {
         let StrikePackageIntent::AddTarget {

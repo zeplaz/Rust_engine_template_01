@@ -357,7 +357,7 @@ fn sync_ops_strip_minimap_label(
         return;
     }
     let label = if minimap.visible && !minimap.minimized {
-        "Map · On"
+        "Map"
     } else {
         "Map"
     };

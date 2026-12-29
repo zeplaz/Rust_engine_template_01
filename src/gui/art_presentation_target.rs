@@ -144,7 +144,7 @@ impl PixelWorldLandscapePackIndex {
     }
 }
 
-/// Frame consume snapshot — updated by pack index sync + landscape/building stamp queues.
+/// Frame consume snapshot — updated by pack index sync + the landscape stamp queue.
 #[derive(Resource, Clone, Debug)]
 pub struct PixelWorldLandscapeConsume {
     pub pixel_world_active: bool,
@@ -152,8 +152,6 @@ pub struct PixelWorldLandscapeConsume {
     pub active_band: PixelWorldLandscapeBand,
     /// Chunks stamped this frame under PixelWorld (LG-5 atlas).
     pub stamped_chunk_count: usize,
-    /// Building iso atlas stamps queued under PixelWorld (0 in Tactical).
-    pub building_stamp_count: usize,
     /// LG-5 stamps using burn/scar/regrowth atlas rows (veg-modulated cover).
     pub veg_modulated_stamp_count: usize,
     /// Primary landscape atlas / pack id.
@@ -167,7 +165,6 @@ impl Default for PixelWorldLandscapeConsume {
             registered_packs: 0,
             active_band: PixelWorldLandscapeBand::LandformRelief,
             stamped_chunk_count: 0,
-            building_stamp_count: 0,
             veg_modulated_stamp_count: 0,
             primary_pack_id: None,
         }
@@ -188,7 +185,6 @@ pub fn sync_pixel_world_landscape_consume(
     if !mode.is_pixel_world() {
         consume.active_band = PixelWorldLandscapeBand::LandformRelief;
         consume.stamped_chunk_count = 0;
-        consume.building_stamp_count = 0;
         consume.veg_modulated_stamp_count = 0;
     }
 }
@@ -279,18 +275,16 @@ mod tests {
         assert_eq!(c.active_band, PixelWorldLandscapeBand::LandformRelief);
         assert!(!c.pixel_world_active);
         assert_eq!(c.stamped_chunk_count, 0);
-        assert_eq!(c.building_stamp_count, 0);
         assert_eq!(c.veg_modulated_stamp_count, 0);
     }
 
     #[test]
-    fn tactical_clears_building_and_landscape_stamp_counts() {
+    fn tactical_clears_landscape_stamp_counts() {
         let mut c = PixelWorldLandscapeConsume {
             pixel_world_active: true,
             registered_packs: 12,
             active_band: PixelWorldLandscapeBand::LandscapeAtlasStamp,
             stamped_chunk_count: 4,
-            building_stamp_count: 2,
             veg_modulated_stamp_count: 3,
             primary_pack_id: Some(LG5_ATLAS_ID.to_string()),
         };
@@ -300,10 +294,8 @@ mod tests {
         if !mode.is_pixel_world() {
             c.active_band = PixelWorldLandscapeBand::LandformRelief;
             c.stamped_chunk_count = 0;
-            c.building_stamp_count = 0;
             c.veg_modulated_stamp_count = 0;
         }
-        assert_eq!(c.building_stamp_count, 0);
         assert_eq!(c.stamped_chunk_count, 0);
         assert_eq!(c.veg_modulated_stamp_count, 0);
     }

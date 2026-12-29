@@ -131,10 +131,10 @@ impl ContextTrayTab {
         match self {
             Self::Alerts => "Alerts",
             Self::Events => "Events",
-            Self::Intel => "Intel",
+            Self::Intel => "Intelligence",
             Self::Logistics => "Logistics",
             Self::Build => crate::gui::hud::sim_hud_copy::TRAY_BUILD_TAB,
-            Self::Engineering => "Eng",
+            Self::Engineering => "Engineering",
             Self::Air => "Air",
         }
     }
@@ -262,6 +262,7 @@ fn sync_context_tray_visibility_system(
     staging_mode: Option<Res<crate::construction::StagedPlacementMode>>,
     staging_book: Option<Res<crate::construction::StagedPlacementBook>>,
     path_feedback: Option<Res<crate::construction::ConstructionPathFeedback>>,
+    bindings: Option<Res<crate::gui::InputBindings>>,
     growth_queue: Option<Res<crate::strategic::settlement::GrowthProposalQueue>>,
     mut q: ParamSet<(
         Query<(&mut Node, &mut Visibility), With<ContextTrayRoot>>,
@@ -283,9 +284,9 @@ fn sync_context_tray_visibility_system(
 
     if let Ok((mut node, mut vis)) = q.p0().single_mut() {
         *vis = Visibility::Visible;
-        node.height = Val::Px(h);
+        node.height = Val::Auto;
         node.min_height = Val::Px(h);
-        node.max_height = Val::Px(h);
+        node.max_height = Val::Auto;
         // Keep the tray pinned to the bottom edge while height changes (open/close).
         node.bottom = Val::Px(0.0);
         node.left = Val::Px(crate::gui::in_game_hud::CONTEXT_TRAY_LEFT_INSET_PX);
@@ -293,7 +294,7 @@ fn sync_context_tray_visibility_system(
         node.position_type = PositionType::Absolute;
         node.flex_direction = FlexDirection::Column;
         node.align_items = AlignItems::Stretch;
-        node.overflow = Overflow::clip();
+        node.overflow = Overflow::visible();
     }
 
     for (mut node, mut v) in q.p1().iter_mut() {
@@ -306,7 +307,7 @@ fn sync_context_tray_visibility_system(
             node.min_height = Val::Px(body_h);
             node.max_height = Val::Px(body_h);
             node.flex_grow = 0.0;
-            node.overflow = Overflow::clip();
+            node.overflow = Overflow::scroll_y();
         } else {
             *v = Visibility::Hidden;
             node.display = Display::None;
@@ -325,16 +326,20 @@ fn sync_context_tray_visibility_system(
                     .filter(|s| !s.is_empty())
                     .unwrap_or("orders —");
                 // Peek/Expanded: stacked lines stay inside the tray height (not one clipped row).
-                format!(
-                    "ALERTS  ·  missions {}\nthreat T0 {:.2}  ·  {}\n{}",
-                    d.mission_count, d.mean_threat_slot0, d.mission_hint, orders
-                )
+                if d.mission_count == 0 {
+                    format!("No alerts that need action\n{}", orders)
+                } else {
+                    format!(
+                        "Needs action · {} · {}\n{}",
+                        d.mission_count, d.mission_hint, orders
+                    )
+                }
             }
             // Shown by `event_log_panel`.
             ContextTrayTab::Events => String::new(),
             ContextTrayTab::Intel => format!(
-                "INTEL  ·  routes {}\nfracture μ {:.2}\nfactions {}",
-                if d.routes_layer_on { "on" } else { "off" },
+                "Intelligence · routes {}\nFracture {:.2}\nFactions {}",
+                if d.routes_layer_on { "shown" } else { "hidden" },
                 d.fracture_mean,
                 d.theater_faction_slots
             ),
@@ -350,12 +355,17 @@ fn sync_context_tray_visibility_system(
                         && g.origin.is_some()
                 });
                 let snap = path_feedback.as_deref().and_then(|p| p.snap_hint.as_deref());
+                let tool_kind = tool.as_deref().map(|t| t.tool).unwrap_or(crate::construction::BuildTool::None);
+                let default_bindings = crate::gui::InputBindings::default();
+                let bindings = bindings.as_deref().unwrap_or(&default_bindings);
                 let mut body = crate::gui::hud::sim_hud_copy::tray_build_status_line(
                     pending,
                     unapproved,
                     subject.as_deref(),
                     locked,
                     snap,
+                    tool_kind,
+                    bindings,
                 );
                 let placing = ghost.as_deref().is_some_and(|g| g.origin.is_some()) && subject.is_some();
                 if let Some(p) = preview.as_deref().filter(|_| placing) {

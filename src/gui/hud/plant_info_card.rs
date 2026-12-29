@@ -127,7 +127,7 @@ pub fn sync_grid_feed_system(
 const CARD_ANCHOR_RIGHT_TOP: Vec2 = Vec2::new(12.0, 120.0);
 
 #[allow(clippy::type_complexity)]
-pub fn sync_facility_info_card_system(
+pub(crate) fn sync_facility_info_card_system(
     mut commands: Commands,
     focus: (Res<HudLogisticsFocus>, Option<Res<HudSiteShortage>>, Option<Res<HudGridFeed>>),
     sites: (
@@ -152,7 +152,7 @@ pub fn sync_facility_info_card_system(
     ),
     player_owner: Option<Res<LocalPlayerOwner>>,
     water: (Option<Res<SurfaceWaterField>>, Option<Res<FloodSiteReadinessBook>>),
-    refits: (Option<Res<BuildingDefinitionRegistry>>, Option<Res<SiteUpgradeBook>>),
+    refits: (Option<Res<BuildingDefinitionRegistry>>, Option<Res<SiteUpgradeBook>>, Option<Res<crate::construction::SiteAdditionBook>>),
     card: (
         Query<Entity, With<FacilityInfoCardRoot>>,
         Query<&mut Text, With<FacilityInfoCardText>>,
@@ -166,7 +166,7 @@ pub fn sync_facility_info_card_system(
     let grid = grid.and_then(|g| g.0);
     let (field, flooding) = water;
     let (sites, other_sites) = sites;
-    let (registry, upgrades) = refits;
+    let (registry, upgrades, additions) = refits;
     let (roots, mut texts, buttons, refit_buttons) = card;
     let mut action = None;
     let mut refit_actions: Vec<RefitButton> = Vec::new();
@@ -183,6 +183,14 @@ pub fn sync_facility_info_card_system(
             );
             let mut lines =
                 facility_report_lines(id, site, stage, manifest, starved, node, state, inputs, grid.as_ref());
+            if let Some(works) = additions.as_ref().and_then(|book| book.works_on(entity)) {
+                let state = if works.supplied { "Building" } else { "Waiting for materials" };
+                lines.push(format!("Plot works: {state} · {}", works.piece_id));
+            } else if site.phase.is_built()
+                && registry.as_ref().is_some_and(|r| !r.expansion_mask(id).is_empty())
+            {
+                lines.push("Edit plot to add equipment in the expansion yard.".into());
+            }
             // A standing site with no production line: say what it gives its zone.
             if node.is_none() && site.phase == crate::strategic::SiteConstructionPhase::Operational {
                 if let Some(line) = zone_role_line(crate::strategic::zone_emitter_for_archetype(site.archetype)) {

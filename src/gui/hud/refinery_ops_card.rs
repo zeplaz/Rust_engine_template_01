@@ -7,10 +7,11 @@ use bevy::prelude::*;
 
 use crate::ai::faction::LocalPlayerOwner;
 use crate::construction::studio_entrance::EquipmentSpecBook;
+use crate::construction::studio_equipment_parts::{ComponentRole, EquipmentComponentsTable};
 use crate::construction::studio_equipment_repair::{
     RepairJob, RepairJobState, StudioEquipmentAction, StudioEquipmentCommand, StudioEquipmentRepairBook,
 };
-use crate::construction::studio_equipment_state::{OperatingState, StudioEquipmentInstance, StudioEquipmentState};
+use crate::construction::studio_equipment_state::{OperatingState, StudioEquipmentState};
 use crate::construction::BuildingDefinitionRegistry;
 use crate::economy::activation::BuildingDefinitionRef;
 use crate::economy::petroleum_inventory::CrudeGrade;
@@ -57,12 +58,15 @@ pub enum UnitControl {
     Isolate,
     Restore,
     Repair,
+    RepairComponent,
+    Cancel,
 }
 
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
 pub struct RefineryUnitButton {
     pub instance_id: String,
     pub control: UnitControl,
+    pub component: Option<String>,
 }
 
 /// One equipment instance as shown in the unit list.
@@ -75,19 +79,42 @@ pub struct UnitView {
     pub health: u16,
     /// Plain-text repair progress when a job exists.
     pub repair: Option<String>,
+    /// Component that stopped the unit, when one is lost.
+    pub stopped_by: Option<String>,
+    /// Ports whose connections are lost.
+    pub lost_ports: Vec<String>,
 }
 
 /// "Repair: waiting for steel X, machinery Y" / "Repair: N work left".
 #[must_use]
 pub fn repair_job_line(job: &RepairJob) -> String {
+    let who = job.component.as_deref().unwrap_or("unit");
     match job.state {
         RepairJobState::WaitingMaterials => format!(
-            "Repair: waiting for steel {:.0}, machinery {:.0}",
+            "Repair {who}: waiting for steel {:.0}, machinery {:.0}",
             job.steel_needed.ceil(),
             job.machinery_needed.ceil()
         ),
-        RepairJobState::Working => format!("Repair: {:.0} work left", job.remaining_work.ceil()),
+        RepairJobState::Working => format!("Repair {who}: {:.0} work left", job.remaining_work.ceil()),
     }
+}
+
+/// One damaged component: condition, effect, time and bill.
+#[must_use]
+pub fn component_repair_line(label: &str, health: u16, lost_below: u16, role: ComponentRole, repair_s: f32, steel: f32, machinery: f32, stopping: bool) -> String {
+    let effect = if health >= lost_below {
+        "damaged"
+    } else {
+        match role {
+            ComponentRole::Body => "lost: tank empties",
+            ComponentRole::Drive => "lost: unit stopped",
+            ComponentRole::Controls => "lost: rate reduced",
+            ComponentRole::Connection => "lost: port stopped",
+            ComponentRole::Support => "lost: bay blocked",
+        }
+    };
+    let mark = if stopping { " · stopping" } else { "" };
+    format!("{label} · {} %{mark} · {effect} · {repair_s:.0} s · steel {steel:.0}, machinery {machinery:.0}", health / 10)
 }
 
 /// Local player may command a site unless a known local owner differs (same rule as the site card).
@@ -173,6 +200,17 @@ pub fn refinery_ops_text(
     units: &[UnitView],
     measured: Option<&RefineryTickMeasurement>,
 ) -> String {
+    refinery_ops_text_with_hazard(op, units, measured, None)
+}
+
+/// Same card text, plus one hazard line when the selected site has contents or a spill.
+#[must_use]
+pub fn refinery_ops_text_with_hazard(
+    op: Option<&RefineryOperation>,
+    units: &[UnitView],
+    measured: Option<&RefineryTickMeasurement>,
+    hazard: Option<&str>,
+) -> String {
     let mut lines: Vec<String> = Vec::new();
     if let Some(op) = op {
         lines.push(format!("Feed: {} · Capacity {} %", grade_label(op.feed), op.capacity_permille / 10));
@@ -211,6 +249,12 @@ pub fn refinery_ops_text(
         if unit.state != OperatingState::Online {
             row.push_str(&format!(" {} %", unit.health / 10));
         }
+        if let Some(cause) = &unit.stopped_by {
+            row.push_str(&format!(" · stopped by {cause}"));
+        }
+        if !unit.lost_ports.is_empty() {
+            row.push_str(&format!(" · dead port {}", unit.lost_ports.join(", ")));
+        }
         lines.push(row);
         if let Some(job) = &unit.repair {
             lines.push(format!("  {job}"));
@@ -242,6 +286,9 @@ pub fn refinery_ops_text(
             line.push_str(" Repair it to restore capacity.");
         }
         lines.push(line);
+    }
+    if let Some(hazard) = hazard {
+        lines.push(hazard.to_owned());
     }
     lines.join("\n")
 }
@@ -305,20 +352,137 @@ pub fn sync_refinery_ops_section_system(
     });
 }
 
+/// One selected-site hazard line built from published view data.
+#[derive(Resource, Debug, Default, Clone)]
+pub struct RefineryHazardFrame {
+    pub by_site: std::collections::BTreeMap<u64, String>,
+}
+
+#[must_use]
+pub fn hazard_line_for_site(
+    site_id: u64,
+    cause: Option<&str>,
+    contents: Option<&crate::economy::resource_flow::PlantContentsBook>,
+    spills: Option<&crate::systems::fire::contents_spill::ContentsSpillBook>,
+    affected_orders: u32,
+) -> Option<String> {
+    let mut parts = Vec::new();
+    if let Some(cause) = cause {
+        parts.push(format!("Cause: {cause}"));
+    }
+    if let Some(book) = contents {
+        let mut known = false;
+        let mut unknown = false;
+        let mut remaining = 0.0f32;
+        for ((owner, _), balance) in &book.slots {
+            if *owner != site_id {
+                continue;
+            }
+            match balance.placement {
+                crate::economy::resource_flow::PlacementState::Unknown => unknown = true,
+                crate::economy::resource_flow::PlacementState::Known => {
+                    known = true;
+                    remaining += balance.compartments.values().copied().sum::<f32>();
+                }
+            }
+        }
+        if unknown {
+            parts.push("Contents unknown".to_owned());
+        }
+        if known && remaining <= 1e-4 {
+            parts.push("Contents empty".to_owned());
+        } else if known {
+            parts.push(format!("Contents {remaining:.1}"));
+        }
+    }
+    if let Some(book) = spills {
+        let mut spilled = 0.0f32;
+        let mut suppressed = false;
+        let mut seen = std::collections::BTreeSet::new();
+        for spill in book.spills.iter().filter(|spill| spill.site_id == site_id) {
+            let key = (spill.incident.owner, spill.incident.instance_generation, spill.incident.sequence);
+            if !seen.insert(key) {
+                continue;
+            }
+            spilled += spill.remaining;
+            suppressed |= spill.suppressed;
+        }
+        if spilled > 0.0 {
+            if suppressed {
+                parts.push(format!("Spill {spilled:.1} suppressed"));
+            } else {
+                parts.push(format!("Spill {spilled:.1} · suppress or isolate"));
+            }
+        }
+    }
+    if affected_orders > 0 {
+        parts.push(format!("{affected_orders} orders affected"));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// Publish one hazard line per site. The card reads this frame and never writes sim state.
+pub fn publish_refinery_hazard_frame_system(
+    mut frame: ResMut<RefineryHazardFrame>,
+    contents: Option<Res<crate::economy::resource_flow::PlantContentsBook>>,
+    spills: Option<Res<crate::systems::fire::contents_spill::ContentsSpillBook>>,
+    orders: Option<Res<crate::economy::logistics::orders::LogisticsOrdersSnapshotRes>>,
+    sites: Query<(
+        &ConstructionSite,
+        Option<&StudioEquipmentState>,
+        Option<&crate::economy::logistics::orders::LogisticsOrderSiteId>,
+    )>,
+) {
+    frame.by_site.clear();
+    for (site, equipment, logistics) in &sites {
+        let cause = equipment.and_then(|state| {
+            state.instances().find_map(|(id, _)| state.containment_breached(id).then_some("containment"))
+        });
+        let affected = match (orders.as_deref(), logistics) {
+            (Some(snapshot), Some(id)) => snapshot
+                .0
+                .orders
+                .iter()
+                .filter(|order| (order.source == id.0 || order.sink == id.0) && order.remaining > 0)
+                .count() as u32,
+            _ => 0,
+        };
+        if let Some(line) = hazard_line_for_site(
+            site.site_id,
+            cause,
+            contents.as_deref(),
+            spills.as_deref(),
+            affected,
+        ) {
+            frame.by_site.insert(site.site_id, line);
+        }
+    }
+}
+
 /// Refresh the section text from sim state.
 pub fn refresh_refinery_ops_text_system(
     sections: Query<(&RefineryOpsSection, &Children)>,
-    sites: Query<(Option<&RefineryOperation>, Option<&StudioEquipmentState>, &BuildingDefinitionRef)>,
+    sites: Query<(
+        Option<&RefineryOperation>,
+        Option<&StudioEquipmentState>,
+        &BuildingDefinitionRef,
+        Option<&crate::construction::SiteEquipmentAdditions>,
+        Option<&ConstructionSite>,
+    )>,
     registry: Option<Res<BuildingDefinitionRegistry>>,
     measurements: Option<Res<FlowProductionMeasurements>>,
     repairs: Option<Res<StudioEquipmentRepairBook>>,
+    hazards: Option<Res<RefineryHazardFrame>>,
     mut texts: Query<&mut Text, With<RefineryOpsText>>,
 ) {
     for (section, children) in &sections {
-        let Ok((op, state, def_ref)) = sites.get(section.0) else {
+        let Ok((op, state, def_ref, added, site)) = sites.get(section.0) else {
             continue;
         };
-        let pieces = registry.as_deref().map_or(&[][..], |r| r.equipment_instances(&def_ref.catalog_id));
+        let pieces = crate::construction::site_instances(
+            registry.as_deref().map_or(&[][..], |r| r.equipment_instances(&def_ref.catalog_id)),
+            added,
+        );
         let units: Vec<UnitView> = state
             .map(|s| {
                 s.instances()
@@ -328,12 +492,15 @@ pub fn refresh_refinery_ops_text_system(
                         state: s.operating(id).unwrap_or(OperatingState::Destroyed),
                         health,
                         repair: repairs.as_deref().and_then(|b| b.job(section.0, id)).map(repair_job_line),
+                        stopped_by: s.stopped_by(id),
+                        lost_ports: s.lost_ports(id),
                     })
                     .collect()
             })
             .unwrap_or_default();
         let measured = measurements.as_deref().and_then(|m| m.refinery_by_entity.get(&section.0));
-        let body = refinery_ops_text(op, &units, measured);
+        let hazard = site.and_then(|site| hazards.as_deref().and_then(|frame| frame.by_site.get(&site.site_id).cloned()));
+        let body = refinery_ops_text_with_hazard(op, &units, measured, hazard.as_deref());
         for child in children.iter() {
             if let Ok(mut t) = texts.get_mut(child) {
                 if t.0 != body {
@@ -348,7 +515,7 @@ pub fn refresh_refinery_ops_text_system(
 pub fn refresh_refinery_preview_system(
     controls: Query<&RefineryControls>,
     mut previews: Query<(&RefineryPreviewText, &mut Text)>,
-    sites: Query<(Option<&RefineryOperation>, Option<&StudioEquipmentState>, &BuildingDefinitionRef)>,
+    sites: Query<(Option<&RefineryOperation>, Option<&StudioEquipmentState>, &BuildingDefinitionRef, Option<&crate::construction::SiteEquipmentAdditions>)>,
     registry: Option<Res<BuildingDefinitionRegistry>>,
     data: Option<Res<RefineryProcessData>>,
     specs: Option<Res<EquipmentSpecBook>>,
@@ -358,12 +525,14 @@ pub fn refresh_refinery_preview_system(
     };
     let kit = specs.as_deref().and_then(|s| s.kit_stages(REFINERY_CATALOG_ID));
     for (preview, mut text) in &mut previews {
-        let Ok((op, state, def_ref)) = sites.get(preview.0) else {
+        let Ok((op, state, def_ref, added)) = sites.get(preview.0) else {
             continue;
         };
-        let instances: &[StudioEquipmentInstance] =
-            registry.as_deref().map_or(&[][..], |r| r.equipment_instances(&def_ref.catalog_id));
-        let equipment = state.map(|s| (s, instances));
+        let instances = crate::construction::site_instances(
+            registry.as_deref().map_or(&[][..], |r| r.equipment_instances(&def_ref.catalog_id)),
+            added,
+        );
+        let equipment = state.map(|s| (s, instances.as_slice()));
         let current = op.map_or(CrudeGrade::LightSweet, |o| o.feed);
         let shares: Vec<(CrudeGrade, [u16; 4])> =
             GRADES.iter().map(|g| (*g, compute_operation_with(&data, *g, kit, equipment, None).shares_permille)).collect();
@@ -381,7 +550,7 @@ pub fn refresh_refinery_preview_system(
     }
 }
 
-type SiteUnits<'a> = (&'a ConstructionSite, Option<&'a RefineryOperation>, Option<&'a StudioEquipmentState>, &'a BuildingDefinitionRef);
+type SiteUnits<'a> = (&'a ConstructionSite, Option<&'a RefineryOperation>, Option<&'a StudioEquipmentState>, &'a BuildingDefinitionRef, Option<&'a crate::construction::SiteEquipmentAdditions>);
 
 /// Rebuild the control rows when what they show changes (owned sites only).
 pub fn rebuild_refinery_controls_system(
@@ -390,6 +559,7 @@ pub fn rebuild_refinery_controls_system(
     sites: Query<SiteUnits>,
     registry: Option<Res<BuildingDefinitionRegistry>>,
     repairs: Option<Res<StudioEquipmentRepairBook>>,
+    table: Option<Res<EquipmentComponentsTable>>,
     owner: Option<Res<LocalPlayerOwner>>,
     style: (Option<Res<crate::gui::style::UiPalette>>, Option<Res<crate::gui::style::CmdUiMonoFont>>),
 ) {
@@ -398,12 +568,14 @@ pub fn rebuild_refinery_controls_system(
     };
     let local = owner.as_deref().and_then(|o| o.0);
     for (entity, mut ctl) in &mut controls {
-        let Ok((site, op, state, def_ref)) = sites.get(ctl.site) else {
+        let Ok((site, op, state, def_ref, added)) = sites.get(ctl.site) else {
             continue;
         };
         let owned = is_local_site(site.owner, local);
-        let instances: &[StudioEquipmentInstance] =
-            registry.as_deref().map_or(&[][..], |r| r.equipment_instances(&def_ref.catalog_id));
+        let instances = crate::construction::site_instances(
+            registry.as_deref().map_or(&[][..], |r| r.equipment_instances(&def_ref.catalog_id)),
+            added,
+        );
         let current = op.map_or(CrudeGrade::LightSweet, |o| o.feed);
         let mut rows: Vec<(String, String, bool, bool, bool)> = Vec::new(); // id, label, isolated, repairable, has job
         if let (true, Some(state)) = (owned, state) {
@@ -418,7 +590,8 @@ pub fn rebuild_refinery_controls_system(
         if ctl.selected.as_ref().is_some_and(|s| !rows.iter().any(|r| &r.0 == s)) {
             ctl.selected = None;
         }
-        let sig = format!("{owned}|{current:?}|{:?}|{rows:?}", ctl.selected);
+        let selected_rows = selected_component_rows(state, table.as_deref(), ctl.selected.as_deref());
+        let sig = format!("{owned}|{current:?}|{:?}|{rows:?}|{selected_rows:?}", ctl.selected);
         if ctl.sig.as_deref() == Some(sig.as_str()) {
             continue;
         }
@@ -445,34 +618,101 @@ pub fn rebuild_refinery_controls_system(
                         }
                     });
             }
-            for (id, label, isolated, repairable, _has_job) in &rows {
+            for (id, label, isolated, repairable, has_job) in &rows {
                 col.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(GAP), row_gap: Val::Px(GAP), align_items: AlignItems::Center, ..default() })
                     .with_children(|row| {
-                        let btn = |c| RefineryUnitButton { instance_id: id.clone(), control: c };
+                        let btn = |c, component: Option<String>| RefineryUnitButton { instance_id: id.clone(), control: c, component };
                         crate::gui::style::widgets::spawn_button(
                             row,
                             &kit,
                             label,
                             UiButton::new(UiButtonVariant::Tab).selected(selected.as_deref() == Some(id.as_str())),
-                            (btn(UnitControl::Select), UiTooltip("Select to preview the plant with this unit offline".into())),
+                            (btn(UnitControl::Select, None), UiTooltip("Select to preview the plant with this unit offline".into())),
                         );
                         let (name, control, tip) = if *isolated {
                             ("Restore", UnitControl::Restore, "Bring the isolated unit back into service")
                         } else {
                             ("Isolate", UnitControl::Isolate, "Take the unit out of service (reversible)")
                         };
-                        crate::gui::style::widgets::spawn_button(row, &kit, name, UiButton::new(UiButtonVariant::Normal), (btn(control), UiTooltip(tip.into())));
+                        crate::gui::style::widgets::spawn_button(row, &kit, name, UiButton::new(UiButtonVariant::Normal), (btn(control, None), UiTooltip(tip.into())));
                         crate::gui::style::widgets::spawn_button(
                             row,
                             &kit,
                             "Repair",
                             UiButton::new(UiButtonVariant::Normal).disabled(!*repairable),
-                            (btn(UnitControl::Repair), UiTooltip("Needs steel and machinery delivered to the site".into())),
+                            (btn(UnitControl::Repair, None), UiTooltip("Repair in the default order. R repairs the selected unit. 1-8 repairs a listed component.".into())),
                         );
+                        if *has_job {
+                            crate::gui::style::widgets::spawn_button(
+                                row,
+                                &kit,
+                                "Cancel",
+                                UiButton::new(UiButtonVariant::Normal),
+                                (btn(UnitControl::Cancel, None), UiTooltip("Cancel this repair. Undelivered demand is withdrawn. C also cancels.".into())),
+                            );
+                        }
                     });
+                if selected.as_deref() == Some(id.as_str()) {
+                    for (index, (component, line)) in selected_rows.iter().enumerate() {
+                        col.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(GAP), row_gap: Val::Px(GAP), align_items: AlignItems::Center, ..default() })
+                            .with_children(|row| {
+                                crate::gui::style::widgets::spawn_button(
+                                    row,
+                                    &kit,
+                                    &format!("{} {line}", index + 1),
+                                    UiButton::new(UiButtonVariant::Normal).disabled(*has_job),
+                                    (
+                                        RefineryUnitButton {
+                                            instance_id: id.clone(),
+                                            control: UnitControl::RepairComponent,
+                                            component: Some(component.clone()),
+                                        },
+                                        UiTooltip("Repair only this component".into()),
+                                    ),
+                                );
+                            });
+                    }
+                }
             }
         });
     }
+}
+
+fn selected_component_rows(
+    state: Option<&StudioEquipmentState>,
+    table: Option<&EquipmentComponentsTable>,
+    selected: Option<&str>,
+) -> Vec<(String, String)> {
+    let (Some(state), Some(table), Some(id)) = (state, table, selected) else {
+        return Vec::new();
+    };
+    let Some(piece) = state.piece_id(id) else { return Vec::new() };
+    let Some(rules) = table.piece(piece) else { return Vec::new() };
+    let stopping = state.stopped_by(id);
+    rules
+        .components
+        .iter()
+        .filter_map(|rule| {
+            let health = state.component_health(id, rule.label()).unwrap_or(1000);
+            if health >= 1000 {
+                return None;
+            }
+            let missing = f32::from(1000 - health) / 1000.0;
+            Some((
+                rule.label().to_owned(),
+                component_repair_line(
+                    rule.label(),
+                    health,
+                    table.lost_below,
+                    rule.role,
+                    (rule.repair_s * missing).max(1.0),
+                    rule.bill.steel * missing,
+                    rule.bill.machinery * missing,
+                    stopping.as_deref() == Some(rule.label()),
+                ),
+            ))
+        })
+        .collect()
 }
 
 /// Button presses become request messages; selection is UI-only state on the controls.
@@ -504,9 +744,50 @@ pub fn refinery_buttons_to_requests_system(
             UnitControl::Isolate => StudioEquipmentAction::Isolate,
             UnitControl::Restore => StudioEquipmentAction::Restore,
             UnitControl::Repair => StudioEquipmentAction::Repair,
+            UnitControl::RepairComponent => StudioEquipmentAction::Repair,
+            UnitControl::Cancel => StudioEquipmentAction::Cancel,
         };
-        commands_out.write(StudioEquipmentCommand { site: ctl.site, instance_id: b.instance_id.clone(), action });
+        commands_out.write(StudioEquipmentCommand {
+            site: ctl.site,
+            instance_id: b.instance_id.clone(),
+            action,
+            component: b.component.clone(),
+        });
     }
+}
+
+/// Keyboard path for the selected unit: R repairs in default order, 1-8 repairs a listed component, C cancels.
+pub fn refinery_repair_keys_system(
+    keys: Res<ButtonInput<KeyCode>>,
+    controls: Query<&RefineryControls>,
+    sites: Query<&StudioEquipmentState>,
+    table: Option<Res<EquipmentComponentsTable>>,
+    mut commands_out: MessageWriter<StudioEquipmentCommand>,
+) {
+    let Ok(ctl) = controls.single() else { return };
+    let Some(id) = ctl.selected.as_deref() else { return };
+    if keys.just_pressed(KeyCode::KeyC) {
+        commands_out.write(StudioEquipmentCommand::new(ctl.site, id, StudioEquipmentAction::Cancel));
+        return;
+    }
+    if keys.just_pressed(KeyCode::KeyR) {
+        commands_out.write(StudioEquipmentCommand::new(ctl.site, id, StudioEquipmentAction::Repair));
+        return;
+    }
+    let digits = [
+        KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4,
+        KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7, KeyCode::Digit8,
+    ];
+    let Some(index) = digits.iter().position(|key| keys.just_pressed(*key)) else { return };
+    let Ok(state) = sites.get(ctl.site) else { return };
+    let rows = selected_component_rows(Some(state), table.as_deref(), Some(id));
+    let Some((component, _)) = rows.get(index) else { return };
+    commands_out.write(StudioEquipmentCommand {
+        site: ctl.site,
+        instance_id: id.to_owned(),
+        action: StudioEquipmentAction::Repair,
+        component: Some(component.clone()),
+    });
 }
 
 pub struct RefineryOpsCardPlugin;
@@ -515,13 +796,16 @@ impl Plugin for RefineryOpsCardPlugin {
     fn build(&self, app: &mut App) {
         // Idempotent: the writers below need both message types registered.
         app.add_message::<StudioEquipmentCommand>().add_message::<RefineryFeedRequest>();
+        app.init_resource::<RefineryHazardFrame>();
         app.add_systems(
             Update,
             (
+                publish_refinery_hazard_frame_system,
                 sync_refinery_ops_section_system,
                 refresh_refinery_ops_text_system,
                 rebuild_refinery_controls_system,
                 refinery_buttons_to_requests_system,
+                refinery_repair_keys_system,
                 refresh_refinery_preview_system,
             )
                 .chain()
@@ -542,7 +826,15 @@ mod tests {
             1..=299 => OperatingState::Offline,
             0 => OperatingState::Destroyed,
         };
-        UnitView { piece_id: piece.into(), instance_id: id.into(), state, health, repair: None }
+        UnitView {
+            piece_id: piece.into(),
+            instance_id: id.into(),
+            state,
+            health,
+            repair: None,
+            stopped_by: None,
+            lost_ports: Vec::new(),
+        }
     }
 
     #[test]
@@ -553,10 +845,12 @@ mod tests {
         hurt.repair = Some(repair_job_line(&RepairJob::for_missing(0, 100.0, 40.0).unwrap()));
         let text = refinery_ops_text(None, &[isolated, hurt], None);
         assert!(text.contains("Pump eq002 · isolated 80 %"), "{text}");
-        assert!(text.contains("Repair: waiting for steel 50, machinery 25"), "{text}");
+        assert!(text.contains("Repair unit: waiting for steel 50, machinery 25"), "{text}");
         let mut job = RepairJob::for_missing(500, 100.0, 40.0).unwrap();
         job.state = RepairJobState::Working;
-        assert_eq!(repair_job_line(&job), "Repair: 20 work left");
+        assert_eq!(repair_job_line(&job), "Repair unit: 20 work left");
+        let line = component_repair_line("Drive", 200, 250, ComponentRole::Drive, 864.0, 0.0, 3.6, true);
+        assert!(line.contains("Drive") && line.contains("stopping") && line.contains("unit stopped"), "{line}");
     }
 
     #[test]
@@ -619,5 +913,156 @@ mod tests {
         let text = refinery_ops_text(None, &units, None);
         assert!(text.ends_with("+3 more"));
         assert_eq!(text.lines().count(), 13);
+    }
+
+    #[test]
+    fn hazard_line_separates_empty_unknown_suppression_and_orders() {
+        let mut unknown = crate::economy::resource_flow::PlantContentsBook::default();
+        unknown.slots.insert(
+            (7, crate::economy::resource_flow::CanonicalSlot::Typed(crate::entities::types::p_enumz::ResourceType::Diesel)),
+            crate::economy::resource_flow::SlotBalance::unknown(
+                7,
+                1,
+                crate::economy::resource_flow::CanonicalSlot::Typed(crate::entities::types::p_enumz::ResourceType::Diesel),
+                12.0,
+            ),
+        );
+        let unknown_line = hazard_line_for_site(7, None, Some(&unknown), None, 0).unwrap();
+        assert!(unknown_line.contains("Contents unknown"), "{unknown_line}");
+        assert!(!unknown_line.contains("Contents empty"));
+
+        let mut empty = crate::economy::resource_flow::PlantContentsBook::default();
+        empty.slots.insert(
+            (7, crate::economy::resource_flow::CanonicalSlot::Typed(crate::entities::types::p_enumz::ResourceType::Diesel)),
+            crate::economy::resource_flow::SlotBalance::known(
+                7,
+                1,
+                crate::economy::resource_flow::CanonicalSlot::Typed(crate::entities::types::p_enumz::ResourceType::Diesel),
+                0.0,
+                std::collections::BTreeMap::from([(crate::economy::resource_flow::CompartmentId("tank".into()), 0.0)]),
+            )
+            .unwrap(),
+        );
+        let empty_line = hazard_line_for_site(7, Some("containment"), Some(&empty), None, 2).unwrap();
+        assert!(empty_line.contains("Cause: containment"));
+        assert!(empty_line.contains("Contents empty"));
+        assert!(empty_line.contains("2 orders affected"));
+
+        let spills = crate::systems::fire::contents_spill::ContentsSpillBook {
+            spills: vec![
+                crate::systems::fire::contents_spill::ContentsSpill {
+                    incident: crate::economy::resource_flow::IncidentId { owner: 7, instance_generation: 1, sequence: 1 },
+                    site_id: 7,
+                    tile: bevy::prelude::IVec2::ZERO,
+                    remaining: 18.0,
+                    flashed: true,
+                    consumed: 12.0,
+                    neighbour_exposed: true,
+                    suppressed: true,
+                },
+                crate::systems::fire::contents_spill::ContentsSpill {
+                    incident: crate::economy::resource_flow::IncidentId { owner: 7, instance_generation: 1, sequence: 1 },
+                    site_id: 7,
+                    tile: bevy::prelude::IVec2::ZERO,
+                    remaining: 18.0,
+                    flashed: true,
+                    consumed: 12.0,
+                    neighbour_exposed: true,
+                    suppressed: true,
+                },
+            ],
+            consumed_ids: Default::default(),
+        };
+        let spill_line = hazard_line_for_site(7, Some("containment"), None, Some(&spills), 0).unwrap();
+        assert!(spill_line.contains("Spill 18.0 suppressed"), "{spill_line}");
+        assert_eq!(spill_line.matches("Spill").count(), 1);
+        assert!(spill_line.len() < 80, "150% text stays one short line: {spill_line}");
+    }
+
+    #[test]
+    fn mixed_known_and_unknown_slots_keep_uncertainty_local() {
+        let mut mixed = crate::economy::resource_flow::PlantContentsBook::default();
+        mixed.slots.insert(
+            (7, crate::economy::resource_flow::CanonicalSlot::Typed(crate::entities::types::p_enumz::ResourceType::Diesel)),
+            crate::economy::resource_flow::SlotBalance::known(
+                7,
+                1,
+                crate::economy::resource_flow::CanonicalSlot::Typed(crate::entities::types::p_enumz::ResourceType::Diesel),
+                18.0,
+                std::collections::BTreeMap::from([(crate::economy::resource_flow::CompartmentId("tank".into()), 18.0)]),
+            )
+            .unwrap(),
+        );
+        mixed.slots.insert(
+            (7, crate::economy::resource_flow::CanonicalSlot::Tag("Cement".into())),
+            crate::economy::resource_flow::SlotBalance::unknown(
+                7,
+                1,
+                crate::economy::resource_flow::CanonicalSlot::Tag("Cement".into()),
+                4.0,
+            ),
+        );
+        mixed.slots.insert(
+            (8, crate::economy::resource_flow::CanonicalSlot::Typed(crate::entities::types::p_enumz::ResourceType::Diesel)),
+            crate::economy::resource_flow::SlotBalance::known(
+                8,
+                1,
+                crate::economy::resource_flow::CanonicalSlot::Typed(crate::entities::types::p_enumz::ResourceType::Diesel),
+                9.0,
+                std::collections::BTreeMap::from([(crate::economy::resource_flow::CompartmentId("tank".into()), 9.0)]),
+            )
+            .unwrap(),
+        );
+        let line = hazard_line_for_site(7, Some("containment"), Some(&mixed), None, 1).unwrap();
+        assert!(line.contains("Contents unknown"), "{line}");
+        assert!(line.contains("Contents 18.0"), "{line}");
+        let other = hazard_line_for_site(8, None, Some(&mixed), None, 0).unwrap();
+        assert!(other.contains("Contents 9.0"), "{other}");
+        assert!(!other.contains("unknown"), "{other}");
+        assert!(!other.contains("containment"), "{other}");
+    }
+
+    #[test]
+    fn repair_keys_order_default_and_one_component() {
+        use bevy::ecs::message::Messages;
+        use bevy::ecs::system::RunSystemOnce;
+        use crate::construction::studio_equipment_state::StudioEquipmentInstance;
+
+        let mut world = World::new();
+        world.init_resource::<ButtonInput<KeyCode>>();
+        world.insert_resource(EquipmentComponentsTable::default());
+        world.init_resource::<Messages<StudioEquipmentCommand>>();
+        let instances = [StudioEquipmentInstance {
+            instance_id: "c".into(),
+            piece_id: "cdu_column".into(),
+            x: 0,
+            y: 0,
+            turn: 0,
+        }];
+        let mut state = StudioEquipmentState::new(&instances);
+        let rules = world.resource::<EquipmentComponentsTable>().piece("cdu_column").unwrap().clone();
+        state.apply_component_damage("c", "Drive", 400, &rules);
+        let site = world.spawn(state).id();
+        world.spawn(RefineryControls { site, selected: Some("c".into()), sig: None });
+
+        world.resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyR);
+        world.run_system_once(refinery_repair_keys_system).unwrap();
+        let first = world.resource::<Messages<StudioEquipmentCommand>>().iter_current_update_messages().next().cloned();
+        let first = first.expect("R repair");
+        assert_eq!(first.action, StudioEquipmentAction::Repair);
+        assert_eq!(first.component, None);
+
+        world.resource_mut::<Messages<StudioEquipmentCommand>>().clear();
+        {
+            let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::KeyR);
+            keys.clear();
+            keys.press(KeyCode::Digit1);
+        }
+        world.run_system_once(refinery_repair_keys_system).unwrap();
+        let named = world.resource::<Messages<StudioEquipmentCommand>>().iter_current_update_messages().next().cloned();
+        let named = named.expect("digit repair");
+        assert_eq!(named.action, StudioEquipmentAction::Repair);
+        assert_eq!(named.component.as_deref(), Some("Drive"));
     }
 }

@@ -1,11 +1,7 @@
-//! Simulation map building iso stamps via [`TileAtlasRegistry::resolve_variant_uv`].
+//! Tile atlas lookup for planned sites and the atlas blit the landscape stamps use.
 //!
-//! **Dual-view:** CPU/GPU stamp blit into the play RTT is queued only under
-//! [`crate::gui::WorldPresentationKind::PixelWorld3D`] (see `tile_world_fallback`).
-//! TacticalFlat2D keeps occupation / icon tokens — no APS module-kit dump.
-//!
-//! Stamps MCP ortho atlas sub-rects onto the CPU fallback raster at committed site footprints.
-//! Separate from PG-2 procedural GLB assembly (`procedural_build_extract`).
+//! Buildings are never stamped into the ground. The voxel view draws them as geometry, and the
+//! ground under a footprint stays the terrain's own material.
 
 use std::collections::HashMap;
 
@@ -13,54 +9,11 @@ use bevy::prelude::*;
 
 use crate::construction::DestructibleDamageStage;
 use crate::construction::procedural::{
-    assembly_id_for, TileAtlasRegistry, TileVariantContext, VariantCatalog,
-    VisualState,
+    assembly_id_for, TileAtlasRegistry, TileVariantContext,
 };
 use crate::strategic::{
-    ConstructionSite, PlannedSite, ProceduralBuildingSpec, SiteConstructionPhase, SiteFootprint,
+    ConstructionSite, PlannedSite, ProceduralBuildingSpec, SiteConstructionPhase,
 };
-
-/// GPU terrain stamp indices (world tile → material index), not CPU RGBA blit.
-#[derive(Resource, Debug, Default, Clone, PartialEq)]
-pub struct TerrainGpuStampIndices {
-    pub tiles: HashMap<IVec2, u32>,
-}
-
-/// Record building stamp tiles for GPU terrain instance patch (P0-D).
-pub fn queue_gpu_terrain_stamp_indices(
-    stamps: &[TileAtlasStampRequest],
-    out: &mut TerrainGpuStampIndices,
-) {
-    out.tiles.clear();
-    for req in stamps {
-        let material_index = req.frame as u32;
-        for dy in 0..req.footprint_h {
-            for dx in 0..req.footprint_w {
-                let tile = req.origin + IVec2::new(dx as i32, dy as i32);
-                out.tiles.insert(tile, material_index);
-            }
-        }
-    }
-}
-
-/// Patch instanced terrain rows at stamped world tiles (no CPU blit).
-pub fn apply_gpu_stamps_to_terrain_instances(
-    stamps: &TerrainGpuStampIndices,
-    instances: &mut [crate::render::TerrainTileInstance],
-) {
-    if stamps.tiles.is_empty() {
-        return;
-    }
-    for inst in instances.iter_mut() {
-        let tile = IVec2::new(
-            (inst.world_pos[0] - 0.5).round() as i32,
-            (inst.world_pos[1] - 0.5).round() as i32,
-        );
-        if let Some(idx) = stamps.tiles.get(&tile) {
-            inst.material_index = *idx;
-        }
-    }
-}
 
 #[derive(Clone, Debug)]
 pub struct TileAtlasStampRequest {
@@ -274,91 +227,6 @@ fn resolve_atlas_entry_with_pilots<'a>(
     None
 }
 
-fn footprint_bounds(tiles: &[IVec2]) -> Option<(IVec2, u32, u32)> {
-    if tiles.is_empty() {
-        return None;
-    }
-    let mut min = tiles[0];
-    let mut max = tiles[0];
-    for t in tiles.iter().skip(1) {
-        min = min.min(*t);
-        max = max.max(*t);
-    }
-    let w = (max.x - min.x + 1).max(1) as u32;
-    let h = (max.y - min.y + 1).max(1) as u32;
-    Some((min, w, h))
-}
-
-#[must_use]
-pub fn stamp_request_for_site(
-    registry: &TileAtlasRegistry,
-    catalog: Option<&VariantCatalog>,
-    sim_tick: u64,
-    fire_heat: f32,
-    damage_stage: Option<DestructibleDamageStage>,
-    planned: &PlannedSite,
-    site: &ConstructionSite,
-    footprint: &SiteFootprint,
-    spec: Option<&ProceduralBuildingSpec>,
-) -> Option<TileAtlasStampRequest> {
-    if matches!(site.phase, SiteConstructionPhase::Abandoned) {
-        // Resolver may still pick abandoned key; skip only when no atlas.
-    }
-    let entry = resolve_atlas_entry_for_planned_site(registry, planned, spec)?;
-    let ctx = tile_variant_context_for_site(site, sim_tick, fire_heat, damage_stage);
-    let rotation = planned
-        .placement
-        .as_ref()
-        .map(|p| p.rotation_quarter_turns % 4)
-        .unwrap_or(0);
-    let visual = if let Some(cat) = catalog {
-        registry.resolve_visual_state_for_site(&entry.atlas_id, cat, ctx, rotation)
-    } else {
-        let resolved = crate::construction::procedural::ResolvedTileVariant {
-            variant_key: variant_key_for_site_phase(site.phase).to_owned(),
-            animation_frame: None,
-        };
-        Some(VisualState::from_resolved(
-            &resolved,
-            rotation,
-            entry.render_facings.max(1),
-            entry.quarter_turn_fallback,
-        ))
-    }?;
-    let variant_key = visual.variant_key.clone();
-    let uv = registry.resolve_visual_state_uv(&entry.atlas_id, &visual)?;
-    let (origin, fw, fh) = footprint_bounds(&footprint.tiles)?;
-    Some(TileAtlasStampRequest {
-        atlas_id: entry.atlas_id.clone(),
-        variant_key,
-        facing: visual.facing,
-        frame: visual.frame,
-        uv,
-        origin,
-        footprint_w: fw,
-        footprint_h: fh,
-    })
-}
-
-
-
-pub fn preload_tile_atlas_gpu_cache(
-    registry: Option<&TileAtlasRegistry>,
-    asset_server: &AssetServer,
-    cache: &mut TileAtlasGpuCache,
-) {
-    let Some(registry) = registry else {
-        return;
-    };
-    for entry in &registry.entries {
-        if cache.handles.contains_key(&entry.atlas_id) {
-            continue;
-        }
-        let handle: Handle<Image> = asset_server.load(entry.atlas_asset.clone());
-        cache.handles.insert(entry.atlas_id.clone(), handle);
-    }
-}
-
 /// CPU RGBA stamp blit is allowed only under [`TerrainRenderAuthority::CpuRaster`].
 #[must_use]
 pub fn stamp_cpu_rgba_blit_enabled(authority: crate::render::TerrainRenderAuthority) -> bool {
@@ -508,29 +376,6 @@ mod tests {
         let gpu = TerrainRenderAuthority::GpuBake;
         assert!(gpu.is_gpu());
         assert!(!stamp_cpu_rgba_blit_enabled(gpu));
-    }
-
-    #[test]
-    fn gpu_stamp_updates_instance_index_not_cpu_buffer() {
-        let mut stamps = TerrainGpuStampIndices::default();
-        let req = TileAtlasStampRequest {
-            atlas_id: "test".into(),
-            variant_key: "clean_day".into(),
-            facing: 0,
-            frame: 7,
-            uv: [0.0, 0.0, 0.25, 0.25],
-            origin: IVec2::new(4, 4),
-            footprint_w: 2,
-            footprint_h: 2,
-        };
-        queue_gpu_terrain_stamp_indices(&[req], &mut stamps);
-        let mut instances = vec![crate::render::TerrainTileInstance {
-            world_pos: [4.5, 4.5],
-            material_index: 0,
-            _pad: 0,
-        }];
-        apply_gpu_stamps_to_terrain_instances(&stamps, &mut instances);
-        assert_eq!(instances[0].material_index, 7);
     }
 
     fn operational_site() -> ConstructionSite {

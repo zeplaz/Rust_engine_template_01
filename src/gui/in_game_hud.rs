@@ -21,7 +21,6 @@ use crate::gui::hud::{
     BuildRailRoot, BuildRailToolLabel,
     BuildRailToolSlot, ContextTrayBodyLine, ContextTrayBodyRoot,
     ContextTrayRoot, ContextTrayTab, ContextTrayTabButton, ContextTrayTabLabel,
-    PetroleumPanelTabIcon, PetroleumPanelTabLabel, PetroleumPanelTabRoot,
     MapViewportFrameInset,
     MinimapChromeRoot, MinimapChromeTitleBar,
     MinimapChromeTitleText, MinimapGpuImageNode, OpsStripAlertBadge, OpsStripAlertBadgeText,
@@ -689,7 +688,7 @@ fn spawn_simulation_command_shell(
                         ))
                         .with_children(|z| {
                             z.spawn((
-                                Text::new("WX   —     "),
+                                Text::new("Weather —"),
                                 TextFont::from_font_size(fs).with_font(font.clone()),
                                 TextColor(palette.bevy_fg_data()),
                                 OpsStripWeather,
@@ -714,7 +713,7 @@ fn spawn_simulation_command_shell(
                         ))
                         .with_children(|z| {
                             z.spawn((
-                                Text::new("PWR   —   "),
+                                Text::new("Power —"),
                                 TextFont::from_font_size(fs).with_font(font.clone()),
                                 TextColor(palette.bevy_secondary_text()),
                                 OpsStripPower,
@@ -940,6 +939,7 @@ fn spawn_simulation_command_shell(
                                         // Dark drop shadow: the label stays legible over a daylit map.
                                         TextShadow { offset: Vec2::splat(1.0), color: Color::srgba(0.0, 0.0, 0.0, 0.8) },
                                         BuildRailToolLabel,
+                                        TextLayout::new(Justify::Left, LineBreak::WordBoundary),
                                     ));
                                 });
                                 if let Some(tip) = crate::gui::hud::sim_hud_copy::rail_slot_tooltip(tool) {
@@ -1239,7 +1239,6 @@ fn spawn_simulation_command_shell(
                         left: Val::Px(CONTEXT_TRAY_LEFT_INSET_PX),
                         right: Val::Px(0.0),
                         bottom: Val::Px(0.0),
-                        height: Val::Px(CONTEXT_TRAY_TAB_H_PX),
                         min_height: Val::Px(CONTEXT_TRAY_TAB_H_PX),
                         flex_direction: FlexDirection::Column,
                         ..default()
@@ -1256,20 +1255,20 @@ fn spawn_simulation_command_shell(
                     tray.spawn((
                         Node {
                             width: Val::Percent(100.0),
-                            height: Val::Px(CONTEXT_TRAY_TAB_H_PX),
                             min_height: Val::Px(CONTEXT_TRAY_TAB_H_PX),
-                            max_height: Val::Px(CONTEXT_TRAY_TAB_H_PX),
                             flex_direction: FlexDirection::Row,
+                            flex_wrap: FlexWrap::Wrap,
                             flex_shrink: 0.0,
                             flex_grow: 0.0,
                             align_items: AlignItems::Stretch,
                             column_gap: Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
+                            row_gap: Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
                             padding: UiRect::axes(
                                 Val::Px(crate::gui::style::UiSpacing::SPACE_SM),
                                 Val::Px(0.0),
                             ),
                             border: UiRect::top(Val::Px(crate::gui::style::UiSpacing::FRAME_BORDER)),
-                            overflow: Overflow::scroll_x(),
+                            overflow: Overflow::visible(),
                             ..default()
                         },
                         BackgroundColor(palette.bevy_hud_panel_fill()),
@@ -1292,6 +1291,7 @@ fn spawn_simulation_command_shell(
                             let mut tab_button = tabs.spawn((
                                 Button,
                                 Node {
+                                    min_height: Val::Px(CONTEXT_TRAY_TAB_H_PX),
                                     padding: UiRect::axes(
                                         Val::Px(crate::gui::style::UiSpacing::SPACE_SM),
                                         Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
@@ -1319,6 +1319,7 @@ fn spawn_simulation_command_shell(
                                         .with_font(font.clone()),
                                     TextColor(palette.bevy_secondary_text()),
                                     ContextTrayTabLabel,
+                                    TextLayout::new(Justify::Center, LineBreak::NoWrap),
                                 ));
                             });
                         }
@@ -1433,7 +1434,7 @@ fn spawn_simulation_command_shell(
                             flex_direction: FlexDirection::Column,
                             align_items: AlignItems::Stretch,
                             row_gap: Val::Px(4.0),
-                            overflow: Overflow::clip(),
+                            overflow: Overflow::scroll_y(),
                             display: Display::None,
                             flex_shrink: 0.0,
                             ..default()
@@ -1443,43 +1444,6 @@ fn spawn_simulation_command_shell(
                         ContextTrayBodyRoot,
                     ))
                     .with_children(|body| {
-                        body.spawn((
-                            Button,
-                            Node {
-                                width: Val::Percent(100.0),
-                                flex_direction: FlexDirection::Row,
-                                align_items: AlignItems::Center,
-                                column_gap: Val::Px(6.0),
-                                padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
-                                border: UiRect::all(Val::Px(1.0)),
-                                flex_shrink: 0.0,
-                                display: Display::None,
-                                ..default()
-                            },
-                            BackgroundColor(palette.bevy_hud_panel_fill()),
-                            BorderColor::all(palette.bevy_sub_magenta().with_alpha(0.7)),
-                            Visibility::Hidden,
-                            PetroleumPanelTabRoot,
-                            Name::new("petroleum_panel_tab"),
-                        ))
-                        .with_children(|tab| {
-                            tab.spawn((
-                                Node {
-                                    width: Val::Px(24.0),
-                                    height: Val::Px(24.0),
-                                    flex_shrink: 0.0,
-                                    ..default()
-                                },
-                                PetroleumPanelTabIcon,
-                                bevy::ui::widget::ImageNode::default(),
-                            ));
-                            tab.spawn((
-                                Text::new("Petroleum"),
-                                TextFont::from_font_size(11.0).with_font(font.clone()),
-                                TextColor(palette.bevy_secondary_text()),
-                                PetroleumPanelTabLabel,
-                            ));
-                        });
                         // Primary readable body — wraps inside the tray; not pushed below the clip.
                         body.spawn((
                             Node {
@@ -1487,7 +1451,7 @@ fn spawn_simulation_command_shell(
                                 flex_grow: 1.0,
                                 flex_shrink: 1.0,
                                 min_height: Val::Px(18.0),
-                                overflow: Overflow::clip(),
+                                overflow: Overflow::visible(),
                                 ..default()
                             },
                             Name::new("context_tray_body_copy"),

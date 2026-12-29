@@ -1,6 +1,9 @@
 //! Locked sim HUD copy — [`src/dev/sim_hud_copy_registry_v1.md`].
 
+use bevy::prelude::KeyCode;
+
 use crate::construction::{ActiveBuildTool, BuildTool, ToolContext};
+use crate::gui::InputBindings;
 
 pub const PICKER_TITLE_ZONE: &str = "Zones";
 pub const PICKER_TITLE_ROADS: &str = "Roads";
@@ -114,6 +117,36 @@ pub const TRAY_QUEUE_TITLE: &str = "Pending queue";
 pub const TRAY_QUEUE_EMPTY: &str = "○ Queue empty";
 pub const TRAY_PEEK_MODIFIERS: &str = "Ctrl rotate · Shift scale";
 
+fn key_word(code: KeyCode) -> String {
+    let raw = format!("{code:?}");
+    raw.strip_prefix("Key").unwrap_or(&raw).to_string()
+}
+
+/// Controls the active tool's input handler actually reads.
+#[must_use]
+pub fn tray_tool_hints(tool: BuildTool, locked: bool, bindings: &InputBindings) -> Option<String> {
+    match tool {
+        BuildTool::Building(_) | BuildTool::Defense(_) => {
+            let rotate = key_word(bindings.rotate_build_ghost);
+            let mirror = key_word(bindings.mirror_build_ghost);
+            if locked {
+                Some(format!("{rotate} rotate · {mirror} mirror · {TRAY_PEEK_MODIFIERS}"))
+            } else {
+                Some(format!("{rotate} rotate · {mirror} mirror"))
+            }
+        }
+        BuildTool::Road(_) | BuildTool::Rail(_) => {
+            Some("Click add point · Shift straight · Esc cancel".into())
+        }
+        BuildTool::PowerLine(_) => Some("Click place node · Enter build · Esc cancel".into()),
+        BuildTool::Demolish => Some(TRAY_DEMOLISH_ARMED.into()),
+        BuildTool::Zone(_) | BuildTool::Lot | BuildTool::Firebreak | BuildTool::ClearLand | BuildTool::LandWork(_) => {
+            Some("Drag or click the map · Esc cancel".into())
+        }
+        BuildTool::None => None,
+    }
+}
+
 pub const ROAD_SHEET_HINT_INPUT: &str =
     "Click: start / bend · double-click, Enter or click a road: finish · Backspace / RMB: undo point · Esc: cancel · Shift: straight 15° · G: route round slopes · T: bridge type";
 pub const ROAD_SHEET_BUILD: &str = "Build";
@@ -177,18 +210,33 @@ pub fn tray_build_status_line(
     subject: Option<&str>,
     locked: bool,
     snap: Option<&str>,
+    tool: BuildTool,
+    bindings: &InputBindings,
 ) -> String {
     let ready = pending.saturating_sub(unapproved);
-    let queue = format!("queue {pending} ({ready} ready)");
     let Some(name) = subject.map(str::trim).filter(|s| !s.is_empty()) else {
-        return format!("BUILD · {queue} · {TRAY_PEEK_MODIFIERS}");
+        if pending == 0 {
+            return "Choose a building from the rail".into();
+        }
+        return format!("Build queue {pending} ({ready} ready)");
     };
-    let state = if locked {
+    let state = if matches!(tool, BuildTool::Demolish) {
+        "pick a target"
+    } else if tool.uses_two_click_place() && locked {
         "locked footprint"
-    } else {
+    } else if tool.uses_two_click_place() {
         "follows cursor"
+    } else {
+        "active"
     };
-    let mut line = format!("BUILD · {name} · {state} · {TRAY_PEEK_MODIFIERS} · {queue}");
+    let mut line = format!("{name} · {state}");
+    if let Some(hints) = tray_tool_hints(tool, locked && tool.uses_two_click_place(), bindings) {
+        line.push_str(" · ");
+        line.push_str(&hints);
+    }
+    if pending > 0 {
+        line.push_str(&format!(" · queue {pending} ({ready} ready)"));
+    }
     if let Some(hint) = snap.map(str::trim).filter(|s| !s.is_empty()) {
         line.push_str(" · ");
         if !hint.to_ascii_lowercase().starts_with("snap") {
@@ -206,21 +254,54 @@ mod place_feel_tests {
 
     #[test]
     fn idle_tray_line_stays_queue_copy() {
-        let line = tray_build_status_line(2, 1, None, false, None);
-        assert_eq!(line, "BUILD · queue 2 (1 ready) · Ctrl rotate · Shift scale");
+        let bindings = crate::gui::InputBindings::default();
+        assert_eq!(
+            tray_build_status_line(0, 0, None, false, None, BuildTool::None, &bindings),
+            "Choose a building from the rail"
+        );
+        let line = tray_build_status_line(2, 1, None, false, None, BuildTool::None, &bindings);
+        assert_eq!(line, "Build queue 2 (1 ready)");
     }
 
     #[test]
     fn armed_tray_names_subject_lock_and_snap() {
-        let locked = tray_build_status_line(0, 0, Some("Victorian row"), true, Some("grid"));
+        let bindings = crate::gui::InputBindings::default();
+        let building = BuildTool::Building(crate::construction::BuildingArchetypeId::Factory);
+        let locked = tray_build_status_line(0, 0, Some("Victorian row"), true, Some("grid"), building, &bindings);
         assert!(locked.contains("Victorian row"));
         assert!(locked.contains("locked footprint"));
         assert!(locked.contains("Snap · grid"));
         assert!(locked.contains(TRAY_PEEK_MODIFIERS));
-        let open = tray_build_status_line(0, 0, Some("Street"), false, Some("Snap joint"));
+        assert!(!locked.contains("queue 0"));
+        let open = tray_build_status_line(0, 0, Some("Street"), false, Some("Snap joint"), building, &bindings);
         assert!(open.contains("follows cursor"));
         assert!(open.contains("Snap joint"));
         assert!(!open.contains("Snap · Snap"));
+        assert!(!open.contains(TRAY_PEEK_MODIFIERS), "scale waits for the lock: {open}");
+    }
+
+    #[test]
+    fn tool_hints_follow_the_handler_not_the_label() {
+        let mut bindings = crate::gui::InputBindings::default();
+        bindings.rotate_build_ghost = KeyCode::KeyT;
+        let building = BuildTool::Building(crate::construction::BuildingArchetypeId::Factory);
+        let road = tray_build_status_line(
+            0, 0, Some("Factory"), false, Some("joint"), BuildTool::Road(crate::infrastructure::RoadTier::Gravel), &bindings,
+        );
+        assert!(road.contains("Shift straight"), "{road}");
+        assert!(!road.contains("rotate"), "{road}");
+        assert!(road.contains("Snap · joint") || road.contains("joint"), "{road}");
+        let power = tray_build_status_line(
+            0, 0, Some("Power line"), false, None, BuildTool::PowerLine(crate::infrastructure::VoltageClass::Medium), &bindings,
+        );
+        assert!(power.contains("Enter build"), "{power}");
+        assert!(!power.contains(TRAY_PEEK_MODIFIERS), "{power}");
+        let demolish = tray_build_status_line(0, 0, Some("Demolish"), true, None, BuildTool::Demolish, &bindings);
+        assert!(demolish.contains("pick a target"), "{demolish}");
+        assert!(!demolish.contains("locked footprint"), "{demolish}");
+        assert!(!demolish.contains("rotate"), "{demolish}");
+        let turned = tray_build_status_line(0, 0, Some("Works"), false, None, building, &bindings);
+        assert!(turned.contains("T rotate"), "{turned}");
     }
 
     #[test]

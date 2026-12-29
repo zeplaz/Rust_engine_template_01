@@ -47,7 +47,7 @@ impl ProductShellWidgetId {
             Self::CommandShell => "Command",
             Self::ConstructionQueue => "Pending builds",
             Self::BuildToolbox => "Construction",
-            Self::IntelTimeline => "Intel",
+            Self::IntelTimeline => "Intelligence",
         }
     }
 

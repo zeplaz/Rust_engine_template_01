@@ -451,7 +451,7 @@ fn sync_keybindings_bevy_panel(
                 TextColor(palette.bevy_primary_text()),
             ));
             root.spawn((
-                Text::new("Per-user options — saved for this account"),
+                Text::new("Per-user options — saved for this account. Esc closes this panel."),
                 tf.clone(),
                 TextColor(palette.bevy_text_muted()),
             ));
