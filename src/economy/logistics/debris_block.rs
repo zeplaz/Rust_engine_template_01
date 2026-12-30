@@ -23,9 +23,9 @@ pub const DEBRIS_ROUTE_CRATER_M: f32 = 1.5;
 #[derive(Resource, Clone, Debug, Default)]
 pub struct DebrisRouteBlockBook {
     /// Ground rubble and craters ([`publish_debris_route_blocks_system`]).
-    pub blocked: HashSet<String>,
+    pub blocked: BTreeSet<String>,
     /// Ruin footprints ([`publish_ruin_route_blocks_system`]).
-    pub ruins: HashSet<String>,
+    pub ruins: BTreeSet<String>,
     /// Road tiles no truck can pass for wrecks ([`publish_wreck_route_blocks_system`]).
     pub wrecks: BTreeSet<String>,
     pub revision: u64,
@@ -104,10 +104,10 @@ pub fn publish_debris_route_blocks_system(
     let (mut closed, mut opened) = (Vec::new(), false);
     let incremental = epoch == journal.epoch && journal.since(seq).is_some();
     if incremental {
-        let tiles: HashSet<IVec2> = journal.since(seq).into_iter().flatten().map(|c| c.tile).collect();
+        let touched: HashSet<IVec2> = journal.since(seq).into_iter().flatten().map(|c| c.tile).collect();
         // Read first, write only real changes: every `ResMut` deref marks the book changed, and
         // readers (the off-road field) re-solve on a change.
-        for t in tiles {
+        for t in touched {
             let key = tile_key(t.x, t.y);
             let want = tile_debris_impassable(book.debris_at(t.x, t.y));
             if want != blocks.blocked.contains(&key) {
@@ -122,7 +122,7 @@ pub fn publish_debris_route_blocks_system(
         }
     } else {
         // New world or journal overrun: rebuild from the book (the full record).
-        let mut next = HashSet::new();
+        let mut next = BTreeSet::new();
         let w = book.width as usize;
         for i in 0..book.delta_m.len() {
             let (x, z) = ((i % w.max(1)) as i32, (i / w.max(1)) as i32);
@@ -166,11 +166,11 @@ pub fn publish_ruin_route_blocks_system(
     }
     *seen = Some(ruins.revision);
     let tiles: BTreeSet<[i32; 2]> = ruins.tiles.keys().map(|t| t.to_array()).collect();
-    let next: HashSet<String> = tiles.iter().map(|t| tile_key(t[0], t[1])).collect();
-    if next == blocks.ruins {
+    let ruined: BTreeSet<String> = tiles.iter().map(|t| tile_key(t[0], t[1])).collect();
+    if ruined == blocks.ruins {
         return;
     }
-    let old = std::mem::replace(&mut blocks.ruins, next).into_iter().collect();
+    let old = std::mem::replace(&mut blocks.ruins, ruined);
     blocks.section_changed(&old, &tiles, dirty.as_deref_mut());
 }
 
