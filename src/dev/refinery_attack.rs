@@ -22,7 +22,7 @@ use crate::engine::states::BaseState;
 use crate::scenario::studio_plot::{studio_plot_active, StudioPlotScene};
 use crate::strategic::{ConstructionSite, PlannedSite, SiteConstructionPhase};
 use crate::construction::corridor_tool::{check_corridor_path, commit_corridor_path, CorridorToolKind};
-use crate::construction::{ConstructionPlanQueue, CorridorNetwork};
+use crate::construction::{ConstructionPlanQueue, CorridorNetwork, PowerLineRequest, PowerLineSource};
 use crate::economy::logistics::orders::{fire_station::FIRE_STATION_CATALOG_ID, model::OwnerId};
 use crate::gui::hud::emergency_panel::EmergencyPanelState;
 use crate::infrastructure::RoadTier;
@@ -36,6 +36,8 @@ const HELD_AT_C: f32 = 950.0;
 /// Row the road runs along, just north of the built copy, and the station on its far side.
 const ROAD_ROW: f32 = 22.5;
 const STATION: BuildSiteTile = BuildSiteTile { x: 44, z: 20 };
+/// South edge of the gas turbine that feeds the built copy (m).
+const TURBINE_M: Vec2 = Vec2::new(888.0, 384.5);
 const CALL_RADIUS_M: f32 = 96.0;
 
 /// Tanks kept hot until they split, by site id and instance.
@@ -106,6 +108,7 @@ fn build_fire_station(
     mut commands: Commands,
     mut commit: MessageWriter<CommitConstructionSiteEvent>,
     mut panel: ResMut<EmergencyPanelState>,
+    mut lines: MessageWriter<PowerLineRequest>,
     mut step: Local<u8>,
 ) {
     if !plot.sites_seeded || *step > 1 {
@@ -116,6 +119,13 @@ fn build_fire_station(
     if *step == 1 {
         panel.open = true;
         commit.write(station(commands.spawn_empty().id()));
+        // Power from the plot's gas turbine, end points just inside both buildings.
+        lines.write(PowerLineRequest {
+            owner_slot: 0,
+            points_m: vec![Vec2::new(751.5, 336.0), TURBINE_M],
+            voltage: crate::infrastructure::VoltageClass::High,
+            source: PowerLineSource::Prebuilt,
+        });
         return;
     }
     let kind = CorridorToolKind::Road(RoadTier::Paved);

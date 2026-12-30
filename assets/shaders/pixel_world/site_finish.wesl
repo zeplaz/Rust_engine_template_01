@@ -22,19 +22,19 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
     @if(VERTEX_COLORS) {
         in.color = vec4<f32>(in.color.rgb * night_dim, in.color.a);
     }
+    // Light a marked vertex gives off itself.
+    var shine = vec3<f32>(0.0);
     @if(VERTEX_UVS_A && VERTEX_UVS_B && VERTEX_COLORS) {
-        if (in.uv_b.y < -2.5) {
+        if (in.uv_b.y < -3.5) {
+            // Sign: a little by day, full at night.
+            shine = vec3<f32>(1.0, 0.07, 0.035) * clamp(in.uv_b.x, 0.0, 1.0) * mix(0.35, 1.0, glow);
+        } else if (in.uv_b.y < -2.5) {
             in.color = vec4<f32>(in.color.rgb * glow, in.color.a);
         } else if (in.uv_b.y < -1.5) {
             let intensity = clamp(in.uv_b.x, 0.0, 1.0) * glow;
-            let side = f32(textureDimensions(slot_means).x) * SLOT_PX;
-            if (intensity > 0.0 && side > 1.0) {
-                in.uv = vec2<f32>(0.5 + 126.0 * intensity, 64.5) / side;
-            } else {
-                in.uv = vec2<f32>(0.0);
-            }
-            let glass = vec3<f32>(0.12, 0.2, 0.26) * night_dim + vec3<f32>(1.0, 0.75, 0.34) * intensity;
-            in.color = vec4<f32>(glass, 1.0);
+            in.uv = vec2<f32>(0.0);
+            in.color = vec4<f32>(vec3<f32>(0.12, 0.2, 0.26) * night_dim, 1.0);
+            shine = vec3<f32>(1.0, 0.75, 0.34) * intensity;
         }
     }
     var tiled = false;
@@ -53,6 +53,9 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
         }
     }
     var pbr_input = pbr_input_from_standard_material(in, is_front);
+    if (any(shine > vec3<f32>(0.0))) {
+        pbr_input.material.emissive = vec4<f32>(shine, 0.0);
+    }
     pbr_input.material.base_color = alpha_discard(
         pbr_input.material.flags,
         pbr_input.material.alpha_cutoff,

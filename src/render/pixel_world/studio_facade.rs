@@ -248,7 +248,7 @@ fn tile_face(buf: &mut MeshBuf, len_a: f32, len_b: f32, n: Vec3, slot: &[Vec2; 4
 }
 /// Open box (no bottom) textured with a finish slot repeating every 4 m. `lo`/`hi` are tactical
 /// corners in tiles, `z0`/`z1` display heights and `h_m` the height in metres.
-fn textured_box(buf: &mut MeshBuf, lo: Vec2, hi: Vec2, z0: f32, z1: f32, h_m: f32, slot: &[Vec2; 4], dim: f32) {
+pub(super) fn textured_box(buf: &mut MeshBuf, lo: Vec2, hi: Vec2, z0: f32, z1: f32, h_m: f32, slot: &[Vec2; 4], dim: f32) {
     let (lo, hi) = (lo.min(hi), lo.max(hi));
     let (w_m, d_m) = ((hi.x - lo.x) / TILE_PER_M, (hi.y - lo.y) / TILE_PER_M);
     let (top, side_x, side_y) = (shade([1.; 3], dim, 1.), shade([1.; 3], dim * 0.85, 1.), shade([1.; 3], dim * 0.72, 1.));

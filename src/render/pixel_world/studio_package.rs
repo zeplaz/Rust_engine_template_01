@@ -1102,7 +1102,13 @@ pub(super) fn refresh_packages(
         resolved.report["revisions"] = serde_json::json!(resolved.summaries);
         next.reports.insert(id.to_owned(), resolved.report);
     }
-    if !next.packages.is_empty() {
+    // Finishes of buildings the engine draws itself.
+    if reg.by_id.keys().any(|id| id == crate::economy::logistics::orders::fire_station::FIRE_STATION_CATALOG_ID) {
+        for id in super::layers::fire_station_look::FINISHES {
+            finish_textures.entry(id.to_owned()).or_insert_with(|| load_finish(id));
+        }
+    }
+    if !next.packages.is_empty() || !finish_textures.is_empty() {
         // Slot zero is white for legacy vertices with UV (0,0). Package albedos first, then
         // finishes, then baked sign panels (one shared slot per unique `sign_ref`).
         let finishes: Vec<(String, RgbaImage)> =

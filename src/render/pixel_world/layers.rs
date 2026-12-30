@@ -41,6 +41,8 @@ use super::site_gpu::GpuSiteInstance;
 use super::studio_package::{StudioPackageBook, StudioPackage};
 #[path = "studio_facade.rs"]
 mod studio_facade;
+#[path = "fire_station_look.rs"]
+pub(super) mod fire_station_look;
 use studio_facade::Facade;
 pub(crate) use studio_facade::sync_studio_equipment_glbs;
 use super::water_gpu::WaterSheetBound;
@@ -627,6 +629,10 @@ fn tallest_package_floors(package: &StudioPackage) -> u8 {
     package.cells.iter().map(|b| b.floors).max().unwrap_or(1) as u8
 }
 
+pub(super) fn is_fire_station(planned: &PlannedSite) -> bool {
+    planned.catalog_id.as_deref() == Some(FIRE_STATION_CATALOG_ID)
+}
+
 /// Tallest authored bay floors for a placed Studio building, or `None` when the site has no
 /// package that fits its committed footprint (engine geometry / ghost / water keep the massing
 /// derive). Mirrors [`Facade::new`]'s package selection so the extent never disagrees with the
@@ -637,6 +643,9 @@ fn site_package_floors(
     planned: &PlannedSite,
     fp: &SiteFootprint,
 ) -> Option<u8> {
+    if is_fire_station(planned) {
+        return Some(fire_station_look::FLOORS);
+    }
     let book = packages?;
     let min = fp.tiles.iter().copied().reduce(IVec2::min)?;
     let max = fp.tiles.iter().copied().reduce(IVec2::max)?;
@@ -663,7 +672,8 @@ pub(crate) fn site_vertical_extent<'a>(
     tiles: impl Iterator<Item = &'a IVec2>,
     field: &PixelWorldTerrainField,
 ) -> Option<(f32, f32)> {
-    site_vertical_extent_with_floors(planned, site, progress, tiles, field, None)
+    let floors = is_fire_station(planned).then_some(fire_station_look::FLOORS);
+    site_vertical_extent_with_floors(planned, site, progress, tiles, field, floors)
 }
 
 /// [`site_vertical_extent`] with an explicit authored floor count. `Some(floors)` is a placed
@@ -1564,6 +1574,8 @@ fn build_site(
         return;
     };
     let (wall, roof, _) = archetype_look(planned.archetype);
+    let station = is_fire_station(planned);
+    let (wall, roof) = if station { (fire_station_look::SHELL_WALL, fire_station_look::SHELL_ROOF) } else { (wall, roof) };
     let (frac, tint, dim) = phase_look(site.phase, progress);
     let powered = supply.window_output() > 0.0;
     let _ = night_factor;
@@ -1695,6 +1707,28 @@ fn build_site(
             }
         }
     }
+    if station && frac >= BUILD_FRAC_END && site.phase != SiteConstructionPhase::UnderConstruction {
+        let corner = |pick: fn(IVec2, IVec2) -> IVec2| fp.tiles.iter().copied().reduce(pick).unwrap_or_default().as_vec2();
+        let finish = |id: &str| packages.and_then(|book| book.finishes.get(id)).copied();
+        let [concrete, gravel] = fire_station_look::FINISHES.map(finish);
+        fire_station_look::Station {
+            buf,
+            min: corner(IVec2::min),
+            max: corner(IVec2::max) + Vec2::ONE,
+            foot: lo,
+            lo: hi - 3.0 * field.units_per_metre * f32::from(fire_station_look::FLOORS) * frac,
+            hi,
+            dim,
+            supply: supply.window_output(),
+            concrete,
+            gravel,
+            coarse: detail.coarse(),
+            stands: &|t| emitted(t) && contains(t) && frac_of(t) >= 0.999,
+        }
+        .draw();
+        // It has its own windows.
+        return;
+    }
     // Masts / stacks / power props read the archetype at a glance once the shell stands.
     if frac >= BUILD_FRAC_END && site.phase != SiteConstructionPhase::UnderConstruction {
         let o = tiles.iter().copied().min_by_key(|t| (t.y, t.x)).unwrap_or_default();
@@ -1711,9 +1745,7 @@ fn build_site(
                     push_ad_building_props(buf, planned.catalog_id.as_deref(), c, hi, dim);
                 }
                 SiteArchetype::Airbase => mast(buf, 0.12, 2.8, [0.70, 0.72, 0.68]),
-                SiteArchetype::Factory if planned.catalog_id.as_deref() == Some(FIRE_STATION_CATALOG_ID) => {
-                    push_fire_station_props(buf, &tiles, lo, hi, dim);
-                }
+                SiteArchetype::Factory if station => {}
                 SiteArchetype::Factory => mast(buf, 0.14, 1.6, [0.50, 0.40, 0.34]),
                 // SAM / SHORAD / ABM / TEL pads — catalog picks the IRL-ish silhouette.
                 SiteArchetype::MilitaryBase => {
@@ -1757,37 +1789,6 @@ fn build_site(
             }
         }
     }
-}
-
-/// Red doors on both long sides, a red band under the roof and a hose tower.
-fn push_fire_station_props(buf: &mut MeshBuf, tiles: &HashSet<IVec2>, lo: f32, hi: f32, dim: f32) {
-    let min = tiles.iter().copied().reduce(IVec2::min).unwrap_or_default().as_vec2();
-    let max = tiles.iter().copied().reduce(IVec2::max).unwrap_or_default().as_vec2() + Vec2::ONE;
-    let paint = |c: [f32; 3], k: f32| shade(c, dim * k, 1.0);
-    const RED: [f32; 3] = [0.62, 0.04, 0.03];
-    const WHITE: [f32; 3] = [0.80, 0.79, 0.74];
-    let along_x = max.x - min.x >= max.y - min.y;
-    let (from, to) = if along_x { (min.x, max.x) } else { (min.y, max.y) };
-    let door_top = lo + (hi - lo) * 0.62;
-    // A slab on each long side: `a..b` along the wall, `z0..z1` up, standing out `out` tiles.
-    let mut slab = |a: f32, b: f32, z0: f32, z1: f32, out: f32, c: [f32; 3]| {
-        let (top, side) = (paint(c, 1.0), paint(c, 0.85));
-        if along_x {
-            column(buf, a, min.y - out, b, min.y, z0, z1, top, side);
-            column(buf, a, max.y, b, max.y + out, z0, z1, top, side);
-        } else {
-            column(buf, min.x - out, a, min.x, b, z0, z1, top, side);
-            column(buf, max.x, a, max.x + out, b, z0, z1, top, side);
-        }
-    };
-    let bay = (to - from) / 4.0;
-    for k in 0..4 {
-        let a = from + bay * k as f32;
-        slab(a + 0.10 * bay, a + 0.90 * bay, lo, door_top + 0.04, 0.02, WHITE);
-        slab(a + 0.17 * bay, a + 0.83 * bay, lo, door_top, 0.035, RED);
-    }
-    slab(from, to, hi - 0.10, hi - 0.02, 0.03, RED);
-    column(buf, max.x - 0.42, min.y + 0.12, max.x - 0.12, min.y + 0.42, hi, hi + 0.85, paint(RED, 1.0), paint(WHITE, 0.9));
 }
 
 /// Draw every dirty studio section from one facade height pass. `None` means this site has no facade.

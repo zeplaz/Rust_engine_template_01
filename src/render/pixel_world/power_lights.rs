@@ -49,6 +49,9 @@ use super::street_lamps::{
 };
 use super::studio_package::{StudioPackage, StudioPackageBook};
 use super::terrain::MeshBuf;
+use crate::economy::logistics::orders::model::MachineKind;
+use crate::economy::logistics::orders::snapshot::{MachineRow, MachineState};
+use crate::economy::logistics::orders::{LogisticsOrderSiteId, LogisticsOrdersSnapshotRes};
 use crate::construction::SiteStageProgress;
 use crate::economy::facility_inputs::{FacilityInputs, PowerState};
 use crate::gui::{ReducedMotionSettings, StreetLightSettings, WorldPresentationMode};
@@ -296,6 +299,8 @@ pub struct BuildingPowerLight {
     /// Shell height bucket (phase + 5 % build steps) so the lamp follows the roof.
     pub shell_key: u64,
     pub package_revision: Option<u32>,
+    /// Engines based here are out on a call.
+    pub on_call: bool,
     /// World tiles without an intact roof. Changes invalidate glow and pooled lights.
     pub broken_roof: Vec<IVec2>,
 }
@@ -378,13 +383,21 @@ pub(crate) fn publish_building_power_lights(
         Option<&crate::construction::SiteColumnIntegrity>,
         Option<&crate::construction::DestructibleDamage>,
         Option<&SitePackagePin>,
+        Option<&LogisticsOrderSiteId>,
     )>,
+    orders: Option<Res<LogisticsOrdersSnapshotRes>>,
     mask: Option<Res<super::DestructionMaskBook>>,
     flow: Option<Res<PowerFlowBook>>,
     mut out: ResMut<BuildingPowerLights>,
 ) {
     let mut lights = Vec::new();
-    for (entity, planned, site, fp, conn, inputs, stage, columns, damage, pin) in &sites {
+    let engine_out = |home: &LogisticsOrderSiteId| {
+        let out = |m: &MachineRow| {
+            m.kind == MachineKind::FireEngine && m.home == home.0 && matches!(m.state, MachineState::Outbound | MachineState::OnSite)
+        };
+        orders.as_ref().is_some_and(|o| o.0.machines.iter().any(out))
+    };
+    for (entity, planned, site, fp, conn, inputs, stage, columns, damage, pin, home) in &sites {
         if conn.kind != UtilityNetworkKind::Power
             || fp.tiles.is_empty()
             || !shows_building_light(planned.archetype, site.phase)
@@ -414,6 +427,7 @@ pub(crate) fn publish_building_power_lights(
             });
         let built = stage.map_or(0, |s| (s.progress.clamp(0.0, 1.0) * 20.0) as u64);
         lights.push(BuildingPowerLight {
+            on_call: home.is_some_and(engine_out),
             broken_roof,
             entity,
             centre: acc / fp.tiles.len() as f32,
@@ -916,6 +930,121 @@ fn push_fixture(bufs: &mut LampBufs, lamp: &LampAnchor, bulb: [f32; 4], units_pe
     }
 }
 
+/// Red halo and wall light of a fire station's flame signs while it has power.
+fn push_station_signs(bufs: &mut LampBufs, lit: &mut Vec<LampAnchor>, l: &BuildingPowerLight, ground: f32, units_per_metre: f32) {
+    let share = l.state.window_output();
+    if share <= 0.0 {
+        return;
+    }
+    for (at, height_m, out) in super::layers::fire_station_look::sign_places(l.lo, l.hi) {
+        let tile = at.clamp(l.lo, l.hi - Vec2::splat(0.01)).floor().as_ivec2();
+        if l.broken_roof.contains(&tile) {
+            continue;
+        }
+        let pos = p3(at.x, at.y, ground + height_m * units_per_metre);
+        let along = p3(-out.y, out.x, 0.0);
+        // Upright, clear of the wall. Taller than wide, as the view looks down on it.
+        push_glow_disc(&mut bufs.glow, pos + p3(out.x, out.y, 0.0) * 0.05, along, Vec3::Y * 1.5, 0.5, [1.0, 0.07, 0.035, 0.42 * share]);
+        let light = AuthoredLight {
+            colour: Color::srgb(1.0, 0.16, 0.08),
+            state: l.state,
+            active_when: LightWhen::Powered,
+            behaviour: LightBehaviour::Steady,
+            hz: 0.0,
+            irregularity: 0.0,
+            seed: 0,
+            aim: None,
+        };
+        lit.push(LampAnchor { pos: pos + p3(out.x, out.y, 0.0) * 0.25, building: true, warning: false, level: share, facing: None, authored: Some(light) });
+    }
+}
+
+/// The lamp on a fire station's tower: it turns while engines are out on a call.
+#[derive(Component)]
+struct BeaconTurn {
+    turning: bool,
+}
+
+const BEACON_TURNS_PER_SECOND: f32 = 0.6;
+const BEACON_RED: [f32; 3] = [1.0, 0.07, 0.035];
+/// Length of a beam and its half width at the far end (tiles).
+const BEAM_REACH: f32 = 1.7;
+const BEAM_HALF: f32 = 0.34;
+
+/// Corner lights and halo on the tower, with the beacon's place and the light it throws when it turns.
+fn push_tower_lights(bufs: &mut LampBufs, l: &BuildingPowerLight, ground: f32, units_per_metre: f32) -> Option<(Vec3, LampAnchor)> {
+    let share = l.state.window_output();
+    let (middle, corners, top_m) = super::layers::fire_station_look::tower_lights(l.lo, l.hi);
+    let tile = middle.clamp(l.lo, l.hi - Vec2::splat(0.01)).floor().as_ivec2();
+    if share <= 0.0 || l.broken_roof.contains(&tile) {
+        return None;
+    }
+    let top = ground + top_m * units_per_metre;
+    let [r, g, b] = BEACON_RED;
+    let bulb = [r * share, g * share, b * share, 1.0];
+    let mut halo = |at: Vec3, radius: f32| push_glow_disc(&mut bufs.glow, at, Vec3::X, Vec3::Z, radius, [r, g, b, 0.7 * share]);
+    for c in corners {
+        let (at, half) = (p3(c.x, c.y, top + 0.02), Vec3::splat(0.022));
+        bufs.bulbs.open_box(at - half, at + half, bulb, bulb);
+        halo(at + Vec3::Y * 0.03, 0.11);
+    }
+    let at = p3(middle.x, middle.y, top + 0.05);
+    halo(at + Vec3::Y * 0.07, if l.on_call { 0.42 } else { 0.2 });
+    let light = AuthoredLight {
+        colour: Color::srgb(1.0, 0.16, 0.08),
+        state: l.state,
+        active_when: LightWhen::Powered,
+        behaviour: LightBehaviour::Steady,
+        hz: 0.0,
+        irregularity: 0.0,
+        seed: 0,
+        // The beams lie along the lamp's z axis, as this light does at rest.
+        aim: Some(LightAim { radians: 0.0, swivel: LightSwivel::Rotate, arc: 0.0, turns_per_second: BEACON_TURNS_PER_SECOND }),
+    };
+    Some((at, LampAnchor { pos: at, building: true, warning: false, level: share, facing: None, authored: Some(light) }))
+}
+
+/// The lamp itself: two bright faces and two dark ones, so its turning shows by day as well.
+fn beacon_lamp() -> MeshBuf {
+    let mut buf = MeshBuf::default();
+    let (bright, dark) = ([1.0, 0.16, 0.08, 1.0], [0.22, 0.01, 0.01, 1.0]);
+    buf.open_box(Vec3::splat(-0.05), Vec3::splat(0.05), dark, dark);
+    for z in [-0.075, 0.05] {
+        buf.open_box(Vec3::new(-0.04, -0.03, z), Vec3::new(0.04, 0.06, z + 0.025), bright, bright);
+    }
+    buf
+}
+
+/// Two flat beams, opposite each other, fading out along their length.
+fn beacon_beams(share: f32) -> MeshBuf {
+    let mut buf = MeshBuf::default();
+    let (near, far) = ([1.0, 0.12, 0.06, 0.85 * share], [0.0; 4]);
+    for z in [-1.0, 1.0] {
+        let end = |x: f32| Vec3::new(x, 0.03, z * BEAM_REACH);
+        let start = |x: f32| Vec3::new(x, 0.03, z * 0.07);
+        buf.quad_colors([start(-0.03), start(0.03), end(BEAM_HALF), end(-BEAM_HALF)], Vec3::Y, [near, near, far, far]);
+    }
+    // Middle of the soft disc: the texture leaves the colours as they are.
+    buf.uvs.fill([0.5, 0.5]);
+    buf
+}
+
+fn turn_beacons(
+    time: Option<Res<SimVisualTime>>,
+    motion: Option<Res<ReducedMotionSettings>>,
+    mut lamps: Query<(&BeaconTurn, &mut Transform)>,
+) {
+    let seconds = time.as_deref().map_or(0.0, |time| time.secs);
+    let still = motion_still(motion.as_deref());
+    for (lamp, mut at) in &mut lamps {
+        let turns = if lamp.turning && !still { (seconds * BEACON_TURNS_PER_SECOND).fract() } else { 0.0 };
+        let rotation = Quat::from_rotation_y(turns * std::f32::consts::TAU);
+        if at.rotation != rotation {
+            at.rotation = rotation;
+        }
+    }
+}
+
 /// The two lamp books (one domain: power-light presentation).
 #[derive(SystemParam)]
 pub(crate) struct PowerLampBooks<'w> {
@@ -1179,6 +1308,32 @@ pub(crate) fn sync_pixel_world_power_lights(
                 field.units_per_metre,
             ));
             if !keep_default {
+                continue;
+            }
+        }
+        if super::layers::is_fire_station(planned) && site.phase == SiteConstructionPhase::Operational {
+            let storeys = 3.0 * f32::from(super::layers::fire_station_look::FLOORS) * field.units_per_metre;
+            push_station_signs(&mut bufs, &mut lit, l, roof - storeys, field.units_per_metre);
+            if let Some((at, light)) = push_tower_lights(&mut bufs, l, roof - storeys, field.units_per_metre) {
+                let mut spawn = |mesh: MeshBuf, material: &Handle<StandardMaterial>| {
+                    commands.spawn((
+                        BeaconTurn { turning: l.on_call },
+                        Mesh3d(meshes.add(mesh.into_mesh())),
+                        MeshMaterial3d(material.clone()),
+                        Transform::from_translation(at),
+                        bevy::light::NotShadowCaster,
+                        layer(),
+                        Pickable::IGNORE,
+                    )).id()
+                };
+                state.authored_glow.push(spawn(beacon_lamp(), &materials.bulb));
+                if l.on_call {
+                    state.authored_glow.push(spawn(beacon_beams(l.state.window_output()), &materials.glow));
+                    lit.push(light);
+                }
+            }
+            // The sign shows that it has power; the roof lamp only warns.
+            if l.state == PowerLightState::Powered {
                 continue;
             }
         }
@@ -1470,7 +1625,7 @@ impl Plugin for PowerLightsPlugin {
                     apply_street_lamp_residuals.after(publish_street_lamp_corridors).after(drain_street_lamp_strokes),
                     publish_street_power_lights.after(apply_street_lamp_residuals),
                     sync_pixel_world_power_lights,
-                    (animate_power_lamp_materials, animate_authored_light_glow, sync_power_lamp_point_lights),
+                    (animate_power_lamp_materials, animate_authored_light_glow, turn_beacons, sync_power_lamp_point_lights),
                 )
                     .chain()
                     .in_set(super::PixelWorldViewSet::Layers)
@@ -1481,6 +1636,25 @@ impl Plugin for PowerLightsPlugin {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_station_beacon_throws_its_light_where_its_beams_point() {
+        let station = |state, on_call| BuildingPowerLight {
+            entity: Entity::PLACEHOLDER, centre: Vec2::new(1.5, 1.0), lo: Vec2::ZERO, hi: Vec2::new(3.0, 2.0),
+            state, shell_key: 0, package_revision: None, on_call, broken_roof: vec![],
+        };
+        let mut bufs = LampBufs { posts: MeshBuf::default(), bulbs: MeshBuf::default(), glow: MeshBuf::default(), warning: MeshBuf::default() };
+        assert!(push_tower_lights(&mut bufs, &station(PowerLightState::Unpowered, true), 0.0, 0.0625).is_none());
+        assert!(bufs.glow.is_empty() && bufs.bulbs.is_empty(), "dark without power");
+        let (at, light) = push_tower_lights(&mut bufs, &station(PowerLightState::Powered, true), 0.0, 0.0625).expect("lit");
+        assert!(at.y > 1.6 && !bufs.bulbs.is_empty());
+        let aim = light.authored.and_then(|a| a.aim).expect("a turning light");
+        for seconds in [0.0, 0.3, 1.1] {
+            let turned = Quat::from_rotation_y(seconds * BEACON_TURNS_PER_SECOND * std::f32::consts::TAU) * Vec3::NEG_Z;
+            let thrown = aim.direction(seconds);
+            assert!(turned.dot(Vec3::new(thrown.x, 0.0, thrown.z).normalize()) > 0.999);
+        }
+    }
+
     #[test]
     fn authored_behaviours_and_supply_gates_follow_studio() {
         use LightBehaviour::*;
@@ -1564,7 +1738,7 @@ mod tests {
             broken_roof: vec![],
             entity: Entity::PLACEHOLDER, centre: Vec2::ZERO, lo: Vec2::new(10.0, 20.0),
             hi: Vec2::new(11.0, 22.0), state: PowerLightState::Powered, shell_key: 0,
-            package_revision: None,
+            package_revision: None, on_call: false,
         };
         let expected = [
             (Vec2::new(0.125, 0.375), Vec3::NEG_Z),
@@ -1617,7 +1791,7 @@ mod tests {
         let building = BuildingPowerLight {
             broken_roof: vec![],
             entity: Entity::PLACEHOLDER, centre: Vec2::ZERO, lo: Vec2::ZERO, hi: Vec2::ONE,
-            state: PowerLightState::Powered, shell_key: 0, package_revision: None,
+            state: PowerLightState::Powered, shell_key: 0, package_revision: None, on_call: false,
         };
         let near = |a: Vec3, b: Vec3| assert!((a - b).length() < 1e-4, "{a} vs {b}");
         let lamps = package_lamps(&package, &building, Vec2::ZERO, 0, false, 0.0, 1.0);
@@ -1672,7 +1846,7 @@ mod tests {
             hi: Vec2::new(11.0, 21.0),
             state: PowerLightState::Powered,
             shell_key: 0,
-            package_revision: None,
+            package_revision: None, on_call: false,
         };
         let ground = 3.0;
         let upm = 0.25;
@@ -1748,7 +1922,7 @@ mod tests {
             hi: Vec2::new(11.0, 21.0),
             state: PowerLightState::Powered,
             shell_key: 0,
-            package_revision: None,
+            package_revision: None, on_call: false,
         };
         let anchors = package_window_lights(&package, &building, Vec2::new(10.0, 20.0), 0, false, 3.0, 0.25);
         assert_eq!(anchors.len(), 1, "window and entrance on one face are one light");

@@ -58,6 +58,8 @@ pub struct PixelWorldSiteChunk {
 pub(crate) const WINDOW_MARK_Y: f32 = -2.0;
 /// Roof-light mask. The shader scales the baked lamp colour by night glow.
 pub(crate) const ROOF_LIGHT_MARK_Y: f32 = -3.0;
+/// Marks an illuminated sign; the other coordinate is its share of power.
+pub(crate) const SIGN_MARK_Y: f32 = -4.0;
 
 /// Pack zoom fade with night dim and window glow. Fade stays in the low 10 bits.
 #[must_use]
