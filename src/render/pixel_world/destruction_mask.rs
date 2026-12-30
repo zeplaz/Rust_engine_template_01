@@ -407,6 +407,7 @@ mod tests {
     fn a_destroyed_tile_tints_the_ground_and_never_moves_its_merged_quads() {
         let src = include_str!("../../../assets/shaders/pixel_world/ground_mask.wesl");
         assert!(src.contains("mask >= MASK_DESTROYED"));
+        assert!(!src.contains("floor(in.world_position"), "one colour per tile shows as squares");
         assert!(!src.contains("@vertex"), "one lowered corner tilts a strip up to 64 tiles long");
     }
 

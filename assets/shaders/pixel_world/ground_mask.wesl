@@ -34,8 +34,9 @@ var ground_scar_samp: sampler;
 // CPU packs state in .r as 0/1/2 (u8): intact / damaged (crater) / destroyed.
 const MASK_DAMAGED: f32 = 0.5;
 const MASK_DESTROYED: f32 = 1.5;
-/// Crater ground (blast truth via the mask): charred soot.
+/// Struck or burnt ground (blast truth via the mask): soot, and the blackest char in it.
 const SCORCH: vec3<f32> = vec3<f32>(0.20, 0.17, 0.14);
+const CHAR: vec3<f32> = vec3<f32>(0.055, 0.047, 0.040);
 /// Rubble heap surface (positive ground delta): broken masonry brown.
 const RUBBLE: vec3<f32> = vec3<f32>(0.42, 0.36, 0.30);
 /// Burning ground glow (fire heat from the scorch field).
@@ -68,6 +69,64 @@ fn mask_state(tile: vec2<i32>) -> f32 {
     return textureSampleLevel(destruction_mask, destruction_samp, uv, 0.0).r * 255.0;
 }
 
+/// 1 where a tile is struck or burnt (x) and where it is destroyed (y).
+fn tile_ruin(tile: vec2<i32>) -> vec2<f32> {
+    let mask = mask_state(tile);
+    return vec2<f32>(select(0.0, 1.0, mask >= MASK_DAMAGED), select(0.0, 1.0, mask >= MASK_DESTROYED));
+}
+
+fn hash(p: vec2<f32>) -> f32 {
+    var q = fract(vec3<f32>(p.xyx) * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+
+fn noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = smoothstep(vec2<f32>(0.0), vec2<f32>(1.0), p - i);
+    let low = mix(hash(i), hash(i + vec2<f32>(1.0, 0.0)), f.x);
+    let high = mix(hash(i + vec2<f32>(0.0, 1.0)), hash(i + vec2<f32>(1.0, 1.0)), f.x);
+    return mix(low, high, f.y);
+}
+
+/// 0..1, from patches a tile wide down to grain.
+fn rough(p: vec2<f32>) -> f32 {
+    return 0.5 * noise(p * 1.7) + 0.3 * noise(p * 4.3) + 0.2 * noise(p * 11.0);
+}
+
+/// Scorched colour of the ground at `p`, in tiles. Damage is kept per tile, but its edge wanders
+/// and frays, so no tile border shows.
+fn scorched(ground_color: vec3<f32>, p: vec2<f32>) -> vec3<f32> {
+    let base = vec2<i32>(floor(p - vec2<f32>(0.5)));
+    let r00 = tile_ruin(base);
+    let r10 = tile_ruin(base + vec2<i32>(1, 0));
+    let r01 = tile_ruin(base + vec2<i32>(0, 1));
+    let r11 = tile_ruin(base + vec2<i32>(1, 1));
+    if (r00.x + r10.x + r01.x + r11.x < 0.5) {
+        return ground_color;
+    }
+    // At most a quarter tile: farther would reach tiles the test above has not seen.
+    let wander = 0.5 * (vec2<f32>(rough(p * 0.9), rough(p * 0.9 + vec2<f32>(37.0, 11.0))) - vec2<f32>(0.5));
+    let f = smoothstep(vec2<f32>(0.0), vec2<f32>(1.0), clamp(p + wander - vec2<f32>(0.5) - vec2<f32>(base), vec2<f32>(0.0), vec2<f32>(1.0)));
+    let ruin = mix(mix(r00, r10, f.x), mix(r01, r11, f.x), f.y);
+    let grain = rough(p + vec2<f32>(5.0, 71.0));
+    let burnt = smoothstep(0.3, 0.8, ruin.x + 0.25 * (grain - 0.5));
+    let broken = smoothstep(0.3, 0.8, ruin.y) * smoothstep(0.5, 0.66, rough(p * 1.6 + vec2<f32>(91.0, 3.0)));
+    let soot = mix(CHAR, SCORCH, smoothstep(0.3, 0.75, grain));
+    return mix(ground_color, mix(soot, RUBBLE * 0.7, 0.7 * broken), 0.88 * burnt);
+}
+
+/// Height scar between tile centres.
+fn scar_at(p: vec2<f32>) -> f32 {
+    let q = p - vec2<f32>(0.5);
+    let base = floor(q);
+    let f = smoothstep(vec2<f32>(0.0), vec2<f32>(1.0), q - base);
+    let t = vec2<i32>(base);
+    let low = mix(scar_signed(t), scar_signed(t + vec2<i32>(1, 0)), f.x);
+    let high = mix(scar_signed(t + vec2<i32>(0, 1)), scar_signed(t + vec2<i32>(1, 1)), f.x);
+    return mix(low, high, f.y);
+}
+
 fn scar_signed(tile: vec2<i32>) -> f32 {
     let dims = vec2<f32>(textureDimensions(ground_scar_tex));
     if (dims.x < 2.0) {
@@ -87,28 +146,21 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.base_color,
     );
     // Crater scorch / rubble tint, per pixel (merged top quads span many tiles, so not per vertex).
-    let tile = vec2<i32>(i32(floor(in.world_position.x)), i32(floor(-in.world_position.z)));
-    let mask = mask_state(tile);
-    if (mask >= MASK_DESTROYED) {
-        let c = pbr_input.material.base_color.rgb;
-        pbr_input.material.base_color = vec4<f32>(mix(c, RUBBLE, 0.75), pbr_input.material.base_color.a);
-    } else if (mask >= MASK_DAMAGED) {
-        let c = pbr_input.material.base_color.rgb;
-        pbr_input.material.base_color = vec4<f32>(mix(c, SCORCH, 0.8), pbr_input.material.base_color.a);
-    }
+    let at = vec2<f32>(in.world_position.x, -in.world_position.z);
+    pbr_input.material.base_color = vec4<f32>(scorched(pbr_input.material.base_color.rgb, at), pbr_input.material.base_color.a);
     // VD-6: height scars without a mask bit (rubble heaps / shallow bowls).
-    let scar = scar_signed(tile);
+    let scar = scar_at(at);
     if (scar > 0.08) {
         let c = pbr_input.material.base_color.rgb;
-        let w = clamp(scar * 1.4, 0.0, 0.85);
+        let w = clamp((scar - 0.08) * 1.6, 0.0, 0.85);
         pbr_input.material.base_color = vec4<f32>(mix(c, RUBBLE, w), pbr_input.material.base_color.a);
     } else if (scar < -0.08) {
         let c = pbr_input.material.base_color.rgb;
-        let w = clamp((-scar) * 1.4, 0.0, 0.85);
+        let w = clamp((-scar - 0.08) * 1.6, 0.0, 0.85);
         pbr_input.material.base_color = vec4<f32>(mix(c, SCORCH, w), pbr_input.material.base_color.a);
     }
     // Burning ground: darken toward char and glow with the fire's heat.
-    let heat = fire_heat_at(vec2<f32>(in.world_position.x, -in.world_position.z));
+    let heat = fire_heat_at(at);
     if (heat > 0.01) {
         let c = pbr_input.material.base_color.rgb;
         pbr_input.material.base_color = vec4<f32>(mix(c, SCORCH, 0.6 * heat), pbr_input.material.base_color.a);
