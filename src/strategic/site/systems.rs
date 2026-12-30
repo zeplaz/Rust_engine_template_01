@@ -210,6 +210,20 @@ pub fn commit_construction_site_system(
                 continue;
             }
         }
+        // Load restores occupation before sites. The saved site already owns those
+        // weights, so drop them here and let this commit write them again.
+        if ev.site_id != SiteId::UNASSIGNED && !book.by_site.contains_key(&ev.site_id) {
+            let released = voxel_occupation
+                .as_mut()
+                .is_some_and(|voxel| voxel.remove_site_commit(ev.site_id).is_some());
+            if released {
+                if let (Some(voxel), Some(occ)) = (voxel_occupation.as_ref(), occupation_book.as_mut()) {
+                    occ.replace_from_voxel(voxel);
+                }
+            } else if let Some(occ) = occupation_book.as_mut() {
+                let _ = occ.remove_site(ev.site_id);
+            }
+        }
         if let Some(error) = access.conflict(
             &tiles,
             ev.site_id.0,
@@ -792,5 +806,93 @@ mod studio_frontage_tests {
                 .reserved_by(approach)
                 .is_some()
         );
+    }
+}
+
+#[cfg(test)]
+mod load_occupation_tests {
+    use super::*;
+    use crate::construction::{parametric_placement_snapshot, BuildingFamily, FootprintMatrix};
+    use crate::strategic::site::tile_occupation::TileOccupationBook;
+    use crate::strategic::site::voxel_occupation::{
+        VoxelOccupationBook, VoxelOccupationCellRecord, VoxelOccupationConfig, VoxelOccupationSnapshot,
+        VOXEL_OCCUPATION_SNAPSHOT_SCHEMA_V1,
+    };
+    use crate::strategic::{LayerType, SiteArchetype};
+
+    fn restore_app() -> App {
+        let mut app = App::new();
+        app.init_resource::<SiteConstructionBook>()
+            .init_resource::<SiteIdIssuer>()
+            .init_resource::<TileOccupationBook>()
+            .init_resource::<VoxelOccupationBook>()
+            .init_resource::<VoxelOccupationConfig>()
+            .add_message::<CommitConstructionSiteEvent>()
+            .add_systems(Update, commit_construction_site_system);
+        app
+    }
+
+    fn placement() -> crate::strategic::CommittedPlacementSnapshot {
+        let full = FootprintMatrix { width: 1, depth: 1, cells: vec![1] };
+        parametric_placement_snapshot(
+            &full,
+            BuildingFamily::Industry,
+            BuildSiteTile { x: 4, z: 7 },
+            0,
+            false,
+            None,
+        )
+    }
+
+    fn commit(app: &mut App, site_id: SiteId) {
+        let placement = placement();
+        app.world_mut().write_message(CommitConstructionSiteEvent {
+            site_id,
+            owner: Entity::PLACEHOLDER,
+            archetype: SiteArchetype::Factory,
+            origin: BuildSiteTile { x: 4, z: 7 },
+            footprint: FootprintTiles { width: 1, depth: 1 },
+            layer: LayerType::Surface,
+            catalog_id: None,
+            placement: Some(placement),
+            start_built: true,
+            package_revision: 1,
+            recall_from: None,
+            recall_reason: None,
+            equipment_state: None,
+        });
+        app.update();
+    }
+
+    fn site_count(app: &mut App) -> usize {
+        app.world_mut().query::<&ConstructionSite>().iter(app.world()).count()
+    }
+
+    #[test]
+    fn restored_site_reclaims_its_hydrated_occupation() {
+        let mut app = restore_app();
+        let tile = placement().weights[0].0;
+        app.world_mut().resource_mut::<VoxelOccupationBook>().apply_snapshot(&VoxelOccupationSnapshot {
+            schema_version: VOXEL_OCCUPATION_SNAPSHOT_SCHEMA_V1,
+            cells: vec![VoxelOccupationCellRecord {
+                x: tile.x,
+                y: tile.y,
+                layer_index: 0,
+                weight: 1.0,
+                z_layers: 1,
+                site_id: Some(4),
+                corridor_reserve: false,
+            }],
+        });
+        let voxel = app.world().resource::<VoxelOccupationBook>().clone();
+        app.world_mut().resource_mut::<TileOccupationBook>().replace_from_voxel(&voxel);
+
+        commit(&mut app, SiteId(4));
+        assert_eq!(site_count(&mut app), 1);
+        let weight = app.world().resource::<VoxelOccupationBook>().weight_at(tile);
+        assert!((weight - 1.0).abs() < 1e-4, "restored weight {weight}");
+
+        commit(&mut app, SiteId(5));
+        assert_eq!(site_count(&mut app), 1, "another site must still be refused on the restored tile");
     }
 }

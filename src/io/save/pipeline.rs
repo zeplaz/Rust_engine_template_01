@@ -559,6 +559,7 @@ impl Plugin for WorldSaveSpinePlugin {
                     crate::io::save::write_ground_jobs_overlay_on_save_flush
                         .after(crate::construction::way_in::ground_jobs::GroundJobsSet::Work),
                 )
+                    .after(crate::io::save::dirty_queue::arm_save_flush_from_requests)
                     .before(flush_dirty_chunk_save_queue),
             )
             .add_systems(
@@ -588,7 +589,9 @@ impl Plugin for WorldSaveSpinePlugin {
                         .before(crate::io::save::apply_play_hydrate_reset_b_system),
                     crate::io::save::try_hydrate_weather_overlay_on_bundle_dir,
                     crate::io::save::try_hydrate_stand_overlay_on_bundle_dir,
-                    crate::io::save::try_hydrate_voxel_occupation_on_bundle_dir,
+                    crate::io::save::try_hydrate_voxel_occupation_on_bundle_dir
+                        .after(crate::io::save::apply_play_hydrate_reset_b_system)
+                        .before(crate::io::save::ConstructionSitesRestoreSet),
                     crate::io::save::try_hydrate_faction_relations_on_bundle_dir,
                     (
                         crate::io::save::try_hydrate_construction_sites_on_bundle_dir,
@@ -700,6 +703,7 @@ impl Plugin for WorldSaveSpinePlugin {
                     crate::io::save::autosave::tick_world_save_autosave,
 
                     crate::io::save::write_settlement_overlay_on_save_flush
+                        .after(crate::io::save::dirty_queue::arm_save_flush_from_requests)
                         .before(flush_dirty_chunk_save_queue),
 
                     flush_dirty_chunk_save_queue,
