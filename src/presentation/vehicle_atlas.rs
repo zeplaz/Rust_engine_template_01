@@ -453,11 +453,11 @@ mod tests {
             if let Some(t) = &fam.turret {
                 let pivot = g.turret.as_ref().expect("a turret sheet needs a turret in the vehicle file").pivot_m;
                 assert!(t.columns * t.rows >= t.aims, "{}: turret grid too small", fam.id);
-                // The drawn size may shrink to keep a long gun in its cell, never grow.
-                let most = pivot[0] / longest;
-                // A pivot behind the centre is negative, so order the two limits first.
-                let (low, high) = (most.min(most * 0.8), most.max(most * 0.8));
-                assert!((low - 1e-4..=high + 1e-4).contains(&t.forward), "{}: pivot {}", fam.id, t.forward);
+                // The art tool draws a vehicle smaller when its gun would swing out of the cell.
+                let muzzle = g.barrel.as_ref().map_or(0.0, |b| (b.center_m[0] - pivot[0]).abs() + b.size_m[0] * 0.5);
+                let drawn = (0.49 * longest / (pivot[0].abs() + muzzle)).min(1.0);
+                let forward = pivot[0] / longest * drawn;
+                assert!((t.forward - forward).abs() < 2e-4, "{}: pivot {} drawn, {forward} in the vehicle file", fam.id, t.forward);
                 for sheet in &t.sheets {
                     let size = image::image_dimensions(format!("assets/{}", sheet.path)).expect("turret sheet");
                     assert_eq!(size, (t.columns * t.tile_px, t.rows * t.tile_px), "{}", sheet.path);

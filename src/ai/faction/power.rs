@@ -274,7 +274,10 @@ impl FuelRoads {
             }
         }
         let mut stretch = HashMap::new();
-        for (id, &start) in next.keys().enumerate() {
+        // In map order, so a stretch has the same number in every run.
+        let mut starts: Vec<_> = next.keys().copied().collect();
+        starts.sort_unstable();
+        for (id, start) in starts.into_iter().enumerate() {
             let mut open = vec![start];
             while let Some(n) = open.pop() {
                 if stretch.contains_key(&n) {
