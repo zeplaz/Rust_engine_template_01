@@ -407,6 +407,7 @@ pub fn finish_corridor_path(
         0
     };
     if n > 0 {
+        queue.yard_plans.extend(placement.yard.take());
         if let CorridorToolKind::Road(tier) = kind {
             let group = queue.plans.last().expect("committed road group").group;
             queue.record_road_permit(

@@ -331,6 +331,12 @@ pub const CANCEL_HELD_REASON: &str =
     "This order cannot be cancelled, because an old save did not record where one of its trucks is.";
 
 impl LogisticsOrdersSnapshot {
+    /// Whether a truck stands in `site`'s yard now (one that has left still counts it as its last stop).
+    #[must_use]
+    pub fn truck_standing_at(&self, site: SiteId) -> bool {
+        self.vehicles.iter().any(|v| v.at == site && v.from == v.to && v.confirmed_pose_m.is_none())
+    }
+
     #[must_use]
     pub fn site(&self, id: SiteId) -> Option<&SiteRow> {
         self.sites.iter().find(|s| s.id == id)

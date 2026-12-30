@@ -763,6 +763,7 @@ impl Plugin for LogisticsOrdersPlugin {
                         super::fleet_arrival::arrive_waiting_fleets_system,
                         super::fleet_arrival::report_waiting_trucks_system,
                         super::yard_surface::sync_paved_yards_system,
+                        super::yard_surface::sync_works_yards_system,
                         super::wrecks::publish_road_narrows_system,
                         step_logistics_orders_system,
                         super::stuck_watchdog::truck_stuck_watchdog_system,

@@ -658,6 +658,10 @@ pub struct LogisticsOrderSim {
     /// [`super::yard_surface::sync_paved_yards_system`]. Not persisted.
     #[serde(skip)]
     pub paved_yards: BTreeSet<SiteId>,
+    /// Road works yards standing now; sole writer [`super::yard_surface::sync_works_yards_system`].
+    /// Not persisted.
+    #[serde(skip)]
+    pub works_yards: BTreeMap<SiteId, super::yard_surface::WorksYardRow>,
     /// Trucks on each stretch of road as this tick began: a truck slows for the one ahead of it.
     /// Not persisted.
     #[serde(skip)]

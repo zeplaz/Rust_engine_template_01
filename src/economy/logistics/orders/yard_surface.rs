@@ -3,25 +3,78 @@
 //! [`sync_paved_yards_system`] tells the order sim which sites stand on a paved yard; the sim
 //! asks [`LogisticsOrderSim::handling_ticks`] when it starts a load or unload countdown. A yard
 //! still being paved has no [`YardTier::Paved`] yet, so it counts as gravel.
+//!
+//! A road works yard unloads as many trucks side by side as it has bays, and faster with front end
+//! loaders in it ([`sync_works_yards_system`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::prelude::*;
 
-use super::model::{SiteId, VehicleMode};
+use super::model::{MachineKind, SiteId, VehicleMode, VehiclePhase};
 use super::plugin::{LogisticsOrderSimRes, LogisticsOrderSiteId};
-use super::sim::LogisticsOrderSim;
-use crate::construction::site_staging::{DepotYard, TruckLot, YardTier};
+use super::sim::{LogisticsOrderCommand, LogisticsOrderSim};
+use crate::construction::corridor_works::CorridorWorksSite;
+use crate::construction::site_staging::{DepotYard, SiteStagingArea, TruckLot, YardTier};
 
 /// Load / unload time at a paved yard as a share of the gravel time (ratio, no unit).
 pub const PAVED_YARD_HANDLING_MUL: f32 = 0.8;
 
+/// A road works yard as the order sim sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorksYardRow {
+    /// Trucks that can unload side by side.
+    pub bays: usize,
+    /// Its ground, tiles `[lo, hi)`.
+    pub lo: [i32; 2],
+    pub hi: [i32; 2],
+}
+
+impl WorksYardRow {
+    #[must_use]
+    pub fn contains(&self, [x, y]: [i32; 2]) -> bool {
+        x >= self.lo[0] && y >= self.lo[1] && x < self.hi[0] && y < self.hi[1]
+    }
+}
+
+/// More loaders than this in one yard get in each other's way.
+pub const MAX_YARD_LOADERS: usize = 3;
+
 impl LogisticsOrderSim {
+    /// Front end loaders standing ready in the works yard `site`.
+    #[must_use]
+    pub fn loaders_in(&self, site: SiteId) -> usize {
+        let Some(yard) = self.works_yards.get(&site) else { return 0 };
+        let here = |stop: &SiteId| self.machine_stops.get(stop).is_some_and(|t| yard.contains(*t));
+        self.vehicles
+            .values()
+            .filter(|v| matches!(v.mode, VehicleMode::Machine { kind: MachineKind::Loader, job: Some(stop) } if v.at == stop && here(&stop)))
+            .filter(|v| matches!(v.phase, VehiclePhase::Idle) && !self.truck_out_of_service(v.id))
+            .count()
+    }
+
+    /// Unloading time at a works yard as a multiple of the usual: trucks beyond its bays make all of
+    /// them wait their turn, and every loader there takes a share of the work.
+    #[must_use]
+    pub fn works_yard_mul(&self, site: SiteId) -> f32 {
+        let Some(yard) = self.works_yards.get(&site) else { return 1.0 };
+        let busy = self
+            .vehicles
+            .values()
+            .filter(|v| v.at == site && matches!(v.phase, VehiclePhase::Unloading(_)))
+            .count();
+        let turns = (busy + 1).div_ceil(yard.bays.max(1)) as f32;
+        turns / (1 + self.loaders_in(site).min(MAX_YARD_LOADERS)) as f32
+    }
+
     /// Ticks to load or unload at `site`, from the gravel time `base_ticks`. Trains do not use
     /// truck yards.
     #[must_use]
     pub fn handling_ticks(&self, site: SiteId, mode: VehicleMode, base_ticks: u32) -> u32 {
         let ticks = base_ticks * mode.handling_mul();
+        if !mode.is_rail() && self.works_yards.contains_key(&site) {
+            return ((ticks as f32 * self.works_yard_mul(site)).round() as u32).max(1);
+        }
         if mode.is_rail() || !self.paved_yards.contains(&site) {
             return ticks;
         }
@@ -42,10 +95,53 @@ pub fn sync_paved_yards_system(
     }
 }
 
+/// Sole writer of [`LogisticsOrderSim::works_yards`]. When a yard moves, the machines the player
+/// sent there drive after it; when it is cleared away, they drive home. Runs before the order step.
+pub fn sync_works_yards_system(
+    yards: Query<(&LogisticsOrderSiteId, &SiteStagingArea), With<CorridorWorksSite>>,
+    mut res: ResMut<LogisticsOrderSimRes>,
+) {
+    let now: BTreeMap<SiteId, WorksYardRow> = yards
+        .iter()
+        .filter_map(|(id, area)| {
+            let yard = DepotYard::over(&area.tiles)?;
+            let tiles = |v: Vec2| v.as_ivec2().to_array();
+            Some((id.0, WorksYardRow { bays: yard.capacity(), lo: tiles(yard.lo), hi: tiles(yard.hi) }))
+        })
+        .collect();
+    if res.sim.works_yards == now {
+        return;
+    }
+    let sim = &mut res.sim;
+    // Machines on ground that is no longer their yard: after it when it moved, else home.
+    let stranded: Vec<LogisticsOrderCommand> = sim
+        .vehicles
+        .values()
+        .filter_map(|v| {
+            let VehicleMode::Machine { job: Some(stop), .. } = v.mode else { return None };
+            let tile = *sim.machine_stops.get(&stop)?;
+            let (id, old) = sim.works_yards.iter().find(|(_, y)| y.contains(tile))?;
+            let (owner, vehicle) = (v.owner, v.id);
+            match now.get(id) {
+                Some(new) if new.contains(tile) => None,
+                Some(new) => {
+                    let tile = [0, 1].map(|k| (tile[k] - old.lo[k] + new.lo[k]).clamp(new.lo[k], new.hi[k] - 1));
+                    Some(LogisticsOrderCommand::SendMachine { owner, vehicle, tile })
+                }
+                None => Some(LogisticsOrderCommand::CallBackMachine { owner, vehicle }),
+            }
+        })
+        .collect();
+    sim.works_yards = now;
+    for command in stranded {
+        sim.apply(command);
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::super::model::{CargoClassMask, CargoKind, OwnerId, Priority, VehiclePhase};
-    use super::super::sim::{LogisticsOrderCommand, SimConfig};
+    use super::super::model::{CargoClassMask, CargoKind, OwnerId, Priority};
+    use super::super::sim::{CommandOutcome, SimConfig};
     use super::super::travel::SiteDistanceTravel;
     use super::*;
 
@@ -99,6 +195,52 @@ mod tests {
         assert_eq!(trip(&[]), (20, 20));
         assert_eq!(trip(&[DEPOT]), (16, 20));
         assert_eq!(trip(&[SITE]), (20, 16));
+    }
+
+    #[test]
+    fn a_works_yard_unloads_faster_with_loaders_and_slower_past_its_bays() {
+        let mut sim = LogisticsOrderSim::new(SimConfig::default());
+        for (site, name) in [(DEPOT, "Depot"), (SITE, "Works 1")] {
+            sim.apply(LogisticsOrderCommand::RegisterSite { site, name: name.into() });
+        }
+        sim.yard_bays.insert(DEPOT, 10);
+        for cargo in ["Steel", "Machinery"] {
+            sim.apply(LogisticsOrderCommand::SetStock { site: DEPOT, cargo: CargoKind::new(cargo), on_hand: 100 });
+        }
+        sim.works_yards.insert(SITE, WorksYardRow { bays: 1, lo: [10, 0], hi: [12, 2] });
+        assert_eq!(sim.handling_ticks(SITE, VehicleMode::Road, 20), 20);
+        let mut travel = SiteDistanceTravel::default();
+        travel.positions.insert(DEPOT, [0.0, 0.0]);
+        travel.positions.insert(SITE, [176.0, 16.0]);
+        for tile in [[10, 0], [30, 0]] {
+            let bought = sim.apply(LogisticsOrderCommand::BuyMachine { owner: OwnerId(1), home: DEPOT, kind: MachineKind::Loader });
+            let CommandOutcome::CreatedVehicle(vehicle) = bought else { panic!("{bought:?}") };
+            sim.apply(LogisticsOrderCommand::SendMachine { owner: OwnerId(1), vehicle, tile });
+        }
+        assert_eq!(sim.loaders_in(SITE), 0, "still on the way");
+        for (stop, tile) in sim.machine_stops.clone() {
+            travel.positions.insert(stop, super::super::sim::machines::tile_centre_m(tile));
+        }
+        for _ in 0..200 {
+            sim.tick(&travel);
+        }
+        assert_eq!(sim.loaders_in(SITE), 1, "the other stands elsewhere");
+        assert_eq!(sim.handling_ticks(SITE, VehicleMode::Road, 20), 10);
+        // Two trucks unloading already share the one bay with the next.
+        for _ in 0..2 {
+            sim.apply(LogisticsOrderCommand::AddVehicle {
+                owner: OwnerId(1),
+                home: SITE,
+                class_mask: CargoClassMask::FREIGHT,
+                capacity_units: 10,
+                speed_mps: 10.0,
+            });
+        }
+        let mode = VehicleMode::Road;
+        for v in sim.vehicles.values_mut().filter(|v| v.mode == mode) {
+            v.phase = VehiclePhase::Unloading(super::super::model::Leg::new(5));
+        }
+        assert_eq!(sim.handling_ticks(SITE, mode, 20), 30);
     }
 
     #[test]

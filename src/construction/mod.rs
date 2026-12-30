@@ -80,6 +80,7 @@ pub mod land_work;
 pub mod driveway;
 pub mod bridges;
 pub mod corridor_works;
+pub mod works_yard;
 pub mod corridor_grading;
 mod defense_concrete_stock;
 mod defense_staging_stock;
@@ -528,6 +529,9 @@ impl Plugin for BuildPlanningPlugin {
             .init_resource::<bridges::BridgeRepairQueue>()
             .init_resource::<corridor_works::CorridorWorksBook>()
             .init_resource::<corridor_works::CorridorWorksCaps>()
+            .init_resource::<works_yard::WorksYardTool>()
+            .init_resource::<works_yard::WorksYardGhost>()
+            .add_message::<works_yard::WorksYardCommand>()
             .init_resource::<corridor_grading::CorridorGradingStats>()
             .init_resource::<SiteUpgradeQueue>()
             .init_resource::<SiteUpgradeBook>()
@@ -549,6 +553,7 @@ impl Plugin for BuildPlanningPlugin {
                     (
                         corridor_works::register_corridor_works_system,
                         corridor_works::sync_corridor_works_sites_system,
+                        works_yard::apply_works_yard_commands_system,
                         corridor_works::supply_corridor_works_system,
                         corridor_works::publish_corridor_works_caps_system,
                     )
@@ -711,7 +716,9 @@ impl Plugin for BuildPlanningPlugin {
                         .after(sync_road_placement_width_from_tool)
                         .after(crate::gui::hud::simulation_pointer_gate::PointerGateSet::Publish),
                     update_road_path_preview_system.after(road_path_input_system),
-                    finish_pending_corridor_path.after(update_road_path_preview_system),
+                    (works_yard::preview_works_yard_system, finish_pending_corridor_path)
+                        .chain()
+                        .after(update_road_path_preview_system),
                     sync_road_path_build_preview.after(finish_pending_corridor_path),
                     zone_paint_input_system,
                     lots::find_yard_extensions_system,

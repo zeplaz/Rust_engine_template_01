@@ -20,6 +20,10 @@ use crate::systems::water::WaterTileProbe;
 
 /// Depth of a staging pad out from the footprint edge (tiles), before scaling with the site.
 const STAGING_MIN_DEPTH: i32 = 3;
+/// Up to this footprint (tiles) a site gets a pad of [`STAGING_SMALL`] tiles at least, so its yard is
+/// not bigger than the building.
+const STAGING_SMALL_AREA: i32 = 12;
+const STAGING_SMALL: i32 = 2;
 const STAGING_MAX_DEPTH: i32 = 6;
 /// Pad length along the footprint side (tiles).
 const STAGING_MIN_LEN: i32 = 3;
@@ -174,15 +178,17 @@ pub fn staging_candidates(footprint: &[IVec2]) -> Vec<(Vec<IVec2>, Vec2)> {
     }
     let size = hi - lo + IVec2::ONE;
     let area = size.x * size.y;
-    let depth = (STAGING_MIN_DEPTH + area / 64).clamp(STAGING_MIN_DEPTH, STAGING_MAX_DEPTH);
+    let small = area <= STAGING_SMALL_AREA;
+    let min_len = if small { STAGING_SMALL } else { STAGING_MIN_LEN };
+    let depth = if small { STAGING_SMALL } else { (STAGING_MIN_DEPTH + area / 64).min(STAGING_MAX_DEPTH) };
     let mid = |a: i32, b: i32| (a + b) / 2;
     let pad = |x0: i32, z0: i32, w: i32, d: i32| -> (Vec<IVec2>, Vec2) {
         let tiles: Vec<IVec2> = (z0..z0 + d).flat_map(|z| (x0..x0 + w).map(move |x| IVec2::new(x, z))).collect();
         let centre = Vec2::new(x0 as f32 + w as f32 * 0.5, z0 as f32 + d as f32 * 0.5);
         (tiles, centre)
     };
-    let len_x = size.x.clamp(STAGING_MIN_LEN, STAGING_MAX_LEN);
-    let len_z = size.y.clamp(STAGING_MIN_LEN, STAGING_MAX_LEN);
+    let len_x = size.x.clamp(min_len, STAGING_MAX_LEN);
+    let len_z = size.y.clamp(min_len, STAGING_MAX_LEN);
     let cx = mid(lo.x, hi.x) - len_x / 2;
     let cz = mid(lo.y, hi.y) - len_z / 2;
     vec![
@@ -2133,7 +2139,7 @@ pub struct LotGround<'w, 's> {
         'w,
         's,
         (Entity, &'static crate::economy::logistics::orders::LogisticsOrderSite),
-        (Without<DepotYard>, Without<SiteFootprint>),
+        (Without<DepotYard>, Without<SiteFootprint>, Without<super::corridor_works::CorridorWorksSite>),
     >,
 }
 
@@ -2165,6 +2171,16 @@ impl LotGround<'_, '_> {
             }
         }
         out
+    }
+
+    /// Off the map or under water.
+    pub(super) fn unusable(&self, t: IVec2) -> bool {
+        t.x < 0 || t.y < 0 || (self.water.ready() && self.water.is_water(t.x, t.y))
+    }
+
+    /// Ground of a yard or pad.
+    pub(super) fn pad(&self, of: Entity) -> Option<&SiteStagingArea> {
+        self.pads.get(of).ok().map(|(area, _)| area)
     }
 
     /// Whether `plan` is the first yard of a depot of its owner; depots in `served` have theirs.
@@ -2200,7 +2216,7 @@ impl LotGround<'_, '_> {
             if depots.iter().any(|d| (t - *d).abs().max_element() <= 1) {
                 return true;
             }
-            t.x < 0 || t.y < 0 || (self.water.ready() && self.water.is_water(t.x, t.y)) || taken.contains(&t)
+            self.unusable(t) || taken.contains(&t)
         })
     }
 }
