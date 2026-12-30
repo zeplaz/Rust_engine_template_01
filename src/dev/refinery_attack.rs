@@ -2,11 +2,13 @@
 //! stock owner partitions its stock. Only a BlastIntent is injected.
 //! `RUST_ENGINE_REFINERY_ATTACK_FUEL` lists the products whose tanks are hit in the same step,
 //! comma separated, or `all` (default Diesel). `RUST_ENGINE_REFINERY_ATTACK_SELECT=1` selects the
-//! refinery, so the capture shows its card.
+//! refinery, so the capture shows its card. `RUST_ENGINE_REFINERY_ATTACK=heat` keeps those full
+//! tanks hot instead of hitting them, until they split by the ordinary rules.
 use bevy::prelude::*;
 
 use crate::construction::{
     building_definitions::studio_package_id, studio_equipment_blast::site_unit_rects,
+    studio_equipment_fire::{weak_from_c, EquipmentHeatBook, HotUnit},
     studio_equipment_state::StudioEquipmentState, BlastIntent, BlastIntentQueue,
     BuildingDefinitionRegistry,
 };
@@ -17,17 +19,22 @@ use crate::economy::resource_flow::{
 use crate::engine::states::BaseState;
 use crate::scenario::studio_plot::{studio_plot_active, StudioPlotScene};
 use crate::strategic::{ConstructionSite, PlannedSite, SiteConstructionPhase};
-use crate::systems::{fire::contents_spill::ContentsSpillBook, sim_control::SimStepClock};
+use crate::systems::{fire::contents_spill::{ContentsSpillBook, SpillFuel}, sim_control::SimStepClock};
 
 const DESIGN: &str = "industrial_fuel_refinery.tank_farm";
 const STRIKE_FRAME: u32 = 200;
+const HELD_AT_C: f32 = 950.0;
+
+/// Tanks kept hot until they split, by site id and instance.
+#[derive(Resource, Default)]
+struct HeldHot(Vec<((u64, String), HotUnit)>);
 
 pub fn install(app: &mut App) {
     if !cfg!(debug_assertions) {
         return;
     }
     let loaded = match std::env::var("RUST_ENGINE_REFINERY_ATTACK").as_deref() {
-        Ok("loaded") => true,
+        Ok("loaded" | "heat") => true,
         Ok("empty") => false,
         _ => return,
     };
@@ -55,9 +62,20 @@ pub fn install(app: &mut App) {
             .run_if(in_state(BaseState::Simulation))
             .run_if(studio_plot_active),
     );
+    if std::env::var("RUST_ENGINE_REFINERY_ATTACK").as_deref() == Ok("heat") {
+        app.init_resource::<HeldHot>()
+            .add_systems(PostUpdate, hold_hot.after(attack).run_if(in_state(BaseState::Simulation)).run_if(studio_plot_active));
+    }
     if std::env::var("RUST_ENGINE_REFINERY_ATTACK_SELECT").is_ok() {
         app.add_systems(PostUpdate, select_target.run_if(in_state(BaseState::Simulation)).run_if(studio_plot_active));
     }
+}
+
+fn hold_hot(mut held: ResMut<HeldHot>, mut book: ResMut<EquipmentHeatBook>, sites: Query<(&ConstructionSite, &StudioEquipmentState)>) {
+    held.0.retain(|((site_id, tank), _)| {
+        sites.iter().any(|(site, equipment)| site.site_id == *site_id && !equipment.containment_breached(tank))
+    });
+    book.units.extend(held.0.iter().cloned());
 }
 
 fn select_target(
@@ -123,6 +141,7 @@ fn attack(
     spills: Res<ContentsSpillBook>,
     clock: Res<SimStepClock>,
     mut queue: ResMut<BlastIntentQueue>,
+    mut held: Option<ResMut<HeldHot>>,
 ) {
     shot.frame += 1;
     let frame = shot.frame;
@@ -179,18 +198,31 @@ fn attack(
             shot.wait(frame, "no tank holds a product under test");
             return;
         };
-        let Some((tank, _, lo, hi)) = rects.iter().find(|(id, _, _, _)| *id == held.0) else {
+        let Some((tank, piece, lo, hi)) = rects.iter().find(|(id, _, _, _)| *id == held.0) else {
             shot.wait(frame, "a tank under test is not placed");
             return;
         };
-        struck.push((slot, tank.clone(), (*lo + *hi) * 0.5, *allocated));
+        let unit = HotUnit {
+            piece_id: piece.clone(),
+            centre_m: (*lo + *hi) * 0.5,
+            half_m: (*hi - *lo) * 0.5,
+            temp_c: HELD_AT_C,
+            exposure: 1.0,
+            weak_from_c: weak_from_c(Some(SpillFuel::from_slot(&slot))),
+        };
+        struck.push((slot, tank.clone(), unit, *allocated));
     }
-    for (slot, tank, center, allocated) in &struck {
+    for (slot, tank, unit, allocated) in &struck {
+        let center = unit.centre_m;
         info!(target: "studio_plot",
             "refinery_attack launch frame={frame} tick={} site={} slot={slot:?} tank={tank} centre_m={center:?} health={:?} allocated={allocated}",
             clock.steps, site.site_id, equipment.health(tank));
+        if let Some(held) = held.as_mut() {
+            held.0.push(((site.site_id, tank.clone()), unit.clone()));
+            continue;
+        }
         queue.enqueue(BlastIntent {
-            center_xz: *center,
+            center_xz: center,
             radius_m: 6.0,
             damage: 1.0,
             penetration_m: 0.0,

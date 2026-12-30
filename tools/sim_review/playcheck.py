@@ -275,7 +275,7 @@ def ensure_studio_plot(env: dict[str, str], scene: str) -> None:
     if catalog.is_file():
         row = json.loads(catalog.read_text(encoding="utf-8"))
         stock = {tag: _STUDIO_STOCK for tag in row.get("consumes_resources") or [] if tag not in ("Labour", "Electricity")}
-    if env.get("RUST_ENGINE_REFINERY_ATTACK") in ("loaded", "empty"):
+    if env.get("RUST_ENGINE_REFINERY_ATTACK") in ("loaded", "empty", "heat"):
         # Continuous plot top-ups would replace the inventory under test.
         stock = {}
         x, z = _studio_slots(tiles)[1]
