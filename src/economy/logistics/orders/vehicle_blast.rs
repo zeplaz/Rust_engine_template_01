@@ -198,6 +198,121 @@ mod tests {
     }
 
     #[test]
+    fn tanker_blast_full_diesel_vs_empty_reservation_spills_only_loaded_cargo() {
+        use crate::economy::logistics::orders::{model::Priority, sim::TravelModel};
+        use crate::systems::fire::{
+            contents_spill::{consume_accepted_releases_system, ContentsSpillBook},
+            ChunkFireOverlay,
+        };
+        use crate::systems::sim_control::SimStepClock;
+        use crate::terrain::generation::{Chunk, ChunkCellMatrix};
+        use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+        use bevy::ecs::system::RunSystemOnce;
+
+        struct Route;
+        impl TravelModel for Route {
+            fn travel_ticks(&self, from: SiteId, to: SiteId, _: f32) -> Option<u32> {
+                Some(if from == to { 0 } else { 20 })
+            }
+        }
+
+        // Same vehicle, position, reservation and detonation. Fork at pickup so
+        // only one branch has physically debited the depot. Diesel is payload.
+        let mut sim = LogisticsOrderSim::new(SimConfig { load_ticks: 3, ..default() });
+        let (home, sink) = (SiteId(1), SiteId(2));
+        let cargo = CargoKind::new("Diesel");
+        sim.sites.insert(home, "depot".into());
+        sim.sites.insert(sink, "consumer".into());
+        sim.stock.entry_mut(home, &cargo).on_hand = 40;
+        let CommandOutcome::CreatedVehicle(vid) = sim.apply(LogisticsOrderCommand::AddVehicle {
+            owner: OwnerId::PLAYER,
+            home,
+            class_mask: CargoClassMask::TANKER,
+            capacity_units: 20,
+            speed_mps: 10.0,
+        }) else { panic!("expected tanker") };
+        let CommandOutcome::CreatedOrder(order) = sim.apply(LogisticsOrderCommand::CreateOneOffRun {
+            owner: OwnerId::PLAYER,
+            source: home,
+            sink,
+            cargo: cargo.clone(),
+            quantity: 20,
+            priority: Priority::Normal,
+            vehicle_cap: Some(1),
+        }) else { panic!("expected diesel order") };
+        sim.tick(&Route);
+        assert_eq!(sim.stock.get(home, &cargo).reserved_out, 20);
+        let empty = sim.clone();
+        for _ in 0..10 {
+            if sim.vehicles[&vid].phase.is_loaded() { break; }
+            sim.tick(&Route);
+        }
+        let at = Vec2::splat(1.5 * TILE_METRES_GAMEPLAY);
+        for (mut sim, aboard) in [(empty, 0_u32), (sim, 20)] {
+            assert_eq!(sim.vehicles[&vid].phase.is_loaded(), aboard > 0);
+            sim.vehicles.get_mut(&vid).unwrap().stands_m = Some(at.to_array());
+            assert_eq!(sim.stock.get(home, &cargo).on_hand, 40 - aboard);
+            assert_eq!(sim.stock.get(sink, &cargo).inbound, 20);
+            let mut app = App::new();
+            app.insert_resource(LogisticsOrderSimRes { sim, last_outcomes: Vec::new() })
+                .init_resource::<LogisticsSiteRegistry>()
+                .insert_resource(BlastCraterBook { recent: vec![(1, at, 10., 80.)], ..default() })
+                .init_resource::<AcceptedReleaseInbox>()
+                .init_resource::<ContentsSpillBook>()
+                .insert_resource(SimStepClock { due: 1, steps: 1, ..default() })
+                .add_systems(Update, apply_order_sim_vehicle_blast_system);
+            let chunk = app.world_mut().spawn((
+                Chunk { coord: IVec2::ZERO },
+                ChunkCellMatrix::new(UVec2::splat(4)),
+                ChunkFireOverlay {
+                    heat: vec![0.; 16], fuel: vec![0.; 16], smoke: vec![0.; 16],
+                    toxic: vec![0.; 16], burn_hold: vec![0; 16],
+                },
+            )).id();
+            app.update();
+            app.update(); // Same crater sequence must never debit twice.
+            let sim = &app.world().resource::<LogisticsOrderSimRes>().sim;
+            assert!(!sim.vehicles.contains_key(&vid));
+            assert_eq!((sim.vehicles_lost_to_blast, sim.vehicles_lost_to_fire), (1, 0));
+            assert_eq!(sim.cargo_lost_to_blast, u64::from(aboard));
+            assert_eq!(sim.orders[&order].stats.lost, aboard);
+            assert_eq!(sim.orders[&order].stats.in_flight, 0);
+            assert_eq!(sim.stock.get(home, &cargo).reserved_out, 0);
+            assert_eq!(sim.stock.get(sink, &cargo).inbound, 0);
+            let stock = sim.stock.get(home, &cargo).on_hand;
+            assert_eq!(stock, 40 - aboard);
+            let events = &app.world().resource::<AcceptedReleaseInbox>().pending;
+            assert_eq!(events.len(), usize::from(aboard > 0));
+            let accepted: f32 = events.iter().map(|e| e.receipt.accepted).sum();
+            assert_eq!(accepted, aboard as f32);
+            assert!(events.iter().all(|e| e.site_id > u64::from(u32::MAX)), "a truck never shares a plant's incident id");
+            // Diesel has to reach its flash point before it burns.
+            for _ in 0..5 {
+                app.world_mut().run_system_once(consume_accepted_releases_system).unwrap();
+            }
+            assert!(app.world().resource::<AcceptedReleaseInbox>().pending.is_empty());
+            let spills = &app.world().resource::<ContentsSpillBook>().spills;
+            let remaining: f32 = spills.iter().map(|s| s.remaining).sum();
+            let consumed: f32 = spills.iter().map(|s| s.consumed).sum();
+            let heat = app.world().get::<ChunkFireOverlay>(chunk).unwrap().heat[5];
+            println!("tanker aboard={aboard} depot={stock} accepted={accepted} consumed={consumed} remaining={remaining} tile_heat={heat}");
+            assert!((consumed + remaining - accepted).abs() < 1e-3);
+            if aboard > 0 {
+                assert!(consumed > 0. && remaining > 0.);
+                assert!(heat > 0.);
+            } else {
+                assert!(spills.is_empty());
+                assert_eq!(heat, 0.);
+            }
+            app.world_mut().resource_mut::<SimStepClock>().steps += 1;
+            for _ in 0..1000 {
+                app.world_mut().run_system_once(consume_accepted_releases_system).unwrap();
+            }
+            assert!(app.world().resource::<ContentsSpillBook>().spills.is_empty());
+        }
+    }
+
+    #[test]
     fn fuel_tanker_lethal_blast_picks_tanker_and_freight_the_same_way() {
         let tanker = (VehicleId(1), Vec2::new(104.0, 100.0));
         let freight = (VehicleId(2), Vec2::new(106.0, 100.0));

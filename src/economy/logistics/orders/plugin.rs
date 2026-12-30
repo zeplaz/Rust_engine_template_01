@@ -389,6 +389,7 @@ pub fn settle_contents_releases_system(
                             site_id: queued.site_id,
                             slot: queued.slot.clone(),
                             tile: queued.tile,
+                            place_m: queued.place_m,
                         });
                         if let Some(&logistics) = logistics_of.get(&queued.site_id) {
                             let cargo = cargo_for_slot(&queued.slot);
@@ -409,9 +410,26 @@ pub fn settle_contents_releases_system(
     }
 }
 
+/// Take the player's product changes into the contents book.
+pub fn apply_tank_product_requests_system(
+    mut requests: MessageReader<crate::economy::resource_flow::TankProductRequest>,
+    mut book: ResMut<PlantContentsBook>,
+    sites: Query<(&ConstructionSite, &ResourceFlowNode)>,
+) {
+    for ask in requests.read() {
+        let taken = sites
+            .get(ask.site)
+            .is_ok_and(|(site, node)| book.request_product(site.site_id, node, &ask.instance_id, &ask.product));
+        if !taken {
+            bevy::log::warn!("tank product change refused: {} to {:?}", ask.instance_id, ask.product);
+        }
+    }
+}
+
 /// Partition known plant stock onto authored storage identities.
 pub fn allocate_plant_contents_system(
     mut book: ResMut<PlantContentsBook>,
+    clock: Option<Res<SimStepClock>>,
     nodes: Query<(
         &ConstructionSite,
         &ResourceFlowNode,
@@ -429,43 +447,51 @@ pub fn allocate_plant_contents_system(
             continue;
         };
         let instances = crate::construction::site_instances(registry.equipment_instances(&def.catalog_id), added);
-        let mut by_slot: BTreeMap<CanonicalSlot, Vec<(crate::economy::resource_flow::CompartmentId, f32)>> = BTreeMap::new();
-        for instance in instances {
-            let Some(slot) = crate::economy::resource_flow::storage_slot_for_piece(&instance.piece_id) else {
-                continue;
-            };
-            by_slot
-                .entry(slot)
-                .or_default()
-                .push((crate::economy::resource_flow::CompartmentId(instance.instance_id), 1.0));
+        use crate::economy::resource_flow::{storage_role_for_piece, CompartmentId, StorageRole};
+        let mut product_tanks: Vec<String> = instances
+            .iter()
+            .filter(|i| storage_role_for_piece(&i.piece_id) == Some(StorageRole::Product))
+            .map(|i| i.instance_id.clone())
+            .collect();
+        product_tanks.sort();
+        book.assign_product_tanks(site.site_id, node, &product_tanks);
+        book.pump_changing_tanks(site.site_id, clock.as_deref().map_or(0.0, |c| c.due as f32));
+        if let Some(equipment) = equipment {
+            book.reopen_repaired(site.site_id, |tank| !equipment.containment_breached(tank));
+        }
+        let mut by_slot: BTreeMap<CanonicalSlot, Vec<(CompartmentId, f32)>> = BTreeMap::new();
+        for instance in &instances {
+            if let Some(slot) = book.slot_of_tank(site.site_id, &instance.instance_id, &instance.piece_id) {
+                by_slot.entry(slot).or_default().push((CompartmentId(instance.instance_id.clone()), 1.0));
+            }
+        }
+        // A product that lost its last tank (an older save) goes back to unplaced stock.
+        let emptied = book.slots.keys().filter(|(owner, slot)| *owner == site.site_id && !by_slot.contains_key(slot));
+        for (_, slot) in emptied.cloned().collect::<Vec<_>>() {
+            by_slot.insert(slot, Vec::new());
         }
         for (slot, tanks) in by_slot {
-            let physical = node_slot_amount(node, &slot);
             let key = (site.site_id, slot.clone());
-            let closed: BTreeSet<_> = tanks
-                .iter()
-                .filter(|(id, _)| book.closed.contains(&(site.site_id, id.0.clone())))
-                .map(|(id, _)| id.clone())
-                .collect();
             if book.blocked.contains(&key) {
                 continue;
             }
-            if let Some(existing) = book.slots.get(&key) {
-                if existing.placement == crate::economy::resource_flow::PlacementState::Known {
-                    continue;
-                }
-            }
-            let held = book
-                .slots
-                .get(&key)
-                .map(|balance| balance.compartments.clone())
-                .unwrap_or_default();
-            let compartments = crate::economy::resource_flow::allocate_by_stable_ids(physical, &tanks, &closed, &held);
-            if let Ok(balance) = SlotBalance::known(site.site_id, 1, slot, physical, compartments) {
-                book.slots.insert(key, balance);
+            // Breached, shut-off and changing tanks take nothing new.
+            let closed: BTreeSet<_> = tanks
+                .iter()
+                .filter(|(id, _)| {
+                    let tank = (site.site_id, id.0.clone());
+                    book.closed.contains(&tank)
+                        || book.changing.contains_key(&tank)
+                        || equipment.is_some_and(|e| e.is_isolated(&id.0) || e.containment_breached(&id.0))
+                })
+                .map(|(id, _)| id.clone())
+                .collect();
+            let physical = node_slot_amount(node, &slot);
+            let balance = book.slots.entry(key).or_insert_with(|| SlotBalance::unknown(site.site_id, 1, slot, physical));
+            if balance.follow_physical(physical).is_ok() {
+                balance.place(&tanks, &closed);
             }
         }
-        let _ = equipment;
     }
 }
 
@@ -646,6 +672,7 @@ impl Plugin for LogisticsOrdersPlugin {
             .init_resource::<super::travel::LegReplanRequests>()
             .init_resource::<crate::systems::navigation::LogisticsCostForecastBook>()
             .add_message::<LogisticsOrderRequest>()
+            .add_message::<crate::economy::resource_flow::TankProductRequest>()
             .add_systems(Startup, super::cargo_registry::load_cargo_kind_registry_on_startup)
             .configure_sets(
                 Update,
@@ -722,7 +749,7 @@ impl Plugin for LogisticsOrdersPlugin {
                         drop_queued_requests_on_play_load_system,
                         super::sim::machines::sync_machine_yards_system,
                         apply_logistics_order_requests_system,
-                        allocate_plant_contents_system,
+                        (apply_tank_product_requests_system, allocate_plant_contents_system).chain(),
                         settle_contents_releases_system,
                         super::sim::machines::publish_machine_stops_system,
                         super::fleet_arrival::arrive_waiting_fleets_system,

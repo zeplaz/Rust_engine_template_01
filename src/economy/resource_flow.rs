@@ -183,6 +183,8 @@ impl Ord for CanonicalSlot {
 pub fn canonical_slot_from_tag(tag: &str) -> CanonicalSlot {
     match resource_type_from_tag(tag) {
         Some(resource) => CanonicalSlot::Typed(resource),
+        // Older saves and configs wrote natural gas under two names; both are LNG stock.
+        None if matches!(tag.trim(), "Gas" | "NaturalGas") => CanonicalSlot::Tag(LNG_TAG.to_owned()),
         None => CanonicalSlot::Tag(tag.trim().to_owned()),
     }
 }
@@ -402,6 +404,32 @@ impl SlotBalance {
         Ok(())
     }
 
+    /// Move unplaced stock into the open tanks. Closed tanks keep what they hold and take nothing.
+    /// The physical amount and the settled receipts are untouched.
+    pub fn place(&mut self, tanks: &[(CompartmentId, f32)], closed: &BTreeSet<CompartmentId>) {
+        let same_tanks = self.compartments.len() == tanks.len()
+            && tanks.iter().all(|(id, _)| self.compartments.contains_key(id));
+        if self.placement == PlacementState::Known && same_tanks && self.unplaced <= 1e-4 {
+            return;
+        }
+        self.compartments = allocate_by_stable_ids(self.physical, tanks, closed, &self.compartments);
+        let placed: f32 = self.compartments.values().copied().sum();
+        self.unplaced = (self.physical - placed).max(0.0);
+        self.placement = PlacementState::Known;
+        debug_assert!(self.conserved());
+    }
+
+    /// Move up to `amount` out of one tank into the plant's unplaced stock. Returns what is left in it.
+    pub fn pump_out(&mut self, id: &CompartmentId, amount: f32) -> f32 {
+        let Some(held) = self.compartments.get_mut(id) else {
+            return 0.0;
+        };
+        let moved = amount.clamp(0.0, *held);
+        *held -= moved;
+        self.unplaced += moved;
+        *held
+    }
+
     /// Mark tanks that may no longer receive new stock. Existing contents stay put.
     pub fn close_compartment(&mut self, id: &CompartmentId) {
         self.compartments.entry(id.clone()).or_insert(0.0);
@@ -461,22 +489,38 @@ pub fn slot_feeds_fire(slot: &CanonicalSlot) -> bool {
         ) => true,
         CanonicalSlot::Tag(tag) => matches!(
             tag.as_str(),
-            "Fuel" | "fuel" | "Diesel" | "Oil" | "Gasoline" | "JetFuel" | "Coal" | "Wood"
+            "Fuel" | "fuel" | "Diesel" | "Oil" | "Gasoline" | "JetFuel" | "Residue" | "Coal" | "Wood"
         ),
         _ => false,
     }
 }
 
+/// Natural gas in every form the economy moves: fuel for gas turbines, never gasoline.
+pub const LNG_TAG: &str = "LNG";
+
+/// Liquid products a general product tank may be given, in the order tanks are shared out.
+pub const PRODUCT_TANK_TAGS: [&str; 4] = ["Diesel", "Gasoline", "JetFuel", "Residue"];
+
+/// What an authored storage piece can hold.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StorageRole {
+    /// Built for one material.
+    Fixed(CanonicalSlot),
+    /// Holds the one product the plant assigned to it ([`PlantContentsBook::assign_product_tanks`]).
+    Product,
+}
+
 /// Authored storage that may hold plant stock. A decorative or unlisted piece grants none.
 #[must_use]
-pub fn storage_slot_for_piece(piece_id: &str) -> Option<CanonicalSlot> {
+pub fn storage_role_for_piece(piece_id: &str) -> Option<StorageRole> {
     match piece_id {
         "crude_tank_floating" | "crude_tank_large" | "tank_battery" => {
-            Some(CanonicalSlot::Typed(ResourceType::Oil))
+            Some(StorageRole::Fixed(CanonicalSlot::Typed(ResourceType::Oil)))
         }
-        "product_tank_pen" | "product_tank_large" | "prop_tank" | "bullet_tank" | "pressure_sphere" => {
-            Some(CanonicalSlot::Typed(ResourceType::Diesel))
+        "bullet_tank" | "pressure_sphere" => {
+            Some(StorageRole::Fixed(CanonicalSlot::Tag(LNG_TAG.to_owned())))
         }
+        "product_tank_pen" | "product_tank_large" | "prop_tank" => Some(StorageRole::Product),
         _ => None,
     }
 }
@@ -503,6 +547,8 @@ pub struct ContentsReleaseRequest {
     pub site_id: u64,
     pub slot: CanonicalSlot,
     pub tile: IVec2,
+    /// Where in the tile it escapes, in metres from the tile's centre.
+    pub place_m: Vec2,
     pub request: ReleaseRequest,
 }
 
@@ -519,6 +565,8 @@ pub struct AcceptedReleaseEvent {
     pub site_id: u64,
     pub slot: CanonicalSlot,
     pub tile: IVec2,
+    /// Where in the tile it escaped, in metres from the tile's centre.
+    pub place_m: Vec2,
 }
 
 /// Compartment partitions keyed by construction site and canonical slot.
@@ -531,6 +579,123 @@ pub struct PlantContentsBook {
     /// Slots whose saved partitions disagree with physical stock. Settlement stays blocked.
     #[serde(default)]
     pub blocked: BTreeSet<(u64, CanonicalSlot)>,
+    /// The one product each general product tank holds, by site and tank.
+    #[serde(default)]
+    pub assigned: BTreeMap<(u64, String), CanonicalSlot>,
+    /// Tanks being pumped empty, with the product they take next.
+    #[serde(default)]
+    pub changing: BTreeMap<(u64, String), CanonicalSlot>,
+}
+
+/// Units per simulated second pumped out of a tank that is changing product.
+pub const TANK_PUMP_PER_SEC: f32 = 1.0;
+
+/// Player order: the tank is pumped empty, then takes `product`. Asking for the product it holds
+/// calls a running change off.
+#[derive(Message, Clone, Debug, PartialEq)]
+pub struct TankProductRequest {
+    pub site: Entity,
+    pub instance_id: String,
+    pub product: CanonicalSlot,
+}
+
+/// Products a general tank at this plant may hold: those it makes, uses or has in stock.
+#[must_use]
+pub fn tank_products(node: &ResourceFlowNode) -> Vec<CanonicalSlot> {
+    PRODUCT_TANK_TAGS
+        .iter()
+        .map(|tag| canonical_slot_from_tag(tag))
+        .filter(|slot| {
+            node.production.iter().chain(&node.consumption).any(|r| canonical_slot_from_tag(&r.tag) == *slot)
+                || node_slot_amount(node, slot) > 0.0
+        })
+        .collect()
+}
+
+impl PlantContentsBook {
+    /// Material a storage piece holds. A product tank without a product yet holds none.
+    #[must_use]
+    pub fn slot_of_tank(&self, site_id: u64, instance_id: &str, piece_id: &str) -> Option<CanonicalSlot> {
+        match storage_role_for_piece(piece_id)? {
+            StorageRole::Fixed(slot) => Some(slot),
+            StorageRole::Product => self.assigned.get(&(site_id, instance_id.to_owned())).cloned(),
+        }
+    }
+
+    /// Give every product tank without a product the one with the fewest tanks so far.
+    /// A tank keeps its product afterwards. Only products the plant makes, uses or holds count.
+    pub fn assign_product_tanks(&mut self, site_id: u64, node: &ResourceFlowNode, tanks: &[String]) {
+        let mut offers: Vec<(CanonicalSlot, usize)> = tank_products(node)
+            .into_iter()
+            .map(|slot| {
+                let held = tanks.iter().filter(|t| self.assigned.get(&(site_id, (*t).clone())) == Some(&slot)).count();
+                (slot, held)
+            })
+            .collect();
+        for tank in tanks {
+            let key = (site_id, tank.clone());
+            if self.assigned.contains_key(&key) {
+                continue;
+            }
+            let Some(offer) = offers.iter_mut().min_by_key(|(_, tanks)| *tanks) else {
+                return;
+            };
+            offer.1 += 1;
+            self.assigned.insert(key, offer.0.clone());
+        }
+    }
+
+    /// Start, redirect or call off a product change. False when the tank has no product yet or the
+    /// plant does not handle the one asked for.
+    pub fn request_product(&mut self, site_id: u64, node: &ResourceFlowNode, tank: &str, product: &CanonicalSlot) -> bool {
+        let key = (site_id, tank.to_owned());
+        let Some(now) = self.assigned.get(&key) else {
+            return false;
+        };
+        if now == product {
+            self.changing.remove(&key);
+            return true;
+        }
+        if !tank_products(node).contains(product) {
+            return false;
+        }
+        self.changing.insert(key, product.clone());
+        true
+    }
+
+    /// Pump changing tanks out and switch each one that has run empty.
+    pub fn pump_changing_tanks(&mut self, site_id: u64, secs: f32) {
+        let due: Vec<_> = self.changing.iter().filter(|((site, _), _)| *site == site_id).map(|(k, v)| (k.clone(), v.clone())).collect();
+        for (key, next) in due {
+            let from = self.assigned.get(&key).map(|slot| (site_id, slot.clone()));
+            if from.as_ref().is_some_and(|slot| self.blocked.contains(slot)) {
+                continue;
+            }
+            let tank = CompartmentId(key.1.clone());
+            let left = from.and_then(|slot| self.slots.get_mut(&slot)).map_or(0.0, |b| b.pump_out(&tank, secs * TANK_PUMP_PER_SEC));
+            if left <= 1e-3 {
+                self.assigned.insert(key.clone(), next);
+                self.changing.remove(&key);
+            }
+        }
+    }
+
+    /// Number of the next rupture at a site. Unique across its tanks: an incident is named by site
+    /// and number only, so tanks that burst in the same step must not share one.
+    pub fn take_incident_sequence(&mut self, site_id: u64, tank: &str) -> u64 {
+        let sequence = self.next_sequence.iter().filter(|((site, _), _)| *site == site_id).map(|(_, next)| *next).max().unwrap_or(1);
+        self.next_sequence.insert((site_id, tank.to_owned()), sequence.saturating_add(1));
+        sequence
+    }
+
+    /// A repaired tank takes stock again, and can spill again.
+    pub fn reopen_repaired(&mut self, site_id: u64, holds: impl Fn(&str) -> bool) {
+        let repaired: Vec<_> = self.breached.iter().filter(|(site, tank)| *site == site_id && holds(tank)).cloned().collect();
+        for key in repaired {
+            self.closed.remove(&key);
+            self.breached.remove(&key);
+        }
+    }
 }
 
 /// Physical quantity of one canonical slot on the authoritative node.
@@ -1638,5 +1803,115 @@ mod tests {
         );
         assert!((allocated[&CompartmentId("A".into())] - 60.0).abs() < 1e-3);
         assert!((allocated[&CompartmentId("B".into())] - 40.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn each_product_tank_gets_its_own_product_and_keeps_it() {
+        let node = ResourceFlowNode {
+            production: rates_from_tags(&REFINERY_OUTPUT_TAGS.map(String::from), 1.0),
+            consumption: rates_from_tags(&["Oil".into()], 1.0),
+            ..diesel_node(0.0)
+        };
+        let mut book = PlantContentsBook::default();
+        let tanks: Vec<String> = (1..=5).map(|i| format!("t{i}")).collect();
+        book.assign_product_tanks(7, &node, &tanks[..4]);
+        let held: BTreeSet<_> = tanks[..4]
+            .iter()
+            .map(|t| book.slot_of_tank(7, t, "product_tank_pen").expect("assigned"))
+            .collect();
+        assert_eq!(held, REFINERY_OUTPUT_TAGS.iter().map(|t| canonical_slot_from_tag(t)).collect());
+        let before = book.assigned.clone();
+        book.assign_product_tanks(7, &node, &tanks);
+        assert!(before.iter().all(|(tank, slot)| book.assigned.get(tank) == Some(slot)));
+        assert!(book.slot_of_tank(7, "t5", "product_tank_pen").is_some());
+        assert_eq!(
+            book.slot_of_tank(7, "x", "crude_tank_floating"),
+            Some(CanonicalSlot::Typed(ResourceType::Oil))
+        );
+    }
+
+    #[test]
+    fn stock_made_later_reaches_open_tanks_only() {
+        let id = |s: &str| CompartmentId(s.into());
+        let tanks = [(id("a"), 1.0), (id("b"), 1.0)];
+        let mut balance = SlotBalance::unknown(7, 1, CanonicalSlot::Typed(ResourceType::Diesel), 0.0);
+        balance.place(&tanks, &BTreeSet::new());
+        balance.follow_physical(40.0).unwrap();
+        balance.place(&tanks, &BTreeSet::new());
+        assert_eq!((balance.compartments[&id("a")], balance.compartments[&id("b")]), (20.0, 20.0));
+        balance.follow_physical(60.0).unwrap();
+        balance.place(&tanks, &BTreeSet::from([id("a")]));
+        assert_eq!((balance.compartments[&id("a")], balance.compartments[&id("b")]), (20.0, 30.0 + 10.0));
+        assert!(balance.conserved());
+    }
+
+    #[test]
+    fn natural_gas_is_lng_and_gasoline_is_not() {
+        let lng = CanonicalSlot::Tag(LNG_TAG.into());
+        for tag in ["LNG", "Gas", "NaturalGas"] {
+            assert_eq!(canonical_slot_from_tag(tag), lng, "{tag}");
+        }
+        assert_eq!(canonical_slot_from_tag("Gasoline"), CanonicalSlot::Typed(ResourceType::Gasoline));
+        for piece in ["bullet_tank", "pressure_sphere"] {
+            assert_eq!(storage_role_for_piece(piece), Some(StorageRole::Fixed(lng.clone())));
+        }
+    }
+
+    /// Two tanks, diesel and gasoline; the diesel tank is told to take gasoline.
+    fn changing_book(secs: f32) -> (PlantContentsBook, ResourceFlowNode) {
+        let node = ResourceFlowNode {
+            production: rates_from_tags(&["Diesel".into(), "Gasoline".into()], 1.0),
+            ..diesel_node(30.0)
+        };
+        let diesel = canonical_slot_from_tag("Diesel");
+        let mut book = PlantContentsBook::default();
+        book.assign_product_tanks(7, &node, &["a".into(), "b".into()]);
+        let mut held = SlotBalance::unknown(7, 1, diesel.clone(), 30.0);
+        held.place(&[(CompartmentId("a".into()), 1.0)], &BTreeSet::new());
+        book.slots.insert((7, diesel), held);
+        assert!(book.request_product(7, &node, "a", &canonical_slot_from_tag("Gasoline")));
+        book.pump_changing_tanks(7, secs);
+        (book, node)
+    }
+
+    #[test]
+    fn a_tank_runs_empty_before_it_takes_another_product() {
+        let (book, _) = changing_book(20.0);
+        let diesel = canonical_slot_from_tag("Diesel");
+        assert_eq!(book.slot_of_tank(7, "a", "product_tank_pen"), Some(diesel.clone()), "still pumping");
+        assert!(book.slots[&(7, diesel.clone())].conserved());
+        let (book, _) = changing_book(40.0);
+        assert_eq!(book.slot_of_tank(7, "a", "product_tank_pen"), Some(canonical_slot_from_tag("Gasoline")));
+        assert!(book.changing.is_empty());
+        assert_eq!(book.slots[&(7, diesel)].physical, 30.0, "no stock is lost");
+    }
+
+    #[test]
+    fn a_product_change_can_be_called_off_and_foreign_products_are_refused() {
+        let (mut book, node) = changing_book(1.0);
+        assert!(book.request_product(7, &node, "a", &canonical_slot_from_tag("Diesel")));
+        assert!(book.changing.is_empty());
+        assert!(!book.request_product(7, &node, "a", &canonical_slot_from_tag("JetFuel")));
+        assert!(!book.request_product(7, &node, "nowhere", &canonical_slot_from_tag("Diesel")));
+    }
+
+    #[test]
+    fn ruptures_at_one_site_never_share_a_number() {
+        let mut book = PlantContentsBook::default();
+        let numbers = ["a", "b", "a", "c"].map(|tank| book.take_incident_sequence(7, tank));
+        assert_eq!(numbers, [1, 2, 3, 4]);
+        assert_eq!(book.take_incident_sequence(8, "a"), 1);
+    }
+
+    #[test]
+    fn only_a_repaired_tank_reopens() {
+        let mut book = PlantContentsBook::default();
+        for tank in ["whole", "torn"] {
+            book.closed.insert((7, tank.into()));
+            book.breached.insert((7, tank.into()));
+        }
+        book.reopen_repaired(7, |tank| tank == "whole");
+        assert_eq!(book.closed, BTreeSet::from([(7, "torn".to_owned())]));
+        assert_eq!(book.breached, book.closed);
     }
 }

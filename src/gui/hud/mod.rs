@@ -26,6 +26,7 @@ pub mod yard_card_section;
 pub mod ground_job_card_section;
 pub mod site_priority_card_section;
 pub mod refinery_ops_card;
+pub mod tank_product_rows;
 pub mod sim_hud_esc_cascade;
 pub mod minimap_topology_legend;
 pub mod tool_help;

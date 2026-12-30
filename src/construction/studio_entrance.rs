@@ -391,6 +391,7 @@ pub(crate) struct DoorLayout {
     authored: Option<AuthoredAccess>,
 }
 impl DoorLayout {
+    #[cfg(test)]
     pub(crate) fn new(size: UVec2, spans: Vec<(u32, u32, u32)>) -> Self {
         Self { size, spans, authored: None }
     }
@@ -1261,7 +1262,7 @@ struct KeepOut {
     radius_bays: u32,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Clearance {
     source: String,
     default: u32,
@@ -1270,7 +1271,7 @@ struct Clearance {
 
 /// Piece placement specs by id (construction side). A file that fails to parse is reported and
 /// leaves the other families working (PK-0 failure rule).
-#[derive(Resource, Default, Debug)]
+#[derive(Resource, Clone, Default, Debug)]
 pub struct EquipmentSpecBook {
     pub pieces: HashMap<String, EquipmentSpec>,
     clearances: HashMap<String, Clearance>,

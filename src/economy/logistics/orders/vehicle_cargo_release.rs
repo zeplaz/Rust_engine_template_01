@@ -8,7 +8,7 @@ use crate::economy::resource_flow::{
     canonical_slot_from_tag, AcceptedReleaseEvent, AcceptedReleaseInbox, CompartmentId, IncidentId,
     ReleaseReceipt,
 };
-use crate::systems::fire::entity_exposure::xz_to_world_tile;
+use crate::systems::fire::entity_exposure::{tile_center_world_m, xz_to_world_tile};
 
 /// Authoritative vehicle position in metres, or none when the pose is unproven.
 #[must_use]
@@ -35,6 +35,13 @@ pub fn loaded_aboard(v: &Vehicle) -> Option<(CargoKind, u32)> {
     })
 }
 
+/// Incident owner of a vehicle. Kept clear of site ids: spills name their owner by number only, so
+/// truck 1 and plant 1 would otherwise share an incident and one of them would never spill.
+#[must_use]
+pub fn vehicle_incident_owner(vid: VehicleId) -> u64 {
+    (1 << 32) | u64::from(vid.0)
+}
+
 /// Push one spill for cargo that left the vehicle on this hit. A second call is ignored.
 pub fn accept_vehicle_cargo_loss(
     sim: &mut super::sim::LogisticsOrderSim,
@@ -51,7 +58,7 @@ pub fn accept_vehicle_cargo_loss(
     inbox.pending.push(AcceptedReleaseEvent {
         receipt: ReleaseReceipt {
             incident: IncidentId {
-                owner: u64::from(vid.0),
+                owner: vehicle_incident_owner(vid),
                 instance_generation: 1,
                 sequence: 1,
             },
@@ -61,9 +68,10 @@ pub fn accept_vehicle_cargo_loss(
             physical_after: 0.0,
             compartment_after: 0.0,
         },
-        site_id: u64::from(vid.0),
+        site_id: vehicle_incident_owner(vid),
         slot: canonical_slot_from_tag(&cargo.0),
         tile: xz_to_world_tile(xz),
+        place_m: xz - tile_center_world_m(xz_to_world_tile(xz)),
     });
 }
 

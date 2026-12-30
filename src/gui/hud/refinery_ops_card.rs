@@ -176,7 +176,7 @@ fn state_label(state: OperatingState) -> &'static str {
 /// "hydro_cracker" -> "Hydro cracker".
 #[must_use]
 pub fn humanise(id: &str) -> String {
-    let spaced = id.replace('_', " ");
+    let spaced = id.replace("cdu_", "CDU ").replace('_', " ");
     let mut chars = spaced.chars();
     chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
@@ -244,7 +244,17 @@ pub fn refinery_ops_text_with_hazard(
     }
     let mut sorted: Vec<&UnitView> = units.iter().collect();
     sorted.sort_by(|a, b| a.instance_id.cmp(&b.instance_id));
-    for unit in sorted.iter().take(MAX_UNIT_ROWS) {
+    // Working units show as button rows below; only the others need words here.
+    let faulty: Vec<&&UnitView> = sorted
+        .iter()
+        .filter(|u| {
+            u.state != OperatingState::Online || u.repair.is_some() || u.stopped_by.is_some() || !u.lost_ports.is_empty()
+        })
+        .collect();
+    if !sorted.is_empty() {
+        lines.push(format!("{} of {} units working normally", sorted.len() - faulty.len(), sorted.len()));
+    }
+    for unit in faulty.iter().take(MAX_UNIT_ROWS) {
         let mut row = format!("{} {} · {}", humanise(&unit.piece_id), unit.instance_id, state_label(unit.state));
         if unit.state != OperatingState::Online {
             row.push_str(&format!(" {} %", unit.health / 10));
@@ -260,8 +270,8 @@ pub fn refinery_ops_text_with_hazard(
             lines.push(format!("  {job}"));
         }
     }
-    if sorted.len() > MAX_UNIT_ROWS {
-        lines.push(format!("+{} more", sorted.len() - MAX_UNIT_ROWS));
+    if faulty.len() > MAX_UNIT_ROWS {
+        lines.push(format!("+{} more", faulty.len() - MAX_UNIT_ROWS));
     }
     let down: Vec<String> = sorted
         .iter()
@@ -344,6 +354,10 @@ pub fn sync_refinery_ops_section_system(
             spawn_section_header(sec, &kit, "REFINERY OPERATIONS");
             sec.spawn((RefineryOpsText, Text::new(""), kit.text_font(FONT_SMALL), TextColor(palette.bevy_primary_text())));
             sec.spawn((
+                crate::gui::hud::tank_product_rows::TankProductRows { site, sig: String::new() },
+                Node { width: Val::Percent(100.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(GAP), ..default() },
+            ));
+            sec.spawn((
                 RefineryControls { site, selected: None, sig: None },
                 Node { width: Val::Percent(100.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(GAP), ..default() },
             ));
@@ -356,6 +370,14 @@ pub fn sync_refinery_ops_section_system(
 #[derive(Resource, Debug, Default, Clone)]
 pub struct RefineryHazardFrame {
     pub by_site: std::collections::BTreeMap<u64, String>,
+}
+
+pub(crate) fn slot_label(slot: &crate::economy::resource_flow::CanonicalSlot) -> String {
+    use crate::economy::resource_flow::CanonicalSlot;
+    match slot {
+        CanonicalSlot::Typed(resource) => format!("{resource:?}"),
+        CanonicalSlot::Tag(tag) => tag.clone(),
+    }
 }
 
 #[must_use]
@@ -373,8 +395,8 @@ pub fn hazard_line_for_site(
     if let Some(book) = contents {
         let mut known = false;
         let mut unknown = false;
-        let mut remaining = 0.0f32;
-        for ((owner, _), balance) in &book.slots {
+        let mut held: Vec<String> = Vec::new();
+        for ((owner, slot), balance) in &book.slots {
             if *owner != site_id {
                 continue;
             }
@@ -382,17 +404,20 @@ pub fn hazard_line_for_site(
                 crate::economy::resource_flow::PlacementState::Unknown => unknown = true,
                 crate::economy::resource_flow::PlacementState::Known => {
                     known = true;
-                    remaining += balance.compartments.values().copied().sum::<f32>();
+                    let amount: f32 = balance.compartments.values().sum();
+                    if amount > 1e-4 {
+                        held.push(format!("{} {amount:.1}", slot_label(slot)));
+                    }
                 }
             }
         }
         if unknown {
             parts.push("Contents unknown".to_owned());
         }
-        if known && remaining <= 1e-4 {
+        if known && held.is_empty() {
             parts.push("Contents empty".to_owned());
         } else if known {
-            parts.push(format!("Contents {remaining:.1}"));
+            parts.push(format!("Tanks: {}", held.join(", ")));
         }
     }
     if let Some(book) = spills {
@@ -427,14 +452,16 @@ pub fn publish_refinery_hazard_frame_system(
     contents: Option<Res<crate::economy::resource_flow::PlantContentsBook>>,
     spills: Option<Res<crate::systems::fire::contents_spill::ContentsSpillBook>>,
     orders: Option<Res<crate::economy::logistics::orders::LogisticsOrdersSnapshotRes>>,
+    heat: Option<Res<crate::construction::studio_equipment_fire::EquipmentHeatBook>>,
     sites: Query<(
+        Entity,
         &ConstructionSite,
         Option<&StudioEquipmentState>,
         Option<&crate::economy::logistics::orders::LogisticsOrderSiteId>,
     )>,
 ) {
     frame.by_site.clear();
-    for (site, equipment, logistics) in &sites {
+    for (entity, site, equipment, logistics) in &sites {
         let cause = equipment.and_then(|state| {
             state.instances().find_map(|(id, _)| state.containment_breached(id).then_some("containment"))
         });
@@ -447,14 +474,17 @@ pub fn publish_refinery_hazard_frame_system(
                 .count() as u32,
             _ => 0,
         };
-        if let Some(line) = hazard_line_for_site(
+        let hot = heat.as_deref().and_then(|book| crate::construction::studio_equipment_fire::hot_units_line(book, entity));
+        let hazard = hazard_line_for_site(
             site.site_id,
             cause,
             contents.as_deref(),
             spills.as_deref(),
             affected,
-        ) {
-            frame.by_site.insert(site.site_id, line);
+        );
+        let lines: Vec<String> = hot.into_iter().chain(hazard).collect();
+        if !lines.is_empty() {
+            frame.by_site.insert(site.site_id, lines.join(" \u{b7} "));
         }
     }
 }
@@ -585,7 +615,6 @@ pub fn rebuild_refinery_controls_system(
                 rows.push((id.to_owned(), format!("{} {id}", humanise(piece)), state.is_isolated(id), health < 1000 && !has_job, has_job));
             }
             rows.sort_by(|a, b| a.0.cmp(&b.0));
-            rows.truncate(MAX_UNIT_ROWS);
         }
         if ctl.selected.as_ref().is_some_and(|s| !rows.iter().any(|r| &r.0 == s)) {
             ctl.selected = None;
@@ -628,7 +657,13 @@ pub fn rebuild_refinery_controls_system(
                             label,
                             UiButton::new(UiButtonVariant::Tab).selected(selected.as_deref() == Some(id.as_str())),
                             (btn(UnitControl::Select, None), UiTooltip("Select to preview the plant with this unit offline".into())),
-                        );
+                        )
+                        // One width, so Isolate and Repair line up from row to row.
+                        .insert(Node {
+                            width: Val::Px(190.0),
+                            justify_content: JustifyContent::FlexStart,
+                            ..crate::gui::style::widgets::button_node()
+                        });
                         let (name, control, tip) = if *isolated {
                             ("Restore", UnitControl::Restore, "Bring the isolated unit back into service")
                         } else {
@@ -795,7 +830,8 @@ pub struct RefineryOpsCardPlugin;
 impl Plugin for RefineryOpsCardPlugin {
     fn build(&self, app: &mut App) {
         // Idempotent: the writers below need both message types registered.
-        app.add_message::<StudioEquipmentCommand>().add_message::<RefineryFeedRequest>();
+        app.add_message::<StudioEquipmentCommand>().add_message::<RefineryFeedRequest>()
+            .add_message::<crate::economy::resource_flow::TankProductRequest>();
         app.init_resource::<RefineryHazardFrame>();
         app.add_systems(
             Update,
@@ -806,6 +842,9 @@ impl Plugin for RefineryOpsCardPlugin {
                 rebuild_refinery_controls_system,
                 refinery_buttons_to_requests_system,
                 refinery_repair_keys_system,
+                super::tank_product_rows::rebuild_tank_product_rows_system,
+                super::tank_product_rows::refresh_tank_row_text_system,
+                super::tank_product_rows::tank_product_buttons_system,
                 refresh_refinery_preview_system,
             )
                 .chain()
@@ -890,7 +929,7 @@ mod tests {
         let text = refinery_ops_text(Some(&op), &units, None);
         assert!(text.contains("Throughput measurement unavailable"));
         assert!(text.contains("Gasoline: plan 30 % · last step —"));
-        assert!(text.contains("Fired heater eq001 · Online\nHydrocracker eq004 · Destroyed 0 %".replace('\n', "\n").as_str()));
+        assert!(text.contains("1 of 2 units working normally\nHydrocracker eq004 · Destroyed 0 %"));
         assert!(text.contains("Hydrocracker eq004 offline. Gasoline, Diesel and JetFuel output may be reduced."));
         let sample = RefineryTickMeasurement {
             tick: 18,
@@ -909,10 +948,10 @@ mod tests {
 
     #[test]
     fn unit_rows_are_capped() {
-        let units: Vec<UnitView> = (0..15).map(|i| unit("pump", &format!("eq{i:03}"), 1000)).collect();
+        let units: Vec<UnitView> = (0..15).map(|i| unit("pump", &format!("eq{i:03}"), 500)).collect();
         let text = refinery_ops_text(None, &units, None);
         assert!(text.ends_with("+3 more"));
-        assert_eq!(text.lines().count(), 13);
+        assert_eq!(text.lines().count(), 14);
     }
 
     #[test]
@@ -959,6 +998,11 @@ mod tests {
                     consumed: 12.0,
                     neighbour_exposed: true,
                     suppressed: true,
+                fuel: Default::default(),
+                flow: Vec2::ZERO,
+                age_secs: 0.0,
+                fire_secs: 0.0,
+                place_m: Vec2::ZERO,
                 },
                 crate::systems::fire::contents_spill::ContentsSpill {
                     incident: crate::economy::resource_flow::IncidentId { owner: 7, instance_generation: 1, sequence: 1 },
@@ -969,6 +1013,11 @@ mod tests {
                     consumed: 12.0,
                     neighbour_exposed: true,
                     suppressed: true,
+                fuel: Default::default(),
+                flow: Vec2::ZERO,
+                age_secs: 0.0,
+                fire_secs: 0.0,
+                place_m: Vec2::ZERO,
                 },
             ],
             consumed_ids: Default::default(),
@@ -1015,9 +1064,9 @@ mod tests {
         );
         let line = hazard_line_for_site(7, Some("containment"), Some(&mixed), None, 1).unwrap();
         assert!(line.contains("Contents unknown"), "{line}");
-        assert!(line.contains("Contents 18.0"), "{line}");
+        assert!(line.contains("Tanks: Diesel 18.0"), "{line}");
         let other = hazard_line_for_site(8, None, Some(&mixed), None, 0).unwrap();
-        assert!(other.contains("Contents 9.0"), "{other}");
+        assert!(other.contains("Tanks: Diesel 9.0"), "{other}");
         assert!(!other.contains("unknown"), "{other}");
         assert!(!other.contains("containment"), "{other}");
     }

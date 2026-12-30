@@ -1526,7 +1526,9 @@ pub fn init_building_definition_registry(
     if let Some(modules) = modules {
         attach_procedural_glb_paths(&mut registry, &modules);
     }
-    let specs = std::mem::take(&mut registry.equipment_specs);
+    // Both hold the same load-time table: tank spills, additions and the plot editor read it
+    // through the registry, so it must stay filled there too.
+    let specs = registry.equipment_specs.clone();
     commands.insert_resource(
         super::studio_entrance::StudioEntrances::load(registry.by_id.keys().cloned()).with_equipment_verdicts(
             super::studio_entrance::StudioEquipmentVerdicts::load(&registry, &specs),
@@ -1535,6 +1537,18 @@ pub fn init_building_definition_registry(
     commands.insert_resource(specs);
     commands.init_resource::<super::studio_entrance::DoorApproachBook>();
     commands.insert_resource(registry);
+}
+
+#[cfg(test)]
+#[test]
+fn startup_keeps_equipment_specs_in_the_registry() {
+    let mut app = App::new();
+    app.add_systems(Startup, init_building_definition_registry);
+    app.update();
+    let shared = app.world().resource::<super::studio_entrance::EquipmentSpecBook>();
+    let registry = app.world().resource::<BuildingDefinitionRegistry>();
+    assert!(shared.pieces.contains_key("product_tank_pen"));
+    assert_eq!(registry.equipment_specs().pieces.len(), shared.pieces.len());
 }
 
 /// Row model shared by every build menu (editor toolbox, sim picker). Menus describe rows;

@@ -8,12 +8,12 @@ use super::studio_equipment_blast::site_unit_rects;
 use super::studio_equipment_state::StudioEquipmentState;
 use crate::economy::activation::BuildingDefinitionRef;
 use crate::economy::resource_flow::{
-    storage_slot_for_piece, CompartmentId, ContentsReleaseQueue, ContentsReleaseRequest,
-    IncidentId, PlantContentsBook, ReleaseRequest,
+    CompartmentId, ContentsReleaseQueue, ContentsReleaseRequest, IncidentId,
+    PlantContentsBook, ReleaseRequest,
 };
 use crate::strategic::{ConstructionSite, PlannedSite, SiteFootprint};
 use crate::systems::fire::contents_spill::spill_tile_for_site;
-use crate::systems::fire::entity_exposure::xz_to_world_tile;
+use crate::systems::fire::entity_exposure::{tile_center_world_m, xz_to_world_tile};
 
 /// After equipment condition is applied, a breached tank asks the stock owner to release.
 pub fn enqueue_studio_contents_release_system(
@@ -35,7 +35,7 @@ pub fn enqueue_studio_contents_release_system(
             site_unit_rects(planned, &registry, registry.equipment_specs(), added)
         });
         for instance in instances {
-            let Some(slot) = storage_slot_for_piece(&instance.piece_id) else {
+            let Some(slot) = book.slot_of_tank(site.site_id, &instance.instance_id, &instance.piece_id) else {
                 continue;
             };
             if equipment.is_isolated(&instance.instance_id) {
@@ -87,26 +87,20 @@ pub fn enqueue_studio_contents_release_system(
             if available <= 0.0 {
                 continue;
             }
-            let sequence = {
-                let next = book.next_sequence.entry(breach.clone()).or_insert(1);
-                let sequence = *next;
-                *next = next.saturating_add(1);
-                sequence
-            };
-            let tile = rects
-                .as_ref()
-                .and_then(|rects| {
-                    rects.iter().find(|(id, _, _, _)| id == &instance.instance_id).map(|(_, _, lo, hi)| {
-                        xz_to_world_tile((*lo + *hi) * 0.5)
-                    })
-                })
-                .unwrap_or_else(|| {
-                    spill_tile_for_site(footprint.map(|f| f.tiles.as_slice()).unwrap_or(&[]), None)
-                });
+            let sequence = book.take_incident_sequence(site.site_id, &instance.instance_id);
+            let centre = rects.as_ref().and_then(|rects| {
+                let (_, _, lo, hi) = rects.iter().find(|(id, _, _, _)| id == &instance.instance_id)?;
+                Some((*lo + *hi) * 0.5)
+            });
+            let tile = centre.map(xz_to_world_tile).unwrap_or_else(|| {
+                spill_tile_for_site(footprint.map(|f| f.tiles.as_slice()).unwrap_or(&[]), None)
+            });
+            let place_m = centre.map_or(Vec2::ZERO, |at| at - tile_center_world_m(tile));
             queue.push(ContentsReleaseRequest {
                 site_id: site.site_id,
                 slot,
                 tile,
+                place_m,
                 request: ReleaseRequest {
                     incident: IncidentId {
                         owner: site.site_id,
@@ -168,6 +162,7 @@ mod tests {
             )
             .unwrap(),
         );
+        book.assigned.insert((site, "tank".into()), CanonicalSlot::Typed(ResourceType::Diesel));
         book
     }
 
