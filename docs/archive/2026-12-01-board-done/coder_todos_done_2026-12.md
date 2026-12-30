@@ -4024,3 +4024,15 @@ Focused lib run `site_magazine magazine studio_contents storage_hit five_refiner
 ### [HAZ-HUD] Explain a storage incident on the selected site card
 - **Track:** B | **Wave:** 140 | **Status:** [DONE] | **Depends On:** HAZ-VIEW-TRACE, HAZ-SITE
 - **Evidence:** refinery_ops_card 8 passed, including mixed known and unknown slots, unknown versus empty, suppression, grouped spill, 150% line length, and repair keys. Residual play: identify the affected compartment on the selected card during a live incident.
+
+### [GPU-VEH-ANIM] Evaluate wheel, track and suspension shaders
+- **Track:** C | **Wave:** 141 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** RoadLab gpu_vehicle_audit, 29 moving tracks of 32, truck sync 1.379 ms/frame over 1061 span frames. Civilian vertex transforms merit a prototype. Military belts use cached frames. Evaluation only. See src/dev/gpu_site_review_v1.md.
+
+### [GPU-CONTROL-FIELD] Evaluate GPU territory and influence processing
+- **Track:** C | **Wave:** 141 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** Traced relaxation, slab updates, ownership and front mesh readers. Retain CPU simulation for synchronous readers. Two cache risk cases recorded. Evaluation only. See src/dev/gpu_site_review_v1.md.
+
+### [GPU-ENV-FIELDS] Audit environmental GPU fields and buffer ownership
+- **Track:** C | **Wave:** 141 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** Traced dense heat, ID 2 mirror, ID 1 visual fire, atmosphere dirty rectangles and shimmer. No internal direct consumer for ID 2 found. Retain public API pending external consumer check. Evaluation only. See src/dev/gpu_site_review_v1.md.

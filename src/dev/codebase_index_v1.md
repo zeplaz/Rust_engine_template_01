@@ -95,8 +95,10 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Transport simulation | src/systems/transport/mod.rs | TransportSimulationPlugin |
 | Freight routing and dispatch | src/economy/logistics/mod.rs | LogisticsThroughputPlugin, LogisticsSimulationSet |
 | Order processing | src/economy/logistics/orders/plugin.rs | LogisticsOrdersPlugin, LogisticsOrdersSet. PlantStockMirror is written only by apply_logistics_order_requests_system through bridge_plant_stock. settle_contents_releases_system then publishes surviving whole units. LogisticsOrdersSet::Step runs after facility buffer hydrate. |
-| Stored plant contents | src/economy/resource_flow.rs | PlantContentsBook, ContentsReleaseQueue, AcceptedReleaseInbox. ResourceFlowNode owns physical inventory and buffer_by_tag. Facility overlay restores typed and tagged stock and contents. |
+| Stored plant contents | src/economy/resource_flow.rs | PlantContentsBook (product per tank in `assigned`, sole writer allocate_plant_contents_system), StorageRole, ContentsReleaseQueue, AcceptedReleaseInbox. Fuel by user and tank: src/dev/fuel_audit_v1.md. ResourceFlowNode owns physical inventory and buffer_by_tag. Facility overlay restores typed and tagged stock and contents. |
 | Finite spill fire | src/systems/fire/contents_spill.rs | ContentsSpillBook (writer: consume_accepted_releases_system, before site_fire_exposure_tick). Fire overlay saves remaining spills and consumed incident IDs. |
+| Equipment heat | src/construction/studio_equipment_fire.rs | EquipmentHeatBook (writer: warm_equipment_system, after the spill step). enqueue_equipment_fire_damage_system sends wear to StudioEquipmentRequestQueue before StudioEquipmentSet::Apply. Not saved. |
+| Hit effect | src/render/fire_vfx/blast_burst.rs | blast_burst_rows and fuel_fireball_rows, pure functions of seconds since the hit. SimStepClock::part_secs gives the time between steps for drawing. |
 | Vehicle cargo release | src/economy/logistics/orders/vehicle_cargo_release.rs | cargo_release_done on LogisticsOrderSim, keyed by VehicleId. Pickup clears the key. Fire and blast snapshot aboard cargo before assignment cleanup. |
 | Magazine loss | src/combat/magazine_loss.rs | MagazineLossBook.spent keyed by site or callsign. Combat owns remaining rounds. |
 | Fixed-site magazine save | src/io/save/site_magazine_overlay.rs | SiteMagazineHydrateState restores rounds and MagazineLossBook after construction sites. ensure_air_defense_sites_system then cannot refill a spent magazine. Hydrate retries until each saved site has a magazine. |
@@ -134,8 +136,8 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Saved power line and yard damage, queued repairs | src/io/save/power_damage_overlay.rs | restore_power_damage_on_play_load; yards keyed by node key; unpaid line bills through to_save / restore of `src/construction/power_lines/works.rs` |
 | Truck road entry and exit | src/economy/logistics/routes.rs | truck_road_route ranks passable road connections for RoadRouteWorld. The planner in src/systems/navigation/road_vehicles_motion.rs still compares the result with cross-country travel. |
 | Industrial activation | src/economy/activation/bridge.rs | IndustrialActivationPlugin |
-| Backup power | src/economy/backup_power.rs | BackupPower (sole writer update_backup_power_system), BackupUnit, BackupRating, BackupFuel. Solar, gas and diesel units carry what the grid does not; facility_inputs adds the share. |
-| Plant fans and flares | src/render/particle_domains/exhaust.rs, src/render/pixel_world/plant_motion.rs | PlantOutlets (sole writer publish_plant_outlets) read by the turning fans and flare lights. |
+| Backup power | src/economy/backup_power.rs | BackupPower (sole writer update_backup_power_system), BackupUnit, BackupRating, BackupFuel. Solar, LNG and diesel units carry what the grid does not; facility_inputs adds the share. |
+| Plant fans and flares | src/render/particle_domains/exhaust.rs, src/render/pixel_world/plant_motion.rs, src/render/pixel_world/studio_package.rs | PlantOutlets (sole writer publish_plant_outlets) read by the turning fans and flare lights. Placed kit pieces publish their own fan and flare outlets even when the package table is stale. |
 | Refinery operation | src/economy/refinery_operation.rs | RefineryOperation, RefineryOperationSet. Refinery shares from equipment and feed grade. |
 | Measured refinery limits | src/economy/resource_flow.rs, production_metrics.rs, src/gui/hud/refinery_ops_card.rs | Resource flow publishes RefineryTickMeasurement and RefineryLimit through FlowProductionMeasurements at completed step; UI reads measured output and tied limits, never writes flow. Source pass pending joint verification. |
 | Refinery forecast | src/economy/refinery_forecast.rs | Grade records and the shared forecast cascade. Python mirror in tools/mcp/python/rust_engine_mcp/refinery_model.py. |
@@ -214,6 +216,8 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 | Studio equipment repair | src/construction/studio_equipment_repair.rs | StudioEquipmentCommand covers isolate and restore. StudioEquipmentRepairBook holds repair jobs with time and Steel/Machinery demand. publish_studio_equipment_repair_demands_system publishes material demand for logistics. |
 | Equipment scenario steps | src/scenario/equipment_step.rs | DamageEquipment and RepairEquipment steps address a site by catalog id. |
 | Plant card refinery section | src/gui/hud/refinery_ops_card.rs | RefineryOpsSection, a child of the plant card. Has controls that send requests only; it writes no state. RefineryHazardFrame is published per site and read by the selected card. Mixed known and unknown slots stay local. |
+| Plant card tank rows | src/gui/hud/tank_product_rows.rs | Contents and product buttons of each product tank. Sends TankProductRequest; apply_tank_product_requests_system in economy/logistics/orders/plugin.rs is the only writer of PlantContentsBook. |
+| Button look | src/gui/style/widgets.rs | button_node and button_node_compact give the box, UiButton and UiButtonLabel the colours, sync_button_visuals paints idle, hover, pressed, selected and disabled. New buttons use these; do not paint by hand. |
 | CPU tree geometry and mesh publication | src/render/pixel_world/layers.rs | sync_pixel_world_trees, TreeMeshOutput, build_tree_chunk |
 | Smooth tree size under zoom, shared by main and shadow pass | src/render/pixel_world/tree_growth.rs, assets/shaders/pixel_world/tree_grow.wesl | GrowBand, ShownGrowth, TreeMesh, TreeMaterial. Zoom travels in MeshTag |
 | Dam construction sections | src/render/pixel_world/layers.rs | DamWorks shares bed-relative section heights between build_site and publish_pixel_world_site_pick_boxes. SiteStageProgress supplies progress. DamBody retains hydraulic authority. |
@@ -221,6 +225,7 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 | GPU compact and finalize dispatch | src/render/pipelines/gpu_frustum_cull.rs | encode_instance_cull, fire_frustum_cull_pass |
 | Fleet and repair observation history | src/dev/sim_run_dump_reporters.rs, src/dev/sim_run_dump_construction.rs | DumpChanges is local to each dump system. Retains 64 changed samples at dump cadence and clears on tick rewind. |
 | Per-frame terrain and tree costs | src/render/pixel_world/measure.rs | PixelWorldMeasure, reported by dump_pixel_world_measure_section in src/dev/sim_run_dump_reporters.rs |
+| Site frame split, mesh upload counts, roof triangles, shadow pass, occlusion | src/render/pixel_world/site_diag.rs, src/render/pixel_world/measure.rs | PixelWorldMeasure site_* and gpu_* fields. `RUST_ENGINE_NO_SITE_DRAW`, `RUST_ENGINE_NO_SHADOWS`, `RUST_ENGINE_SITE_OCCLUSION` |
 | Preview assembly | src/preview/job.rs | PreviewAssemblyJob |
 | Truck presentation | src/presentation/truck_view.rs | TruckPresentationIndex |
 | Truck route progress and steering | src/systems/navigation/road_vehicles_motion.rs | TruckMotionLeg, RoadVehicleKinematics, advance_truck_draw_fraction_system |
@@ -240,7 +245,7 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 | Visual phase and age | src/presentation/visual_asm.rs | VisualActionState, VisualActionPhase, tick_visual_action_age |
 | Fire frame data | src/render/extraction/sim_visual_extract.rs | FireVisualFrame |
 | Fire extraction scheduling | src/render/extraction/fire_visual_extract.rs | FireVisualFramePlugin, FireVisualFrameSet |
-| Operating exhaust particles | src/render/particle_domains/exhaust.rs | ParticleDomainId::Exhaust, ExhaustParticleBook; prefers Studio `outlets`, then `prop_hint`, then catalog looks; appends to WorldFireParticleFrame after blast dust |
+| Operating exhaust particles | src/render/particle_domains/exhaust.rs, src/render/pixel_world/studio_package.rs | ParticleDomainId::Exhaust, ExhaustParticleBook; package load fills kit outlets from placed equipment, then catalog looks; appends to WorldFireParticleFrame after blast dust |
 | Truck dust and brake lights | src/render/particle_domains/truck_response.rs | TruckMotionBook (sole writer sample_truck_motion), append_truck_response_particles |
 | Per-view fire data | src/render/extraction/fire_view_extract.rs | FireVisualFramesByView |
 | Overlay buffers | src/render/pipelines/overlay_field_buffers.rs | SharedOverlayFieldBuffers resource |
@@ -265,3 +270,5 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 
 - src/gui/hud/plot_editor.rs — PlotEditorPlugin owns PlotEditorState and PlotEditorRoot. The panel blocks map picks through simulation_pointer_gate.rs. Positioning reads PointerGateSet::Publish and sends requests to construction.
 - src/construction/site_addition.rs — BuildPlanningPlugin schedules SiteAdditionQueue, SiteAdditionBook and SiteEquipmentAdditions after whole-site upgrades. The works chain supplies and commissions additions. src/io/save/construction_sites_overlay.rs restores SavedSiteAdditions and SavedSiteAdditionWorks.
+
+- [GPU site instances](gpu_site_review_v1.md) - pixel_world/layers.rs submit_site_visibility publishes PixelWorldSiteGpuFrame. pipelines/gpu_pixel_world_sites.rs owns PrepareBindGroups and Core3d MainPass. GPUBufferRegistry IDs 24 through 27 hold unlit rows, visible indices, indirect arguments and light masks. site_visibility.rs compacts per view. PixelWorldSiteGpuReady gates mesh fallback.

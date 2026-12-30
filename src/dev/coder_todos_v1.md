@@ -29,6 +29,8 @@
 | 14 | Large maps and the building library | WS-1, LIB-2 |
 | 15 | Studio leftovers | U-6, PK-6, FB-8 |
 | 16 | Towns that grow by need, once the operator approves steps 3 to 9 | GROW-COUNT, GROW-NEED, GROW-PLACE, GROW-WAR, GROW-CONTROL, GROW-CATALOG, GROW-STREETS |
+| 17 | Fuels named correctly, and gas as a product | FUEL-SORT, LNG-CHAIN, LNG-STOCK, LNG-KITS, LNG-FIRE, LNG-PROCESS, LNG-PORT, LNG-HEAT, VEH-FUEL |
+| 18 | Ports and ships for every cargo | PORT-BASE, SHIP-FREIGHT |
 
 **The live-run hold is lifted.** Where an older card says *OPS-WATCH clears*, that condition is met.
 
@@ -175,7 +177,13 @@ Earlier [access work](plan_artist_parity_v2.md#multi-sided-access-and-truck-serv
 - [Wave 129](#wave-129) - Quality harness execution scope and throughput: QUALITY-HARNESS-SCOPE
 - [Wave 130](#wave-130) - Risk-ranked full-file mutation backlog: QUALITY-MUTATION-QUEUE
 - [Wave 131](#wave-131) - Engine mutation workspace isolation and throughput: QUALITY-MUTATION-WORKSPACE
-- [Wave 133](#wave-133) - Stored contents and secondary fires: HAZ-CONTENTS
+- [Wave 133](#wave-133) - Stored contents and secondary fires: HAZ-CONTENTS, HAZ-TILE
+- [Wave 141](#wave-141) - Resident site rendering: GPU-SITE-LIGHT, GPU-SITE-RESIDENT, GPU-SITE-CULL, GPU-SITE-INDIRECT, GPU-OCCLUSION
+- [Wave 142](#wave-142) - Fuel names and the LNG contract: FUEL-SORT, LNG-CHAIN
+- [Wave 143](#wave-143) - LNG stock, delivery and kits: LNG-STOCK, LNG-KITS
+- [Wave 144](#wave-144) - LNG fire, gas processing and ports: LNG-FIRE, LNG-PROCESS, PORT-BASE
+- [Wave 145](#wave-145) - Ships and gas heating: SHIP-FREIGHT, LNG-HEAT
+- [Wave 146](#wave-146) - LNG by sea and fuel for vehicles: LNG-PORT, VEH-FUEL
 
 ## Wave 1
 
@@ -3746,10 +3754,12 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ## Wave 118
 
 ### [KIT-FAMILIES] Write equipment kits for the plants that have none
-- **Track:** C | **Wave:** 118 | **Status:** [OPEN] | **Depends On:** None
+- **Track:** C | **Wave:** 118 | **Status:** [PARTIAL] | **Depends On:** None
+- **Integration review 2026-12-28:** All 16 catalog IDs drafted at 32 x 32 m with 59 installed units, unchanged power and both checks passed. See assets/staging/building_batch/kit_{mining,batching,assembly,logistics}/report.json and review_sheet.png. Four sheets inspected, canopy block corrected to an open shelter. Named promotion approval outstanding. Added 14 pieces, reused four, retained dev-only concrete copy for manufacturing and supply-chain ID references. See assets/configs/buildings/process_kits/README.md for mapping and source conventions. Registered the industrial families after UAS layouts skipped equipment, made starter sides alternate by seed and supplied both missing kiln coolers. PYTHONPATH=tools/mcp/python, python -m rust_engine_mcp.process_kits --write (12 families, 135 pieces, 32 recipes, 0 problems), python -m rust_engine_mcp.studio_batch draft --seed 1 --out <family-folder> <ids>, pytest -p no:cacheprovider test_process_kits.py test_study_kit_review.py test_studio_batch.py with dedicated basetemp (68 passed, one skipped). Wrapped cargo test -p proc_A_dine01 --lib equipment_kits (5) and studio_equipment_parts (17) passed. No promotion or live fan/flare verification.
 - **Subsystem Scope:** `src/render/pixel_world/equipment_kits.rs` | **Edit Scope:** `assets/configs/buildings/process_kits`
 - **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs`, `assets/configs/buildings/process_kits/README.md`, `tools/mcp/python/rust_engine_mcp/process_kits.py`, `src/dev/plan_studio_process_kits_v1.md` → `pub(crate) fn box_finish<`
 - **Request (found in BLD-INVENTORY, 2026-12-26):** Fifteen plants have no recipe, so the batch run skips them: aggregate mine, bauxite mine, metal mine; basic concrete plant and its copy, concrete mixer, geopolymer mixer; aluminium fabrication plant, machinery works; import terminal; missile body, seeker and warhead plants; drone battery, fibre and final assembly plants.
+- **Dispatch 2026-12-28:** The list names 16 entries including the concrete copy. Reconcile catalog IDs before reporting coverage. Split mining, batching and assembly into separate new family files. Integrator owns import terminal mapping in logistics, duplicate disposition, shared registration, mirrors and combined draft checks. Keep existing outlet edits intact. No promotion before sheet review.
 - **Hard Constraints (Bevy 0.20):** Data only, through the kit pipeline (`process_kits --write`), per the [production rules](../../.claude/skills/mcp-production-rules/SKILL.md) and the [kit plan](plan_studio_process_kits_v1.md#kits-by-family). Three families, in this order: mining (crusher, screen, conveyor, stockpile, headframe), batching (silo, mixer, batching tower, aggregate bins) and assembly halls (press line, assembly cell, test stand, paint booth, clean room). Reuse common pieces first. Each new piece has ports, a damage class and a finish; numbers wait for KIT-NUMBERS. One recipe per plant with its required stages. Retire the concrete plant copy or say why it stays.
 - **Design review:** Agency: these plants gain units the player can strike, isolate and repair one by one. Room: each recipe must fit a 32 m by 32 m lot with a street-row building, or say what lot it needs. Readability: a mine, a batching plant and an assembly hall are told apart by outline at play zoom. Trade-off: about fifteen new pieces to draw and keep.
 - **Acceptance & Verification Gate:** Every plant above has a recipe whose pieces all exist; the kit checks pass; `studio_batch draft` passes each one with both checks; a review sheet per family is signed off before promotion. Record the pieces added and reused per family.
@@ -3778,6 +3788,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ### [SCALE-LIMIT] Raise the building size limit to 65 536 bays from one source
 - **Track:** B | **Wave:** 119 | **Status:** [PARTIAL] | **Depends On:** None
+- **Integration review 2026-12-28:** Existing grown-pad results cover eight frame-time samples by plant, not the nine combinations of 256/512/1024 m and 0/50/200 units. The 1024 m Studio export (1.6 s, 6.1 MB) cannot establish mesh time or save/reload cost. Retain the staged limit, mesh, save and interactive pan/load checks.
 - **Subsystem Scope:** `src/construction/studio_estimate.rs` | **Edit Scope:** `crates/studio_package/src/limits.rs`, `assets/configs/buildings/studio_package_limits_v1.json`, `src/construction/studio_estimate.rs`, `src/scenario/studio_plot.rs`, `tools/mcp/python/rust_engine_mcp/study_export_extent.py`, `tools/mcp/python/rust_engine_mcp/design_study.py`
 - **Contract / Entry Points:** `src/construction/studio_estimate.rs`, `crates/studio_package/src/limits.rs`, `src/scenario/studio_plot.rs`, `src/render/pixel_world/studio_facade.rs`, `tools/mcp/python/rust_engine_mcp/study_export_extent.py`, `tools/mcp/python/rust_engine_mcp/design_study.py` → `pub(crate) fn estimate(layout: &Value, rate: u32, equipment: (u32, u32)) -> Result<StudioEstimate, String>`
 - **Request (operator, 2026-12-26):** BLD-SCALE adopted ([done log](../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md)): heavy industry at about 0.7 of real size, and a much bigger limit. The limit of 4096 bays is written in at least four places: the limits file, `FootprintLimits::default()` (used directly by the estimate and the Studio plot), the Studio fallback in `study_export_extent.py`, and `MAX_LOT_BAYS` in `design_study.py`.
@@ -3787,6 +3798,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Sweep 2026-12-27:** Removed the remaining 24-bay starter ceiling in study_kit_review.py. A square now grows in tile increments within MAX_LOT_BAYS. Six failing process roles reproduced. Gas turbine seed 2 and smelter seed 1 need 28 bays. Studio suite 296 passed, 9 failed before correction. Reran test_study_equipment*, test_study_kit_review with pytest after correcting axis bounds, flare families and clearances. All 64 passed, including all four seeds for each process recipe and export readiness. Fixed-size game matrix remains open.
 - **Progress (2026-12-26):** One source: `Limits::shared()` in the package crate reads the limits file once; the estimate, the plot and the package loader use it; the Studio reads the file (`design_study._lot_limit`, `study_export_extent`), and the built-in fallbacks equal the file by test. Limit set to 65 536 bays in one step, not two. Studio measurements, two 700 m halls (1750 built bays): 852 m by 452 m exports in 0.9 s, 3.7 MB; 1024 m by 1024 m in 1.6 s, 6.1 MB; 1600 m by 640 m in 1.7 s, 6.0 MB; both checks pass at each. Fixed: the Studio plan picture crashed on lots near 1 km a side. Found: built bays have a separate limit of 4096 (65 536 square metres of roofed floor) because the light masks are one pixel per built bay and pictures over 4096 pixels are refused. Tests: Studio suites 94 passed before the site plans were added; package crate tests passed (11 and 1); the engine test run was stopped at the operator's request and has not been run since the change. Not measured: frame time, mesh time, save size in the game.
 - **Game run (2026-12-26):** Test plot, built from current source. Gas turbine plant (288 m by 192 m): all five copies placed and matched (built, served, under construction, idle, brownout), 4 of 4 units loaded, masks, albedo, lights and doors read. Findings: one warning that the draft fell back to engine geometry for its art; the engine's tallest column reads 1 floor where the design has 2; one extra measured site matched no copy; feeds did not all start within 1200 steps. Smelter (852 m by 452 m): package and all 23 units loaded, but the pad is 1024 m a side and the plot needs 184 by 61 tiles for its rows, so nothing was placed and only the office massing drew. The refinery and steel mill do not fit the pad at all. Resume when the test plot can take one large building: no frame time, mesh time or save size has been measured for any plant over 300 m.
+- **Review 2026-12-28:** The small pad blocker above is stale. PLOT-LOD-HEIGHT records 40/40 placements and 134/134 units on grown pads. Reuse those captures for scale metrics where available. Separate missing timing and save measurements from the targeted facade check.
 - **Test plot grows (2026-12-26):** `studio_plot::plot_side()` reads the plot request once and `pad_side_for` returns 64 tiles when both rows fit, else the smallest chunk-aligned side that holds them, up to 256 (4 km); the world generator and every plot system use it; the Studio mirrors it in `game_test.pad_side`. A design is no longer fed by its own catalogue row (`PlotSlot::feed`), which removes the engine-geometry fallback warning and the extra unmatched site seen on the gas plant. Tests: engine `studio_` 158, `launch_args` 20, `test_harness` 10 passed; Studio game test suite 27 passed. Game runs, five copies each placed and matched, all units loaded: gas plant (64-tile pad) 37.9 s; smelter (128) 36.4 s; refinery (160) 38.2 s; steel mill (160) 42.3 s, wall time for the whole run. Open: open ground inside the large lots draws dark blue in the game; the brownout copy reads unpowered for the smelter and refinery and feeds are slow to start; the published refinery variant `pk7_twin_hc` has no manifest in its revision folder (older fault). Still not measured: frame time, mesh time, save size.
 - **Review 2026-12-27:** Eight real grown-pad plants 7.81–17.38 ms average, 9.97–23.20 ms P95; package boundary and Python tests pass (28 + 1 skipped). [Per-plant table](handoff/batch_1227_abc_v1.md). 9-case fixed-scale/unit matrix, mesh, save/reload and other acceptance remain open.
 
@@ -3798,6 +3810,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ### [SCALE-KITS] Redraw heavy industry equipment at about 0.7 of real size
 - **Track:** C | **Wave:** 119 | **Status:** [PARTIAL] | **Depends On:** None
+- **Integration review 2026-12-28:** [Audit and five truck comparison sheets](../../assets/configs/buildings/process_kits/scale_audit.md) cover all 78 base pieces. Published comparisons on 14 rows are partial. Remaining dimensions, compression reasons and visual approval are open. Wrapped equipment_kits 5 and studio_equipment_parts 17 passed.
 - **Subsystem Scope:** `src/render/pixel_world/equipment_kits.rs` | **Edit Scope:** `assets/configs/buildings/process_kits`
 - **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs`, `assets/configs/buildings/process_kits/README.md`, `tools/mcp/python/rust_engine_mcp/process_kits.py`, `src/dev/plan_studio_process_kits_v1.md` → `pub(crate) fn box_finish<`
 - **Request (operator, 2026-12-26):** BLD-SCALE adopted ([done log](../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md)): heavy industry at about 0.7 of real size, and a much bigger limit. Kit pieces are drawn at 0.1 to 0.4 of real size (potline hall 400 m real, 40 m in game; cooling tower 110 m real, 16 m; crude tank 60 m, 12 m). `compression` is only a label; each piece's footprint and height are written by hand.
@@ -3806,6 +3819,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Acceptance & Verification Gate:** A table per family: piece, real size and its source, game size, factor, and the reason where the factor is not 0.7. Kit checks pass. A review sheet per family at game size beside a 4 m truck for scale, signed off before promotion. The kit limits test and the component box test pass.
 - **Progress (2026-12-26):** Not a rescale of old pieces: 31 new, larger pieces were added beside them so the published refinery and its component boxes are untouched. Metals 17 (smelter 6, steel mill 7, alumina refinery 4), power 9, cement 5; kit checks pass (115 pieces, 0 problems). Sizes are about 0.7 of first real figures from general plant layouts, none checked against a second source. Limits met on the way: a piece is at most 96 m by 96 m and 120 m tall in the game, so halls are modules laid end to end and the 200 m flue stack is drawn at 120 m. No refinery, chemical or oil pieces yet. No figures (KIT-NUMBERS), no component entries (EQ-RULES), no sign-off.
 - **Progress 2 (2026-12-26):** 37 larger pieces now (refinery 6 added, with figures and component entries). The engine tests caught two faults the Studio checks miss: a column's platform rings reach 0.65 of its diameter and two silos left their footprint (fixed by narrowing them); and every refinery piece must have a component entry in kit order. Engine: `cargo test -p proc_A_dine01 --lib studio_` 156 passed, `equipment_kits` 5 passed. Gap: the Studio kit check should apply the platform overhang.
+- **Review 2026-12-28:** Platform gap fixed in shape_extent including grouped offsets. Before fix the 10 m test column returned 5 m instead of 6.5 m radius. Python 3.13 with PYTHONPATH=tools/mcp/python, python -m pytest -p no:cacheprovider -q tools/mcp/python/tests/test_process_kits.py passed 16 including mirrors. Family source tables and visual approval remain open.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
@@ -3890,6 +3904,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ### [PLOT-LOD-HEIGHT] Verify loaded reference and rendered package height separately
 - **Track:** B | **Wave:** 125 | **Status:** [PARTIAL] | **Depends On:** None
+- **Integration review 2026-12-28:** debug_runs/studio_game_test/smelter_actual_height_1227/run_7n0r2q59 shows two facade bands and 23 drawn, zero skipped. Export has 416 single and 280 double storey cells (6 m nominal maximum). Earlier memory guard triggered at 8.79 GB against 8 GB. Preserve guard. Independent renderer shell vertex height remains unmeasured. Record shell-only bounds separately from equipment in a focused renderer follow-up before another capture.
 - **Subsystem Scope:** `src/dev/sim_run_dump_massing.rs` | **Edit Scope:** `src/dev/sim_run_dump_massing.rs`, `tools/mcp/python/rust_engine_mcp/game_test.py`, `tools/mcp/python/tests/test_game_test.py`
 - **Contract / Entry Points:** `src/dev/sim_run_dump_massing.rs`, `src/construction/voxel_massing.rs` → `pub fn sample_presentation_series(`
 - **Evidence (2026-12-26):** eight grown-pad captures yielded 40/40 placement identities and 134/134 equipment loaded; reference height all one at overview LOD (smelter 5.3 px/tile vs 24 threshold), not proof of art mismatch. Added pre-LOD raw counts to existing debug reporter; legacy low-zoom captures now report missing evidence instead of false failure. Python focused tests 31 passed. Rendered package height is not independently measured; do not claim it is.
@@ -3960,7 +3975,9 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Subsystem Scope:** `src/construction/studio_equipment_blast.rs` | **Edit Scope:** `Architecture review`
 - **Contract / Entry Points:** `src/construction/studio_equipment_blast.rs`, `src/economy/logistics/orders/plugin.rs`, `src/systems/fire/entity_exposure.rs` → `pub fn enqueue_studio_equipment_blast_damage_system(`, `pub fn bridge_plant_stock(`, `pub fn site_fire_exposure_tick(`. [Design and test matrix](plan_damage_contents_v1.md).
 - **Decision (2026-12-28):** [Adopted ownership contract](plan_damage_contents_v1.md#adopted-ownership-contract). No further decision pending.
-- **Resume when:** HAZ-SITE, HAZ-MAG and HAZ-HUD closed 2026-12-28 on unit evidence plus the studio voxel playcheck. Parent stays partial until play identifies the affected compartment and the player can intervene before spread.
+- **Resume when:** [Paired storage and freight tests](gpu_site_review_v1.md#damage-regression) passed. HAZ-SITE, HAZ-MAG and HAZ-HUD closed 2026-12-28 on unit evidence plus the studio voxel playcheck. Parent stays partial until play identifies the affected compartment and the player can intervene before spread.
+- **Evidence (2026-12-29):** Strikes repeated in game with the reworked spills. Loaded truck: 60 diesel lost, spill burning. Empty truck: destroyed, no spill, no fire. Refinery results are under FUEL-SORT. Open: only rain puts out a spill fire. Fire against other tanks: HAZ-TILE.
+- **Hit look (2026-12-29):** A hit has its own flash, burst, sparks, smoke and dust ring, and escaping fuel makes a fireball sized by its kind. Spills start when the tank breaks, at the tank, and grow between steps. Code: `src/render/fire_vfx/blast_burst.rs`. Stills every 1/15 s: `VFX_CAPTURE_SERIES` (see `docs/TESTING.md`). Lean, height, reach and pace differ by blast, and glancing hits do 0.7 to 1.3 of their damage by chance (repeatable per blast and unit).
 - **Hard Constraints (Bevy 0.20):** No second stock writer, mirrored fuel, new damage path from VFX, recursive chain or auto-filled decorative tank. Keep approval separate from implementation. No live component integration until the corresponding equipment contracts are ready.
 - **Acceptance & Verification Gate:** Use the adopted record. Compare loaded versus empty storage and carrier, partial shipment loss, exhausted magazine, sibling process capacity, suppression and reload. Separation costs usable yard space but can preserve service. In play identify the affected compartment and intervene before spread. Commands below are baseline filters and a future capture, not evidence of the proposed feature.
 
@@ -3969,3 +3986,274 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib --
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel --ticks 1000 --min-secs 20
 ```
 
+
+### [HAZ-TILE] Equipment on a burnt or blasted tile shows its own condition
+- **Track:** B | **Wave:** 133 | **Status:** [PARTIAL] | **Depends On:** None
+- **Subsystem Scope:** `src/construction/studio_equipment_fire.rs` | **Edit Scope:** `src/construction/studio_equipment_fire.rs`
+- **Contract / Entry Points:** `src/construction/studio_equipment_fire.rs`, `src/render/pixel_world/studio_facade.rs`, `src/systems/fire/contents_spill.rs` → `pub fn warm_equipment_system(`. [Contents contract](plan_damage_contents_v1.md#adopted-ownership-contract).
+- **Decision (2026-12-29, user):** Nothing vanishes because its ground tile burns. Fire damages each unit by its condition, its contents and how much of it burns. Temperature plays a part, and each substance catches at its own point.
+- **Built:** `src/construction/studio_equipment_fire.rs`. `warm_equipment_system` is the sole writer of `EquipmentHeatBook`: flames cover a share of the unit, a full tank warms about twice as slowly as an empty one, flames close by count for up to 0.8 of standing in them, and it cools without fire. Above 450 °C (350 for gasoline) the shell loses health through the equipment request queue, faster when worn. A shell that fails tears open and spills as after a hit. Spilled liquid waits until it reaches its flash point (`SpillLaw::flash_point_c`). `Facade::piece_stands` draws units from their own health. The refinery card names the hottest unit before it fails.
+- **Evidence (2026-12-30):** Gasoline tank struck on the tank farm. The loading rack beside it fell to 18 % after 90 s, the jet fuel tank tore open after about two minutes and burned in its own pool, and the other tanks stayed whole. Crude caught 5 s after the hit, gasoline at once. Focused tests: 1457 passed, 2 older failures (vehicle_atlas spg_01, second refit).
+- **Remaining:** The save-the-next-tank play check, and close against wide tank spacing. Temperatures are not saved. Isolating or cooling a hot tank does not slow it yet.
+- **Hard Constraints (Bevy 0.20):** One equipment health writer. A chain of tank fires must stay slow enough to see and stop. No unit may be drawn gone while it still holds stock.
+- **Design trade-off:** Tank spacing starts to matter and one hit can grow into a plant fire. The player needs time and a means to cut it off.
+- **Acceptance & Verification Gate:** Burn a tank farm with close and with wide spacing. Every unit is drawn as its record says, and stock lost equals stock spilled. Play check: see which tank will fail next and save it.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- studio_equipment entity_exposure contents_ pixel_world::layers
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel --ticks 1000 --min-secs 20
+```
+
+
+## Wave 141
+
+### [GPU-SITE-LIGHT] Relight indexed site instances with one daylight uniform
+- **Track:** B | **Wave:** 141 | **Status:** [PARTIAL] | **Depends On:** None
+- **Subsystem Scope:** `src/render/pixel_world/layers.rs` | **Edit Scope:** `src/render/pixel_world/layers.rs`
+- **Contract / Entry Points:** `src/render/pixel_world/layers.rs` → `fn submit_site_visibility`. [GPU review](gpu_site_review_v1.md).
+- **Hard Constraints (Bevy 0.20):** Preserve player inspection, sightlines and outage cues. No distance cutoff or simulation writeback.
+- **Acceptance & Verification Gate:** Compare powered, dark and restored windows at dusk with adjacent mesh lamps.
+- **Resume when:** A close camera route supports the remaining visual checks. 15 focused tests passed and gpu_site_1024_resident completed at 20.82 ms mean and 35.58 ms P95.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- gpu_pixel_world_sites pixel_world::site_submit site_dirty_pages site_diag
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel --ticks 1000
+```
+
+### [GPU-SITE-RESIDENT] Upload changed geometry pages only
+- **Track:** B | **Wave:** 141 | **Status:** [PARTIAL] | **Depends On:** None
+- **Subsystem Scope:** `src/render/core/gpu_buffer_registry.rs` | **Edit Scope:** `src/render/core/gpu_buffer_registry.rs`
+- **Contract / Entry Points:** `src/render/core/gpu_buffer_registry.rs` → `fn write_changed`. [GPU review](gpu_site_review_v1.md).
+- **Hard Constraints (Bevy 0.20):** Preserve player inspection, sightlines and outage cues. No distance cutoff or simulation writeback.
+- **Acceptance & Verification Gate:** Verify unchanged geometry during pan, growth and removal without stale rows.
+- **Resume when:** A close camera route supports the remaining visual checks. 15 focused tests passed and gpu_site_1024_resident completed at 20.82 ms mean and 35.58 ms P95.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- gpu_pixel_world_sites pixel_world::site_submit site_dirty_pages site_diag
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel --ticks 1000
+```
+
+### [GPU-SITE-CULL] Compact visible architecture in compute
+- **Track:** B | **Wave:** 141 | **Status:** [PARTIAL] | **Depends On:** None
+- **Subsystem Scope:** `src/render/pipelines/site_visibility.rs` | **Edit Scope:** `src/render/pipelines/site_visibility.rs`
+- **Contract / Entry Points:** `src/render/pipelines/site_visibility.rs` → `fn encode`. [GPU review](gpu_site_review_v1.md).
+- **Hard Constraints (Bevy 0.20):** Preserve player inspection, sightlines and outage cues. No distance cutoff or simulation writeback.
+- **Acceptance & Verification Gate:** Pan across a tall stack, grazing windows and an empty view, keeping visible detail.
+- **Resume when:** A close camera route supports the remaining visual checks. 15 focused tests passed and gpu_site_1024_resident completed at 20.82 ms mean and 35.58 ms P95.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- gpu_pixel_world_sites pixel_world::site_submit site_dirty_pages site_diag
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel --ticks 1000
+```
+
+### [GPU-SITE-INDIRECT] Consume the compacted count directly on the GPU
+- **Track:** B | **Wave:** 141 | **Status:** [PARTIAL] | **Depends On:** None
+- **Subsystem Scope:** `src/render/pipelines/gpu_pixel_world_sites.rs` | **Edit Scope:** `src/render/pipelines/gpu_pixel_world_sites.rs`
+- **Contract / Entry Points:** `src/render/pipelines/gpu_pixel_world_sites.rs` → `fn pixel_world_site_draw_pass`. [GPU review](gpu_site_review_v1.md).
+- **Hard Constraints (Bevy 0.20):** Preserve player inspection, sightlines and outage cues. No distance cutoff or simulation writeback.
+- **Acceptance & Verification Gate:** Check zero survivors and camera changes for missing or stale draws.
+- **Resume when:** A close camera route supports the remaining visual checks. 15 focused tests passed and gpu_site_1024_resident completed at 20.82 ms mean and 35.58 ms P95.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- gpu_pixel_world_sites pixel_world::site_submit site_dirty_pages site_diag
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel --ticks 1000
+```
+
+### [GPU-OCCLUSION] Evaluate depth rejection on dense urban views
+- **Track:** B | **Wave:** 141 | **Status:** [PROPOSED] | **Depends On:** None
+- **Subsystem Scope:** `src/render/pixel_world/site_diag.rs` | **Edit Scope:** `src/render/pixel_world/site_diag.rs`
+- **Contract / Entry Points:** `src/render/pixel_world/site_diag.rs` → `fn instance_occluded`. [GPU review](gpu_site_review_v1.md).
+- **Hard Constraints (Bevy 0.20):** Preserve player inspection, sightlines and outage cues. No distance cutoff or simulation writeback.
+- **Acceptance & Verification Gate:** Compare street and overhead paths with occlusion enabled and disabled. Only implement depth rejection for a repeatable net benefit and no missing edges.
+- **Resume when:** A conservative candidate can preserve partially visible windows and demonstrate a repeatable benefit. The dense urban close probe removed visible windows (13202 rejected rows). See [captures](gpu_site_review_v1.md#follow-up-runs-29-december).
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- gpu_pixel_world_sites pixel_world::site_submit site_dirty_pages site_diag
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel --ticks 1000
+```
+
+## Wave 142
+
+### [FUEL-SORT] Every fuel use names its real fuel
+- **Track:** A | **Wave:** 142 | **Status:** [PARTIAL] | **Depends On:** None
+- **Subsystem Scope:** `src/economy/resource_flow.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/economy/resource_flow.rs`, `src/entities/production/power/systems.rs`, `src/economy/logistics/orders/model.rs` → `pub fn storage_role_for_piece(`, `pub fn resource_type_from_tag(`.
+- **Request (operator, 2026-12-29):** A generic "fuel" may mean gasoline, diesel, oil or natural gas. Check each use. Never convert "fuel" to LNG as a group.
+- **Audit:** [Fuel audit](fuel_audit_v1.md) lists every user, source and tank with its fuel.
+- **Decision (operator, 2026-12-29):** Each product tank holds one product. A new tank takes the product with the fewest tanks so far and keeps it. `Fuel` means Diesel in older saves only. Oil plants also burn Residue. A gas plant burns LNG and never its backup diesel.
+- **Done (2026-12-29):** Product per tank in `PlantContentsBook::assigned`, saved with the contents. Later production now reaches open tanks; before, a tank filled only once, when its plant first appeared. The plant card names the product in its tanks. `industrial_fuel_refinery.tank_farm` published for testing, layout not yet reviewed by the operator.
+- **Done (2026-12-29, tanks):** (1) The player picks a product per tank on the plant card. The tank is pumped empty at 1 unit a second, its stock goes to the plant's other tanks of that product or waits unplaced, and only then it takes the new product. Picking the present product stops the change. (2) A repaired tank reopens, refills and can spill again.
+- **Evidence (2026-12-29):** All five tanks of the tank farm refinery struck in one step, in game. Units burned after 21 s of 200 each: gasoline 38, jet fuel 15, diesel 8, crude 2.5, residue 2.5. Empty tanks break without spill or fire. Pictures in `debug_runs/live_strikes/tank_all_*`, local only.
+- **Found and fixed (2026-12-29):** Every first rupture at a site used the same incident number, so tanks that burst together gave one spill and the rest of the stock vanished. Truck 1 and plant 1 also shared a number. Numbers are now unique per site, and vehicles have their own range.
+- **Not checked in play:** A person has not yet clicked the product buttons in a running game. The press, the change, the repair and the refill are covered by tests.
+- **Left:** (1) Trucks and trains burn no fuel, planned as VEH-FUEL. (2) Towns have no gasoline demand. (3) The geopolymer kiln asks for no fuel.
+- **Hard Constraints (Bevy 0.20):** One stock owner. Keep the `Fuel` to Diesel alias for old saves only, and reject it in new configs. Present tank stock keeps its product after loading.
+- **Design trade-off:** Assigned tanks make layout and losses matter: a hit on gasoline is a different event from a hit on diesel. They also add one setting to understand.
+- **Acceptance & Verification Gate:** The same strike on a gasoline tank and a diesel tank gives the matching spill colour and fire. Totals per product match before and after. Play check: tell what each tank holds without opening a debug view.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- resource_flow contents_spill logistics::orders
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel --ticks 1000 --min-secs 20
+```
+
+### [LNG-CHAIN] Add LNG as a stored, shipped and burning product
+- **Track:** A | **Wave:** 142 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/economy/resource_flow.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/economy/resource_flow.rs`, `src/systems/fire/contents_spill.rs`, `src/entities/production/power/systems.rs`, `assets/configs/economy/cargo_kinds_v1.ron` → `pub fn storage_role_for_piece(`, `pub fn slot_feeds_fire(`, `pub fn from_slot(`. [Ownership contract](plan_damage_contents_v1.md#adopted-ownership-contract).
+- **Request (operator, 2026-12-29):** Oil and gas must look, spread and burn differently. Add LNG.
+- **Present gap:** `gas_turbine_cc` consumes `Gas`, but no cargo row has that tag, so logistics cannot deliver it. `pressure_sphere` and `bullet_tank` hold Diesel. A struck pressure vessel therefore spills a diesel pool.
+- **Decision (operator, 2026-12-29):** One product, tag `LNG`. Anything that needs gas as fuel uses LNG: `gas_turbine_cc` and the backup gas generator. It arrives by import first, with home production later. No separate `Gas` stock.
+- **Naming rule:** Only a use that asks for `Gas` becomes LNG. A generic "fuel" is sorted case by case under FUEL-SORT. `Gasoline` is always written in full and is never LNG. `Gas` stays only for a plant type (`PowerPlantType::Gas`, `utility_role`), a physical state, or process and waste gas (`acid_gas`, `top_gas`, fume treatment). Sweep 2026-12-29 of code, configs, tools and notes found no gasoline labelled as gas.
+- **Still to settle here:** The storage slot, the cryogenic tank piece, and the save migration that moves `pressure_sphere` and `bullet_tank` off Diesel while keeping their stock.
+- **Hard Constraints (Bevy 0.20):** One stock owner, no second fuel balance, no damage from particle effects. The cloud is simulation state that fire owns; rendering reads it. Keep Diesel saves loading.
+- **Design trade-off:** Gas gives power without smoke, but its tanks need open ground downwind. The player chooses tank spacing and siting, sees the cloud before it lights and has time to respond.
+- **Acceptance & Verification Gate:** Record the adopted stock tag, storage slot, owner, save migration and failure behaviour once, then release LNG-STOCK and LNG-KITS. A synthetic 100-unit LNG balance survives release and reload without a second debit.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- contents_spill resource_flow cargo_registry
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel --ticks 1000 --min-secs 20
+```
+
+## Wave 143
+
+### [LNG-STOCK] Store, count and deliver LNG
+- **Track:** B | **Wave:** 143 | **Status:** [OPEN] | **Depends On:** LNG-CHAIN
+- **Subsystem Scope:** `src/economy/resource_flow.rs` | **Edit Scope:** `src/economy/resource_flow.rs`, `src/entities/types/p_enumz.rs`, `src/entities/production/power/systems.rs`, `src/economy/backup_power.rs`, `src/io/save/facility_buffers_overlay.rs`, `assets/configs/economy/cargo_kinds_v1.ron`, `assets/configs/buildings/gas_turbine_cc.json`
+- **Contract / Entry Points:** `src/economy/resource_flow.rs` → `pub fn storage_role_for_piece(`, `pub fn resource_type_from_tag(`. Use the contract adopted in LNG-CHAIN.
+- **Note:** A gas plant with no fuel stock runs at full power today (`thermal_fuel_cover`), and the backup gas generator never runs short. Both start to depend on LNG here. Check the dam and power scenarios for new outages first.
+- **Already done (2026-12-29, FUEL-SORT):** `LNG` is the tag the gas plant and backup gas set ask for, `Gas` and `NaturalGas` load as LNG, and `pressure_sphere` and `bullet_tank` hold LNG. Left here: the cargo row, a source, deliveries, and the alumina calciner as a user.
+- **Hard Constraints (Bevy 0.20):** One stock owner. Tanker trucks carry LNG through existing orders. Older saves keep their Diesel balances.
+- **Acceptance & Verification Gate:** A gas plant runs on delivered LNG and reports a shortage without it. Tank, order and truck totals match before and after a reload. A struck LNG tank releases LNG, never Diesel.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- resource_flow cargo_registry facility_buffers
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel --ticks 1000 --min-secs 20
+```
+
+### [LNG-KITS] Author the equipment and building kits for gas
+- **Track:** C | **Wave:** 143 | **Status:** [OPEN] | **Depends On:** LNG-CHAIN
+- **Subsystem Scope:** `src/render/pixel_world/equipment_kits.rs` | **Edit Scope:** `assets/configs/buildings/process_kits`
+- **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs` → `pub(crate) fn box_finish<`. [Process kits](plan_studio_process_kits_v1.md).
+- **Request (operator, 2026-12-29):** Include equipment and building kits for refineries, ports, heating and shipping.
+- **Kits:** Gas processing at a refinery (gas treating, cooling train, compressor house, cold box). Storage (large cryogenic tank with a full spill basin, bullet tanks, sphere). Port (jetty, loading arms, boil-off compressor, vaporisers). Delivery (truck loading bay, small satellite tank and vaporiser). Heating (boiler house, heat exchanger). Reuse `pressure_sphere`, `bullet_tank` and the flare pieces.
+- **Hard Constraints (Bevy 0.20):** Seeded, deterministic pieces on the kit grid, no generated images. Each storage piece names its contents and capacity. Decorative tanks hold nothing.
+- **Acceptance & Verification Gate:** Every piece passes the kit review at human and truck scale. A spill basin holds its tank's full release. Compare a compact and a separated layout for clear ground downwind. Play check: tell a gas tank from an oil tank at normal zoom.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- equipment_kits studio_package
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel --ticks 1000 --min-secs 20
+```
+
+## Wave 144
+
+### [LNG-FIRE] Vapour cloud, flash back and jet fire
+- **Track:** B | **Wave:** 144 | **Status:** [OPEN] | **Depends On:** LNG-STOCK
+- **Subsystem Scope:** `src/systems/fire/contents_spill.rs` | **Edit Scope:** `src/systems/fire/contents_spill.rs`, `src/render/fire_vfx/spill_fire.rs`, `src/render/pixel_world/spill_pool.rs`
+- **Contract / Entry Points:** `src/systems/fire/contents_spill.rs` → `pub fn from_slot(`, `pub fn patches(`, `pub fn consume_accepted_releases_system(`. [Ownership contract](plan_damage_contents_v1.md#adopted-ownership-contract).
+- **Behaviour wanted:** LNG boils off as a low white cloud that drifts downwind and thins out. It may disperse unlit. If the cloud meets a flame, the fire runs back along it to the leak, then burns as a tall, bright pool fire with little smoke. A pressurised vessel burns as a narrow jet that shortens as it empties. Game balance numbers only.
+- **Hard Constraints (Bevy 0.20):** The cloud is simulation state owned by fire and saved with the spill. Rendering reads it. No damage from particle effects. Boil-off and burning both spend the one spill balance.
+- **Acceptance & Verification Gate:** Capture equal amounts of LNG, gasoline, diesel and crude at equal ages. One cloud disperses unlit and one flashes back. Reload during both. Play check: point to the ground the cloud threatens before it lights.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- contents_spill spill_fire spill_pool fire_overlay
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel --ticks 1000 --min-secs 20
+```
+
+### [LNG-PROCESS] Gas processing at refineries and plants
+- **Track:** A | **Wave:** 144 | **Status:** [OPEN] | **Depends On:** LNG-STOCK, LNG-KITS
+- **Subsystem Scope:** `src/economy/refinery_operation.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/economy/refinery_operation.rs`, `src/economy/refinery_forecast.rs` → `pub fn preview_without(`.
+- **Present gap:** A refinery makes Gasoline, Diesel, JetFuel and Residue. Its light gas is not counted, and the flare burns whether or not gas is wasted.
+- **Decision needed:** Recommend a separate gas-processing plant with its own feed and LNG output, leaving the four refinery shares unchanged. A later card can recover refinery light gas to feed it. Alternative: add gas as a fifth refinery share now, which changes every forecast, fixture and save. Sources: `src/economy/refinery_operation.rs`, `src/economy/refinery_forecast.rs`.
+- **Hard Constraints (Bevy 0.20):** Forecast shares are not tank contents. Mass in equals mass out plus reported loss.
+- **Design trade-off:** Making LNG at home avoids the port but needs power, space and one more target.
+- **Acceptance & Verification Gate:** Stop the cooling train and output stops while stored LNG remains. The plant card names the failed unit. Play check: tell from the card why LNG output fell.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- refinery_operation refinery_forecast
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel --ticks 1000 --min-secs 20
+```
+
+### [PORT-BASE] Ports: berths, quays and cargo handling
+- **Track:** A | **Wave:** 144 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/economy/logistics/orders/model.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/economy/logistics/orders/model.rs`, `assets/configs/buildings/materials_import_terminal.json` → `pub fn new(`.
+- **Request (operator, 2026-12-29):** Ports get their own card, for every cargo and not only LNG.
+- **Present gap:** There is no port. `materials_import_terminal` creates goods at a capped rate and works anywhere on the map, inland too.
+- **Decision needed:** Recommend a port as a shoreline site with numbered berths, a handling rate per berth and cargo class (bulk, liquid, general), and its own yard stock in the existing order system. The import terminal stays for maps without navigable water. Alternative: turn the import terminal into the port, which breaks inland maps. Sources: `assets/configs/buildings/materials_import_terminal.json`, `src/economy/logistics/orders/model.rs`.
+- **Kits:** Quay wall, jetty, mooring points, gantry and mobile cranes, bulk unloader, liquid loading arms, warehouse, tank farm, gatehouse, rail and truck loading.
+- **Hard Constraints (Bevy 0.20):** Use the existing stock and order owner. Water depth and shoreline come from the terrain and water owners, read only.
+- **Design trade-off:** A port moves far more than trucks but takes shoreline, blocks waterfront views and access, and is one valuable target. The player picks the shore, berth count and what stays open to the public.
+- **Acceptance & Verification Gate:** Placement explains a bad shore (too shallow, too steep, no road). One berth serves one ship at a time and shows its queue. Goods leave by truck through normal orders. Play check: tell from the map which berth is the bottleneck.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- logistics::orders
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
+```
+
+## Wave 145
+
+### [SHIP-FREIGHT] Ships: routes, loading, damage and sinking
+- **Track:** A | **Wave:** 145 | **Status:** [OPEN] | **Depends On:** PORT-BASE
+- **Subsystem Scope:** `src/economy/logistics/orders/sim.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/economy/logistics/orders/sim.rs`, `src/economy/logistics/orders/vehicle_cargo_release.rs` → `pub fn apply(`.
+- **Request (operator, 2026-12-29):** Ships get their own card, for every cargo and not only LNG.
+- **Present gap:** No ship exists. Trucks and trains are the only carriers.
+- **Decision needed:** Recommend ships as another carrier in the existing order system, sailing authored or found water routes between ports and the map edge. Start with one coastal freighter and one tanker. Alternative: scheduled deliveries without a visible ship, which is quicker but gives nothing to see, protect or attack. Sources: `src/economy/logistics/orders/sim.rs`, `src/economy/logistics/orders/vehicle_cargo_release.rs`.
+- **Kits:** Bulk carrier, general freighter, product and crude tanker, LNG carrier, barge and tug, each with empty and loaded waterline.
+- **Hard Constraints (Bevy 0.20):** Cargo is counted once: aboard, on the quay or on a truck. A hit ship releases only what it carries, through the existing release path. No second movement owner.
+- **Design trade-off:** Ships carry a lot at once, so losing one hurts. The player chooses fewer large ships or more small ones, and which route to guard. Channels and bridges must leave room to pass.
+- **Acceptance & Verification Gate:** A ship arrives, waits, unloads and leaves with matching totals. A blocked channel is reported. A loaded tanker spills when hit and an empty one does not. Play check: follow one cargo from ship to customer.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- logistics::orders vehicle_
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
+```
+
+### [LNG-HEAT] Let buildings and towns use gas for heating
+- **Track:** A | **Wave:** 145 | **Status:** [OPEN] | **Depends On:** LNG-STOCK, LNG-KITS
+- **Subsystem Scope:** `src/economy/resource_flow.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/economy/resource_flow.rs`, `src/systems/weather/chunk_weather.rs` → `pub fn resource_type_from_tag(`. [Town growth](plan_town_growth_v1.md).
+- **Present gap:** Buildings have no heat demand. Backup power is the only fuel use a building can switch on by itself.
+- **Decision needed:** Recommend heating as an optional demand per district that rises in cold weather and is met by a gas boiler house, with electric heating as the fallback on the power grid. Alternative: a fuel choice per building, which gives finer control but many more orders and controls. Sources: `src/economy/resource_flow.rs`, `src/systems/weather/chunk_weather.rs`.
+- **Hard Constraints (Bevy 0.20):** One demand writer. No heating demand in saves or maps that do not enable it. Respect pause and time scaling.
+- **Design trade-off:** Gas heating relieves the power grid in winter but needs a supply line and a boiler site in town. The player can leave districts on electric heating.
+- **Acceptance & Verification Gate:** Compare one cold week on gas, on electric and with gas cut off. Show the demand, the cause of a shortfall and the fallback load. Play check: name which districts are cold and why.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- resource_flow weather
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel --ticks 1000 --min-secs 20
+```
+
+## Wave 146
+
+### [LNG-PORT] Land LNG from ships at a port
+- **Track:** A | **Wave:** 146 | **Status:** [OPEN] | **Depends On:** LNG-STOCK, LNG-KITS, PORT-BASE, SHIP-FREIGHT
+- **Subsystem Scope:** `src/economy/logistics/orders/model.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/economy/logistics/orders/model.rs`, `assets/configs/buildings/materials_import_terminal.json` → `pub fn new(`. [Ownership contract](plan_damage_contents_v1.md#adopted-ownership-contract).
+- **Present gap:** Needs a liquid berth from PORT-BASE and an LNG carrier from SHIP-FREIGHT. This card adds only what LNG needs on top.
+- **Decision needed:** Recommend that an LNG berth needs cryogenic tanks, loading arms and open ground downwind, and hands LNG to trucks as liquid. Gas plants turn it back to gas on site. Alternative: turn it to gas at the port and pipe it out, which needs a gas pipe network the game lacks. Sources: `src/economy/logistics/orders/model.rs`, `assets/configs/buildings/materials_import_terminal.json`.
+- **Hard Constraints (Bevy 0.20):** A parcel is counted once: aboard, in the tank or on a truck. Use the existing order owner. Rail and pipeline delivery stay out of the first slice.
+- **Design trade-off:** A port brings large cheap parcels but takes shoreline and open ground, and makes one valuable target. The player chooses the berth, the tank spacing and how much stock to hold.
+- **Acceptance & Verification Gate:** One call fills a tank, trucks deliver it and a gas plant runs on it with matching totals. Block the berth and show why supply stops. Play check: find the reason for a gas shortage from the map.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- logistics::orders resource_flow
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel --ticks 1000 --min-secs 20
+```
+
+### [VEH-FUEL] Trucks and trains burn fuel
+- **Track:** A | **Wave:** 146 | **Status:** [PLANNING] | **Depends On:** FUEL-SORT
+- **Subsystem Scope:** `src/economy/logistics/orders/sim.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/economy/logistics/orders/sim.rs`, `src/economy/logistics/orders/model.rs` → `pub fn apply(`. [Fuel audit](fuel_audit_v1.md).
+- **Request (operator, 2026-12-29):** Keep this planned. Do not build it yet.
+- **Present gap:** Trucks and trains drive for free. No vehicle has a tank, so fuel shortages never slow deliveries.
+- **Decision needed:** Recommend that trucks and trains draw Diesel at their home yard by distance driven, with a reserve so that a dry yard slows trips before it stops them. Alternative: fuel stations along the roads, which adds places to build and defend but also detours and queues. Sources: `src/economy/logistics/orders/sim.rs`, `src/economy/logistics/orders/fleet_growth.rs`.
+- **Hard Constraints (Bevy 0.20):** One stock owner. Fuel deliveries must still run when a yard is dry, or the shortage can never end. Old saves start with full tanks.
+- **Design trade-off:** Fuel makes distance and yard placement matter. It also adds a way for the whole economy to stall, so the player needs an early warning and a choice of which loads go first.
+- **Acceptance & Verification Gate:** Fuel used matches distance driven. Cut a yard's supply and show slower trips, the reason and the recovery. Play check: find which yard is short of fuel and why.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- logistics::orders resource_flow
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
+```

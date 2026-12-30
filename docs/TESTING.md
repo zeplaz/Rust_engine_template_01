@@ -328,6 +328,7 @@ Bands live in [`tools/sim_review/expected/ad_bands_v1.json`](../tools/sim_review
 | `VFX_CAPTURE=1` | Enable GPU capture path |
 | `VFX_CAPTURE_FRAME` | Frame index for stills |
 | `VFX_CAPTURE_VIEW` | `voxel` / `tactical` / `topdown` |
+| `VFX_CAPTURE_SERIES` | `first:step:count[,…]` frames: a run of window stills in `debug_runs/captures/series/`, taken at exactly 30 frames per game second |
 | `RUST_ENGINE_STUDIO_MASSING` | `fixture` or `1` — presentation massing override |
 | `PERF=1` | Per-frame perf breakdown logs |
 | `HITCH_MS` | Override hitch threshold |
