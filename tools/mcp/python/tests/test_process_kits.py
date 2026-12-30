@@ -13,6 +13,13 @@ def kits():
     return pk.load_kits()
 
 
+@pytest.mark.parametrize("platforms, radius", [(0, 5.0), (2, 6.5)])
+def test_column_bounds_include_platforms_at_part_offset(platforms, radius):
+    column = {"Column": {"d": 10.0, "h": 20.0, "platforms": platforms}}
+    group = {"Group": [{"offset_m": [2, -1, 3], "shape": column}]}
+    assert pk.shape_extent(group) == (2 - radius, -1 - radius, 2 + radius, -1 + radius, 23)
+
+
 def test_every_kit_file_is_valid_and_mirrored(kits):
     assert pk.validate(kits, pk.catalog_ids()) == []
     assert pk.stale_mirrors() == []
@@ -88,6 +95,35 @@ def test_a_flare_piece_must_carry_a_burning_outlet(kits):
     pieces = {p["piece_id"]: p for kit in kits.values() for p in kit["pieces"]}
     assert any(o["kind"] == "flare" for o in pieces["flare_tall"]["outlets"])
     assert [o["outlet_id"] for o in pieces["cooling_cell_bank"]["outlets"]] == ["fan_0", "fan_1", "fan_2", "fan_3"]
+    assert any(o["kind"] == "flare" for o in pieces["fired_heater"]["outlets"])
+    assert any(o["kind"] == "flare" for o in pieces["kiln_line"]["outlets"])
+    assert any(o["kind"] == "flare" for o in pieces["reformer"]["outlets"])
+    assert any(o["kind"] == "flare" for o in pieces["anode_plant"]["outlets"])
+    assert any(o["kind"] == "stack_smoke" for o in pieces["gt_power_block"]["outlets"])
+    assert [o["outlet_id"] for o in pieces["clinker_cooler"]["outlets"]] == ["fan_0", "fan_1"]
+    oil = next(r for r in kits["oil_well"]["recipes"] if r["target"] == {"Catalog": "industrial_oil_well"})
+    assert any(u["name"] == "flare" for u in oil["required"])
+    kiln = next(r for r in kits["cement"]["recipes"] if r["target"] == {"Catalog": "concrete_cement_kiln"})
+    assert any(u["name"] == "cooler" for u in kiln["required"])
+
+
+@pytest.mark.parametrize("family, ids", [
+    ("mining", "concrete_aggregate_mine aluminum_bauxite_mine industrial_metal_mine"),
+    ("batching", "concrete_basic_production_plant concrete_production_plant_copy concrete_mixer_plant concrete_mixer_geopolymer"),
+    ("assembly", "aluminum_fabrication_plant industrial_machinery_works missile_body_plant missile_seeker_plant "
+                 "missile_warhead_plant uas_battery_plant uas_fiber_plant uas_final_assembly"),
+    ("logistics", "materials_import_terminal"),
+])
+def test_industrial_recipes_select_a_process_layout(kits, family, ids):
+    from rust_engine_mcp.study_variants import profile_for
+
+    for catalog_id in ids.split():
+        matches = [(name, recipe) for name, kit in kits.items() for recipe in kit["recipes"]
+                   if recipe["target"] == {"Catalog": catalog_id}]
+        assert len(matches) == 1, catalog_id
+        name, recipe = matches[0]
+        assert name == family and recipe["required"], catalog_id
+        assert profile_for(catalog_id) == ("industrial", family)
 
 
 def test_validator_catches_missing_pieces_and_catalog_rows(kits):

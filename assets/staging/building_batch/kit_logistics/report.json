@@ -1,0 +1,40 @@
+{
+  "rows": [
+    {
+      "building": "materials_import_terminal",
+      "bytes": 1364306,
+      "display_name": "Materials import terminal",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "layout": "generated",
+      "lot_bays": [
+        8,
+        8
+      ],
+      "lot_m": [
+        32,
+        32
+      ],
+      "ok": true,
+      "pieces": [
+        "canopy",
+        "truck_scale",
+        "gantry_crane"
+      ],
+      "published_power": 70.0,
+      "role_power": 70,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        2,
+        2
+      ]
+    }
+  ],
+  "schema": "studio_batch_v1",
+  "seed": 1,
+  "variant": "b1"
+}

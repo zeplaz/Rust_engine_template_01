@@ -272,10 +272,15 @@ def coverage(study, run=None):
     cols = massing_columns(study)
     detail = f"{len(heights)} bays become {_count(len(cols), 'game tile')} of 16 m"
     storeys = (run or {}).get("package_storeys")
-    if storeys:
-        rows.append(dict(name="Height", status=READS,
+    height_finding = next((f for f in (run or {}).get("findings", []) if f.get("name") == "Height"), None)
+    if storeys and height_finding:
+        rows.append(dict(name="Height", status=height_finding["status"],
+                         detail=height_finding["detail"], plan=""))
+    elif storeys:
+        rows.append(dict(name="Height", status=NOT_IN_DUMP,
                          detail=f"{len(heights)} bays drawn by the package bay mesh per 4 m bay, "
-                                f"up to {storeys} storeys as authored", plan=""))
+                                f"up to {storeys} storeys as authored; rendered shell height is not independently measured",
+                         plan=""))
     elif tallest > MASSING_FLOORS_MAX:
         rows.append(dict(name="Height", status=PARTLY,
                          detail=f"{detail}. The placed package supports {tallest} storeys. "
@@ -868,9 +873,21 @@ def dump_findings(data, expected, folder):
         findings.append(dict(status=NOT_IN_DUMP, name="Height",
                              detail=f"{catalog_id} reports package bay cells, but no committed placement measured the bay mesh"))
     elif storeys:
-        findings.append(dict(status=READS, name="Height",
-                             detail=f"{catalog_id} package bay mesh loaded; authored package has up to {storeys} storeys. "
-                                    f"Reference massing matches {expected['columns']} columns; rendered package height is not independently measured."))
+        shell = (data.get("pixel_world") or {}).get("studio_shell_height_m")
+        shell_verts = (data.get("pixel_world") or {}).get("studio_shell_vertices")
+        equipment = (data.get("pixel_world") or {}).get("studio_equipment_height_m")
+        equipment_verts = (data.get("pixel_world") or {}).get("studio_equipment_vertices")
+        measured = (data.get("pixel_world") or {}).get("studio_packages_measured")
+        if not isinstance(shell, (int, float)) or not measured:
+            findings.append(dict(status=NOT_IN_DUMP, name="Height",
+                                 detail=f"{catalog_id} package bay mesh loaded; authored package has up to {storeys} storeys. "
+                                        f"Reference massing matches {expected['columns']} columns; rendered shell height is not independently measured."))
+        else:
+            findings.append(dict(status=READS, name="Height",
+                                 detail=f"{catalog_id} package bay mesh loaded; authored package has up to {storeys} storeys. "
+                                        f"Reference massing matches {expected['columns']} columns. "
+                                        f"Rendered shell {shell:.2f} m from {int(shell_verts or 0)} vertices; "
+                                        f"equipment {float(equipment or 0):.2f} m from {int(equipment_verts or 0)} vertices."))
     else:
         findings.append(dict(status=READS, name="Height",
                              detail=f"The reference massing has {expected['columns']} columns, up to "

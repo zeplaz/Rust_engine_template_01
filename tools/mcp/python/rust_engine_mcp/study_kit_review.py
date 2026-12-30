@@ -178,7 +178,8 @@ def starter(study: Study, seed: int | None = None, family: str | None = None) ->
     if not is_process(recipe):
         raise ValueError("This role has no process equipment, so there is no starter plan for it.")
     _, pieces = eq.library()
-    pick = random.Random(f"{study.detail_seed if seed is None else seed}:{study.catalog_id}")
+    layout_seed = study.detail_seed if seed is None else seed
+    pick = random.Random(f"{layout_seed}:{study.catalog_id}")
     wanted = recipe["required"] or [u for u in recipe["optional"]
                                     if all(pieces[p]["mount"] == "Ground" for p in u["pieces"])][:2]
     units = [pick.choice(unit["pieces"]) for unit in wanted]
@@ -187,7 +188,8 @@ def starter(study: Study, seed: int | None = None, family: str | None = None) ->
     units.sort(key=lambda pid: (-eq.clearance_rule(pieces[pid], recipe)[0], -size(pid), pid))
     side = BAYS_PER_TILE * 3
     while side <= LONGEST_LOT:
-        plan = _pack(study, units, pieces, side, pick.random() < .5, family)
+        # Adjacent seeds alternate the loading side even with one option per stage.
+        plan = _pack(study, units, pieces, side, bool(layout_seed % 2), family)
         if plan is not None:
             return plan
         side += BAYS_PER_TILE

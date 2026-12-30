@@ -1,0 +1,406 @@
+{
+  "schema": "artist_bays_v1",
+  "bay_m": 4,
+  "storey_m": 3,
+  "tile_m": 16,
+  "origin": "local upper left, +x right, +y toward street, before site rotation",
+  "width": 8,
+  "depth": 8,
+  "cells": [
+    {
+      "x": 0,
+      "y": 6,
+      "floors": 1,
+      "column": 0,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        0,
+        2
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 1,
+      "y": 6,
+      "floors": 1,
+      "column": 1,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        1,
+        2
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 1,
+      "y": 7,
+      "floors": 1,
+      "column": 2,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        1,
+        3
+      ],
+      "zone": null,
+      "feature": "Door",
+      "prop_hint": null,
+      "entrance_face": 1,
+      "door_hint": "door_gate_industrial"
+    },
+    {
+      "x": 2,
+      "y": 6,
+      "floors": 3,
+      "column": 3,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        2,
+        2
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 2,
+      "y": 7,
+      "floors": 1,
+      "column": 4,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        2,
+        3
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 3,
+      "y": 6,
+      "floors": 3,
+      "column": 5,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        3,
+        2
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 3,
+      "y": 7,
+      "floors": 1,
+      "column": 6,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        3,
+        3
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 4,
+      "y": 6,
+      "floors": 3,
+      "column": 7,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        0,
+        2
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 4,
+      "y": 7,
+      "floors": 1,
+      "column": 8,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        0,
+        3
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 5,
+      "y": 6,
+      "floors": 3,
+      "column": 9,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        1,
+        2
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 5,
+      "y": 7,
+      "floors": 1,
+      "column": 10,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        1,
+        3
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 6,
+      "y": 6,
+      "floors": 1,
+      "column": 11,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        2,
+        2
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 6,
+      "y": 7,
+      "floors": 1,
+      "column": 12,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        2,
+        3
+      ],
+      "zone": null,
+      "feature": "AC",
+      "prop_hint": "prop_ac",
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 7,
+      "y": 6,
+      "floors": 1,
+      "column": 13,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        3,
+        2
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    }
+  ],
+  "inactive": [],
+  "entrance_review": {
+    "module": "door_gate_industrial",
+    "count": 1,
+    "span": 4,
+    "blocked": [],
+    "available": true,
+    "primary": null,
+    "street": [
+      [
+        1,
+        7
+      ]
+    ],
+    "job": "door_gate_industrial_production_run001",
+    "spans": [
+      {
+        "anchor": [
+          1,
+          7
+        ],
+        "cells": [
+          [
+            4,
+            7
+          ],
+          [
+            3,
+            7
+          ],
+          [
+            2,
+            7
+          ],
+          [
+            1,
+            7
+          ]
+        ]
+      }
+    ]
+  },
+  "power_review": {
+    "catalog_id": "uas_final_assembly",
+    "load_mw": 8.75,
+    "transformer_share": 0.875,
+    "markers": [],
+    "warnings": [],
+    "generation_mw": 0.0
+  },
+  "lights": [],
+  "outlets": [],
+  "equipment": [
+    {
+      "instance_id": "eq002",
+      "piece_id": "canopy",
+      "x": 3,
+      "y": 0,
+      "turn": 1,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "eq001",
+      "piece_id": "inspection_stand",
+      "x": 0,
+      "y": 4,
+      "turn": 1,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "eq003",
+      "piece_id": "assembly_cell",
+      "x": 3,
+      "y": 4,
+      "turn": 1,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "eq004",
+      "piece_id": "paint_booth",
+      "x": 5,
+      "y": 4,
+      "turn": 1,
+      "variant": null,
+      "material": null
+    }
+  ],
+  "connectors": [],
+  "equipment_review": [],
+  "kit_summary": {
+    "recipe": {
+      "Catalog": "uas_final_assembly"
+    },
+    "missing": [],
+    "present": [
+      "assembly",
+      "finishing",
+      "inspection"
+    ],
+    "optional": [
+      "receiving"
+    ]
+  },
+  "usage_tags": {},
+  "emission": {
+    "maps": {
+      "powered": "emission_powered.png",
+      "brownout": "emission_brownout.png",
+      "off": "emission_off.png"
+    },
+    "channels": [
+      "windows",
+      "roof lamps",
+      "entrances"
+    ],
+    "row": "4 * floor + face",
+    "faces": [
+      "east",
+      "south",
+      "west",
+      "north"
+    ],
+    "lamp_row": 12,
+    "column": "cells[].column",
+    "color_space": "linear"
+  }
+}

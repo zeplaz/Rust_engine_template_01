@@ -1,0 +1,51 @@
+{
+  "rows": [
+    {
+      "building": "industrial_fuel_refinery",
+      "bytes": 1823591,
+      "display_name": "Fuel refinery",
+      "equipment_workers": 29,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "layout": "tank farm",
+      "lot_bays": [
+        41,
+        24
+      ],
+      "lot_m": [
+        164,
+        96
+      ],
+      "ok": true,
+      "pieces": [
+        "cdu_column",
+        "fired_heater",
+        "hydrocracker",
+        "hydrocracker",
+        "hydrotreater",
+        "sulfur_recovery",
+        "cooling_cells",
+        "product_tank_pen",
+        "product_tank_pen",
+        "crude_tank_floating",
+        "product_tank_pen",
+        "loading_rack",
+        "product_tank_pen",
+        "flare_stack"
+      ],
+      "published_power": 80.0,
+      "role_power": 40,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        10,
+        6
+      ]
+    }
+  ],
+  "schema": "studio_batch_v1",
+  "seed": 1,
+  "variant": "tank_farm"
+}

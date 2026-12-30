@@ -94,6 +94,15 @@ pub(crate) enum Mount {
     Either,
 }
 
+/// One FB-5 outlet on a kit piece. Plan metres from the footprint corner, height above the piece base.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub(crate) struct KitOutlet {
+    pub outlet_id: String,
+    pub kind: String,
+    pub local_m: (f32, f32, f32),
+    pub particles_per_s: f32,
+}
+
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub(crate) struct Piece {
     pub piece_id: String,
@@ -113,6 +122,9 @@ pub(crate) struct Piece {
     /// Kit ports (plan position checked at placement by the shared construction check).
     #[serde(default)]
     pub ports: Vec<crate::construction::studio_entrance::EquipmentPortSpec>,
+    /// Operating smoke, steam, fans and flames. The game reads these from the placed piece.
+    #[serde(default)]
+    pub outlets: Vec<KitOutlet>,
 }
 
 impl Piece {
@@ -387,6 +399,24 @@ mod tests {
         for id in ["cdu_column", "fired_heater", "flare_stack", "prop_vent", "cooling_tower_hyperbolic", "porch"] {
             assert!(book.pieces.contains_key(id), "{id}");
         }
+        let heater = &book.pieces["fired_heater"];
+        assert!(heater.outlets.iter().any(|o| o.kind == "flare"), "fired heater burns");
+        assert!(heater.outlets.iter().any(|o| o.kind == "stack_smoke"));
+        assert!(book.pieces["flare_stack"].outlets.iter().any(|o| o.kind == "flare"));
+        assert_eq!(
+            book.pieces["cooling_cells"].outlets.iter().filter(|o| o.outlet_id.starts_with("fan")).count(),
+            4
+        );
+        assert!(book.pieces["kiln_line"].outlets.iter().any(|o| o.kind == "flare"));
+        assert!(book.pieces["blast_furnace_large"].outlets.iter().any(|o| o.kind == "flare"));
+        assert!(book.pieces["reformer"].outlets.iter().any(|o| o.kind == "flare"));
+        assert!(book.pieces["anode_plant"].outlets.iter().any(|o| o.kind == "flare"));
+        assert!(book.pieces["sinter_plant"].outlets.iter().any(|o| o.kind == "stack_smoke"));
+        assert!(book.pieces["gt_power_block"].outlets.iter().any(|o| o.kind == "stack_smoke"));
+        assert_eq!(
+            book.pieces["clinker_cooler"].outlets.iter().filter(|o| o.outlet_id.starts_with("fan")).count(),
+            2
+        );
     }
 
     #[test]

@@ -1,0 +1,272 @@
+{
+  "rows": [
+    {
+      "building": "aluminum_fabrication_plant",
+      "bytes": 1716153,
+      "display_name": "Aluminum fabrication plant",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "layout": "authored roof profile",
+      "lot_bays": [
+        8,
+        8
+      ],
+      "lot_m": [
+        32,
+        32
+      ],
+      "ok": true,
+      "pieces": [
+        "paint_booth",
+        "press_line"
+      ],
+      "published_power": 48.0,
+      "role_power": 48,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        2,
+        1
+      ]
+    },
+    {
+      "building": "industrial_machinery_works",
+      "bytes": 1784055,
+      "display_name": "Machinery works",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "layout": "authored roof profile",
+      "lot_bays": [
+        8,
+        8
+      ],
+      "lot_m": [
+        32,
+        32
+      ],
+      "ok": true,
+      "pieces": [
+        "press_line",
+        "assembly_cell",
+        "inspection_stand"
+      ],
+      "published_power": 35.0,
+      "role_power": 35,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        2,
+        1
+      ]
+    },
+    {
+      "building": "missile_body_plant",
+      "bytes": 1438991,
+      "display_name": "Missile body plant",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "layout": "authored roof profile",
+      "lot_bays": [
+        8,
+        8
+      ],
+      "lot_m": [
+        32,
+        32
+      ],
+      "ok": true,
+      "pieces": [
+        "press_line",
+        "paint_booth",
+        "canopy",
+        "inspection_stand"
+      ],
+      "published_power": 40.0,
+      "role_power": 40,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        2,
+        2
+      ]
+    },
+    {
+      "building": "missile_seeker_plant",
+      "bytes": 1400843,
+      "display_name": "Missile seeker plant",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "layout": "authored roof profile",
+      "lot_bays": [
+        8,
+        8
+      ],
+      "lot_m": [
+        32,
+        32
+      ],
+      "ok": true,
+      "pieces": [
+        "canopy",
+        "assembly_cell",
+        "clean_room",
+        "inspection_stand"
+      ],
+      "published_power": 30.0,
+      "role_power": 30,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        2,
+        2
+      ]
+    },
+    {
+      "building": "missile_warhead_plant",
+      "bytes": 1359035,
+      "display_name": "Missile warhead plant",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "layout": "authored roof profile",
+      "lot_bays": [
+        8,
+        8
+      ],
+      "lot_m": [
+        32,
+        32
+      ],
+      "ok": true,
+      "pieces": [
+        "inspection_stand",
+        "assembly_cell",
+        "canopy"
+      ],
+      "published_power": 32.0,
+      "role_power": 32,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        2,
+        1
+      ]
+    },
+    {
+      "building": "uas_battery_plant",
+      "bytes": 1753556,
+      "display_name": "UAS battery plant",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "layout": "authored roof profile",
+      "lot_bays": [
+        8,
+        8
+      ],
+      "lot_m": [
+        32,
+        32
+      ],
+      "ok": true,
+      "pieces": [
+        "clean_room",
+        "inspection_stand"
+      ],
+      "published_power": 28.0,
+      "role_power": 28,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        1,
+        1
+      ]
+    },
+    {
+      "building": "uas_fiber_plant",
+      "bytes": 1742931,
+      "display_name": "UAS fiber plant",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "layout": "authored roof profile",
+      "lot_bays": [
+        8,
+        8
+      ],
+      "lot_m": [
+        32,
+        32
+      ],
+      "ok": true,
+      "pieces": [
+        "canopy",
+        "press_line",
+        "clean_room"
+      ],
+      "published_power": 22.0,
+      "role_power": 22,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        2,
+        2
+      ]
+    },
+    {
+      "building": "uas_final_assembly",
+      "bytes": 1436711,
+      "display_name": "UAS final assembly",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "layout": "authored roof profile",
+      "lot_bays": [
+        8,
+        8
+      ],
+      "lot_m": [
+        32,
+        32
+      ],
+      "ok": true,
+      "pieces": [
+        "canopy",
+        "inspection_stand",
+        "assembly_cell",
+        "paint_booth"
+      ],
+      "published_power": 35.0,
+      "role_power": 35,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        2,
+        2
+      ]
+    }
+  ],
+  "schema": "studio_batch_v1",
+  "seed": 1,
+  "variant": "b1"
+}

@@ -31,7 +31,20 @@ PROFILES = {
         floors=(3, 10), materials=("Cast concrete", "Limestone", "Bare alloy", "Painted steel"),
         facades=("Ribbon", "Arcade", "Loft"), doors=("Shop", "Service", "Brick entry")),
 }
-INDUSTRIAL_FAMILIES = {"refinery", "oil_well", "chemical", "power", "cement", "metals", "logistics"}
+INDUSTRIAL_FAMILIES = {
+    "refinery", "oil_well", "chemical", "power", "cement", "metals", "logistics",
+    "mining", "batching", "assembly",
+}
+
+# Relative anchors for open yards. The scale and mixer serve the road, while bins,
+# stockpiles and tall equipment sit behind the working apron. The seeded order
+# breaks ties and placement checks still decide whether each bay is usable.
+_YARD_ANCHORS = {
+    "truck_scale": (.8, .9), "ore_stockpile": (.15, .2), "jaw_crusher": (.75, .35),
+    "grading_screen": (.45, .6), "mine_belt": (.35, .55), "shaft_headframe": (.55, .1),
+    "aggregate_bins": (.2, .25), "binder_silo": (.8, .2), "batch_tower": (.55, .45),
+    "pan_mixer": (.6, .7), "prop_tank": (.6, .25),
+}
 
 
 def profile_for(catalog_id: str) -> tuple[str, str | None]:
@@ -63,6 +76,7 @@ def _place_units(study, recipe, rng: random.Random, optional: int, layout, *, la
     units += extra[:optional]
     cells = [(x, y) for y in range(study.depth) for x in range(study.width)]
     retained = {pid for _, _, pid, _ in study.equipment}
+    yard_anchors = _YARD_ANCHORS if study_equipment.family_for(study.catalog_id) in {"mining", "batching"} else {}
     for unit in units:
         if retained.intersection(unit["pieces"]):
             continue
@@ -74,6 +88,13 @@ def _place_units(study, recipe, rng: random.Random, optional: int, layout, *, la
             rng.shuffle(order)
             # Prefer the street half and the plot edges a little: units read better there.
             order.sort(key=lambda c: (-(c[1] >= study.depth // 2), rng.random()))
+            if pid in yard_anchors:
+                ax, ay = yard_anchors[pid]
+                if study.detail_seed % 2:
+                    ax = 1 - ax
+                w, d = study_equipment.footprint(layout.pieces[pid], 0)
+                order.sort(key=lambda c: (c[0] + w / 2 - ax * study.width) ** 2
+                                         + (c[1] + d / 2 - ay * study.depth) ** 2)
             radius = study_equipment.clearance_bays(study, layout.pieces[pid])
             if radius:
                 # Edge placements leave more usable yard outside the reserved area.
@@ -180,9 +201,21 @@ def generate_design(study, seed: int, *, respect_existing=False):
     if kind == "industrial" and recipe is not None and study.depth >= 4:
         # Plant layout: buildings on the street row (last y), the yard open behind them.
         keep = max(2, round(study.depth * rng.uniform(0.3, 0.5)))
-        street = study.depth - keep
-        heights = out.heights()
-        out = replace(out, edits=tuple((x, y, 0) for (x, y) in heights if y < street))
+        if family in {"mining", "batching"} and study.width >= 6:
+            # A low weigh office or mixer control room keeps the process line in view.
+            # Face the street from one corner, leaving the other side open for trucks.
+            span = min(study.width // 2, 2 + out.wing)
+            run = min(keep, 3 if family == "batching" else 2)
+            left = out.detail_seed % 2 == 0
+            bays = tuple((x if left else study.width - 1 - x, study.depth - 1 - y, 1)
+                         for x in range(span) for y in range(run)
+                         if y == 0 or x < 2)
+            apron = "Paved" if study.courtyard == "Ground" and not study.yard else study.courtyard
+            out = replace(out, shape="Custom", floors=1, setback=0, edits=bays, courtyard=apron)
+        else:
+            street = study.depth - keep
+            heights = out.heights()
+            out = replace(out, edits=tuple((x, y, 0) for (x, y) in heights if y < street))
     from .study_plan import locked_only, protect_equipment, protect_paint
     # Painted doors, features, tags and locked bays keep their heights; painted yard bays stay open.
     out = protect_paint(study, out)

@@ -271,6 +271,16 @@
       ],
       "outlets": [
         {
+          "outlet_id": "firebox",
+          "kind": "flare",
+          "local_m": [
+            4.0,
+            5.0,
+            16.0
+          ],
+          "particles_per_s": 4.0
+        },
+        {
           "outlet_id": "stack",
           "kind": "stack_smoke",
           "local_m": [
@@ -418,6 +428,16 @@
       ],
       "outlets": [
         {
+          "outlet_id": "firebox",
+          "kind": "flare",
+          "local_m": [
+            9.0,
+            13.0,
+            7.0
+          ],
+          "particles_per_s": 3.0
+        },
+        {
           "outlet_id": "steam_vent",
           "kind": "pipe_steam",
           "local_m": [
@@ -539,6 +559,16 @@
         }
       ],
       "outlets": [
+        {
+          "outlet_id": "flame",
+          "kind": "flare",
+          "local_m": [
+            8.0,
+            8.0,
+            12.0
+          ],
+          "particles_per_s": 4.0
+        },
         {
           "outlet_id": "flue",
           "kind": "stack_smoke",
@@ -685,12 +715,32 @@
       ],
       "outlets": [
         {
-          "outlet_id": "steam_vent",
-          "kind": "pipe_steam",
+          "outlet_id": "firebox",
+          "kind": "flare",
           "local_m": [
             6.0,
             8.0,
             12.0
+          ],
+          "particles_per_s": 3.0
+        },
+        {
+          "outlet_id": "stack",
+          "kind": "stack_smoke",
+          "local_m": [
+            6.0,
+            14.0,
+            16.0
+          ],
+          "particles_per_s": 4.0
+        },
+        {
+          "outlet_id": "steam_vent",
+          "kind": "pipe_steam",
+          "local_m": [
+            2.5,
+            8.0,
+            16.0
           ],
           "particles_per_s": 3.0
         }
@@ -916,6 +966,16 @@
       ],
       "outlets": [
         {
+          "outlet_id": "furnace",
+          "kind": "flare",
+          "local_m": [
+            6.0,
+            2.0,
+            8.0
+          ],
+          "particles_per_s": 3.0
+        },
+        {
           "outlet_id": "drum_vent",
           "kind": "pipe_steam",
           "local_m": [
@@ -998,6 +1058,16 @@
         }
       ],
       "outlets": [
+        {
+          "outlet_id": "flame",
+          "kind": "flare",
+          "local_m": [
+            6.5,
+            6.5,
+            8.0
+          ],
+          "particles_per_s": 3.0
+        },
         {
           "outlet_id": "incinerator",
           "kind": "stack_smoke",
@@ -1641,6 +1711,16 @@
         }
       ],
       "outlets": [
+        {
+          "outlet_id": "firebox",
+          "kind": "flare",
+          "local_m": [
+            14.0,
+            14.0,
+            8.0
+          ],
+          "particles_per_s": 3.0
+        },
         {
           "outlet_id": "steam_vent",
           "kind": "pipe_steam",

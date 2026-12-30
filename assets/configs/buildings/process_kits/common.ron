@@ -136,14 +136,14 @@
             material: Some("paint_machinery_green_01"),
             trim_material: Some("weathered_steel_01"),
         ),
-        // Gas turbine set on piped gas: larger and dearer, no deliveries, clean exhaust.
+        // Gas turbine set on LNG: larger and dearer, clean exhaust. It burns no stock until LNG-STOCK.
         (
             piece_id: "backup_generator_gas",
             workers_required: 1,
             power_draw: 0,
             install_cost: 30,
             install_labour: 8,
-            backup: Some((fuel: Gas, mw: 25.0)),
+            backup: Some((fuel: LNG, mw: 25.0)),
             families: ["common", "refinery", "chemical", "power", "cement", "metals", "logistics", "oil_well"],
             footprint_bays: (2, 3),
             game_height_m: 9.0,

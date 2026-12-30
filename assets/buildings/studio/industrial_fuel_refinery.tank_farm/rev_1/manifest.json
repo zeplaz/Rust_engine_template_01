@@ -1,0 +1,12 @@
+{
+  "package_id": "industrial_fuel_refinery.tank_farm",
+  "revision": 1,
+  "sha256": "6a70c44503645b4a8cef7511f43bf829eda8ca18a0c40177430ffa165f6970c2",
+  "parent_sha256": "",
+  "author": "operator request, layout not yet reviewed",
+  "rights": {
+    "use": true,
+    "source": true,
+    "trade": true
+  }
+}

@@ -33,7 +33,7 @@ DAMAGE = {"OpenFrame", "PressureVessel", "Tank", "Building"}
 MOUNTS = {"Ground", "Roof", "Either"}
 CONNECTORS = {"PipeRun", "PipeRack", "Conveyor", "RailSpur", "Cable"}
 # FB-3 / FB-5 outlet kinds (studio_package.rs outlet table).
-BACKUP_FUELS = {"Diesel", "Gas", "Solar"}
+BACKUP_FUELS = {"Diesel", "LNG", "Solar"}
 OUTLET_KINDS = {"diesel_exhaust", "gas_exhaust", "stack_smoke", "pipe_steam", "cooling_vapour", "vent_heat", "flare"}
 LIGHT_KINDS = {"Warning", "Flood", "Window", "Beacon"}
 
@@ -241,6 +241,9 @@ def shape_extent(shape: Any, offset: tuple[float, float, float] = (0.0, 0.0, 0.0
                 max(b[3] for b in boxes), max(b[4] for b in boxes))
     if name in ("Column", "Stack", "Sphere", "Dome", "Cone"):
         r = max(body["d"], body.get("top_d", 0.0)) / 2.0
+        if name == "Column" and body.get("platforms", 0) > 0:
+            # Match the platform rings in equipment_kits.rs.
+            r = body["d"] * 0.65
         h = body["d"] + body.get("legs_m", 0.0) if name == "Sphere" else body["h"]
         return ox - r, oy - r, ox + r, oy + r, oz + h
     if name == "Drum":
@@ -322,6 +325,19 @@ def validate(kits: dict[str, dict[str, Any]], catalog_ids: set[str] | None = Non
                     errors.append(f"{pid}: fan outlet {oid} must be cooling_vapour")
             if "flare" in pid and not any(o.get("kind") == "flare" for o in p.get("outlets", [])):
                 errors.append(f"{pid}: a flare piece must burn from a flare outlet")
+            fired = {
+                "fired_heater", "fcc_unit", "sulfur_recovery", "rotary_kiln", "kiln_line",
+                "coke_ovens", "coke_battery", "blast_furnace", "blast_furnace_large",
+                "calciner", "calciner_unit", "hot_blast_stoves", "stove_row", "casting_house",
+                "hydrocracker", "hydrocracker_block", "reformer", "delayed_coker",
+                "anode_plant", "sinter_plant", "converter_shop", "steel_shop",
+            }
+            if pid in fired and not any(o.get("kind") == "flare" for o in p.get("outlets", [])):
+                errors.append(f"{pid}: a fired piece must show a flame from a flare outlet")
+            if pid in {"cooling_cells", "cooling_cell_bank", "clinker_cooler"}:
+                fans = [o for o in p.get("outlets", []) if "fan" in str(o.get("outlet_id") or "")]
+                if not fans:
+                    errors.append(f"{pid}: a fan bank must carry fan outlets")
             for li in p.get("lights", []):
                 if li.get("kind") not in LIGHT_KINDS:
                     errors.append(f"{pid}: light kind {li.get('kind')} is unknown")
@@ -341,7 +357,7 @@ def validate(kits: dict[str, dict[str, Any]], catalog_ids: set[str] | None = Non
             backup = p.get("backup")
             if backup is not None and (not isinstance(backup, dict) or backup.get("fuel") not in BACKUP_FUELS
                     or type(backup.get("mw")) not in (int, float) or not 0 < backup["mw"] < float("inf")):
-                errors.append(f"{pid}: backup needs a fuel (Diesel, Gas or Solar) and a positive rating in MW")
+                errors.append(f"{pid}: backup needs a fuel (Diesel, LNG or Solar) and a positive rating in MW")
             capacity = p.get("studio_capacity")
             if capacity is not None and (not isinstance(capacity, dict)
                     or not isinstance(capacity.get("value"), (float, int))

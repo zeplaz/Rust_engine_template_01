@@ -21,6 +21,7 @@ import re
 import shutil
 import tempfile
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -38,6 +39,7 @@ REPORT = "report.json"
 SHEET = "review_sheet.png"
 HISTORIC_REFINERY = "industrial_fuel_refinery.pk7_twin_hc"
 HISTORIC_VARIANT = "pk7_twin_hc_successor"
+TANK_FARM_VARIANT = "tank_farm"
 
 
 def historical_refinery_design():
@@ -58,6 +60,23 @@ def historical_refinery_design():
                       layout_sha256=hashlib.sha256(layout_bytes).hexdigest(),
                       profile_sha256=hashlib.sha256(profile_bytes).hexdigest(),
                       original_lot=[layout["width"], layout["depth"]], numeric_reference=profile)
+    return study, provenance
+
+
+def tank_farm_refinery_design():
+    """The twin hydrocracker refinery with a product tank farm east of the process yard.
+
+    One tank per product: diesel, gasoline, jet fuel and residue (FUEL-SORT). The pens stand a full
+    pen width apart, so a fire at one has open ground to cross before it reaches the next.
+    """
+    base, provenance = historical_refinery_design()
+    farm = ((base.width + 1, 2), (base.width + 8, 2), (base.width + 8, 9))
+    width = base.width + 13
+    hall = {(x, y) for y in range(base.depth) for x in range(base.width)} - {(x, y) for x, y, _ in base.edits}
+    study = replace(base, width=width,
+                    edits=tuple((x, y, 0) for y in range(base.depth) for x in range(width) if (x, y) not in hall),
+                    equipment=base.equipment + tuple((x, y, "product_tank_pen", 0) for x, y in farm)
+                    + ((base.width + 1, 9, "loading_rack", 0),))
     return study, provenance
 
 
@@ -128,7 +147,13 @@ def draft_one(catalog_id: str, seed: int, out: Path, variant: str, lots=LOTS) ->
     try:
         folder = _draft_folder(out, catalog_id)
         role = _role(catalog_id)
-        if variant == HISTORIC_VARIANT and catalog_id == "industrial_fuel_refinery":
+        if variant == TANK_FARM_VARIANT and catalog_id == "industrial_fuel_refinery":
+            farm, _ = tank_farm_refinery_design()
+            problems = study_equipment.review(farm)
+            if problems or study_equipment.summary(farm)["missing"]:
+                raise ValueError(f"Tank farm refinery does not fit current kit: {problems}")
+            found = farm, seed
+        elif variant == HISTORIC_VARIANT and catalog_id == "industrial_fuel_refinery":
             historic, provenance = historical_refinery_design()
             problems = study_equipment.review(historic)
             if problems or study_equipment.summary(historic)["missing"]:
@@ -152,6 +177,7 @@ def draft_one(catalog_id: str, seed: int, out: Path, variant: str, lots=LOTS) ->
             ok=True, seed_used=used, lot_bays=[study.width, study.depth],
             lot_m=[study.width * 4, study.depth * 4], tiles=list(data["extent"].tiles),
             layout="historical successor" if "historical_reference" in row else
+                   "tank farm" if variant == TANK_FARM_VARIANT else
                    "site plan" if plant_plans.has_plan(catalog_id) else "generated",
             pieces=[r["piece_id"] for r in data["layout"].get("equipment", ())],
             studio_check="passed",

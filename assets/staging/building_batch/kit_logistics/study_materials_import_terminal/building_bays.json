@@ -1,0 +1,223 @@
+{
+  "schema": "artist_bays_v1",
+  "bay_m": 4,
+  "storey_m": 3,
+  "tile_m": 16,
+  "origin": "local upper left, +x right, +y toward street, before site rotation",
+  "width": 8,
+  "depth": 8,
+  "cells": [
+    {
+      "x": 0,
+      "y": 5,
+      "floors": 1,
+      "column": 0,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        0,
+        1
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 0,
+      "y": 6,
+      "floors": 1,
+      "column": 1,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        0,
+        2
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 0,
+      "y": 7,
+      "floors": 1,
+      "column": 2,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        0,
+        3
+      ],
+      "zone": null,
+      "feature": "Door",
+      "prop_hint": null,
+      "entrance_face": 1,
+      "door_hint": "door_factory"
+    },
+    {
+      "x": 7,
+      "y": 5,
+      "floors": 1,
+      "column": 3,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        3,
+        1
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 7,
+      "y": 6,
+      "floors": 1,
+      "column": 4,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        3,
+        2
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 7,
+      "y": 7,
+      "floors": 1,
+      "column": 5,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        3,
+        3
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    }
+  ],
+  "inactive": [],
+  "entrance_review": {
+    "module": "door_factory",
+    "count": 1,
+    "span": 2,
+    "blocked": [
+      [
+        0,
+        7
+      ]
+    ],
+    "available": true,
+    "primary": null,
+    "street": [
+      [
+        0,
+        7
+      ]
+    ],
+    "job": "door_factory_production_run001",
+    "spans": []
+  },
+  "power_review": {
+    "catalog_id": "materials_import_terminal",
+    "load_mw": 17.5,
+    "transformer_share": 1.75,
+    "markers": [],
+    "warnings": [],
+    "generation_mw": 0.0
+  },
+  "lights": [],
+  "outlets": [],
+  "equipment": [
+    {
+      "instance_id": "eq003",
+      "piece_id": "canopy",
+      "x": 5,
+      "y": 2,
+      "turn": 1,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "eq002",
+      "piece_id": "truck_scale",
+      "x": 4,
+      "y": 4,
+      "turn": 1,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "eq001",
+      "piece_id": "gantry_crane",
+      "x": 1,
+      "y": 5,
+      "turn": 1,
+      "variant": null,
+      "material": null
+    }
+  ],
+  "connectors": [],
+  "equipment_review": [],
+  "kit_summary": {
+    "recipe": {
+      "Catalog": "materials_import_terminal"
+    },
+    "missing": [],
+    "present": [
+      "unloading",
+      "receiving",
+      "weighing"
+    ],
+    "optional": []
+  },
+  "usage_tags": {},
+  "emission": {
+    "maps": {
+      "powered": "emission_powered.png",
+      "brownout": "emission_brownout.png",
+      "off": "emission_off.png"
+    },
+    "channels": [
+      "windows",
+      "roof lamps",
+      "entrances"
+    ],
+    "row": "4 * floor + face",
+    "faces": [
+      "east",
+      "south",
+      "west",
+      "north"
+    ],
+    "lamp_row": 4,
+    "column": "cells[].column",
+    "color_space": "linear"
+  }
+}

@@ -935,7 +935,7 @@ fn stock_studio_plot_copies_system(
         return;
     }
     for (mut node, backup) in &mut nodes {
-        if plot.catalog_id.as_deref() == Some(node.catalog_id.as_str()) {
+        if plot.catalog_id.as_deref().is_some_and(|id| runs_as(id, &node.catalog_id)) {
             supply_plot_copy(&mut node, &plot.stock);
             if backup.is_some_and(|b| b.has(crate::economy::backup_power::BackupFuel::Diesel)) {
                 node.inventory.insert(
@@ -945,6 +945,12 @@ fn stock_studio_plot_copies_system(
             }
         }
     }
+}
+
+/// A Studio variant runs under its base plant's stock row.
+fn runs_as(plot_id: &str, node_id: &str) -> bool {
+    use crate::construction::building_definitions::studio_variant_base_id;
+    plot_id == node_id || studio_variant_base_id(plot_id) == Some(node_id)
 }
 
 fn supply_plot_copy(node: &mut ResourceFlowNode, stock: &std::collections::BTreeMap<String, f32>) {
@@ -1614,6 +1620,13 @@ mod tests {
     use crate::construction::studio_entrance::DoorApproachBook;
     use crate::construction::{ConstructionPlanQueue, CorridorNetwork};
     use crate::infrastructure::RoadTier;
+
+    #[test]
+    fn a_variant_is_supplied_as_its_base_plant() {
+        assert!(runs_as("industrial_fuel_refinery.pk7_twin_hc_successor", "industrial_fuel_refinery"));
+        assert!(runs_as("industrial_fuel_refinery", "industrial_fuel_refinery"));
+        assert!(!runs_as("industrial_fuel_refinery.pk7_twin_hc_successor", "gas_turbine_cc"));
+    }
 
     #[test]
     fn a_supplied_copy_never_fills_up_or_runs_dry() {

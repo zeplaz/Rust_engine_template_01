@@ -1,0 +1,195 @@
+{
+  "schema": "artist_study_v1",
+  "asset": "Building",
+  "rules": {
+    "surface": {
+      "material": "Kiln brick",
+      "seed": 440616,
+      "columns": 4,
+      "rows": 8,
+      "joint": 7,
+      "relief_mm": 12,
+      "wear": 28,
+      "stagger": 50
+    },
+    "shape": "Custom",
+    "shape_name": "",
+    "width": 8,
+    "depth": 8,
+    "floors": 1,
+    "wing": 2,
+    "setback": 0,
+    "facade": "Ribbon",
+    "body": "Box truck",
+    "bays": 6,
+    "axles": 2,
+    "stripe": "Amber",
+    "sky": "Day",
+    "occupancy": 55,
+    "power": "Powered",
+    "door": "Industrial gate",
+    "primary_door": null,
+    "density": 10,
+    "detail_seed": 240801,
+    "features": [],
+    "zones": [],
+    "edits": [
+      [
+        7,
+        7,
+        1
+      ],
+      [
+        7,
+        6,
+        1
+      ],
+      [
+        7,
+        5,
+        1
+      ],
+      [
+        6,
+        7,
+        1
+      ],
+      [
+        6,
+        6,
+        1
+      ],
+      [
+        6,
+        5,
+        1
+      ],
+      [
+        5,
+        7,
+        1
+      ],
+      [
+        4,
+        7,
+        1
+      ]
+    ],
+    "catalog_id": "concrete_mixer_geopolymer",
+    "forked_from": "",
+    "lights": [],
+    "courtyard": "Paved",
+    "yard": [],
+    "equipment": [
+      [
+        1,
+        1,
+        "binder_silo",
+        0
+      ],
+      [
+        1,
+        6,
+        "truck_scale",
+        1
+      ],
+      [
+        3,
+        2,
+        "prop_tank",
+        0
+      ],
+      [
+        3,
+        5,
+        "pan_mixer",
+        1
+      ],
+      [
+        5,
+        2,
+        "aggregate_bins",
+        1
+      ]
+    ],
+    "finishes": [],
+    "wall_finishes": [],
+    "locks": [],
+    "equipment_ids": [],
+    "instance_finishes": [],
+    "doors": null,
+    "access": null,
+    "connectors": [],
+    "expansion": []
+  },
+  "size": 512,
+  "tile_m": 2,
+  "normal": "OpenGL +Y",
+  "depth": "white inward",
+  "height": "white outward",
+  "orm": "R occlusion, G roughness, B metallic",
+  "srgb": [
+    "albedo"
+  ],
+  "maps": [
+    "albedo",
+    "normal",
+    "height",
+    "depth",
+    "bump",
+    "roughness",
+    "metallic",
+    "ao",
+    "orm"
+  ],
+  "columns": [
+    {
+      "x": 7,
+      "y": 7,
+      "floors": 1
+    },
+    {
+      "x": 7,
+      "y": 6,
+      "floors": 1
+    },
+    {
+      "x": 7,
+      "y": 5,
+      "floors": 1
+    },
+    {
+      "x": 6,
+      "y": 7,
+      "floors": 1
+    },
+    {
+      "x": 6,
+      "y": 6,
+      "floors": 1
+    },
+    {
+      "x": 6,
+      "y": 5,
+      "floors": 1
+    },
+    {
+      "x": 5,
+      "y": 7,
+      "floors": 1
+    },
+    {
+      "x": 4,
+      "y": 7,
+      "floors": 1
+    }
+  ],
+  "building": {
+    "layout": "building_bays.json",
+    "emission": {
+      "powered": "emission_powered.png",
+      "brownout": "emission_brownout.png",
+      "off": "emission_off.png"
+    }
+  }
+}

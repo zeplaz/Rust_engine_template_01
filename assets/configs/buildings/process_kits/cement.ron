@@ -24,7 +24,8 @@
                 (id: "clinker", kind: Conveyor, local_m: (4.0, 32.0, 2.0), facing: North),
             ],
             outlets: [
-                (outlet_id: "kiln_hood", kind: "vent_heat", local_m: (4.0, 31.0, 6.0), particles_per_s: 3.0),
+                (outlet_id: "burner", kind: "flare", local_m: (4.0, 30.0, 4.5), particles_per_s: 4.0),
+                (outlet_id: "kiln_hood", kind: "stack_smoke", local_m: (4.0, 31.0, 6.0), particles_per_s: 4.0),
             ],
             lights: [],
             damage: OpenFrame,
@@ -70,7 +71,10 @@
                 (id: "in", kind: Conveyor, local_m: (4.0, 0.0, 3.0), facing: South),
                 (id: "out", kind: Conveyor, local_m: (4.0, 12.0, 3.0), facing: North),
             ],
-            outlets: [],
+            outlets: [
+                (outlet_id: "fan_0", kind: "cooling_vapour", local_m: (4.0, 4.0, 8.0), particles_per_s: 4.0),
+                (outlet_id: "fan_1", kind: "cooling_vapour", local_m: (4.0, 8.0, 8.0), particles_per_s: 4.0),
+            ],
             lights: [],
             damage: Building,
             mount: Ground,
@@ -121,6 +125,8 @@
                 (id: "fuel", kind: Pipe, local_m: (12.0, 60.0, 5.0), facing: East),
             ],
             outlets: [
+                (outlet_id: "burner", kind: "flare", local_m: (6.0, 58.0, 6.0), particles_per_s: 4.0),
+                (outlet_id: "hood", kind: "stack_smoke", local_m: (6.0, 60.0, 9.0), particles_per_s: 5.0),
             ],
             lights: [],
             damage: PressureVessel,
@@ -145,7 +151,7 @@
                 (id: "kiln", kind: Conveyor, local_m: (10.0, 20.0, 8.0), facing: North),
             ],
             outlets: [
-                (outlet_id: "top", kind: "vent_heat", local_m: (10.0, 10.0, 72.0), particles_per_s: 4.0),
+                (outlet_id: "top", kind: "stack_smoke", local_m: (10.0, 10.0, 72.0), particles_per_s: 7.0),
             ],
             lights: [],
             damage: OpenFrame,
@@ -234,12 +240,12 @@
             required: [
                 (name: "kiln", pieces: ["kiln_line", "rotary_kiln"]),
                 (name: "preheater", pieces: ["preheater_tower_large", "preheater_tower"]),
+                (name: "cooler", pieces: ["clinker_cooler"]),
                 (name: "storage", pieces: ["cement_silo_row", "silo_pair"]),
             ],
             optional: [
                 (name: "raw_mill", pieces: ["raw_mill_house"]),
                 (name: "clinker", pieces: ["clinker_store"]),
-                (name: "cooler", pieces: ["clinker_cooler"]),
             ],
             connectors_allowed: [Conveyor, RailSpur, Cable],
             keep_out: [],
@@ -247,12 +253,11 @@
         (
             target: Catalog("concrete_cement_kiln_geopolymer"),
             required: [
-                (name: "storage", pieces: ["silo_pair"]),
-            ],
-            optional: [
                 (name: "kiln", pieces: ["rotary_kiln"]),
                 (name: "cooler", pieces: ["clinker_cooler"]),
+                (name: "storage", pieces: ["silo_pair"]),
             ],
+            optional: [],
             connectors_allowed: [Conveyor, Cable],
             keep_out: [],
         ),

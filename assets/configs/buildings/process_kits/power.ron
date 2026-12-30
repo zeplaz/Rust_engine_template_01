@@ -175,7 +175,9 @@
                 (id: "exhaust", kind: Pipe, local_m: (0.0, 8.0, 5.0), facing: West),
                 (id: "steam", kind: Pipe, local_m: (8.0, 8.0, 10.0), facing: East),
             ],
-            outlets: [],
+            outlets: [
+                (outlet_id: "steam", kind: "pipe_steam", local_m: (4.0, 8.0, 22.0), particles_per_s: 4.0),
+            ],
             lights: [],
             damage: Building,
             mount: Ground,
@@ -290,7 +292,7 @@
                 (id: "flue", kind: Pipe, local_m: (6.0, 0.0, 10.0), facing: South),
             ],
             outlets: [
-                (outlet_id: "top", kind: "vent_heat", local_m: (6.0, 6.0, 120.0), particles_per_s: 4.0),
+                (outlet_id: "top", kind: "stack_smoke", local_m: (6.0, 6.0, 120.0), particles_per_s: 12.0),
             ],
             lights: [],
             damage: OpenFrame,
@@ -438,7 +440,7 @@
                 (id: "steam", kind: Pipe, local_m: (0.0, 38.0, 12.0), facing: West),
             ],
             outlets: [
-                (outlet_id: "stack", kind: "vent_heat", local_m: (14.0, 56.0, 42.0), particles_per_s: 4.0),
+                (outlet_id: "stack", kind: "stack_smoke", local_m: (14.0, 56.0, 42.0), particles_per_s: 4.0),
             ],
             lights: [],
             damage: Building,

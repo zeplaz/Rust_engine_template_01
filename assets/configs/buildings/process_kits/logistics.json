@@ -181,16 +181,116 @@
           {
             "shape": {
               "Box": {
+                "w": 0.32,
+                "d": 0.32,
+                "h": 4.5
+              }
+            },
+            "offset_m": [
+              1.0,
+              1.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.32,
+                "d": 0.32,
+                "h": 4.5
+              }
+            },
+            "offset_m": [
+              7.0,
+              1.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.32,
+                "d": 0.32,
+                "h": 4.5
+              }
+            },
+            "offset_m": [
+              1.0,
+              6.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.32,
+                "d": 0.32,
+                "h": 4.5
+              }
+            },
+            "offset_m": [
+              7.0,
+              6.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.32,
+                "d": 0.32,
+                "h": 4.5
+              }
+            },
+            "offset_m": [
+              1.0,
+              11.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.32,
+                "d": 0.32,
+                "h": 4.5
+              }
+            },
+            "offset_m": [
+              7.0,
+              11.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Box": {
                 "w": 7.0,
                 "d": 11.0,
-                "h": 5.0
+                "h": 0.3
               }
             },
             "offset_m": [
               4.0,
               6.0,
-              0.0
-            ]
+              4.5
+            ],
+            "material": "paint_oxide_red_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 7.0,
+                "d": 11.0,
+                "h": 0.2
+              }
+            },
+            "offset_m": [
+              4.0,
+              6.0,
+              4.8
+            ],
+            "material": "galvanized_steel_01"
           }
         ]
       },
@@ -249,6 +349,38 @@
     }
   ],
   "recipes": [
+    {
+      "target": {
+        "Catalog": "materials_import_terminal"
+      },
+      "required": [
+        {
+          "name": "unloading",
+          "pieces": [
+            "gantry_crane"
+          ]
+        },
+        {
+          "name": "receiving",
+          "pieces": [
+            "canopy"
+          ]
+        },
+        {
+          "name": "weighing",
+          "pieces": [
+            "truck_scale"
+          ]
+        }
+      ],
+      "optional": [],
+      "connectors_allowed": [
+        "Conveyor",
+        "RailSpur",
+        "Cable"
+      ],
+      "keep_out": []
+    },
     {
       "target": {
         "Catalog": "logistics_rail_warehouse"

@@ -58,7 +58,18 @@
           "facing": "South"
         }
       ],
-      "outlets": [],
+      "outlets": [
+        {
+          "outlet_id": "vent",
+          "kind": "pipe_steam",
+          "local_m": [
+            2.0,
+            2.0,
+            8.0
+          ],
+          "particles_per_s": 3.0
+        }
+      ],
       "lights": [],
       "damage": "PressureVessel",
       "mount": "Ground",
@@ -137,7 +148,18 @@
           "facing": "North"
         }
       ],
-      "outlets": [],
+      "outlets": [
+        {
+          "outlet_id": "vent",
+          "kind": "pipe_steam",
+          "local_m": [
+            4.0,
+            6.0,
+            8.0
+          ],
+          "particles_per_s": 3.0
+        }
+      ],
       "lights": [],
       "damage": "PressureVessel",
       "mount": "Ground",
@@ -242,7 +264,18 @@
           "facing": "East"
         }
       ],
-      "outlets": [],
+      "outlets": [
+        {
+          "outlet_id": "steam_vent",
+          "kind": "pipe_steam",
+          "local_m": [
+            4.0,
+            10.0,
+            30.0
+          ],
+          "particles_per_s": 4.0
+        }
+      ],
       "lights": [],
       "damage": "PressureVessel",
       "mount": "Ground",

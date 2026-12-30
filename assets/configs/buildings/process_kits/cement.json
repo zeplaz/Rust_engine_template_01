@@ -106,14 +106,24 @@
       ],
       "outlets": [
         {
+          "outlet_id": "burner",
+          "kind": "flare",
+          "local_m": [
+            4.0,
+            30.0,
+            4.5
+          ],
+          "particles_per_s": 4.0
+        },
+        {
           "outlet_id": "kiln_hood",
-          "kind": "vent_heat",
+          "kind": "stack_smoke",
           "local_m": [
             4.0,
             31.0,
             6.0
           ],
-          "particles_per_s": 3.0
+          "particles_per_s": 4.0
         }
       ],
       "lights": [],
@@ -252,7 +262,28 @@
           "facing": "North"
         }
       ],
-      "outlets": [],
+      "outlets": [
+        {
+          "outlet_id": "fan_0",
+          "kind": "cooling_vapour",
+          "local_m": [
+            4.0,
+            4.0,
+            8.0
+          ],
+          "particles_per_s": 4.0
+        },
+        {
+          "outlet_id": "fan_1",
+          "kind": "cooling_vapour",
+          "local_m": [
+            4.0,
+            8.0,
+            8.0
+          ],
+          "particles_per_s": 4.0
+        }
+      ],
       "lights": [],
       "damage": "Building",
       "mount": "Ground",
@@ -432,7 +463,28 @@
           "facing": "East"
         }
       ],
-      "outlets": [],
+      "outlets": [
+        {
+          "outlet_id": "burner",
+          "kind": "flare",
+          "local_m": [
+            6.0,
+            58.0,
+            6.0
+          ],
+          "particles_per_s": 4.0
+        },
+        {
+          "outlet_id": "hood",
+          "kind": "stack_smoke",
+          "local_m": [
+            6.0,
+            60.0,
+            9.0
+          ],
+          "particles_per_s": 5.0
+        }
+      ],
       "lights": [],
       "damage": "PressureVessel",
       "mount": "Ground",
@@ -512,13 +564,13 @@
       "outlets": [
         {
           "outlet_id": "top",
-          "kind": "vent_heat",
+          "kind": "stack_smoke",
           "local_m": [
             10.0,
             10.0,
             72.0
           ],
-          "particles_per_s": 4.0
+          "particles_per_s": 7.0
         }
       ],
       "lights": [],
@@ -807,6 +859,12 @@
           ]
         },
         {
+          "name": "cooler",
+          "pieces": [
+            "clinker_cooler"
+          ]
+        },
+        {
           "name": "storage",
           "pieces": [
             "cement_silo_row",
@@ -826,12 +884,6 @@
           "pieces": [
             "clinker_store"
           ]
-        },
-        {
-          "name": "cooler",
-          "pieces": [
-            "clinker_cooler"
-          ]
         }
       ],
       "connectors_allowed": [
@@ -847,14 +899,6 @@
       },
       "required": [
         {
-          "name": "storage",
-          "pieces": [
-            "silo_pair"
-          ]
-        }
-      ],
-      "optional": [
-        {
           "name": "kiln",
           "pieces": [
             "rotary_kiln"
@@ -865,8 +909,15 @@
           "pieces": [
             "clinker_cooler"
           ]
+        },
+        {
+          "name": "storage",
+          "pieces": [
+            "silo_pair"
+          ]
         }
       ],
+      "optional": [],
       "connectors_allowed": [
         "Conveyor",
         "Cable"

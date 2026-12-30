@@ -61,7 +61,9 @@
                 (id: "in", kind: Pipe, local_m: (2.0, 0.0, 1.8), facing: South),
                 (id: "oil", kind: Pipe, local_m: (2.0, 8.0, 1.8), facing: North),
             ],
-            outlets: [],
+            outlets: [
+                (outlet_id: "vent", kind: "vent_heat", local_m: (2.0, 4.0, 2.6), particles_per_s: 2.0),
+            ],
             lights: [],
             damage: PressureVessel,
             mount: Ground,
@@ -118,10 +120,10 @@
             required: [
                 (name: "wellhead", pieces: ["pumpjack", "wellhead_tree"]),
                 (name: "storage", pieces: ["tank_battery"]),
+                (name: "flare", pieces: ["test_flare", "flare_stack"]),
             ],
             optional: [
                 (name: "separation", pieces: ["separator_drum"]),
-                (name: "flare", pieces: ["test_flare", "flare_stack"]),
                 (name: "pumping", pieces: ["pump_house"]),
             ],
             connectors_allowed: [PipeRun, Cable],

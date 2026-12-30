@@ -403,7 +403,7 @@
       "install_cost": 30,
       "install_labour": 8,
       "backup": {
-        "fuel": "Gas",
+        "fuel": "LNG",
         "mw": 25.0
       },
       "families": [

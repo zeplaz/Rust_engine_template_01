@@ -181,7 +181,18 @@
           "facing": "North"
         }
       ],
-      "outlets": [],
+      "outlets": [
+        {
+          "outlet_id": "vent",
+          "kind": "vent_heat",
+          "local_m": [
+            2.0,
+            4.0,
+            2.6
+          ],
+          "particles_per_s": 2.0
+        }
+      ],
       "lights": [],
       "damage": "PressureVessel",
       "mount": "Ground",
@@ -350,6 +361,13 @@
           "pieces": [
             "tank_battery"
           ]
+        },
+        {
+          "name": "flare",
+          "pieces": [
+            "test_flare",
+            "flare_stack"
+          ]
         }
       ],
       "optional": [
@@ -357,13 +375,6 @@
           "name": "separation",
           "pieces": [
             "separator_drum"
-          ]
-        },
-        {
-          "name": "flare",
-          "pieces": [
-            "test_flare",
-            "flare_stack"
           ]
         },
         {

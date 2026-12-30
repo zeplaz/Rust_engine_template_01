@@ -1,0 +1,138 @@
+{
+  "variant_id": "industrial_fuel_refinery.tank_farm",
+  "base_catalog_id": "industrial_fuel_refinery",
+  "display_name": "Fuel refinery",
+  "footprint": {
+    "w": 10,
+    "d": 6,
+    "cells": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "height_m": 3,
+  "category": "industry",
+  "subcategory": "refineries",
+  "thumbnail": "thumbnail.png",
+  "style_pack": "",
+  "units": [
+    {
+      "piece_id": "cdu_column",
+      "instance_id": "eq001"
+    },
+    {
+      "piece_id": "fired_heater",
+      "instance_id": "eq002"
+    },
+    {
+      "piece_id": "hydrocracker",
+      "instance_id": "eq006"
+    },
+    {
+      "piece_id": "hydrocracker",
+      "instance_id": "eq007"
+    },
+    {
+      "piece_id": "hydrotreater",
+      "instance_id": "eq003"
+    },
+    {
+      "piece_id": "sulfur_recovery",
+      "instance_id": "eq004"
+    },
+    {
+      "piece_id": "cooling_cells",
+      "instance_id": "eq005"
+    },
+    {
+      "piece_id": "product_tank_pen",
+      "instance_id": "eq011"
+    },
+    {
+      "piece_id": "product_tank_pen",
+      "instance_id": "eq012"
+    },
+    {
+      "piece_id": "crude_tank_floating",
+      "instance_id": "eq008"
+    },
+    {
+      "piece_id": "product_tank_pen",
+      "instance_id": "eq009"
+    },
+    {
+      "piece_id": "loading_rack",
+      "instance_id": "eq014"
+    },
+    {
+      "piece_id": "product_tank_pen",
+      "instance_id": "eq013"
+    },
+    {
+      "piece_id": "flare_stack",
+      "instance_id": "eq010"
+    }
+  ],
+  "revision": 1,
+  "design_id": "",
+  "forked_from": "",
+  "published_at": "2026-12-30T02:34:15.027879+00:00"
+}

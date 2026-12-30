@@ -10,7 +10,7 @@ from rust_engine_mcp import studio_batch, studio_promote
 from rust_engine_mcp.study_operations import installed_profile
 
 GOOD = "concrete_cement_kiln"
-NO_KIT = "concrete_mixer_plant"
+NO_KIT = "grid_substation"
 
 
 @pytest.fixture(autouse=True)
@@ -143,3 +143,12 @@ def test_bad_catalog_id_cannot_clean_up_an_outside_folder(tmp_path):
     row=studio_batch.draft(["../keep"], 1, tmp_path/"batch", "t1")["rows"][0]
     assert not row["ok"] and "Invalid building catalog ID" in row["failure"]
     assert (outside/"marker").read_text()=="preserve"
+
+
+def test_tank_farm_refinery_has_a_tank_for_each_product():
+    base, _ = studio_batch.historical_refinery_design()
+    farm, _ = studio_batch.tank_farm_refinery_design()
+    assert farm.equipment[:len(base.equipment)] == base.equipment, "the process yard is unchanged"
+    pieces = [piece for _, _, piece, _ in farm.equipment]
+    assert pieces.count("product_tank_pen") == 4 and pieces.count("crude_tank_floating") == 1
+    assert not studio_batch.study_equipment.review(farm)

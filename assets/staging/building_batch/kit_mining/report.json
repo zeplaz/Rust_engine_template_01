@@ -1,0 +1,110 @@
+{
+  "rows": [
+    {
+      "building": "concrete_aggregate_mine",
+      "bytes": 1379624,
+      "display_name": "Aggregate quarry / mine",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "layout": "generated",
+      "lot_bays": [
+        8,
+        8
+      ],
+      "lot_m": [
+        32,
+        32
+      ],
+      "ok": true,
+      "pieces": [
+        "ore_stockpile",
+        "jaw_crusher",
+        "grading_screen",
+        "truck_scale"
+      ],
+      "published_power": 18.0,
+      "role_power": 18,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        2,
+        2
+      ]
+    },
+    {
+      "building": "aluminum_bauxite_mine",
+      "bytes": 1769846,
+      "display_name": "Bauxite mine",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "layout": "generated",
+      "lot_bays": [
+        8,
+        8
+      ],
+      "lot_m": [
+        32,
+        32
+      ],
+      "ok": true,
+      "pieces": [
+        "ore_stockpile",
+        "jaw_crusher",
+        "mine_belt",
+        "truck_scale"
+      ],
+      "published_power": 22.0,
+      "role_power": 22,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        2,
+        2
+      ]
+    },
+    {
+      "building": "industrial_metal_mine",
+      "bytes": 1389051,
+      "display_name": "Metal ore mine",
+      "equipment_workers": 0,
+      "game_check": "passed",
+      "installed_capacity_per_tick": null,
+      "layout": "generated",
+      "lot_bays": [
+        8,
+        8
+      ],
+      "lot_m": [
+        32,
+        32
+      ],
+      "ok": true,
+      "pieces": [
+        "shaft_headframe",
+        "jaw_crusher",
+        "ore_stockpile",
+        "grading_screen",
+        "truck_scale"
+      ],
+      "published_power": 20.0,
+      "role_power": 20,
+      "seed": 1,
+      "seed_used": 1,
+      "shares": {},
+      "studio_check": "passed",
+      "tiles": [
+        2,
+        2
+      ]
+    }
+  ],
+  "schema": "studio_batch_v1",
+  "seed": 1,
+  "variant": "b1"
+}

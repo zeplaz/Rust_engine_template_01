@@ -1,0 +1,587 @@
+{
+  "schema": "artist_bays_v1",
+  "bay_m": 4,
+  "storey_m": 3,
+  "tile_m": 16,
+  "origin": "local upper left, +x right, +y toward street, before site rotation",
+  "width": 8,
+  "depth": 8,
+  "cells": [
+    {
+      "x": 0,
+      "y": 5,
+      "floors": 1,
+      "column": 0,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        0,
+        1
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 0,
+      "y": 6,
+      "floors": 1,
+      "column": 1,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        0,
+        2
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 0,
+      "y": 7,
+      "floors": 1,
+      "column": 2,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        0,
+        3
+      ],
+      "zone": null,
+      "feature": "Door",
+      "prop_hint": null,
+      "entrance_face": 1,
+      "door_hint": "door_gate_industrial"
+    },
+    {
+      "x": 1,
+      "y": 5,
+      "floors": 1,
+      "column": 3,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        1,
+        1
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 1,
+      "y": 6,
+      "floors": 1,
+      "column": 4,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        1,
+        2
+      ],
+      "zone": null,
+      "feature": "Transformer",
+      "prop_hint": "prop_transformer",
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 1,
+      "y": 7,
+      "floors": 1,
+      "column": 5,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        1,
+        3
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 2,
+      "y": 7,
+      "floors": 1,
+      "column": 6,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        2,
+        3
+      ],
+      "zone": null,
+      "feature": "Vent",
+      "prop_hint": "prop_vent",
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 3,
+      "y": 7,
+      "floors": 1,
+      "column": 7,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        3,
+        3
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    }
+  ],
+  "inactive": [],
+  "entrance_review": {
+    "module": "door_gate_industrial",
+    "count": 1,
+    "span": 4,
+    "blocked": [],
+    "available": true,
+    "primary": null,
+    "street": [
+      [
+        0,
+        7
+      ]
+    ],
+    "job": "door_gate_industrial_production_run001",
+    "spans": [
+      {
+        "anchor": [
+          0,
+          7
+        ],
+        "cells": [
+          [
+            3,
+            7
+          ],
+          [
+            2,
+            7
+          ],
+          [
+            1,
+            7
+          ],
+          [
+            0,
+            7
+          ]
+        ]
+      }
+    ]
+  },
+  "power_review": {
+    "catalog_id": "concrete_production_plant_copy",
+    "load_mw": 12.5,
+    "transformer_share": 1.25,
+    "markers": [],
+    "warnings": [],
+    "generation_mw": 0.0
+  },
+  "lights": [],
+  "outlets": [],
+  "equipment": [
+    {
+      "instance_id": "eq001",
+      "piece_id": "aggregate_bins",
+      "x": 0,
+      "y": 1,
+      "turn": 1,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "eq004",
+      "piece_id": "binder_silo",
+      "x": 6,
+      "y": 1,
+      "turn": 1,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "eq002",
+      "piece_id": "batch_tower",
+      "x": 3,
+      "y": 3,
+      "turn": 0,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "eq003",
+      "piece_id": "pan_mixer",
+      "x": 4,
+      "y": 5,
+      "turn": 0,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "eq005",
+      "piece_id": "truck_scale",
+      "x": 6,
+      "y": 6,
+      "turn": 0,
+      "variant": null,
+      "material": null
+    }
+  ],
+  "connectors": [],
+  "equipment_review": [],
+  "kit_summary": {
+    "recipe": {
+      "Catalog": "concrete_production_plant_copy"
+    },
+    "missing": [],
+    "present": [
+      "aggregate",
+      "binder",
+      "mixing",
+      "batching"
+    ],
+    "optional": [
+      "weighing"
+    ]
+  },
+  "usage_tags": {},
+  "emission": {
+    "maps": {
+      "powered": "emission_powered.png",
+      "brownout": "emission_brownout.png",
+      "off": "emission_off.png"
+    },
+    "channels": [
+      "windows",
+      "roof lamps",
+      "entrances"
+    ],
+    "row": "4 * floor + face",
+    "faces": [
+      "east",
+      "south",
+      "west",
+      "north"
+    ],
+    "lamp_row": 4,
+    "column": "cells[].column",
+    "color_space": "linear"
+  },
+  "yard": {
+    "seed": 132736,
+    "cells": [
+      [
+        0,
+        0,
+        "paved"
+      ],
+      [
+        1,
+        0,
+        "paved"
+      ],
+      [
+        2,
+        0,
+        "paved"
+      ],
+      [
+        3,
+        0,
+        "paved"
+      ],
+      [
+        4,
+        0,
+        "paved"
+      ],
+      [
+        5,
+        0,
+        "paved"
+      ],
+      [
+        6,
+        0,
+        "paved"
+      ],
+      [
+        7,
+        0,
+        "paved"
+      ],
+      [
+        0,
+        1,
+        "paved"
+      ],
+      [
+        1,
+        1,
+        "paved"
+      ],
+      [
+        2,
+        1,
+        "paved"
+      ],
+      [
+        3,
+        1,
+        "paved"
+      ],
+      [
+        4,
+        1,
+        "paved"
+      ],
+      [
+        5,
+        1,
+        "paved"
+      ],
+      [
+        6,
+        1,
+        "paved"
+      ],
+      [
+        7,
+        1,
+        "paved"
+      ],
+      [
+        0,
+        2,
+        "paved"
+      ],
+      [
+        1,
+        2,
+        "paved"
+      ],
+      [
+        2,
+        2,
+        "paved"
+      ],
+      [
+        3,
+        2,
+        "paved"
+      ],
+      [
+        4,
+        2,
+        "paved"
+      ],
+      [
+        5,
+        2,
+        "paved"
+      ],
+      [
+        6,
+        2,
+        "paved"
+      ],
+      [
+        7,
+        2,
+        "paved"
+      ],
+      [
+        0,
+        3,
+        "paved"
+      ],
+      [
+        1,
+        3,
+        "paved"
+      ],
+      [
+        2,
+        3,
+        "paved"
+      ],
+      [
+        3,
+        3,
+        "paved"
+      ],
+      [
+        4,
+        3,
+        "paved"
+      ],
+      [
+        5,
+        3,
+        "paved"
+      ],
+      [
+        6,
+        3,
+        "paved"
+      ],
+      [
+        7,
+        3,
+        "paved"
+      ],
+      [
+        0,
+        4,
+        "paved"
+      ],
+      [
+        1,
+        4,
+        "paved"
+      ],
+      [
+        2,
+        4,
+        "paved"
+      ],
+      [
+        3,
+        4,
+        "paved"
+      ],
+      [
+        4,
+        4,
+        "paved"
+      ],
+      [
+        5,
+        4,
+        "paved"
+      ],
+      [
+        6,
+        4,
+        "paved"
+      ],
+      [
+        7,
+        4,
+        "paved"
+      ],
+      [
+        2,
+        5,
+        "paved"
+      ],
+      [
+        3,
+        5,
+        "paved"
+      ],
+      [
+        4,
+        5,
+        "paved"
+      ],
+      [
+        5,
+        5,
+        "paved"
+      ],
+      [
+        6,
+        5,
+        "paved"
+      ],
+      [
+        7,
+        5,
+        "paved"
+      ],
+      [
+        2,
+        6,
+        "paved"
+      ],
+      [
+        3,
+        6,
+        "paved"
+      ],
+      [
+        4,
+        6,
+        "paved"
+      ],
+      [
+        5,
+        6,
+        "paved"
+      ],
+      [
+        6,
+        6,
+        "paved"
+      ],
+      [
+        7,
+        6,
+        "paved"
+      ],
+      [
+        4,
+        7,
+        "paved"
+      ],
+      [
+        5,
+        7,
+        "paved"
+      ],
+      [
+        6,
+        7,
+        "paved"
+      ],
+      [
+        7,
+        7,
+        "paved"
+      ]
+    ]
+  }
+}

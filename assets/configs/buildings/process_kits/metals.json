@@ -100,7 +100,18 @@
           "facing": "East"
         }
       ],
-      "outlets": [],
+      "outlets": [
+        {
+          "outlet_id": "steam",
+          "kind": "pipe_steam",
+          "local_m": [
+            4.0,
+            8.0,
+            14.0
+          ],
+          "particles_per_s": 3.0
+        }
+      ],
       "lights": [],
       "damage": "PressureVessel",
       "mount": "Ground",
@@ -232,6 +243,16 @@
         }
       ],
       "outlets": [
+        {
+          "outlet_id": "flame",
+          "kind": "flare",
+          "local_m": [
+            2.0,
+            5.5,
+            4.0
+          ],
+          "particles_per_s": 3.0
+        },
         {
           "outlet_id": "stack",
           "kind": "stack_smoke",
@@ -650,7 +671,7 @@
       "outlets": [
         {
           "outlet_id": "furnace_0",
-          "kind": "vent_heat",
+          "kind": "flare",
           "local_m": [
             10.0,
             6.0,
@@ -660,7 +681,7 @@
         },
         {
           "outlet_id": "furnace_1",
-          "kind": "vent_heat",
+          "kind": "flare",
           "local_m": [
             30.0,
             6.0,
@@ -770,8 +791,18 @@
       ],
       "outlets": [
         {
+          "outlet_id": "furnace",
+          "kind": "flare",
+          "local_m": [
+            84.0,
+            14.0,
+            22.0
+          ],
+          "particles_per_s": 3.0
+        },
+        {
           "outlet_id": "bake_stack",
-          "kind": "vent_heat",
+          "kind": "stack_smoke",
           "local_m": [
             84.0,
             34.0,
@@ -1185,6 +1216,16 @@
             40.0
           ],
           "particles_per_s": 3.0
+        },
+        {
+          "outlet_id": "stack",
+          "kind": "stack_smoke",
+          "local_m": [
+            6.0,
+            6.0,
+            38.0
+          ],
+          "particles_per_s": 4.0
         }
       ],
       "lights": [
@@ -1276,7 +1317,28 @@
           "facing": "East"
         }
       ],
-      "outlets": [],
+      "outlets": [
+        {
+          "outlet_id": "flame",
+          "kind": "flare",
+          "local_m": [
+            2.0,
+            8.0,
+            8.0
+          ],
+          "particles_per_s": 3.0
+        },
+        {
+          "outlet_id": "heat",
+          "kind": "vent_heat",
+          "local_m": [
+            2.0,
+            8.0,
+            30.0
+          ],
+          "particles_per_s": 3.0
+        }
+      ],
       "lights": [],
       "damage": "PressureVessel",
       "mount": "Ground",
@@ -1344,6 +1406,16 @@
         }
       ],
       "outlets": [
+        {
+          "outlet_id": "flame",
+          "kind": "flare",
+          "local_m": [
+            4.0,
+            8.5,
+            10.0
+          ],
+          "particles_per_s": 3.0
+        },
         {
           "outlet_id": "battery",
           "kind": "stack_smoke",
@@ -1418,6 +1490,16 @@
         }
       ],
       "outlets": [
+        {
+          "outlet_id": "mouth",
+          "kind": "flare",
+          "local_m": [
+            6.0,
+            8.0,
+            22.0
+          ],
+          "particles_per_s": 4.0
+        },
         {
           "outlet_id": "roof",
           "kind": "vent_heat",
@@ -1531,13 +1613,23 @@
       "outlets": [
         {
           "outlet_id": "top",
-          "kind": "vent_heat",
+          "kind": "flare",
           "local_m": [
             30.0,
             8.0,
             78.0
           ],
           "particles_per_s": 4.0
+        },
+        {
+          "outlet_id": "stack",
+          "kind": "stack_smoke",
+          "local_m": [
+            18.0,
+            18.0,
+            70.0
+          ],
+          "particles_per_s": 5.0
         }
       ],
       "lights": [],
@@ -1645,8 +1737,18 @@
       ],
       "outlets": [
         {
+          "outlet_id": "flame",
+          "kind": "flare",
+          "local_m": [
+            6.0,
+            22.0,
+            8.0
+          ],
+          "particles_per_s": 3.0
+        },
+        {
           "outlet_id": "chimney",
-          "kind": "vent_heat",
+          "kind": "stack_smoke",
           "local_m": [
             6.0,
             39.0,
@@ -1742,14 +1844,24 @@
       ],
       "outlets": [
         {
+          "outlet_id": "flame",
+          "kind": "flare",
+          "local_m": [
+            6.0,
+            45.0,
+            9.0
+          ],
+          "particles_per_s": 3.0
+        },
+        {
           "outlet_id": "stack",
-          "kind": "vent_heat",
+          "kind": "stack_smoke",
           "local_m": [
             6.0,
             93.0,
             56.0
           ],
-          "particles_per_s": 4.0
+          "particles_per_s": 6.0
         }
       ],
       "lights": [],
@@ -1843,8 +1955,18 @@
       ],
       "outlets": [
         {
+          "outlet_id": "strand",
+          "kind": "flare",
+          "local_m": [
+            22.0,
+            32.0,
+            24.0
+          ],
+          "particles_per_s": 3.0
+        },
+        {
           "outlet_id": "stack",
-          "kind": "vent_heat",
+          "kind": "stack_smoke",
           "local_m": [
             36.0,
             78.0,
@@ -1940,6 +2062,16 @@
         }
       ],
       "outlets": [
+        {
+          "outlet_id": "converter",
+          "kind": "flare",
+          "local_m": [
+            22.0,
+            30.0,
+            36.0
+          ],
+          "particles_per_s": 4.0
+        },
         {
           "outlet_id": "roof",
           "kind": "vent_heat",
@@ -2285,7 +2417,18 @@
           "facing": "West"
         }
       ],
-      "outlets": [],
+      "outlets": [
+        {
+          "outlet_id": "steam",
+          "kind": "pipe_steam",
+          "local_m": [
+            12.0,
+            40.0,
+            28.0
+          ],
+          "particles_per_s": 4.0
+        }
+      ],
       "lights": [],
       "damage": "PressureVessel",
       "mount": "Ground",
@@ -2611,14 +2754,24 @@
       ],
       "outlets": [
         {
+          "outlet_id": "flame",
+          "kind": "flare",
+          "local_m": [
+            12.0,
+            12.0,
+            8.0
+          ],
+          "particles_per_s": 3.0
+        },
+        {
           "outlet_id": "stack",
-          "kind": "vent_heat",
+          "kind": "stack_smoke",
           "local_m": [
             12.0,
             32.0,
             49.0
           ],
-          "particles_per_s": 4.0
+          "particles_per_s": 5.0
         }
       ],
       "lights": [],

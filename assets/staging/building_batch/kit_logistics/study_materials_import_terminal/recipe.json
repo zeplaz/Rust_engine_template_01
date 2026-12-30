@@ -1,0 +1,213 @@
+{
+  "schema": "artist_study_v1",
+  "asset": "Building",
+  "rules": {
+    "surface": {
+      "material": "Bare alloy",
+      "seed": 702206,
+      "columns": 4,
+      "rows": 8,
+      "joint": 7,
+      "relief_mm": 12,
+      "wear": 28,
+      "stagger": 50
+    },
+    "shape": "Open U",
+    "shape_name": "",
+    "width": 8,
+    "depth": 8,
+    "floors": 1,
+    "wing": 1,
+    "setback": 2,
+    "facade": "Ribbon",
+    "body": "Box truck",
+    "bays": 6,
+    "axles": 2,
+    "stripe": "Amber",
+    "sky": "Day",
+    "occupancy": 55,
+    "power": "Powered",
+    "door": "Factory",
+    "primary_door": null,
+    "density": 10,
+    "detail_seed": 410299,
+    "features": [],
+    "zones": [],
+    "edits": [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        1,
+        0
+      ],
+      [
+        0,
+        2,
+        0
+      ],
+      [
+        0,
+        3,
+        0
+      ],
+      [
+        0,
+        4,
+        0
+      ],
+      [
+        1,
+        0,
+        0
+      ],
+      [
+        2,
+        0,
+        0
+      ],
+      [
+        3,
+        0,
+        0
+      ],
+      [
+        4,
+        0,
+        0
+      ],
+      [
+        5,
+        0,
+        0
+      ],
+      [
+        6,
+        0,
+        0
+      ],
+      [
+        7,
+        0,
+        0
+      ],
+      [
+        7,
+        1,
+        0
+      ],
+      [
+        7,
+        2,
+        0
+      ],
+      [
+        7,
+        3,
+        0
+      ],
+      [
+        7,
+        4,
+        0
+      ]
+    ],
+    "catalog_id": "materials_import_terminal",
+    "forked_from": "",
+    "lights": [],
+    "courtyard": "Ground",
+    "yard": [],
+    "equipment": [
+      [
+        1,
+        5,
+        "gantry_crane",
+        1
+      ],
+      [
+        4,
+        4,
+        "truck_scale",
+        1
+      ],
+      [
+        5,
+        2,
+        "canopy",
+        1
+      ]
+    ],
+    "finishes": [],
+    "wall_finishes": [],
+    "locks": [],
+    "equipment_ids": [],
+    "instance_finishes": [],
+    "doors": null,
+    "access": null,
+    "connectors": [],
+    "expansion": []
+  },
+  "size": 512,
+  "tile_m": 2,
+  "normal": "OpenGL +Y",
+  "depth": "white inward",
+  "height": "white outward",
+  "orm": "R occlusion, G roughness, B metallic",
+  "srgb": [
+    "albedo"
+  ],
+  "maps": [
+    "albedo",
+    "normal",
+    "height",
+    "depth",
+    "bump",
+    "roughness",
+    "metallic",
+    "ao",
+    "orm"
+  ],
+  "columns": [
+    {
+      "x": 0,
+      "y": 5,
+      "floors": 1
+    },
+    {
+      "x": 0,
+      "y": 6,
+      "floors": 1
+    },
+    {
+      "x": 0,
+      "y": 7,
+      "floors": 1
+    },
+    {
+      "x": 7,
+      "y": 5,
+      "floors": 1
+    },
+    {
+      "x": 7,
+      "y": 6,
+      "floors": 1
+    },
+    {
+      "x": 7,
+      "y": 7,
+      "floors": 1
+    }
+  ],
+  "building": {
+    "layout": "building_bays.json",
+    "emission": {
+      "powered": "emission_powered.png",
+      "brownout": "emission_brownout.png",
+      "off": "emission_off.png"
+    }
+  }
+}

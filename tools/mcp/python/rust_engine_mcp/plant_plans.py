@@ -95,11 +95,12 @@ def _nuclear_plant():
 
 
 def _cement_kiln():
-    # Repeated unit: the kiln line (two): preheater tower, kiln, clinker store. One raw mill and
+    # Each line has a preheater, kiln, cooler and clinker store. One raw mill and
     # a row of cement silos by the loading side. The quarry lies outside the lot.
     units = [(12, 8, "raw_mill_house", 0), (30, 8, "preheater_tower_large", 0), (31, 14, "kiln_line", 0),
-             (27, 32, "clinker_store", 0), (52, 8, "preheater_tower_large", 0), (53, 14, "kiln_line", 0),
-             (49, 32, "clinker_store", 0), (72, 14, "cement_silo_row", 0)]
+             (32, 31, "clinker_cooler", 0), (27, 35, "clinker_store", 0),
+             (52, 8, "preheater_tower_large", 0), (53, 14, "kiln_line", 0),
+             (54, 31, "clinker_cooler", 0), (49, 35, "clinker_store", 0), (72, 14, "cement_silo_row", 0)]
     return dict(lot=(90, 60), units=units, look=("Cast concrete", "Workshop", "Warehouse"),
                 buildings=[(30, 52, 30, 8, 2), (70, 54, 8, 6, 1), (8, 34, 12, 8, 1)],
                 note="360 m by 240 m; two kiln lines; real works are about 500 m by 350 m without the quarry")

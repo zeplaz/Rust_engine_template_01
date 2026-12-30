@@ -23,7 +23,7 @@ def test_backup_units_add_up_per_fuel_and_draw_nothing():
     p = installed_profile(CATALOG, _rows("cdu_column", "backup_generator_diesel", "backup_generator_diesel",
                                          "backup_solar_array", "backup_generator_gas"))
     assert base["equipment_backup"] == {}
-    assert p["equipment_backup"] == {"Diesel": 20.0, "Solar": 5.0, "Gas": 25.0}
+    assert p["equipment_backup"] == {"Diesel": 20.0, "Solar": 5.0, "LNG": 25.0}
     assert p["equipment_power"] == base["equipment_power"]
     assert p["equipment_cost"] > base["equipment_cost"]
 

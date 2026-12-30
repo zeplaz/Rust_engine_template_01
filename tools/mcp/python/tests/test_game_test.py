@@ -141,10 +141,11 @@ def test_package_bays_report_authored_storeys_not_the_massing_cap(tmp_path):
     study, run = _tall_package_run(tmp_path, "read")
     assert run["package_storeys"] == 8
     height = next(f for f in run["findings"] if f["name"] == "Height")
-    assert height["status"] == gt.READS and "package bay mesh" in height["detail"]
-    assert "8 storeys" in height["detail"] and "4 floors" not in height["detail"]
+    assert height["status"] == gt.NOT_IN_DUMP and "package bay mesh" in height["detail"]
+    assert "8 storeys" in height["detail"] and "rendered shell height is not independently measured" in height["detail"]
+    assert "4 floors" not in height["detail"]
     row = next(r for r in gt.coverage(study, run) if r["name"] == "Height")
-    assert row["status"] == gt.READS and "up to 8 storeys" in row["detail"] and not row["plan"]
+    assert row["status"] == gt.NOT_IN_DUMP and "8 storeys" in row["detail"]
     text = gt.report("Tall", study, gt.coverage(study, run), run)
     assert "4 floors" not in text and "caps massing" not in text and "SEI-2" not in text
 
@@ -403,6 +404,38 @@ def test_refinery_outage_study_exports_the_hydrocracker_ids_and_matches_the_scen
     assert "initial_sites" not in scenario.replace("no initial_sites", "")
     for iid in ("eq011", "eq012"):
         assert f'catalog_id: "industrial_fuel_refinery", instance_id: "{iid}"' in scenario
+
+
+def test_rendered_shell_height_is_reported_separately_from_equipment(tmp_path):
+    study, run = _tall_package_run(tmp_path, "read")
+    height = next(f for f in run["findings"] if f["name"] == "Height")
+    assert height["status"] == gt.NOT_IN_DUMP
+    assert "rendered shell height is not independently measured" in height["detail"]
+
+    folder = tmp_path/"run"
+    package = json.loads((folder/"building_bays.json").read_text(encoding="utf-8"))
+    placement = gt.expected_plot_placement(package, gt.footprint_tiles(study), 0)
+    placement["catalog_id"] = "new_building"
+    placement["revision"] = 1
+    expected = dict(columns=4, floors_max=gt.MASSING_FLOORS_MAX, catalog_id="new_building",
+                    placement=placement)
+    origin = (21, 32)
+    reported = [[x + origin[0], z + origin[1]] for x, z in placement["occupied_tiles"]]
+    data = {"presentation": {"massing_columns": {"max": 4}, "massing_floors_max": {"max": gt.MASSING_FLOORS_MAX},
+                             "massing_studio_override": {"max": 1}},
+            "studio_package": {"new_building": {"cells": "read", "albedo": "read"}},
+            "studio_placements": [dict(site_id=1, catalog_id="new_building", package_id="new_building",
+                                       revision=1, origin=list(origin), occupied_tiles=reported,
+                                       quarter_turns=0, mirror_x=False)],
+            "pixel_world": dict(studio_shell_height_m=24.0, studio_shell_vertices=64,
+                                studio_equipment_height_m=31.5, studio_equipment_vertices=80,
+                                studio_packages_measured=1)}
+    findings, _ = gt.dump_findings(data, expected, folder)
+    height = next(f for f in findings if f["name"] == "Height")
+    assert height["status"] == gt.READS
+    assert "Rendered shell 24.00 m from 64 vertices" in height["detail"]
+    assert "equipment 31.50 m from 80 vertices" in height["detail"]
+    assert "not independently measured" not in height["detail"]
 
 
 @pytest.mark.parametrize("raw, status", [(None, gt.NOT_IN_DUMP), (3, gt.READS), (2, gt.ERROR)])

@@ -5,7 +5,7 @@
   "secs": 37.9,
   "slots": 6,
   "folder": "debug_runs\\studio_game_test\\s1_gas_turbine_cc",
-  "capture": "C:\\dev\\github\\Rust_engine_template_01\\debug_runs\\studio_game_test\\s1_gas_turbine_cc\\game_capture.png",
+  "capture": "debug_runs/studio_game_test/s1_gas_turbine_cc/game_capture.png",
   "findings": [
    {
     "status": "Reads",
@@ -145,7 +145,7 @@
   "secs": 36.4,
   "slots": 6,
   "folder": "debug_runs\\studio_game_test\\s1_aluminum_smelter1",
-  "capture": "C:\\dev\\github\\Rust_engine_template_01\\debug_runs\\studio_game_test\\s1_aluminum_smelter1\\game_capture.png",
+  "capture": "debug_runs/studio_game_test/s1_aluminum_smelter1/game_capture.png",
   "findings": [
    {
     "status": "Reads",
@@ -275,7 +275,7 @@
   "secs": 38.2,
   "slots": 6,
   "folder": "debug_runs\\studio_game_test\\s1_industrial_fuel_refinery",
-  "capture": "C:\\dev\\github\\Rust_engine_template_01\\debug_runs\\studio_game_test\\s1_industrial_fuel_refinery\\game_capture.png",
+  "capture": "debug_runs/studio_game_test/s1_industrial_fuel_refinery/game_capture.png",
   "findings": [
    {
     "status": "Reads",
@@ -405,7 +405,7 @@
   "secs": 42.3,
   "slots": 6,
   "folder": "debug_runs\\studio_game_test\\s1_industrial_steel_mill",
-  "capture": "C:\\dev\\github\\Rust_engine_template_01\\debug_runs\\studio_game_test\\s1_industrial_steel_mill\\game_capture.png",
+  "capture": "debug_runs/studio_game_test/s1_industrial_steel_mill/game_capture.png",
   "findings": [
    {
     "status": "Reads",

@@ -1,0 +1,235 @@
+{
+  "schema": "artist_bays_v1",
+  "bay_m": 4,
+  "storey_m": 3,
+  "tile_m": 16,
+  "origin": "local upper left, +x right, +y toward street, before site rotation",
+  "width": 8,
+  "depth": 8,
+  "cells": [
+    {
+      "x": 3,
+      "y": 5,
+      "floors": 4,
+      "column": 0,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        3,
+        1
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 3,
+      "y": 6,
+      "floors": 4,
+      "column": 1,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        3,
+        2
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 3,
+      "y": 7,
+      "floors": 2,
+      "column": 2,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        3,
+        3
+      ],
+      "zone": null,
+      "feature": "Door",
+      "prop_hint": null,
+      "entrance_face": 1,
+      "door_hint": "door_factory"
+    },
+    {
+      "x": 4,
+      "y": 5,
+      "floors": 2,
+      "column": 3,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        0,
+        1
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 4,
+      "y": 6,
+      "floors": 2,
+      "column": 4,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        0,
+        2
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
+      "x": 4,
+      "y": 7,
+      "floors": 2,
+      "column": 5,
+      "local_tile": [
+        1,
+        1
+      ],
+      "bay_in_tile": [
+        0,
+        3
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    }
+  ],
+  "inactive": [],
+  "entrance_review": {
+    "module": "door_factory",
+    "count": 1,
+    "span": 2,
+    "blocked": [],
+    "available": true,
+    "primary": null,
+    "street": [
+      [
+        3,
+        7
+      ]
+    ],
+    "job": "door_factory_production_run001",
+    "spans": [
+      {
+        "anchor": [
+          3,
+          7
+        ],
+        "cells": [
+          [
+            4,
+            7
+          ],
+          [
+            3,
+            7
+          ]
+        ]
+      }
+    ]
+  },
+  "power_review": {
+    "catalog_id": "industrial_machinery_works",
+    "load_mw": 8.75,
+    "transformer_share": 0.875,
+    "markers": [],
+    "warnings": [],
+    "generation_mw": 0.0
+  },
+  "lights": [],
+  "outlets": [],
+  "equipment": [
+    {
+      "instance_id": "eq001",
+      "piece_id": "press_line",
+      "x": 1,
+      "y": 4,
+      "turn": 0,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "eq002",
+      "piece_id": "assembly_cell",
+      "x": 5,
+      "y": 4,
+      "turn": 1,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "eq003",
+      "piece_id": "inspection_stand",
+      "x": 6,
+      "y": 7,
+      "turn": 1,
+      "variant": null,
+      "material": null
+    }
+  ],
+  "connectors": [],
+  "equipment_review": [],
+  "kit_summary": {
+    "recipe": {
+      "Catalog": "industrial_machinery_works"
+    },
+    "missing": [],
+    "present": [
+      "forming",
+      "assembly",
+      "inspection"
+    ],
+    "optional": []
+  },
+  "usage_tags": {},
+  "emission": {
+    "maps": {
+      "powered": "emission_powered.png",
+      "brownout": "emission_brownout.png",
+      "off": "emission_off.png"
+    },
+    "channels": [
+      "windows",
+      "roof lamps",
+      "entrances"
+    ],
+    "row": "4 * floor + face",
+    "faces": [
+      "east",
+      "south",
+      "west",
+      "north"
+    ],
+    "lamp_row": 16,
+    "column": "cells[].column",
+    "color_space": "linear"
+  }
+}
