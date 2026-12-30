@@ -278,7 +278,7 @@ impl PileKind {
             Self::Pallets
         } else if has(&["steel", "iron", "rebar", "pipe", "timber", "wood", "lumber", "beam", "rail"]) {
             Self::Beams
-        } else if has(&["fuel", "oil", "diesel", "petrol", "gas", "chemical"]) {
+        } else if has(&["fuel", "oil", "diesel", "petrol", "gasoline", "residue", "lng", "chemical"]) {
             Self::Drums
         } else {
             Self::Crates

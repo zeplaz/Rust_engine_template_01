@@ -1,13 +1,13 @@
-//! Backup generators of a plant: diesel, gas and solar units that carry what the grid does not.
+//! Backup generators of a plant: diesel, LNG and solar units that carry what the grid does not.
 //!
 //! Units come from the design's equipment (kit field `backup`) or from the catalog row
 //! (`backup_power`, built in). [`update_backup_power_system`] is the one writer of [`BackupPower`]
 //! and runs between the power flow and `update_facility_inputs_system`, which adds the share.
 //!
-//! - **Order:** solar first, then gas, then diesel, each only for the shortfall still open.
+//! - **Order:** solar first, then LNG, then diesel, each only for the shortfall still open.
 //! - **Diesel** burns the plant's own Diesel store. The tank is full when the unit is fitted and
 //!   the plant then asks logistics for more (a plant that makes Diesel burns its own).
-//! - **Gas** runs on piped gas. No gas network is simulated yet, so it never runs short.
+//! - **LNG** sets have no fuel stock yet (LNG-STOCK), so they never run short.
 //! - **Solar** follows daylight and gives nothing at night.
 //! - A damaged unit gives its remaining capacity; an isolated or broken one gives nothing.
 
@@ -30,19 +30,20 @@ const DIESEL_TAG: &str = "Diesel";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub enum BackupFuel {
     Solar,
-    Gas,
+    #[serde(rename = "LNG", alias = "Gas")]
+    Lng,
     Diesel,
 }
 
 impl BackupFuel {
     /// The order units pick up load.
-    pub const ORDER: [Self; 3] = [Self::Solar, Self::Gas, Self::Diesel];
+    pub const ORDER: [Self; 3] = [Self::Solar, Self::Lng, Self::Diesel];
 
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
             Self::Solar => "solar",
-            Self::Gas => "gas",
+            Self::Lng => "LNG",
             Self::Diesel => "diesel",
         }
     }
@@ -270,7 +271,7 @@ mod tests {
     }
 
     #[test]
-    fn solar_then_gas_then_diesel_cover_the_shortfall() {
+    fn solar_then_lng_then_diesel_cover_the_shortfall() {
         assert_eq!(carry(20.0, [5.0, 10.0, 10.0]), [5.0, 10.0, 5.0]);
         assert_eq!(carry(3.0, [5.0, 10.0, 10.0]), [3.0, 0.0, 0.0]);
         assert_eq!(carry(0.0, [5.0, 10.0, 10.0]), [0.0; 3]);
@@ -307,7 +308,7 @@ mod tests {
 
     #[test]
     fn a_broken_unit_gives_nothing() {
-        let units = vec![unit("g1", BackupFuel::Gas, 10.0), unit("g2", BackupFuel::Gas, 10.0)];
+        let units = vec![unit("g1", BackupFuel::Lng, 10.0), unit("g2", BackupFuel::Lng, 10.0)];
         let row = |id: &str| crate::construction::studio_equipment_state::StudioEquipmentInstance {
             instance_id: id.into(), piece_id: "backup_generator_gas".into(), x: 0, y: 0, turn: 0,
         };
@@ -344,6 +345,6 @@ mod tests {
         app.update();
         let fitted = app.world().get::<BackupPower>(plant).expect("placed units are fitted");
         let fuels: Vec<_> = fitted.units.iter().map(|u| u.rating.fuel).collect();
-        assert_eq!(fuels, [BackupFuel::Diesel, BackupFuel::Gas, BackupFuel::Solar]);
+        assert_eq!(fuels, [BackupFuel::Diesel, BackupFuel::Lng, BackupFuel::Solar]);
     }
 }

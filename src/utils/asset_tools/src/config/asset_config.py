@@ -207,6 +207,12 @@ RESOURCE_TYPES = [
 
     "Oil",
 
+    "Diesel",
+
+    "Gasoline",
+
+    "JetFuel",
+
     "Fuel",
 
 ]

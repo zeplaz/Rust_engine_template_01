@@ -42,6 +42,7 @@ impl CargoKind {
             "steel" => "Steel",
             "fuel" | "Fuel" => "Diesel",
             "machinery" => "Machinery",
+            "Gas" | "NaturalGas" => crate::economy::resource_flow::LNG_TAG,
             _ => return None,
         };
         Some(CargoKind::new(fixed))
@@ -63,7 +64,7 @@ impl CargoKind {
         let t = self.0.to_ascii_lowercase();
         if matches!(t.as_str(), "personnel" | "men" | "troops" | "crew" | "workers") {
             CargoClass::Personnel
-        } else if matches!(t.as_str(), "fuel" | "water" | "oil" | "diesel" | "gasoline" | "jetfuel") {
+        } else if matches!(t.as_str(), "fuel" | "water" | "oil" | "diesel" | "gasoline" | "jetfuel" | "residue" | "lng") {
             CargoClass::Liquid
         } else if matches!(t.as_str(), "ammo" | "munitions" | "shells" | "explosives")
             || t.starts_with("drone_airframe")

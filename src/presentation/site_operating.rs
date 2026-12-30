@@ -56,7 +56,7 @@ pub struct BackupRun {
 
 impl From<&BackupPower> for BackupRun {
     fn from(b: &BackupPower) -> Self {
-        Self { diesel: b.running(BackupFuel::Diesel), gas: b.running(BackupFuel::Gas) }
+        Self { diesel: b.running(BackupFuel::Diesel), gas: b.running(BackupFuel::Lng) }
     }
 }
 

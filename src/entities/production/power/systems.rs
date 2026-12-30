@@ -205,7 +205,7 @@ pub(crate) fn resolve_overload_shed_rank(
 }
 
 /// Thermal plants scale by fuel when a tank or a **stocked** haul buffer is present.
-/// Empty map-start inventories (catalog lists Coal/Gas, no haul yet) stay at full cover —
+/// Empty map-start inventories (catalog lists Coal/LNG, no haul yet) stay at full cover —
 /// PG-16 exit is "cut coal haul drops MW", which needs stock that then runs dry, not a cold empty.
 #[must_use]
 pub fn thermal_fuel_cover(
@@ -227,8 +227,9 @@ pub fn thermal_fuel_cover(
     };
     let tags: &[&str] = match plant_type {
         Coal => &["Coal"],
-        Oil => &["Oil", "Diesel"],
-        Gas => &["Gas", "NaturalGas", "Diesel"],
+        Oil => &["Residue", "Oil", "Diesel"],
+        // The older names stay readable. Diesel on site belongs to the backup sets, not the turbine.
+        Gas => &["LNG", "Gas", "NaturalGas"],
         Biomass => &["Wood", "Biomass"],
         _ => return 1.0,
     };
@@ -495,5 +496,25 @@ mod tests {
         assert_eq!(thermal_fuel_cover(PowerPlantType::Hydro, None, None), 1.0);
         // Empty haul buffer (map-start) is not dry — only a Fuel tank or a drained stock gates.
         assert_eq!(thermal_fuel_cover(PowerPlantType::Coal, None, None), 1.0);
+    }
+
+    #[test]
+    fn a_gas_plant_runs_on_lng_and_not_on_its_backup_diesel() {
+        use crate::economy::resource_flow::{ResourceFlowNode, ResourceRate};
+        use crate::entities::types::p_enumz::ResourceType;
+        let plant = |fuel: &str, stock: &str| ResourceFlowNode {
+            catalog_id: "gas_turbine_cc".into(),
+            inventory: std::collections::HashMap::from([(ResourceType::Diesel, 0.1)]),
+            buffer_by_tag: std::collections::HashMap::from([(stock.to_owned(), 0.5)]),
+            throughput_limit: 1.0,
+            production: vec![],
+            consumption: vec![ResourceRate { tag: fuel.into(), resource: None, rate_per_tick: 1.0 }],
+            output_buffer_cap: 100.0,
+        };
+        let cover = |fuel, stock| thermal_fuel_cover(PowerPlantType::Gas, None, Some(&plant(fuel, stock)));
+        let on_lng = cover("LNG", "LNG");
+        assert!(on_lng < 1.0, "half a tick of fuel is short");
+        assert_eq!(cover("Gas", "Gas"), on_lng, "older saves read the same");
+        assert_eq!(cover("LNG", "Gasoline"), 1.0, "gasoline and backup diesel are not turbine fuel");
     }
 }

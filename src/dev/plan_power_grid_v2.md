@@ -76,7 +76,7 @@ Survey of `entities/production/power/`, `construction/power_lines/`, `infrastruc
    - The legacy `ElectricalGrid` chain (`rebuild_electrical_grid_topology` → `recalculate_grid_totals_from_members` → `emit_grid_overload_signals`) still feeds `transformer_thermal_stress_system`, `GridOverloadEvent` (ember producer, overload UX) and `spatial_district`.
    - `update_power_output_system` derates plant output by `(1 - load_ratio * 0.5)`, so a plant gives less as it is asked for more. This looks inverted; it must be checked before anything leans on it.
 6. **Fuel does not limit megawatts.**
-   - Coal and gas rows consume Coal / Gas / Water, but `update_power_output_system` and dispatch never read `FacilityInputs`, so a plant with no coal still produces.
+   - Coal and gas rows consume Coal / LNG / Water, but `update_power_output_system` and dispatch never read `FacilityInputs`, so a plant with no coal still produces.
 7. **Night lights and ops ignore served share.**
    - `publish_power_night_districts_system` reads `UtilityConnection`, which means energised, not served.
    - A shed or rationed load still lights up.
