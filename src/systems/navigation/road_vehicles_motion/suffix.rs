@@ -4,7 +4,7 @@ use crate::economy::logistics::orders::{RoadTrip, Vehicle};
 use crate::economy::logistics::orders::suffix::{
     NoWay, SuffixAccessKey, SuffixClearance, SuffixFailure, SuffixKey, SuffixResult,
 };
-use crate::economy::logistics::routes::{RoadSpan, RoadSpanState};
+use crate::economy::logistics::routes::{RoadSpan, RoadSpanState, ON_ROAD_TILES};
 use std::collections::BTreeMap;
 
 pub(super) fn access_route(points: Vec<Vec2>, speed: f32, site: SiteId, entering: bool) -> TruckRoute {
@@ -198,7 +198,16 @@ fn nearest_way_off(planner: &TruckLegPlanner, origin: Vec2) -> Option<(Vec2, f32
 
 fn geometry_matches(a: Vec2, b: Vec2, span: &RoadSpan, clipped: bool) -> bool {
     let (start, end) = span_ends(span);
-    if !a.is_finite() || !b.is_finite() || b != end { return false; }
+    if !a.is_finite() || !b.is_finite() { return false; }
+    // A truck joins a road and stops on it anywhere along its length, driving the span's way.
+    if matches!(span, RoadSpan::Edge { .. }) {
+        let along = |p: Vec2| {
+            let t = (p - start).dot(end - start) / (end - start).length_squared().max(1e-6);
+            ((-1e-4..=1.0001).contains(&t) && p.distance(start.lerp(end, t)) <= ON_ROAD_TILES + 1e-3).then_some(t)
+        };
+        return matches!((along(a), along(b)), (Some(ta), Some(tb)) if ta <= tb);
+    }
+    if b != end { return false; }
     if a == start { return true; }
     // Only a previously accepted or freshly built first suffix stretch may be clipped.
     // Allow the numerical error of existing f32 interpolation (never reproject the pose).
@@ -271,6 +280,16 @@ fn build_candidate(
             caps_mps: vec![crate::infrastructure::road_tier_table().offroad_speed_mps()],
             provenance: vec![RoadSpan::Offroad { from: here, to: here }],
         });
+    }
+    // Told to stop on the very stretch it is driving: it stops there, or turns back to it.
+    if let (RoadSpan::Edge { id, from, to, profile, control_points }, None) = (occupied, ep.access[1]) {
+        if let RoadSpanState::Open(cap) = planner.roads.edge_span_state(occupied) {
+            let back = RoadSpan::Edge { id: *id, from: *to, to: *from, profile: profile.clone(), control_points: control_points.clone() };
+            let goal = ep.unload[1];
+            if let Some(span) = [occupied.clone(), back].into_iter().find(|span| geometry_matches(origin, goal, span, true)) {
+                return Ok(TruckRoute { points: vec![origin, goal], caps_mps: vec![cap], provenance: vec![span] });
+            }
+        }
     }
     // Prove where an authored connector is before judging whether it is open: a changed or
     // repeated path must not be reported to the player as a closed road.
@@ -510,6 +529,14 @@ mod tests {
     #[test]
     fn suffix_does_not_accept_overlapping_but_reversed_provenance() {
         let span = RoadSpan::Offroad { from: [0.5, 0.5], to: [5.5, 0.5] };
+        let on_road = RoadSpan::Edge {
+            id: crate::systems::transport::TransportEdgeId(1), from: [0.5, 0.5], to: [8.5, 0.5],
+            profile: "road".into(), control_points: Vec::new(),
+        };
+        let part = |a: f32, b: f32, z: f32| geometry_matches(Vec2::new(a, z), Vec2::new(b, z), &on_road, false);
+        assert!(part(2.5, 6.5, 0.5) && part(0.5, 8.5, 0.5), "joins and stops along it");
+        assert!(!part(6.5, 2.5, 0.5), "against its way");
+        assert!(!part(2.5, 9.5, 0.5) && !part(2.5, 6.5, 2.5), "past its end, beside it");
         assert!(geometry_matches(Vec2::new(2.5, 0.5), Vec2::new(5.5, 0.5), &span, true));
         assert!(!geometry_matches(Vec2::new(2.5, 0.5), Vec2::new(5.5, 0.5), &span, false));
         assert!(!geometry_matches(Vec2::new(5.5, 0.5), Vec2::new(0.5, 0.5), &span, true));
