@@ -380,6 +380,15 @@ pub(crate) fn slot_label(slot: &crate::economy::resource_flow::CanonicalSlot) ->
     }
 }
 
+/// Seconds as a player reads them: "40 s", "3 min".
+fn about_time(secs: f32) -> String {
+    if secs < 55.0 {
+        format!("{:.0} s", (secs / 10.0).ceil().max(1.0) * 10.0)
+    } else {
+        format!("{:.0} min", (secs / 60.0).round().max(1.0))
+    }
+}
+
 #[must_use]
 pub fn hazard_line_for_site(
     site_id: u64,
@@ -421,7 +430,7 @@ pub fn hazard_line_for_site(
         }
     }
     if let Some(book) = spills {
-        let mut spilled = 0.0f32;
+        let (mut spilled, mut out_in_secs) = (0.0f32, 0.0f32);
         let mut suppressed = false;
         let mut seen = std::collections::BTreeSet::new();
         for spill in book.spills.iter().filter(|spill| spill.site_id == site_id) {
@@ -430,13 +439,14 @@ pub fn hazard_line_for_site(
                 continue;
             }
             spilled += spill.remaining;
+            out_in_secs = out_in_secs.max(spill.burns_out_in_secs());
             suppressed |= spill.suppressed;
         }
         if spilled > 0.0 {
             if suppressed {
                 parts.push(format!("Spill {spilled:.1} suppressed"));
             } else {
-                parts.push(format!("Spill {spilled:.1} · suppress or isolate"));
+                parts.push(format!("Spill {spilled:.1} left, burns out in {}", about_time(out_in_secs)));
             }
         }
     }
@@ -454,14 +464,13 @@ pub fn publish_refinery_hazard_frame_system(
     orders: Option<Res<crate::economy::logistics::orders::LogisticsOrdersSnapshotRes>>,
     heat: Option<Res<crate::construction::studio_equipment_fire::EquipmentHeatBook>>,
     sites: Query<(
-        Entity,
         &ConstructionSite,
         Option<&StudioEquipmentState>,
         Option<&crate::economy::logistics::orders::LogisticsOrderSiteId>,
     )>,
 ) {
     frame.by_site.clear();
-    for (entity, site, equipment, logistics) in &sites {
+    for (site, equipment, logistics) in &sites {
         let cause = equipment.and_then(|state| {
             state.instances().find_map(|(id, _)| state.containment_breached(id).then_some("containment"))
         });
@@ -474,7 +483,7 @@ pub fn publish_refinery_hazard_frame_system(
                 .count() as u32,
             _ => 0,
         };
-        let hot = heat.as_deref().and_then(|book| crate::construction::studio_equipment_fire::hot_units_line(book, entity));
+        let hot = heat.as_deref().and_then(|book| crate::construction::studio_equipment_fire::hot_units_line(book, site.site_id));
         let hazard = hazard_line_for_site(
             site.site_id,
             cause,
@@ -1003,6 +1012,8 @@ mod tests {
                 age_secs: 0.0,
                 fire_secs: 0.0,
                 place_m: Vec2::ZERO,
+                escape: Default::default(),
+                wind_mps: Vec2::ZERO,
                 },
                 crate::systems::fire::contents_spill::ContentsSpill {
                     incident: crate::economy::resource_flow::IncidentId { owner: 7, instance_generation: 1, sequence: 1 },
@@ -1018,6 +1029,8 @@ mod tests {
                 age_secs: 0.0,
                 fire_secs: 0.0,
                 place_m: Vec2::ZERO,
+                escape: Default::default(),
+                wind_mps: Vec2::ZERO,
                 },
             ],
             consumed_ids: Default::default(),
@@ -1025,6 +1038,11 @@ mod tests {
         let spill_line = hazard_line_for_site(7, Some("containment"), None, Some(&spills), 0).unwrap();
         assert!(spill_line.contains("Spill 18.0 suppressed"), "{spill_line}");
         assert_eq!(spill_line.matches("Spill").count(), 1);
+        let mut burning = spills.clone();
+        burning.spills.iter_mut().for_each(|s| s.suppressed = false);
+        let line = hazard_line_for_site(7, None, None, Some(&burning), 0).unwrap();
+        assert!(line.starts_with("Spill 18.0 left, burns out in ") && line.ends_with("min"), "{line}");
+        assert_eq!((about_time(3.0), about_time(41.0), about_time(200.0)), ("10 s".into(), "50 s".into(), "3 min".into()));
         assert!(spill_line.len() < 80, "150% text stays one short line: {spill_line}");
     }
 

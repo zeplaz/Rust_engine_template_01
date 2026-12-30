@@ -1566,6 +1566,7 @@ mod app {
                 slot: CanonicalSlot::Tag("Cement".into()),
                 tile: IVec2::ZERO,
                 place_m: Vec2::ZERO,
+                escape: Default::default(),
                 request: ReleaseRequest {
                     incident: IncidentId { owner: site_id, instance_generation: 1, sequence },
                     compartment: CompartmentId(compartment.into()),

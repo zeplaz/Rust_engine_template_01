@@ -6,12 +6,13 @@
 //! health, through [`StudioEquipmentRequestQueue`] like any other damage. A tank whose shell gives
 //! way tears open, and its contents spill by the same path as after a hit.
 //!
-//! [`warm_equipment_system`] is the sole writer of [`EquipmentHeatBook`]. Temperatures are not
-//! saved: a loaded game starts with cool steel.
+//! [`warm_equipment_system`] is the sole writer of [`EquipmentHeatBook`]. The fire overlay saves the
+//! book, so a loaded game goes on with steel as hot as it was.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
 
 use super::building_definitions::BuildingDefinitionRegistry;
 use super::studio_equipment_blast::site_unit_rects;
@@ -47,7 +48,7 @@ const STEEL_WEAK_C: f32 = 450.0;
 /// Health permille lost per second at [`STEEL_WEAK_C`] doubled.
 const WEAR_PER_SEC: f32 = 40.0;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HotUnit {
     pub piece_id: String,
     /// Middle and half size on the ground (m).
@@ -60,10 +61,10 @@ pub struct HotUnit {
     pub weak_from_c: f32,
 }
 
-/// Units warmer than their surroundings.
-#[derive(Resource, Default, Debug)]
+/// Units warmer than their surroundings, by site id and instance.
+#[derive(Resource, Default, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EquipmentHeatBook {
-    pub units: BTreeMap<(Entity, String), HotUnit>,
+    pub units: BTreeMap<(u64, String), HotUnit>,
 }
 
 /// How much of full flames a rectangle takes, 0..1: all of it where it stands in burning liquid,
@@ -130,7 +131,7 @@ pub fn warm_equipment_system(
     spills: Option<Res<ContentsSpillBook>>,
     contents: Option<Res<PlantContentsBook>>,
     sites: Query<
-        (Entity, &ConstructionSite, &PlannedSite, Option<&crate::construction::SiteEquipmentAdditions>),
+        (&ConstructionSite, &PlannedSite, Option<&crate::construction::SiteEquipmentAdditions>),
         With<StudioEquipmentState>,
     >,
     mut book: ResMut<EquipmentHeatBook>,
@@ -143,11 +144,13 @@ pub fn warm_equipment_system(
     let index = build_heat_index(chunks.iter());
     let spills = spills.as_deref().map_or(&[][..], |b| b.spills.as_slice());
     let mut next = BTreeMap::new();
-    for (entity, site, planned, added) in &sites {
+    let mut standing = BTreeSet::new();
+    for (site, planned, added) in &sites {
+        standing.insert(site.site_id);
         for (id, piece_id, lo, hi) in site_unit_rects(planned, &registry, registry.equipment_specs(), added) {
             let centre = (lo + hi) * 0.5;
             let ground = sample_heat_at_tile(&index, xz_to_world_tile(centre)).0;
-            let key = (entity, id);
+            let key = (site.site_id, id);
             let before = book.units.get(&key).map_or(AMBIENT_C, |u| u.temp_c);
             if ground < 0.05 && before <= AMBIENT_C + 1.0 {
                 continue;
@@ -168,12 +171,19 @@ pub fn warm_equipment_system(
             );
         }
     }
+    // A load brings the temperatures back before the sites. What stays gone cools off the book.
+    for (key, unit) in book.units.iter().filter(|((site, _), _)| !standing.contains(site)) {
+        let temp_c = warmed(unit.temp_c, 0.0, 0.0, dt);
+        if temp_c > AMBIENT_C + 1.0 {
+            next.insert(key.clone(), HotUnit { temp_c, exposure: 0.0, ..unit.clone() });
+        }
+    }
     book.units = next;
 }
 
 /// What a player should know: units hot enough to fail, hottest first.
 #[must_use]
-pub fn hot_units_line(book: &EquipmentHeatBook, site: Entity) -> Option<String> {
+pub fn hot_units_line(book: &EquipmentHeatBook, site: u64) -> Option<String> {
     let mut hot: Vec<(&str, &HotUnit)> = book
         .units
         .iter()
@@ -213,7 +223,7 @@ fn rupture(unit: &HotUnit, seed: u32) -> EquipmentHitMark {
         y_m: side * (0.1 + 0.8 * hash01(seed, 2)),
         radius_m: side * (0.3 + 0.3 * hash01(seed, 3)),
         strength: 1000,
-        blast: u64::from(seed),
+        blast: EquipmentHitMark::HEAT_TEAR | u64::from(seed),
         component: ComponentRole::Body.name().to_owned(),
     }
 }
@@ -223,12 +233,16 @@ pub fn enqueue_equipment_fire_damage_system(
     steps: FixedSimSteps,
     book: Res<EquipmentHeatBook>,
     table: Option<Res<EquipmentComponentsTable>>,
-    sites: Query<&StudioEquipmentState>,
+    sites: Query<(Entity, &ConstructionSite, &StudioEquipmentState)>,
     mut queue: ResMut<StudioEquipmentRequestQueue>,
 ) {
     let Some((step, dt)) = steps.whole_steps() else { return };
+    if book.units.is_empty() {
+        return;
+    }
+    let by_id: BTreeMap<u64, _> = sites.iter().map(|(entity, site, state)| (site.site_id, (entity, state))).collect();
     for ((site, id), unit) in &book.units {
-        let Ok(state) = sites.get(*site) else { continue };
+        let Some(&(entity, state)) = by_id.get(site) else { continue };
         let Some(health) = state.health(id).filter(|h| *h > 0) else { continue };
         let seed = id.bytes().fold(unit.centre_m.x.to_bits(), |h, b| h.wrapping_mul(16_777_619) ^ u32::from(b));
         // Every unit has its own strength, and the wind-blown flames lick it unevenly.
@@ -239,7 +253,7 @@ pub fn enqueue_equipment_fire_damage_system(
             continue;
         }
         let rules = table.as_deref().and_then(|t| t.piece(&unit.piece_id));
-        let mut requests = requests_for(*site, id, amount, rules);
+        let mut requests = requests_for(entity, id, amount, rules);
         let shell = state.component_health(id, ComponentRole::Body.name()).unwrap_or(health);
         let lost_below = table.as_deref().map_or(250, |t| t.lost_below);
         if shell >= lost_below && shell.saturating_sub(amount) < lost_below {
@@ -289,8 +303,7 @@ mod tests {
 
     #[test]
     fn the_hottest_unit_is_named_before_it_fails() {
-        let mut world = World::new();
-        let (site, other) = (world.spawn_empty().id(), world.spawn_empty().id());
+        let (site, other) = (1, 2);
         let unit = |temp_c| HotUnit {
             piece_id: "p".into(), centre_m: Vec2::ZERO, half_m: Vec2::ONE, temp_c, exposure: 0.5, weak_from_c: STEEL_WEAK_C,
         };
@@ -308,6 +321,27 @@ mod tests {
         let hot = warmed(700.0, 0.0, 0.0, 30.0);
         assert!(hot < 700.0 && hot > 300.0);
         assert!(warmed(700.0, 0.0, 0.0, 1000.0) < AMBIENT_C + 1.0);
+    }
+
+    #[test]
+    fn a_loaded_unit_stays_hot_until_its_site_stands_and_a_lost_site_cools_away() {
+        let mut app = App::new();
+        app.init_resource::<BuildingDefinitionRegistry>()
+            .init_resource::<EquipmentHeatBook>()
+            .insert_resource(SimStepClock { due: 1, steps: 1, ..default() })
+            .add_systems(Update, warm_equipment_system);
+        let unit = HotUnit {
+            piece_id: "p".into(), centre_m: Vec2::ZERO, half_m: Vec2::ONE, temp_c: 600.0, exposure: 1.0, weak_from_c: STEEL_WEAK_C,
+        };
+        app.world_mut().resource_mut::<EquipmentHeatBook>().units.insert((9, "tank".into()), unit);
+        app.update();
+        let kept = app.world().resource::<EquipmentHeatBook>().units[&(9, "tank".to_owned())].temp_c;
+        assert!((580.0..600.0).contains(&kept), "{kept}");
+        for _ in 0..600 {
+            app.world_mut().resource_mut::<SimStepClock>().steps += 1;
+            app.update();
+        }
+        assert!(app.world().resource::<EquipmentHeatBook>().units.is_empty());
     }
 
     #[test]
@@ -334,13 +368,20 @@ mod tests {
             .init_resource::<EquipmentHeatBook>()
             .insert_resource(SimStepClock { due: 1, steps: 1, ..default() })
             .add_systems(Update, (enqueue_equipment_fire_damage_system, apply_studio_equipment_requests_system).chain());
-        let site = app.world_mut().spawn(StudioEquipmentState::new(&[row("a"), row("b")])).id();
+        let built = ConstructionSite {
+            site_id: 9,
+            owner: Entity::PLACEHOLDER,
+            archetype: crate::strategic::SiteArchetype::Factory,
+            phase: crate::strategic::SiteConstructionPhase::Operational,
+            operational_readiness: 1.0,
+        };
+        let site = app.world_mut().spawn((built, StudioEquipmentState::new(&[row("a"), row("b")]))).id();
         for id in ["a", "b"] {
             let unit = HotUnit {
                 piece_id: "p".into(), centre_m: Vec2::ZERO, half_m: Vec2::splat(6.0),
                 temp_c: 800.0, exposure: 1.0, weak_from_c: STEEL_WEAK_C,
             };
-            app.world_mut().resource_mut::<EquipmentHeatBook>().units.insert((site, id.into()), unit);
+            app.world_mut().resource_mut::<EquipmentHeatBook>().units.insert((9, id.into()), unit);
         }
         let step = |app: &mut App, n: u32| {
             for _ in 0..n {
@@ -355,6 +396,7 @@ mod tests {
         let state = app.world().get::<StudioEquipmentState>(site).unwrap();
         for id in ["a", "b"] {
             assert_eq!((state.health(id), state.marks(id).len()), (Some(0), 1));
+            assert!(state.marks(id)[0].torn_by_heat());
         }
         assert_ne!(state.marks("a")[0].x_m, state.marks("b")[0].x_m);
     }

@@ -20,20 +20,25 @@ use crate::systems::fire::{SiteFireStage, SiteFireState};
 pub const SITE_FIRE_MAX_CELLS: usize = 12;
 /// Ember slots per emitting cell: a building burns with a few sparks, not a forest's worth.
 const SITE_EMBER_SLOTS_MAX: usize = 2;
+/// Mean site heat below which a damaged building only smoulders, and below which it is out.
+const FLAME_FROM_HEAT: f32 = 0.07;
+const SMOKE_FROM_HEAT: f32 = 0.015;
 
 /// Emitter template for a site's fire state (`xy` is filled per cell). `None` while clear.
 ///
 /// * `Threatened` (exposed): thin smoke only.
 /// * `Disrupted` and worse (burning): flames; embers once `Deteriorating`.
 /// * Suppressed by rain: smoke only, no open flame.
+/// * Damaged but cold: nothing. The stage keeps the damage; only heat makes fire.
 #[must_use]
 pub fn site_fire_emitter(state: &SiteFireState, wind_mps: Vec2) -> Option<FireEmitter> {
     let wash = state.stage.burn_wash01();
-    if state.stage == SiteFireStage::Clear {
+    if state.stage == SiteFireStage::Clear || state.heat_mean < SMOKE_FROM_HEAT {
         return None;
     }
-    let burning = !matches!(state.stage, SiteFireStage::Threatened) && !state.suppression;
-    let heat = state.heat_mean.max(wash * 0.8).clamp(0.0, 1.0);
+    let burning = !matches!(state.stage, SiteFireStage::Threatened) && !state.suppression && state.heat_mean >= FLAME_FROM_HEAT;
+    let heat = state.heat_mean.max(if burning { wash * 0.8 } else { 0.0 }).clamp(0.0, 1.0);
+    let smoulder = (state.heat_mean / FLAME_FROM_HEAT).min(1.0);
     let embers = burning
         && matches!(
             state.stage,
@@ -48,7 +53,7 @@ pub fn site_fire_emitter(state: &SiteFireState, wind_mps: Vec2) -> Option<FireEm
         xy: Vec2::ZERO,
         heat,
         ember_rate: if embers { heat } else { 0.0 },
-        smoke: (0.25 + 0.75 * wash).clamp(0.0, 1.0),
+        smoke: ((0.25 + 0.75 * wash) * smoulder).clamp(0.0, 1.0),
         flame_amp: if burning { 1.0 } else { 0.0 },
         ember_amp: if embers { 1.0 } else { 0.0 },
         smoke_amp: 1.0,
@@ -142,6 +147,14 @@ mod tests {
         assert!(burning.smoke > exposed.smoke);
         let rained = site_fire_emitter(&state(SiteFireStage::Deteriorating, 0.6, true), Vec2::ZERO).unwrap();
         assert_eq!(rained.flame_amp, 0.0, "rain-suppressed site shows no open flame");
+    }
+
+    #[test]
+    fn a_burnt_building_goes_out_when_it_is_cold() {
+        let left = site_fire_emitter(&state(SiteFireStage::Disrupted, 0.03, false), Vec2::ZERO).unwrap();
+        assert_eq!(left.flame_amp, 0.0);
+        assert!(left.smoke > 0.0);
+        assert!(site_fire_emitter(&state(SiteFireStage::Disrupted, 0.0, false), Vec2::ZERO).is_none());
     }
 
     fn run(stage: SiteFireStage, tiles: Vec<IVec2>, t: f32) -> WorldFireParticleFrame {

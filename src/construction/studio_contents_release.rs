@@ -4,16 +4,31 @@ use bevy::prelude::*;
 
 use super::building_definitions::BuildingDefinitionRegistry;
 use super::site_addition::{site_instances, SiteEquipmentAdditions};
-use super::studio_equipment_blast::site_unit_rects;
-use super::studio_equipment_state::StudioEquipmentState;
+use super::studio_equipment_blast::{mark_place_m, site_unit_rects};
+use super::studio_equipment_parts::ComponentRole;
+use super::studio_equipment_state::{EquipmentHitMark, StudioEquipmentState};
 use crate::economy::activation::BuildingDefinitionRef;
 use crate::economy::resource_flow::{
-    CompartmentId, ContentsReleaseQueue, ContentsReleaseRequest, IncidentId,
+    CompartmentId, ContentsReleaseQueue, ContentsReleaseRequest, Escape, EscapeCause, IncidentId,
     PlantContentsBook, ReleaseRequest,
 };
 use crate::strategic::{ConstructionSite, PlannedSite, SiteFootprint};
 use crate::systems::fire::contents_spill::spill_tile_for_site;
 use crate::systems::fire::entity_exposure::{tile_center_world_m, xz_to_world_tile};
+
+/// How the contents of a tank with its middle at `centre` leave through the mark that broke it.
+/// A hit throws them to its far side; a tear made by heat lets them out on its own side.
+fn escape_through(mark: &EquipmentHitMark, at: Vec2, centre: Vec2, amount: f32) -> Escape {
+    let from_mark = centre - at;
+    // Struck dead centre: thrown to all sides.
+    let away = if from_mark.length() < 0.5 { Vec2::ZERO } else { from_mark.normalize_or_zero() };
+    let full = amount / (amount + 50.0);
+    if mark.torn_by_heat() {
+        return Escape { cause: EscapeCause::Split, toward: -away, force: full };
+    }
+    let hit = f32::from(mark.strength.min(1000)) / 1000.0;
+    Escape { cause: EscapeCause::Struck, toward: away, force: hit * (0.5 + 0.5 * full) }
+}
 
 /// After equipment condition is applied, a breached tank asks the stock owner to release.
 pub fn enqueue_studio_contents_release_system(
@@ -96,11 +111,20 @@ pub fn enqueue_studio_contents_release_system(
                 spill_tile_for_site(footprint.map(|f| f.tiles.as_slice()).unwrap_or(&[]), None)
             });
             let place_m = centre.map_or(Vec2::ZERO, |at| at - tile_center_world_m(tile));
+            let marks = equipment.marks(&instance.instance_id);
+            let broke_it = marks.iter().rev().find(|m| m.component == ComponentRole::Body.name()).or(marks.last());
+            let escape = match (planned, broke_it, centre) {
+                (Some(planned), Some(mark), Some(centre)) => {
+                    escape_through(mark, mark_place_m(planned, instance.x, instance.y, mark), centre, available)
+                }
+                _ => Escape::default(),
+            };
             queue.push(ContentsReleaseRequest {
                 site_id: site.site_id,
                 slot,
                 tile,
                 place_m,
+                escape,
                 request: ReleaseRequest {
                     incident: IncidentId {
                         owner: site.site_id,
@@ -256,6 +280,37 @@ mod tests {
         assert!(tiles.iter().any(|tile| *tile != tiles[0]), "posed tanks do not all spill on one tile: {tiles:?}");
         let _ = PlacementState::Known;
         let _ = SiteArchetype::Factory;
+    }
+
+    #[test]
+    fn a_hit_throws_the_contents_away_and_a_hot_tear_lets_them_out_on_its_side() {
+        use crate::construction::studio_equipment_blast::hit_mark_on_piece;
+        for turns in 0..4 {
+            for mirror in [false, true] {
+                for heat in [false, true] {
+                    let mut app = app_with(book_with(5, 40.0));
+                    let site = spawn_site(&mut app, 800, false, turns, mirror);
+                    let planned = app.world().get::<PlannedSite>(site).unwrap().clone();
+                    let registry = app.world().resource::<BuildingDefinitionRegistry>();
+                    let (_, _, lo, hi) = site_unit_rects(&planned, registry, registry.equipment_specs(), None)
+                        .into_iter()
+                        .find(|(id, ..)| id == "tank")
+                        .unwrap();
+                    let origin = Vec2::new(2.0, 3.0) * crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+                    // On the unit's western side.
+                    let at = Vec2::new(lo.x, (lo.y + hi.y) * 0.5);
+                    let blast = if heat { EquipmentHitMark::HEAT_TEAR } else { 3 };
+                    let mut mark = hit_mark_on_piece(at, 5.0, 900, blast, origin, Vec2::splat(32.0), turns, mirror, 1.0, 1.0, lo, hi);
+                    mark.component = "Body".into();
+                    app.world_mut().get_mut::<StudioEquipmentState>(site).unwrap().record_mark("tank", mark);
+                    app.world_mut().run_system_once(enqueue_studio_contents_release_system).unwrap();
+                    let escape = app.world().resource::<ContentsReleaseQueue>().pending[0].escape;
+                    let (cause, x) = if heat { (EscapeCause::Split, -1.0) } else { (EscapeCause::Struck, 1.0) };
+                    assert_eq!(escape.cause, cause);
+                    assert!(escape.toward.distance(Vec2::X * x) < 0.05, "{turns} {mirror} {heat}: {}", escape.toward);
+                }
+            }
+        }
     }
 
     #[test]

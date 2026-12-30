@@ -14,7 +14,8 @@ use super::plugin::{LogisticsOrderSimRes, LogisticsSiteRegistry};
 use super::truck_parts::TruckPart;
 use super::vehicle_cargo_release::{publish_vehicle_cargo_releases, snapshot_loaded_vehicles};
 use super::vehicle_fire::travel_xz;
-use crate::economy::resource_flow::AcceptedReleaseInbox;
+use crate::economy::resource_flow::{AcceptedReleaseInbox, Escape, EscapeCause};
+use crate::systems::fire::entity_exposure::tile_center_world_m;
 use crate::construction::{blast_radius_falloff, BlastCraterBook};
 
 /// Effective blast damage (after falloff) that destroys a loaded or empty truck (a building needs 50).
@@ -85,7 +86,16 @@ pub fn apply_order_sim_vehicle_blast_system(
         if !victims.is_empty() {
             let loaded = snapshot_loaded_vehicles(&sim, &registry);
             sim.sim.apply_vehicle_blast_losses(&victims);
+            let before = inbox.pending.len();
             publish_vehicle_cargo_releases(&mut sim, &registry, &mut inbox, &loaded);
+            for event in &mut inbox.pending[before..] {
+                let from_hit = tile_center_world_m(event.tile) + event.place_m - centre_m;
+                event.escape = Escape {
+                    cause: EscapeCause::Struck,
+                    toward: from_hit.normalize_or_zero(),
+                    force: (damage * blast_radius_falloff(from_hit.length(), radius_m) / 100.0).clamp(0.2, 1.0),
+                };
+            }
         }
         let hits = blast_part_hits(&positions, seq, centre_m, radius_m, damage);
         if !hits.is_empty() {

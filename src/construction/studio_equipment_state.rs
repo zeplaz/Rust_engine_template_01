@@ -72,6 +72,16 @@ pub struct EquipmentHitMark {
 
 impl Eq for EquipmentHitMark {}
 
+impl EquipmentHitMark {
+    /// Set in [`Self::blast`] of a tear made by heat. Blast sequences never reach it.
+    pub const HEAT_TEAR: u64 = 1 << 32;
+
+    #[must_use]
+    pub const fn torn_by_heat(&self) -> bool {
+        self.blast & Self::HEAT_TEAR != 0
+    }
+}
+
 /// Condition in permille. Identical pieces on the same site have independent condition.
 #[derive(Component, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StudioEquipmentState {

@@ -20,7 +20,7 @@ use super::cell_spread::rain_mm_h_blocks_neighbor_spread;
 use super::ember_physics::hash01;
 use super::entity_exposure::{tile_center_world_m, xz_to_world_tile};
 use super::types::ChunkFireOverlay;
-use crate::economy::resource_flow::{slot_feeds_fire, AcceptedReleaseInbox, CanonicalSlot, IncidentId};
+use crate::economy::resource_flow::{slot_feeds_fire, AcceptedReleaseInbox, CanonicalSlot, Escape, EscapeCause, IncidentId};
 use crate::entities::types::p_enumz::ResourceType;
 use crate::systems::sim_control::FixedSimSteps;
 use crate::systems::weather::ChunkWeather;
@@ -38,14 +38,21 @@ const HOT_GROUND_WARMS: f32 = 4.0;
 const SPILL_IGNITION_HEAT: f32 = 0.8;
 const SPILL_NEIGHBOUR_HEAT: f32 = 0.25;
 const SPILL_FUEL: f32 = 1.0;
+const SPLASH_FUEL: f32 = 0.15;
 /// Heat reaches this far past the edge of a burning patch, in metres.
 const SPILL_HEAT_REACH_M: f32 = 12.0;
 /// The liquid level holds the pool's width until this share is left; then the pool shrinks.
 const SHRINK_BELOW_SHARE: f32 = 0.3;
+/// Less than this share is a film that burns off at once.
+const BURNT_OUT_SHARE: f32 = 0.01;
 /// Even a first lick of fire burns this share of the full rate, so every fire ends.
 const MIN_LIT_SHARE: f32 = 0.06;
 const RUNNEL_PATCHES: u32 = 6;
-const SPLASH_PATCHES: u32 = 5;
+/// Pieces of the jet that shoots from a torn shell.
+const JET_PATCHES: u32 = 4;
+const THROWN_PATCHES_MAX: f32 = 11.0;
+/// How far wind carries thrown liquid while it is in the air, in metres per m/s.
+const WIND_CARRIES: f32 = 0.7;
 
 /// How a spilled material lies and burns.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,6 +167,11 @@ pub struct ContentsSpill {
     /// Where in the tile the liquid escaped, in metres from the tile's centre.
     #[serde(default)]
     pub place_m: Vec2,
+    #[serde(default)]
+    pub escape: Escape,
+    /// Wind when the liquid escaped.
+    #[serde(default)]
+    pub wind_mps: Vec2,
 }
 
 /// One round piece of a spill, in metres from the centre of the spill's tile.
@@ -191,16 +203,23 @@ impl ContentsSpill {
             age_secs: 0.0,
             fire_secs: 0.0,
             place_m: Vec2::ZERO,
+            escape: Escape::default(),
+            wind_mps: Vec2::ZERO,
         }
     }
 
+    /// Fixed for one spill, and different for another hit on the same tank.
     #[must_use]
     pub fn seed(&self) -> u32 {
+        let bits = |v: Vec2| v.x.to_bits().rotate_left(7) ^ v.y.to_bits();
         (self.incident.owner as u32).wrapping_mul(73_856_093)
             ^ (self.incident.sequence as u32).wrapping_mul(19_349_663)
             ^ self.incident.instance_generation
             ^ (self.tile.x as u32).wrapping_mul(83_492_791)
             ^ (self.tile.y as u32).wrapping_mul(2_971_215_073)
+            ^ bits(self.escape.toward)
+            ^ bits(self.wind_mps).rotate_left(3)
+            ^ self.escape.force.to_bits().rotate_left(13)
     }
 
     /// Seconds until the liquid is warm enough to catch, on ground with this `heat` (0..1).
@@ -225,7 +244,53 @@ impl ContentsSpill {
     /// Liquid is still arriving somewhere.
     #[must_use]
     pub fn still_spreading(&self) -> bool {
-        self.age_secs < self.fuel.law().spread_secs * 2.6
+        self.age_secs < self.spread_secs() * 2.6
+    }
+
+    /// A tank smashed open empties at once; one that split pours, longer with little left in it.
+    fn spread_secs(&self) -> f32 {
+        let pace = match self.escape.cause {
+            EscapeCause::Struck => 1.25 - 0.5 * self.escape.force,
+            EscapeCause::Split => 2.2 - 0.9 * self.escape.force,
+        };
+        self.fuel.law().spread_secs * pace
+    }
+
+    /// Reach of the jet from a split shell, in metres.
+    #[must_use]
+    pub fn jet_m(&self) -> f32 {
+        self.pool_radius_m() * (0.9 + 1.5 * self.escape.force)
+    }
+
+    /// Middle of the main pool, from where the liquid escaped.
+    fn main_offset_m(&self) -> Vec2 {
+        let share = match self.escape.cause {
+            EscapeCause::Struck => 0.3 * self.escape.force,
+            EscapeCause::Split => 0.35 + 0.35 * self.escape.force,
+        };
+        self.escape.toward * self.pool_radius_m() * share
+    }
+
+    /// Seconds until nothing is left, if no rain falls. Rain puts it off.
+    #[must_use]
+    pub fn burns_out_in_secs(&self) -> f32 {
+        let step = self.fuel.law().burn_secs / 40.0;
+        let mut ahead = self.clone();
+        let mut secs = (-ahead.fire_secs).max(0.0);
+        (ahead.age_secs, ahead.fire_secs) = (ahead.age_secs + secs, ahead.fire_secs.max(0.0));
+        let done = ahead.released() * BURNT_OUT_SHARE;
+        for _ in 0..400 {
+            if ahead.remaining <= done {
+                break;
+            }
+            let burned = ahead.remaining.min(ahead.burn_per_sec() * step);
+            ahead.remaining -= burned;
+            ahead.consumed += burned;
+            ahead.age_secs += step;
+            ahead.fire_secs += step;
+            secs += step;
+        }
+        secs
     }
 
     #[must_use]
@@ -248,7 +313,7 @@ impl ContentsSpill {
     /// Where the fire starts: the uphill edge, so it chases the liquid downhill.
     #[must_use]
     pub fn ignition_m(&self) -> Vec2 {
-        self.place_m - self.flow_dir() * self.pool_radius_m() * 0.8
+        self.place_m + self.main_offset_m() - self.flow_dir() * self.pool_radius_m() * 0.8
     }
 
     /// How far the fire has run from [`Self::ignition_m`].
@@ -285,35 +350,75 @@ impl ContentsSpill {
     fn settled_patches(&self) -> Vec<(Vec2, f32, f32, bool)> {
         let law = self.fuel.law();
         let (r, seed, flow) = (self.pool_radius_m(), self.seed(), self.flow_dir());
-        let mut out = vec![(Vec2::ZERO, r, 0.0, false)];
+        let main = self.main_offset_m();
+        let mut out = vec![(main, r, 0.0, false)];
         if law.runnel > 0.0 {
             for i in 1..=RUNNEL_PATCHES {
                 let along = i as f32 / RUNNEL_PATCHES as f32;
                 let bend = (hash01(seed, 20 + i) - 0.5) * 0.45 * r;
                 let reach = law.runnel * (0.7 + 0.6 * hash01(seed, 4));
-                let offset = flow * r * (0.8 + reach * along) + flow.perp() * bend;
-                out.push((offset, r * (0.42 - 0.2 * along), law.spread_secs * (0.3 + 1.2 * along), false));
+                let offset = main + flow * r * (0.8 + reach * along) + flow.perp() * bend;
+                out.push((offset, r * (0.42 - 0.2 * along), self.spread_secs() * (0.3 + 1.2 * along), false));
             }
-            let thrown = 2 + (hash01(seed, 5) * (SPLASH_PATCHES - 1) as f32) as u32;
-            for i in 0..thrown {
-                let turn = (i as f32 + hash01(seed, 40 + i)) / thrown as f32;
-                let offset = Vec2::from_angle(turn * std::f32::consts::TAU) * r * (1.25 + 0.7 * hash01(seed, 50 + i));
-                out.push((offset, r * (0.1 + 0.12 * hash01(seed, 60 + i)), 0.0, true));
+            match self.escape.cause {
+                EscapeCause::Struck => self.throw_out(r, seed, &mut out),
+                EscapeCause::Split => self.pour_out(r, seed, &mut out),
             }
         }
         out
     }
 
+    /// A hit: ragged lobes and drops thrown to its far side, farther the harder it struck. Wind
+    /// carries the small ones.
+    fn throw_out(&self, r: f32, seed: u32, out: &mut Vec<(Vec2, f32, f32, bool)>) {
+        let force = self.escape.force;
+        let way = |k: u32, all_round: bool| {
+            let turn = hash01(seed, k);
+            if all_round || self.escape.toward == Vec2::ZERO {
+                return Vec2::from_angle(turn * std::f32::consts::TAU);
+            }
+            Vec2::from_angle((turn - 0.5) * (3.2 - 1.4 * force)).rotate(self.escape.toward)
+        };
+        for i in 0..2 + (hash01(seed, 5) * 3.0) as u32 {
+            let offset = self.main_offset_m() + way(40 + i, false) * r * (0.6 + 0.4 * hash01(seed, 45 + i));
+            out.push((offset, r * (0.28 + 0.3 * hash01(seed, 50 + i)), self.spread_secs() * 0.1, false));
+        }
+        let thrown = 2 + (THROWN_PATCHES_MAX * force * (0.6 + 0.4 * hash01(seed, 6))) as u32;
+        for i in 0..thrown {
+            let small = hash01(seed, 80 + i);
+            // Some of it always falls back the other way.
+            let reach = r * (1.15 + (0.4 + 1.6 * force) * hash01(seed, 70 + i));
+            let drift = self.wind_mps * WIND_CARRIES * (0.5 + small);
+            out.push((way(60 + i, i % 4 == 3) * reach + drift, r * (0.17 - 0.12 * small), 0.0, true));
+        }
+    }
+
+    /// A split shell: one jet through the tear that the pool then follows, and a few drips.
+    fn pour_out(&self, r: f32, seed: u32, out: &mut Vec<(Vec2, f32, f32, bool)>) {
+        let toward = self.escape.toward.try_normalize().unwrap_or_else(|| self.flow_dir());
+        let bend = hash01(seed, 41) - 0.5;
+        for i in 1..=JET_PATCHES {
+            let along = i as f32 / JET_PATCHES as f32;
+            let offset = toward * self.jet_m() * along + toward.perp() * r * 0.7 * bend * along * along;
+            let wide = r * (0.36 - 0.17 * along) * (0.8 + 0.4 * hash01(seed, 50 + i));
+            out.push((offset, wide, self.spread_secs() * 0.1 * i as f32, false));
+        }
+        for i in 0..(hash01(seed, 5) * 3.0) as u32 {
+            let turn = Vec2::from_angle((hash01(seed, 60 + i) - 0.5) * 1.2);
+            let offset = turn.rotate(toward) * self.jet_m() * (0.7 + 0.5 * hash01(seed, 70 + i));
+            out.push((offset + self.wind_mps * WIND_CARRIES * 0.5, r * (0.05 + 0.05 * hash01(seed, 80 + i)), 0.0, true));
+        }
+    }
+
     /// Present width of a patch as a share of its settled width.
     fn width_share(&self, arrives: f32, splash: bool) -> f32 {
-        let law = self.fuel.law();
         let left = self.remaining / self.released().max(1e-4);
         if splash {
             // Thrown out in the first moment, and gone long before the pool.
             let landed = (self.age_secs / 0.6).clamp(0.0, 1.0).sqrt();
             return landed * (1.0 - self.consumed / self.released().max(1e-4) * 4.0).clamp(0.0, 1.0).sqrt();
         }
-        let grown = ((self.age_secs - arrives + SPURT_SECS) / law.spread_secs).clamp(0.0, 1.0).sqrt();
+        let grown = ((self.age_secs - arrives + SPURT_SECS) / self.spread_secs()).clamp(0.0, 1.0).sqrt();
         grown * (left / SHRINK_BELOW_SHARE).clamp(0.0, 1.0).sqrt()
     }
 
@@ -379,7 +484,10 @@ pub fn consume_accepted_releases_system(
         );
         spill.flow = downhill(&chunks, event.tile);
         spill.place_m = event.place_m;
-        spill.suppressed = rain_mm_h_blocks_neighbor_spread(weather_at(&chunks, event.tile).0);
+        spill.escape = event.escape;
+        let (rain_mm_h, wind_mps) = weather_at(&chunks, event.tile);
+        spill.wind_mps = wind_mps;
+        spill.suppressed = rain_mm_h_blocks_neighbor_spread(rain_mm_h);
         let wait = spill.catches_after_secs(heat_at(&chunks, event.tile));
         (spill.age_secs, spill.fire_secs) = (born, if spill.suppressed { -wait } else { born - wait });
         book.spills.push(spill);
@@ -387,6 +495,7 @@ pub fn consume_accepted_releases_system(
     let Some(dt) = due else {
         return;
     };
+    let mut hot = HotTiles::new();
     for spill in &mut book.spills {
         if spill.remaining <= 0.0 {
             continue;
@@ -402,19 +511,23 @@ pub fn consume_accepted_releases_system(
         if spill.fire_secs < 0.0 {
             continue;
         }
-        heat_ground(&mut chunks, spill, wind_mps);
+        add_hot_tiles(&mut hot, spill, wind_mps);
         spill.neighbour_exposed = spill.flashed;
         spill.flashed = true;
         let burned = spill.remaining.min(spill.burn_per_sec() * dt);
         spill.remaining -= burned;
         spill.consumed += burned;
-        if spill.remaining < spill.released() * 0.01 {
+        if spill.remaining < spill.released() * BURNT_OUT_SHARE {
             spill.consumed += spill.remaining;
             spill.remaining = 0.0;
         }
     }
     book.spills.retain(|spill| spill.remaining > 1e-4);
+    heat_ground(&mut chunks, &hot);
 }
+
+/// Heat of a tile, and the fuel lying on it where it is wet.
+type HotTiles = std::collections::BTreeMap<(i32, i32), (f32, Option<f32>)>;
 
 type FireChunks<'w, 's> = Query<
     'w,
@@ -465,20 +578,22 @@ fn downhill(chunks: &FireChunks, tile: IVec2) -> Vec2 {
 
 /// Burning liquid ignites the tiles it covers. After the first tick its radiant heat also
 /// reaches tiles around it, leaning downwind. That adds heat only: bare ground does not burn.
-fn heat_ground(chunks: &mut FireChunks, spill: &ContentsSpill, wind_mps: Vec2) {
+fn add_hot_tiles(tiles: &mut HotTiles, spill: &ContentsSpill, wind_mps: Vec2) {
+    let left = SPILL_FUEL * spill.remaining / spill.released().max(1e-4);
     let lean = (wind_mps * 1.5).clamp_length_max(SPILL_HEAT_REACH_M);
     let origin = tile_center_world_m(spill.tile);
-    let mut tiles: std::collections::BTreeMap<(i32, i32), (f32, bool)> = std::collections::BTreeMap::new();
-    let mut add = |tile: IVec2, heat: f32, wet: bool| {
+    let mut add = |tile: IVec2, heat: f32, wet: Option<f32>| {
         let at = tiles.entry((tile.x, tile.y)).or_default();
-        *at = (at.0.max(heat), at.1 || wet);
+        *at = (at.0.max(heat), wet.map_or(at.1, |w| Some(at.1.unwrap_or(0.0).max(w))));
     };
     // The struck tile always burns; the fire starts there.
-    add(spill.tile, SPILL_IGNITION_HEAT, true);
+    add(spill.tile, SPILL_IGNITION_HEAT, Some(left));
     if spill.flashed {
         for patch in spill.patches().iter().filter(|p| p.lit > 0.0) {
             let at = origin + patch.offset_m;
-            add(xz_to_world_tile(at), if patch.splash { 0.4 } else { SPILL_IGNITION_HEAT }, true);
+            // A splash wets a small part of its tile.
+            let (heat, wet) = if patch.splash { (0.4, SPLASH_FUEL * left) } else { (SPILL_IGNITION_HEAT, left) };
+            add(xz_to_world_tile(at), heat, Some(wet));
             let radius = patch.radius_m * patch.lit.sqrt();
             let reach = if patch.splash { radius } else { radius + SPILL_HEAT_REACH_M };
             let centre = at + if patch.splash { Vec2::ZERO } else { lean };
@@ -489,25 +604,33 @@ fn heat_ground(chunks: &mut FireChunks, spill: &ContentsSpill, wind_mps: Vec2) {
                     let tile = middle + IVec2::new(dx, dy);
                     let gap = tile_center_world_m(tile).distance(centre) - radius;
                     if gap <= 0.0 && !patch.splash {
-                        add(tile, SPILL_IGNITION_HEAT, tile_center_world_m(tile).distance(at) <= radius);
+                        add(tile, SPILL_IGNITION_HEAT, (tile_center_world_m(tile).distance(at) <= radius).then_some(left));
                     } else if gap < reach - radius {
                         let near = 1.0 - gap / SPILL_HEAT_REACH_M;
-                        add(tile, SPILL_NEIGHBOUR_HEAT * spill.fuel.law().radiant * near, false);
+                        add(tile, SPILL_NEIGHBOUR_HEAT * spill.fuel.law().radiant * near, None);
                     }
                 }
             }
         }
     }
+}
+
+/// One write per tile and step. The ground's fuel follows the liquid on it, so it runs out with
+/// the spill and nothing burns on afterwards.
+fn heat_ground(chunks: &mut FireChunks, tiles: &HotTiles) {
+    if tiles.is_empty() {
+        return;
+    }
     for (chunk, matrix, mut overlay, _) in chunks.iter_mut() {
-        for (&(x, y), &(heat, wet)) in &tiles {
+        for (&(x, y), &(heat, wet)) in tiles {
             let Some(i) = cell_in(chunk, matrix, IVec2::new(x, y)) else {
                 continue;
             };
             if i >= overlay.heat.len() || i >= overlay.fuel.len() {
                 continue;
             }
-            if wet {
-                overlay.fuel[i] = overlay.fuel[i].max(SPILL_FUEL);
+            if let Some(fuel) = wet {
+                overlay.fuel[i] = fuel;
             }
             overlay.heat[i] = overlay.heat[i].max(heat).min(1.0);
         }
@@ -577,6 +700,7 @@ mod tests {
                 slot: CanonicalSlot::Typed(ResourceType::Diesel),
                 tile: IVec2::new(1, 1),
                 place_m: Vec2::ZERO,
+                escape: Escape::default(),
             },
         );
     }
@@ -696,6 +820,62 @@ mod tests {
         let late = s.patches();
         assert!(late[0].radius_m < early[0].radius_m, "a pool running dry shrinks");
         assert!(late.iter().all(|p| !p.splash), "splashes are long gone");
+    }
+
+    #[test]
+    fn a_hit_throws_liquid_far_and_a_split_tank_pours_one_way() {
+        let of = |cause, toward, force, wind_mps| {
+            let mut s = spill(SpillFuel::Diesel, 200.0);
+            (s.escape, s.wind_mps) = (Escape { cause, toward, force }, wind_mps);
+            s
+        };
+        let settled = |s: &ContentsSpill| {
+            let mut s = s.clone();
+            s.age_secs = 90.0;
+            s.patches()
+        };
+        let thrown = |s: &ContentsSpill| settled(s).iter().filter(|p| p.splash).count();
+        let far = |s: &ContentsSpill| settled(s).iter().filter(|p| p.splash).map(|p| p.offset_m.length()).fold(0.0, f32::max);
+        let hard = of(EscapeCause::Struck, Vec2::X, 1.0, Vec2::ZERO);
+        let soft = of(EscapeCause::Struck, Vec2::X, 0.1, Vec2::ZERO);
+        let split = of(EscapeCause::Split, Vec2::X, 0.8, Vec2::ZERO);
+        assert!(thrown(&hard) > thrown(&soft) && far(&hard) > far(&soft));
+        assert!(thrown(&hard) > thrown(&split) + 3);
+        let ahead = settled(&hard).iter().filter(|p| p.splash && p.offset_m.x > 0.0).count();
+        assert!(ahead * 2 > thrown(&hard), "most of it lands beyond the hit");
+        let share = |s: &ContentsSpill| {
+            let mut s = s.clone();
+            s.age_secs = 6.0;
+            s.patches()[0].radius_m / s.pool_radius_m()
+        };
+        assert!(share(&hard) > share(&split), "a smashed tank empties faster than a torn one");
+        let windy = of(EscapeCause::Struck, Vec2::ZERO, 1.0, Vec2::Y * 12.0);
+        let mean = |s: &ContentsSpill| {
+            let drops: Vec<f32> = settled(s).iter().filter(|p| p.splash).map(|p| p.offset_m.y).collect();
+            drops.iter().sum::<f32>() / drops.len() as f32
+        };
+        assert!(mean(&windy) > 0.0, "drops drift downwind: {}", mean(&windy));
+        let other = of(EscapeCause::Struck, Vec2::Y, 1.0, Vec2::ZERO);
+        assert_ne!(settled(&hard), settled(&other));
+        assert_eq!(settled(&hard), settled(&hard.clone()), "the same spill never changes shape");
+    }
+
+    #[test]
+    fn the_time_left_is_the_time_it_takes_and_nothing_burns_on() {
+        let (mut app, chunk) = app_with_paved_cell();
+        push(&mut app, 200.0, 5);
+        let step = |app: &mut App| app.world_mut().run_system_once(consume_accepted_releases_system).unwrap();
+        for _ in 0..30 {
+            step(&mut app);
+        }
+        let expected = app.world().resource::<ContentsSpillBook>().spills[0].burns_out_in_secs();
+        let mut secs = 0.0;
+        while !app.world().resource::<ContentsSpillBook>().spills.is_empty() && secs < 5000.0 {
+            step(&mut app);
+            secs += 1.0;
+        }
+        assert!((secs - expected).abs() < expected * 0.1 + 2.0, "{secs} s, foretold {expected} s");
+        assert!(app.world().get::<ChunkFireOverlay>(chunk).unwrap().fuel[5] < 0.05, "the ground is burnt out too");
     }
 
     #[test]

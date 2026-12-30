@@ -390,6 +390,7 @@ pub fn settle_contents_releases_system(
                             slot: queued.slot.clone(),
                             tile: queued.tile,
                             place_m: queued.place_m,
+                            escape: queued.escape,
                         });
                         if let Some(&logistics) = logistics_of.get(&queued.site_id) {
                             let cargo = cargo_for_slot(&queued.slot);

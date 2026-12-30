@@ -541,6 +541,33 @@ impl ContentsReleaseQueue {
     }
 }
 
+/// What opened a vessel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EscapeCause {
+    /// Broken by a hit: the contents are thrown clear.
+    #[default]
+    Struck,
+    /// The hot shell gave way: the contents pour out through the tear.
+    Split,
+}
+
+/// How contents left their vessel. Decides where they land.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Escape {
+    pub cause: EscapeCause,
+    /// Unit direction on the ground: away from the hit, or out through the tear. Zero when the
+    /// middle was struck or nothing is known.
+    pub toward: Vec2,
+    /// 0..1: weight of the hit and of the liquid behind it.
+    pub force: f32,
+}
+
+impl Default for Escape {
+    fn default() -> Self {
+        Self { cause: EscapeCause::Struck, toward: Vec2::ZERO, force: 0.5 }
+    }
+}
+
 /// One live request, including the site tile that will receive a positive spill.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ContentsReleaseRequest {
@@ -549,6 +576,7 @@ pub struct ContentsReleaseRequest {
     pub tile: IVec2,
     /// Where in the tile it escapes, in metres from the tile's centre.
     pub place_m: Vec2,
+    pub escape: Escape,
     pub request: ReleaseRequest,
 }
 
@@ -567,6 +595,7 @@ pub struct AcceptedReleaseEvent {
     pub tile: IVec2,
     /// Where in the tile it escaped, in metres from the tile's centre.
     pub place_m: Vec2,
+    pub escape: Escape,
 }
 
 /// Compartment partitions keyed by construction site and canonical slot.

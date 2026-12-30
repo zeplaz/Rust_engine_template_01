@@ -8,6 +8,7 @@ use bevy::prelude::*;
 
 use super::pack::{encode_smoke_tint, GpuParticleInstance, ParticleClass};
 use super::particle_anim::{pack, project, FireAnim};
+use crate::economy::resource_flow::{Escape, EscapeCause};
 use crate::render::particle_domains::{EXHAUST_SOOT_TINT, FIREBALL_TINT, FLARE_FLAME_CLASS};
 use crate::systems::fire::contents_spill::{ContentsSpill, SpillFuel};
 use crate::systems::fire::ember_physics::{hash01, FIRE_TILE_METERS, GRAVITY_MPS2};
@@ -20,6 +21,14 @@ pub const FUEL_FIREBALL_S: f32 = 12.0;
 const BURST_RADIUS_MAX_M: f32 = 60.0;
 const FLASH_S: f32 = 0.22;
 const EARTH_TINT: u8 = 4;
+/// Seconds the jet from a split tank lasts when nearly empty, and what a full one adds.
+const JET_SECS_MIN: f32 = 4.0;
+const JET_SECS_FULL: f32 = 16.0;
+const JET_DROPS: u32 = 110;
+/// Time a drop is in the air (s).
+const JET_FLIGHT_S: f32 = 0.9;
+/// Height of the tear over the ground (m).
+const JET_HEIGHT_M: f32 = 3.5;
 
 /// Fast at first, then settling at 1.
 fn ease_out(t: f32, rate: f32) -> f32 {
@@ -152,7 +161,12 @@ pub fn blast_burst_rows(centre: Vec2, radius_m: f32, t: f32, seed: u32, anim: &F
 /// Radius (m) of the ball of fire a fuel makes as it catches: gasoline goes up in one great
 /// ball, crude hardly flashes.
 fn fireball_radius_m(spill: &ContentsSpill) -> f32 {
-    (spill.pool_radius_m() * (0.22 + 0.42 * spill.fuel.law().flash)).clamp(2.0, 26.0)
+    let mist = match spill.escape.cause {
+        EscapeCause::Struck => 0.7 + 0.6 * spill.escape.force,
+        // Poured liquid makes little mist to go up at once.
+        EscapeCause::Split => 0.35,
+    };
+    (spill.pool_radius_m() * (0.22 + 0.42 * spill.fuel.law().flash) * mist).clamp(2.0, 26.0)
 }
 
 /// The rolling fireball of a spill that has just caught, and the soot it leaves.
@@ -179,7 +193,7 @@ pub fn fuel_fireball_rows(spill: &ContentsSpill, anim: &FireAnim, out: &mut Vec<
         let turn = k as f32 * 2.399_963 + hash01(seed, 2) * std::f32::consts::TAU;
         let shell = 0.45 + 0.5 * hash01(seed, 700 + k);
         let side = Vec2::from_angle(turn) * (1.0 - up * up).sqrt() * r * shell * grown
-            + shape.lean * centre_z * 0.35;
+            + (shape.lean * 0.35 + spill.escape.toward * 0.4 * spill.escape.force) * centre_z;
         let z = (centre_z * shape.tall + up * r * shell * grown).max(0.5);
         let drift = anim.wind_mps * t * 0.6 * ease_out(t, 0.5);
         let at = project(origin, side + drift, z);
@@ -197,6 +211,31 @@ pub fn fuel_fireball_rows(spill: &ContentsSpill, anim: &FireAnim, out: &mut Vec<
         if soot > 0.01 {
             out.push(smoke(at, EXHAUST_SOOT_TINT, soot, r * (0.34 + 0.035 * t)));
         }
+    }
+}
+
+/// Burning liquid shooting from the tear of a split tank. The arc sinks as the tank empties.
+pub fn split_jet_rows(spill: &ContentsSpill, anim: &FireAnim, out: &mut Vec<GpuParticleInstance>) {
+    let Escape { cause, toward, force } = spill.escape;
+    let lasts = JET_SECS_MIN + JET_SECS_FULL * force;
+    let t = spill.age_secs;
+    if cause != EscapeCause::Split || anim.still || spill.suppressed || spill.fire_secs <= 0.0 || !(0.0..lasts).contains(&t) {
+        return;
+    }
+    let (seed, press) = (spill.seed(), (1.0 - t / lasts).sqrt());
+    let origin = spill.tile.as_vec2() + Vec2::splat(0.5) + spill.place_m / FIRE_TILE_METERS;
+    for k in 0..JET_DROPS {
+        let flown = t / JET_FLIGHT_S - hash01(seed, 900 + k);
+        // The jet grows out of the tear: a drop shows once it has left.
+        if flown < 0.0 {
+            continue;
+        }
+        let f = flown.fract();
+        let reach = spill.jet_m() * press * (0.8 + 0.4 * hash01(seed, 1_100 + k));
+        let side = toward.perp() * (hash01(seed, 1_300 + k) - 0.5) * (0.6 + 3.0 * f);
+        let z = JET_HEIGHT_M * (1.0 - f) + 4.0 * JET_HEIGHT_M * force * press * f * (1.0 - f);
+        let at = project(origin, toward * reach * f + side + anim.wind_mps * 0.4 * f * f, z.max(0.3));
+        out.push(flame(at, 0.9 - 0.35 * f, 0.55 * (f / 0.05).min(1.0) * fade(f, 0.7, 1.0), 0.8 + 1.7 * f));
     }
 }
 
@@ -285,5 +324,21 @@ mod tests {
             assert!(!caught(fuel, 7.0).is_empty());
         }
         assert!(caught(SpillFuel::Solid, 0.5).is_empty(), "coal does not flash");
+    }
+
+    #[test]
+    fn a_split_tank_shoots_a_jet_and_a_struck_one_goes_up_in_a_bigger_ball() {
+        let rows = |cause, secs: f32| {
+            let id = IncidentId { owner: 3, instance_generation: 1, sequence: 1 };
+            let mut s = ContentsSpill::new(id, 3, IVec2::splat(10), SpillFuel::Gasoline, 200.0);
+            s.escape = Escape { cause, toward: Vec2::X, force: 0.8 };
+            (s.age_secs, s.fire_secs) = (secs, secs);
+            let mut jet = Vec::new();
+            split_jet_rows(&s, &MOVING, &mut jet);
+            (jet.len(), fireball_radius_m(&s))
+        };
+        let (struck, split) = (rows(EscapeCause::Struck, 1.0), rows(EscapeCause::Split, 1.0));
+        assert!(struck.0 == 0 && split.0 > 0 && struck.1 > 2.0 * split.1);
+        assert_eq!(rows(EscapeCause::Split, 60.0).0, 0, "the tank has run empty");
     }
 }

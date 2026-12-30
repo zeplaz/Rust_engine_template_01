@@ -72,6 +72,7 @@ pub fn accept_vehicle_cargo_loss(
         slot: canonical_slot_from_tag(&cargo.0),
         tile: xz_to_world_tile(xz),
         place_m: xz - tile_center_world_m(xz_to_world_tile(xz)),
+        escape: Default::default(),
     });
 }
 

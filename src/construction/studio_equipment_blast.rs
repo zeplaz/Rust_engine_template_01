@@ -108,6 +108,18 @@ pub(crate) fn site_unit_rects(
     out
 }
 
+/// Where a mark on a piece at bay `(x, y)` lies, in world metres. Undoes [`hit_mark_on_piece`].
+#[must_use]
+pub(crate) fn mark_place_m(site: &PlannedSite, x: u32, y: u32, mark: &EquipmentHitMark) -> Vec2 {
+    let origin = Vec2::new(site.origin.x as f32, site.origin.z as f32) * TILE_METRES_GAMEPLAY;
+    let turns = site.rotation_quarter_turns();
+    let mirror = site.placement.as_ref().is_some_and(|p| p.mirror_x);
+    let (fw, fd) = (site.footprint.width as f32, site.footprint.depth as f32);
+    let pkg_bays = if turns % 2 == 1 { Vec2::new(fd, fw) } else { Vec2::new(fw, fd) } * 4.0;
+    let (x, y) = (x as f32 + mark.x_m / BAY_M, y as f32 + mark.y_m / BAY_M);
+    origin + placed_bay_rect(pkg_bays, turns, mirror, x, y, 0.0, 0.0).0
+}
+
 /// World-metre rectangle of one component box after the piece turn and the site placement.
 #[must_use]
 pub fn placed_component_rect(
