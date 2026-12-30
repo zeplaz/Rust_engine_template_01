@@ -199,6 +199,100 @@ pub fn add_pointer_gate_systems(app: &mut App) {
     );
 }
 
+#[derive(Default)]
+pub struct MapPickCache {
+    ready: bool,
+    cursor: Vec2,
+    cursor_known: bool,
+    eye: Vec3,
+    rotation: Quat,
+    tan_half_fov: f32,
+    aspect: f32,
+    screen_min: Vec2,
+    screen_max: Vec2,
+    px_per_tile: f32,
+    active: bool,
+    ground_revision: u64,
+    water_revision: u64,
+    pixel_world: bool,
+    hit: Option<Vec2>,
+    box_cells: std::collections::HashMap<(i32, i32), Vec<usize>>,
+}
+
+fn index_site_boxes(boxes: &[crate::render::pixel_world::SitePickBox]) -> std::collections::HashMap<(i32, i32), Vec<usize>> {
+    let mut cells = std::collections::HashMap::new();
+    for (i, b) in boxes.iter().enumerate() {
+        let x0 = b.min.x.floor() as i32;
+        let y0 = b.min.y.floor() as i32;
+        let x1 = b.max.x.ceil() as i32;
+        let y1 = b.max.y.ceil() as i32;
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                cells.entry((x, y)).or_insert_with(Vec::new).push(i);
+            }
+        }
+    }
+    cells
+}
+
+fn ray_hit_indexed_boxes(
+    boxes: &[crate::render::pixel_world::SitePickBox],
+    cells: &std::collections::HashMap<(i32, i32), Vec<usize>>,
+    origin: Vec3,
+    dir: Vec3,
+) -> Option<(f32, Vec2)> {
+    if boxes.is_empty() || cells.is_empty() {
+        return None;
+    }
+    // Tile axes: x = world x, y = -world z. Visit every cell the ray crosses.
+    let mut x = origin.x.floor() as i32;
+    let mut y = (-origin.z).floor() as i32;
+    let step_x = if dir.x > 0.0 { 1 } else if dir.x < 0.0 { -1 } else { 0 };
+    let step_y = if -dir.z > 0.0 { 1 } else if -dir.z < 0.0 { -1 } else { 0 };
+    let t_delta_x = if dir.x.abs() < 1e-8 { f32::INFINITY } else { 1.0 / dir.x.abs() };
+    let t_delta_y = if dir.z.abs() < 1e-8 { f32::INFINITY } else { 1.0 / dir.z.abs() };
+    let mut t_max_x = if step_x > 0 {
+        (x as f32 + 1.0 - origin.x) / dir.x
+    } else if step_x < 0 {
+        (x as f32 - origin.x) / dir.x
+    } else {
+        f32::INFINITY
+    };
+    let mut t_max_y = if step_y > 0 {
+        ((-(y as f32 + 1.0)) - origin.z) / dir.z
+    } else if step_y < 0 {
+        ((-(y as f32)) - origin.z) / dir.z
+    } else {
+        f32::INFINITY
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut candidates = Vec::new();
+    for _ in 0..4096 {
+        if let Some(ids) = cells.get(&(x, y)) {
+            for &id in ids {
+                if seen.insert(id) {
+                    candidates.push(boxes[id]);
+                }
+            }
+        }
+        let p = origin + dir * t_max_x.min(t_max_y).max(0.0);
+        if p.y < -64.0 {
+            break;
+        }
+        if t_max_x < t_max_y {
+            x += step_x;
+            t_max_x += t_delta_x;
+        } else {
+            y += step_y;
+            t_max_y += t_delta_y;
+        }
+        if step_x == 0 && step_y == 0 {
+            break;
+        }
+    }
+    crate::render::pixel_world::ray_hit_site_boxes(&candidates, origin, dir)
+}
+
 /// Resolve cursor → world for the voxel view: the ray of the frame on screen
 /// ([`crate::render::pixel_world::PixelWorldCameraFrame`], published in PostUpdate) against the voxel
 /// surface. Top-down leaves picks to the tactical ortho path. Sole writer of
@@ -210,19 +304,58 @@ pub fn resolve_map_world_pick_system(
     site_boxes: Option<Res<crate::render::pixel_world::PixelWorldSitePickBoxes>>,
     roads: Option<Res<crate::render::pixel_world::PixelWorldRoadSurface>>,
     mut gate: ResMut<SimulationMapPointerGate>,
+    mut cache: Local<MapPickCache>,
 ) {
-    let pick = if mode.as_deref().is_some_and(|m| m.is_pixel_world()) {
-        let hit = match (camera.as_deref(), field.as_deref()) {
+    let pixel_world = mode.as_deref().is_some_and(|m| m.is_pixel_world());
+    let boxes = site_boxes.as_deref().map(|b| b.0.as_slice()).unwrap_or(&[]);
+    let road = roads.as_deref();
+    let boxes_changed = site_boxes.as_ref().is_some_and(|boxes| boxes.is_changed());
+    let roads_changed = roads.as_ref().is_some_and(|roads| roads.is_changed());
+    let cam = camera.as_deref();
+    let field = field.as_deref();
+    let same = cache.ready
+        && !boxes_changed
+        && !roads_changed
+        && cache.pixel_world == pixel_world
+        && cache.cursor == gate.cursor
+        && cache.cursor_known == gate.cursor_known
+        && cam.is_some_and(|cam| {
+            cache.active == cam.active
+                && cache.eye == cam.eye
+                && cache.rotation == cam.rotation
+                && cache.tan_half_fov == cam.tan_half_fov
+                && cache.aspect == cam.aspect
+                && cache.screen_min == cam.screen_min
+                && cache.screen_max == cam.screen_max
+                && cache.px_per_tile == cam.px_per_tile
+        })
+        && field.is_some_and(|field| {
+            cache.ground_revision == field.ground_revision && cache.water_revision == field.water_revision
+        });
+    if same {
+        let pick = if pixel_world {
+            MapWorldPick::PixelWorld(cache.hit)
+        } else {
+            MapWorldPick::TopDown
+        };
+        if gate.world_pick != pick {
+            gate.world_pick = pick;
+        }
+        return;
+    }
+    if boxes_changed || (!boxes.is_empty() && cache.box_cells.is_empty()) {
+        cache.box_cells = index_site_boxes(boxes);
+    }
+    let pick = if pixel_world {
+        let hit = match (cam, field) {
             (Some(cam), Some(field)) if gate.cursor_known => {
                 let ground = cam.pick(field, gate.cursor);
                 // OP-1: sites stand above the ground (a dam over a river); the nearer of the drawn
                 // site box and the ground wins, so clicking the dam selects it.
                 let ray = cam.ray(gate.cursor);
-                let boxed = site_boxes.as_deref().zip(ray).and_then(|(b, (o, d))| {
-                    crate::render::pixel_world::ray_hit_site_boxes(&b.0, o, d)
-                });
+                let boxed = ray.and_then(|(o, d)| ray_hit_indexed_boxes(boxes, &cache.box_cells, o, d));
                 // Bridge decks float over the riverbed: the deck hit stands in for the ground.
-                let deck = roads.as_deref().zip(ray).and_then(|(r, (o, d))| {
+                let deck = road.zip(ray).and_then(|(r, (o, d))| {
                     let slack = (7.0 / cam.px_per_tile.max(0.05)).clamp(0.35, 2.0);
                     crate::render::pixel_world::ray_hit_road_decks(r, o, d, slack)
                 });
@@ -246,6 +379,28 @@ pub fn resolve_map_world_pick_system(
     } else {
         MapWorldPick::TopDown
     };
+    cache.ready = cam.is_some() && field.is_some();
+    cache.cursor = gate.cursor;
+    cache.cursor_known = gate.cursor_known;
+    cache.pixel_world = pixel_world;
+    cache.hit = match pick {
+        MapWorldPick::PixelWorld(hit) => hit,
+        MapWorldPick::TopDown => None,
+    };
+    if let Some(cam) = cam {
+        cache.active = cam.active;
+        cache.eye = cam.eye;
+        cache.rotation = cam.rotation;
+        cache.tan_half_fov = cam.tan_half_fov;
+        cache.aspect = cam.aspect;
+        cache.screen_min = cam.screen_min;
+        cache.screen_max = cam.screen_max;
+        cache.px_per_tile = cam.px_per_tile;
+    }
+    if let Some(field) = field {
+        cache.ground_revision = field.ground_revision;
+        cache.water_revision = field.water_revision;
+    }
     if gate.world_pick != pick {
         gate.world_pick = pick;
     }
@@ -507,6 +662,31 @@ mod tests {
             &minimap,
             &tray,
         ));
+    }
+
+    #[test]
+    fn indexed_site_ray_matches_the_full_box_scan() {
+        let boxes = [
+            crate::render::pixel_world::SitePickBox {
+                min: Vec2::new(2.0, 1.0),
+                max: Vec2::new(4.0, 3.0),
+                lo: 0.0,
+                hi: 6.0,
+            },
+            crate::render::pixel_world::SitePickBox {
+                min: Vec2::new(8.0, 8.0),
+                max: Vec2::new(9.0, 9.0),
+                lo: 0.0,
+                hi: 2.0,
+            },
+        ];
+        let cells = index_site_boxes(&boxes);
+        let origin = Vec3::new(0.2, 8.0, -0.2);
+        let dir = Vec3::new(0.6, -0.7, -0.4).normalize();
+        let indexed = ray_hit_indexed_boxes(&boxes, &cells, origin, dir);
+        let full = crate::render::pixel_world::ray_hit_site_boxes(&boxes, origin, dir);
+        assert_eq!(indexed, full);
+        assert!(full.is_some());
     }
 
     #[test]

@@ -39,6 +39,36 @@ pub const POWER_ATTACH_SNAP_M: f32 = 1.0;
 /// Index bucket edge (m): one map tile, so a footprint tile probes at most 3×3 buckets.
 const ATTACH_BUCKET_M: f32 = TILE_METRES_GAMEPLAY;
 
+/// Spatial key for one building. Footprint tiles win; a missing footprint uses the transform cell.
+fn building_spatial_key(transform: &Transform, footprint: Option<&SiteFootprint>) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    match footprint.filter(|foot| !foot.tiles.is_empty()) {
+        Some(foot) => {
+            foot.tiles.len().hash(&mut hasher);
+            for tile in &foot.tiles {
+                tile.x.hash(&mut hasher);
+                tile.y.hash(&mut hasher);
+            }
+        }
+        None => {
+            transform.translation.x.to_bits().hash(&mut hasher);
+            transform.translation.z.to_bits().hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
+/// Graph identity for attachment. Node keys place the 1 m cells; links do not move them.
+fn topology_stamp(utility: &UtilityGraph) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    utility.nodes.len().hash(&mut hasher);
+    for node in &utility.nodes {
+        node.id.hash(&mut hasher);
+        node.key.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
 /// The 1 m cell a `<kind>_<x>_<z>` node key names (`pwr_`, `plant_`, `sub_`, `xfmr_`, …).
 #[must_use]
 pub fn utility_node_cell(key: &str) -> Option<IVec2> {
@@ -217,6 +247,11 @@ pub struct PowerAttachBook {
     pub link_stamp: u64,
     /// Bumped when links, attachment or conduction differ from the previous pass.
     pub revision: u64,
+    /// Node-cell index reused while [`topology_stamp`] is unchanged.
+    spatial_topology: u64,
+    spatial_index: NodeCellIndex,
+    /// Per-building footprint key. Attachment ids stay in [`Self::attach`].
+    spatial_keys: HashMap<Entity, u64>,
 }
 
 impl PowerAttachBook {
@@ -290,13 +325,21 @@ pub fn publish_power_attach_book_system(
     )>,
     mut book: ResMut<PowerAttachBook>,
 ) {
+    let spatial_topology = book.spatial_topology;
+    let mut spatial_index = std::mem::take(&mut book.spatial_index);
+    let mut spatial_keys = std::mem::take(&mut book.spatial_keys);
+    let cached_attach = book.attach.clone();
     let before = std::mem::take(&mut *book);
     book.revision = before.revision;
     let Some(utility) = utility else {
         return;
     };
     book.link_stamp = link_stamp(&utility);
-    let index = NodeCellIndex::build(&utility);
+    let topology = topology_stamp(&utility);
+    if spatial_topology != topology || spatial_index.buckets.is_empty() && !utility.nodes.is_empty() {
+        spatial_index = NodeCellIndex::build(&utility);
+        spatial_keys.clear();
+    }
     let destroyed: HashSet<u64> = node_damage
         .as_deref()
         .map(crate::construction::PowerNodeDamageBook::destroyed_node_ids)
@@ -307,12 +350,21 @@ pub fn publish_power_attach_book_system(
     if let Some(t) = open.trips.as_deref() {
         book.tripped_links.extend(t.tripped_links());
     }
+    let mut live = HashSet::new();
     for (entity, tf, conn, footprint, def_ref) in &buildings {
         if conn.kind != UtilityNetworkKind::Power {
             continue;
         }
-        let rects = footprint_attach_rects(footprint, tf);
-        let ids = index.attach(&rects, POWER_ATTACH_SNAP_M);
+        live.insert(entity);
+        let key = building_spatial_key(tf, footprint);
+        let ids = if spatial_keys.get(&entity) == Some(&key) {
+            cached_attach.get(&entity).cloned().unwrap_or_default()
+        } else {
+            let rects = footprint_attach_rects(footprint, tf);
+            let ids = spatial_index.attach(&rects, POWER_ATTACH_SNAP_M);
+            spatial_keys.insert(entity, key);
+            ids
+        };
         let def = def_ref
             .zip(defs.registry.as_deref())
             .and_then(|(r, reg)| reg.get(r.catalog_id.as_str()));
@@ -359,6 +411,10 @@ pub fn publish_power_attach_book_system(
     book.powered = powered;
     book.blocked_links = blocked;
     book.knocked_out_nodes = destroyed;
+    spatial_keys.retain(|entity, _| live.contains(entity));
+    book.spatial_topology = topology;
+    book.spatial_index = spatial_index;
+    book.spatial_keys = spatial_keys;
     if !book.same_grid(&before) {
         book.revision = before.revision.wrapping_add(1);
     }
@@ -428,6 +484,41 @@ mod tests {
         ));
         app.update();
         assert_ne!(app.world().resource::<PowerAttachBook>().revision, first);
+    }
+
+    #[test]
+    fn cached_attachment_still_follows_a_moved_footprint() {
+        let mut app = App::new();
+        app.init_resource::<PowerAttachBook>()
+            .insert_resource(graph(
+                &[(1, "pwr_9_5", "pwr_30_5", VoltageClass::Low)],
+                &["pwr_18_5"],
+            ))
+            .add_systems(Update, publish_power_attach_book_system);
+        let near = app
+            .world_mut()
+            .spawn((
+                Transform::from_xyz(13.5, 0.0, 5.5),
+                UtilityConnection::power(1, 1.0, false),
+                SiteFootprint {
+                    tiles: vec![IVec2::ZERO],
+                    layer: crate::strategic::LayerType::Surface,
+                },
+            ))
+            .id();
+        app.update();
+        let first = app.world().resource::<PowerAttachBook>().attach.get(&near).cloned().unwrap_or_default();
+        assert!(first.contains(&id(app.world().resource::<UtilityGraph>(), "pwr_9_5")));
+        app.update();
+        let again = app.world().resource::<PowerAttachBook>().attach.get(&near).cloned().unwrap_or_default();
+        assert_eq!(first, again);
+        app.world_mut().entity_mut(near).insert(SiteFootprint {
+            tiles: vec![IVec2::new(10, 10)],
+            layer: crate::strategic::LayerType::Surface,
+        });
+        app.update();
+        let moved = app.world().resource::<PowerAttachBook>().attach.get(&near).cloned().unwrap_or_default();
+        assert!(moved.is_empty(), "a footprint away from the line must drop the cached attach");
     }
 
     #[test]

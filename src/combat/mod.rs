@@ -56,7 +56,7 @@ pub use balance::{
 };
 pub use front::{
     classify_cell, condense_front_cells, derive_fronts, flood_ownership_regions, CellOwnership,
-    ControlGrid, FrontCell, FrontDerivation, FrontPolyline, FrontSegment, Hostility,
+    ControlGrid, FrontCell, FrontDerivation, FrontDeriveCache, FrontPolyline, FrontSegment, Hostility,
 };
 pub use relax::{control_relaxation_system, relax_step, ControlRelaxation, RelaxCell, RelaxGrid, RelaxParams};
 pub use theater::{

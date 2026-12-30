@@ -96,6 +96,41 @@ impl ControlGrid {
         self.cells.is_empty()
     }
 
+    /// True when this slab would absorb to the same floored cells already stored.
+    #[must_use]
+    pub fn slab_matches(&self, origin: IVec2, size: bevy::prelude::UVec2, slab: &[SlotControl], floor: f32) -> bool {
+        let w = size.x.max(1) as usize;
+        for y in 0..size.y as i32 {
+            for x in 0..size.x as i32 {
+                let tile = origin + IVec2::new(x, y);
+                let ci = y as usize * w + x as usize;
+                let Some(row) = slab.get(ci) else {
+                    return false;
+                };
+                let keep = row.iter().any(|v| *v >= floor);
+                match (keep, self.cells.get(&(tile.x, tile.y))) {
+                    (false, None) => {}
+                    (true, Some(stored)) if stored == row => {}
+                    _ => return false,
+                }
+            }
+        }
+        true
+    }
+
+    pub fn clear(&mut self) {
+        self.cells.clear();
+    }
+
+    /// Drop every cell of one chunk slab so a dirty chunk can be absorbed again.
+    pub fn remove_slab(&mut self, origin: IVec2, size: bevy::prelude::UVec2) {
+        for y in 0..size.y as i32 {
+            for x in 0..size.x as i32 {
+                self.cells.remove(&(origin.x + x, origin.y + y));
+            }
+        }
+    }
+
     /// Gather one chunk slab (row-major cells, `size.x` wide) at `origin` tile, keeping cells ≥ `floor`.
     pub fn absorb_slab(&mut self, origin: IVec2, size_x: u32, slab: &[SlotControl], floor: f32) {
         let w = size_x.max(1) as usize;
@@ -327,14 +362,25 @@ pub fn flood_ownership_regions(
     own_min: f32,
     contest_band: f32,
 ) -> HashMap<(i32, i32), u8> {
+    let mut classified = HashMap::with_capacity(grid.len());
+    for (k, c) in &grid.cells {
+        if let Some(o) = classify_cell(c, hostility, own_min, contest_band) {
+            classified.insert(*k, o);
+        }
+    }
+    flood_from_classified(grid, &classified)
+}
+
+fn flood_from_classified(
+    grid: &ControlGrid,
+    classified: &HashMap<(i32, i32), CellOwnership>,
+) -> HashMap<(i32, i32), u8> {
     let mut region: HashMap<(i32, i32), u8> = HashMap::new();
     let mut queue: VecDeque<(i32, i32)> = VecDeque::new();
     let mut seeds: Vec<(i32, i32, u8)> = Vec::new();
-    for (k, c) in &grid.cells {
-        if let Some(o) = classify_cell(c, hostility, own_min, contest_band) {
-            if !o.contested {
-                seeds.push((k.0, k.1, o.owner));
-            }
+    for (k, o) in classified {
+        if !o.contested {
+            seeds.push((k.0, k.1, o.owner));
         }
     }
     seeds.sort_by_key(|(x, y, _)| (*y, *x));
@@ -353,11 +399,8 @@ pub fn flood_ownership_regions(
             if !grid.cells.contains_key(&nt) || region.contains_key(&nt) {
                 continue;
             }
-            if let Some(o) = classify_cell(&grid.cells[&nt], hostility, own_min, contest_band) {
-                if o.contested {
-                    continue;
-                }
-                if o.owner != owner {
+            if let Some(o) = classified.get(&nt) {
+                if o.contested || o.owner != owner {
                     continue;
                 }
             }
@@ -368,25 +411,548 @@ pub fn flood_ownership_regions(
     region
 }
 
+fn same_class(a: &CellOwnership, b: &CellOwnership) -> bool {
+    a.owner == b.owner && a.contested == b.contested && a.rival.map(|r| r.0) == b.rival.map(|r| r.0)
+}
+
+fn ownership_of(grid: &ControlGrid, tile: (i32, i32), classified: Option<&CellOwnership>, flooded: Option<u8>) -> Option<CellOwnership> {
+    if let Some(o) = classified {
+        return Some(*o);
+    }
+    let owner = flooded?;
+    let control = grid.cells.get(&tile).map_or(0.0, |c| c[owner as usize]);
+    Some(CellOwnership {
+        owner,
+        owner_control: control,
+        rival: None,
+        contested: false,
+    })
+}
+
+fn refresh_cell_values(grid: &ControlGrid, tile: (i32, i32), owner: &mut CellOwnership, hostility: &Hostility, own_min: f32, contest_band: f32) {
+    if let Some(control) = grid.cells.get(&tile) {
+        if let Some(next) = classify_cell(control, hostility, own_min, contest_band) {
+            *owner = next;
+            return;
+        }
+        owner.owner_control = control[owner.owner as usize];
+        owner.rival = None;
+        owner.contested = false;
+    }
+}
+
+/// Dense control window reused across front derivations.
+#[derive(Clone, Debug, Default)]
+struct DenseFront {
+    min_x: i32,
+    min_y: i32,
+    width: usize,
+    height: usize,
+    present: Vec<bool>,
+    control: Vec<SlotControl>,
+    classified: Vec<Option<CellOwnership>>,
+    region: Vec<Option<u8>>,
+}
+
+impl DenseFront {
+    fn covers(&self, x: i32, y: i32) -> bool {
+        x >= self.min_x
+            && y >= self.min_y
+            && x < self.min_x + self.width as i32
+            && y < self.min_y + self.height as i32
+    }
+
+    fn index(&self, x: i32, y: i32) -> usize {
+        (y - self.min_y) as usize * self.width + (x - self.min_x) as usize
+    }
+
+    fn rebuild(&mut self, grid: &ControlGrid, hostility: &Hostility, own_min: f32, contest_band: f32) -> bool {
+        let Some((min_x, min_y, max_x, max_y)) = grid_bounds(grid) else {
+            *self = Self::default();
+            return true;
+        };
+        let width = (max_x - min_x + 1) as usize;
+        let height = (max_y - min_y + 1) as usize;
+        let span = width.saturating_mul(height);
+        if span == 0 || span > 1_048_576 {
+            return false;
+        }
+        self.min_x = min_x;
+        self.min_y = min_y;
+        self.width = width;
+        self.height = height;
+        self.present.clear();
+        self.present.resize(span, false);
+        self.control.clear();
+        self.control.resize(span, [0.0; MAX_STRATEGIC_FACTION_SLOTS]);
+        self.classified.clear();
+        self.classified.resize(span, None);
+        for (&(x, y), slot) in &grid.cells {
+            let i = self.index(x, y);
+            self.present[i] = true;
+            self.control[i] = *slot;
+            self.classified[i] = classify_cell(slot, hostility, own_min, contest_band);
+        }
+        self.flood();
+        true
+    }
+
+    fn flood(&mut self) {
+        self.region.clear();
+        self.region.resize(self.present.len(), None);
+        let mut queue = VecDeque::new();
+        for y in self.min_y..self.min_y + self.height as i32 {
+            for x in self.min_x..self.min_x + self.width as i32 {
+                let i = self.index(x, y);
+                if let Some(owner) = self.classified[i] {
+                    if !owner.contested {
+                        self.region[i] = Some(owner.owner);
+                        queue.push_back((x, y));
+                    }
+                }
+            }
+        }
+        while let Some((x, y)) = queue.pop_front() {
+            let owner = self.region[self.index(x, y)].expect("queued cell has a region");
+            for d in NEIGHBORS4 {
+                let (nx, ny) = (x + d.x, y + d.y);
+                if !self.covers(nx, ny) {
+                    continue;
+                }
+                let ni = self.index(nx, ny);
+                if !self.present[ni] || self.region[ni].is_some() {
+                    continue;
+                }
+                if let Some(next) = self.classified[ni] {
+                    if next.contested || next.owner != owner {
+                        continue;
+                    }
+                }
+                self.region[ni] = Some(owner);
+                queue.push_back((nx, ny));
+            }
+        }
+    }
+
+    fn ownership_at(&self, x: i32, y: i32) -> Option<CellOwnership> {
+        if !self.covers(x, y) {
+            return None;
+        }
+        let i = self.index(x, y);
+        if let Some(owner) = self.classified[i] {
+            return Some(owner);
+        }
+        let slot = self.region[i]?;
+        Some(CellOwnership {
+            owner: slot,
+            owner_control: self.control[i][slot as usize],
+            rival: None,
+            contested: false,
+        })
+    }
+}
+
+/// Last full front derivation, reused while ownership classes stay put.
+#[derive(Clone, Debug, Default)]
+pub struct FrontDeriveCache {
+    ready: bool,
+    hostility: Hostility,
+    own_min: f32,
+    contest_band: f32,
+    tile_size_m: f32,
+    owners: HashMap<(i32, i32), CellOwnership>,
+    dense: DenseFront,
+    derived: FrontDerivation,
+}
+
+impl FrontDeriveCache {
+    /// Re-derive fronts. `dirty_tiles` are cells whose control changed since the last call.
+    /// When those cells keep the same owner, contest flag and rival slot, margins and ownership
+    /// control are refreshed and the boundary walk is skipped.
+    pub fn derive(
+        &mut self,
+        grid: &ControlGrid,
+        dirty_tiles: &[(i32, i32)],
+        hostility: &Hostility,
+        own_min: f32,
+        contest_band: f32,
+        tile_size_m: f32,
+        force_full: bool,
+    ) -> &FrontDerivation {
+        let params_same = self.ready
+            && self.hostility == *hostility
+            && self.own_min == own_min
+            && self.contest_band == contest_band
+            && self.tile_size_m == tile_size_m;
+        if !force_full && params_same && self.dense.width > 0 {
+            let mut class_changed = false;
+            let mut outside = false;
+            for &tile in dirty_tiles {
+                if !self.dense.covers(tile.0, tile.1) {
+                    outside = grid.cells.contains_key(&tile);
+                    if outside {
+                        break;
+                    }
+                    continue;
+                }
+                let i = self.dense.index(tile.0, tile.1);
+                let now = grid.cells.get(&tile).copied();
+                let was_present = self.dense.present[i];
+                let was_class = self.dense.classified[i];
+                match now {
+                    Some(slot) => {
+                        self.dense.present[i] = true;
+                        self.dense.control[i] = slot;
+                        self.dense.classified[i] = classify_cell(&slot, hostility, own_min, contest_band);
+                    }
+                    None => {
+                        self.dense.present[i] = false;
+                        self.dense.control[i] = [0.0; MAX_STRATEGIC_FACTION_SLOTS];
+                        self.dense.classified[i] = None;
+                    }
+                }
+                let class_same = match (was_class, self.dense.classified[i]) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => same_class(&a, &b),
+                    _ => false,
+                };
+                if was_present != self.dense.present[i] || !class_same {
+                    class_changed = true;
+                }
+            }
+            if !outside {
+                if class_changed {
+                    self.dense.flood();
+                    let (derived, owners) = emit_dense(&self.dense, hostility, tile_size_m);
+                    self.owners = owners;
+                    self.derived = derived;
+                } else {
+                    self.refresh_dirty(grid, dirty_tiles, hostility, own_min, contest_band);
+                }
+                return &self.derived;
+            }
+        }
+        let (derived, owners) = derive_fronts_owned(grid, hostility, own_min, contest_band, tile_size_m);
+        self.ready = true;
+        self.hostility = *hostility;
+        self.own_min = own_min;
+        self.contest_band = contest_band;
+        self.tile_size_m = tile_size_m;
+        let _ = self.dense.rebuild(grid, hostility, own_min, contest_band);
+        self.owners = owners;
+        self.derived = derived;
+        &self.derived
+    }
+
+    fn refresh_dirty(
+        &mut self,
+        grid: &ControlGrid,
+        dirty_tiles: &[(i32, i32)],
+        hostility: &Hostility,
+        own_min: f32,
+        contest_band: f32,
+    ) {
+        let dirty: std::collections::HashSet<(i32, i32)> = dirty_tiles.iter().copied().collect();
+        for &tile in &dirty {
+            if let Some(owner) = self.owners.get_mut(&tile) {
+                refresh_cell_values(grid, tile, owner, hostility, own_min, contest_band);
+            }
+        }
+        for &tile in &dirty {
+            let key = (tile.1, tile.0);
+            if let Ok(i) = self.derived.ownership.binary_search_by_key(&key, |(t, _)| (t.y, t.x)) {
+                if let Some(next) = self.owners.get(&tile) {
+                    self.derived.ownership[i].1 = *next;
+                }
+            }
+        }
+        for segment in &mut self.derived.segments {
+            for cell in &mut segment.cells {
+                if !dirty.contains(&(cell.tile.x, cell.tile.y)) {
+                    continue;
+                }
+                let owner_control = grid.cells.get(&(cell.tile.x, cell.tile.y)).map_or(0.0, |c| c[cell.owner as usize]);
+                let facing = grid.cells.get(&(cell.tile.x, cell.tile.y)).map_or(0.0, |c| c[cell.facing as usize]);
+                cell.margin = owner_control - facing;
+            }
+        }
+    }
+}
+
 /// Derive fronts for every hostile pair present in `grid`.
 #[must_use]
 pub fn derive_fronts(grid: &ControlGrid, hostility: &Hostility, own_min: f32, contest_band: f32, tile_size_m: f32) -> FrontDerivation {
-    let mut owners: HashMap<(i32, i32), CellOwnership> = HashMap::with_capacity(grid.len());
-    for (k, c) in &grid.cells {
-        if let Some(o) = classify_cell(c, hostility, own_min, contest_band) {
-            owners.insert(*k, o);
+    derive_fronts_owned(grid, hostility, own_min, contest_band, tile_size_m).0
+}
+
+fn grid_bounds(grid: &ControlGrid) -> Option<(i32, i32, i32, i32)> {
+    let mut min_x = i32::MAX;
+    let mut min_y = i32::MAX;
+    let mut max_x = i32::MIN;
+    let mut max_y = i32::MIN;
+    for &(x, y) in grid.cells.keys() {
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+    }
+    (min_x <= max_x).then_some((min_x, min_y, max_x, max_y))
+}
+
+fn emit_dense(
+    dense: &DenseFront,
+    hostility: &Hostility,
+    tile_size_m: f32,
+) -> (FrontDerivation, HashMap<(i32, i32), CellOwnership>) {
+    let mut owners = HashMap::new();
+    let mut tiles = Vec::new();
+    if dense.width == 0 {
+        return (FrontDerivation::default(), owners);
+    }
+    for y in dense.min_y..dense.min_y + dense.height as i32 {
+        for x in dense.min_x..dense.min_x + dense.width as i32 {
+            if let Some(owner) = dense.ownership_at(x, y) {
+                owners.insert((x, y), owner);
+                tiles.push((x, y));
+            }
         }
     }
-    let flooded = flood_ownership_regions(grid, hostility, own_min, contest_band);
+    let mut cells_by_pair: BTreeMap<(u8, u8), BTreeMap<(i32, i32), FrontCell>> = BTreeMap::new();
+    let mut edges_by_pair: BTreeMap<(u8, u8), Vec<(IVec2, IVec2)>> = BTreeMap::new();
+    let pair_of = |a: u8, b: u8| if a < b { (a, b) } else { (b, a) };
+    for t in &tiles {
+        let o = owners[t];
+        let tile = IVec2::new(t.0, t.1);
+        if o.contested {
+            let (rival, rv) = o.rival.expect("contested implies rival");
+            cells_by_pair.entry(pair_of(o.owner, rival)).or_default().insert(
+                (t.1, t.0),
+                FrontCell { tile, owner: o.owner, facing: rival, contested: true, margin: o.owner_control - rv },
+            );
+        }
+        for d in NEIGHBORS4 {
+            let nt = (t.0 + d.x, t.1 + d.y);
+            let Some(no) = owners.get(&nt) else { continue };
+            if no.owner == o.owner || !hostility.hostile(o.owner, no.owner) {
+                continue;
+            }
+            let pair = pair_of(o.owner, no.owner);
+            let facing = if dense.covers(t.0, t.1) {
+                let i = dense.index(t.0, t.1);
+                if dense.present[i] { dense.control[i][no.owner as usize] } else { 0.0 }
+            } else {
+                0.0
+            };
+            cells_by_pair.entry(pair).or_default().entry((t.1, t.0)).or_insert(FrontCell {
+                tile,
+                owner: o.owner,
+                facing: no.owner,
+                contested: o.contested,
+                margin: o.owner_control - facing,
+            });
+            if o.owner == pair.0 {
+                edges_by_pair.entry(pair).or_default().push(boundary_edge(tile, d));
+            }
+        }
+    }
+    let mut segments = Vec::with_capacity(cells_by_pair.len());
+    for (pair, cells) in cells_by_pair {
+        let cells: Vec<FrontCell> = cells.into_values().collect();
+        let contested_cells = cells.iter().filter(|c| c.contested).count() as u32;
+        let polylines = chain_edges(edges_by_pair.remove(&pair).unwrap_or_default(), pair.0, pair.1);
+        let edges: u32 = polylines.iter().map(|p| p.edge_count).sum();
+        segments.push(FrontSegment {
+            pair,
+            cells,
+            polylines,
+            contested_cells,
+            length_m: edges as f32 * tile_size_m,
+        });
+    }
+    let ownership = tiles
+        .iter()
+        .map(|t| (IVec2::new(t.0, t.1), owners[t]))
+        .collect();
+    (FrontDerivation { segments, ownership }, owners)
+}
+
+fn derive_fronts_owned(
+    grid: &ControlGrid,
+    hostility: &Hostility,
+    own_min: f32,
+    contest_band: f32,
+    tile_size_m: f32,
+) -> (FrontDerivation, HashMap<(i32, i32), CellOwnership>) {
+    let Some((min_x, min_y, max_x, max_y)) = grid_bounds(grid) else {
+        return (FrontDerivation::default(), HashMap::new());
+    };
+    let width = (max_x - min_x + 1) as usize;
+    let height = (max_y - min_y + 1) as usize;
+    let span = width.saturating_mul(height);
+    if span == 0 || span > 1_048_576 {
+        return derive_fronts_sparse(grid, hostility, own_min, contest_band, tile_size_m);
+    }
+    let index = |x: i32, y: i32| (y - min_y) as usize * width + (x - min_x) as usize;
+    let mut present = vec![false; span];
+    let mut control = vec![[0.0; MAX_STRATEGIC_FACTION_SLOTS]; span];
+    for (&(x, y), slot) in &grid.cells {
+        let i = index(x, y);
+        present[i] = true;
+        control[i] = *slot;
+    }
+    let mut classified = vec![None; span];
+    for y in min_y..=max_y {
+        for x in min_x..=max_x {
+            let i = index(x, y);
+            if present[i] {
+                classified[i] = classify_cell(&control[i], hostility, own_min, contest_band);
+            }
+        }
+    }
+    let mut region = vec![None; span];
+    let mut queue = VecDeque::new();
+    for y in min_y..=max_y {
+        for x in min_x..=max_x {
+            let i = index(x, y);
+            if let Some(owner) = classified[i] {
+                if !owner.contested {
+                    region[i] = Some(owner.owner);
+                    queue.push_back((x, y));
+                }
+            }
+        }
+    }
+    while let Some((x, y)) = queue.pop_front() {
+        let owner = region[index(x, y)].expect("queued cell has a region");
+        for d in NEIGHBORS4 {
+            let (nx, ny) = (x + d.x, y + d.y);
+            if nx < min_x || ny < min_y || nx > max_x || ny > max_y {
+                continue;
+            }
+            let ni = index(nx, ny);
+            if !present[ni] || region[ni].is_some() {
+                continue;
+            }
+            if let Some(next) = classified[ni] {
+                if next.contested || next.owner != owner {
+                    continue;
+                }
+            }
+            region[ni] = Some(owner);
+            queue.push_back((nx, ny));
+        }
+    }
+
+    let mut owners: HashMap<(i32, i32), CellOwnership> = HashMap::with_capacity(grid.len());
+    let mut tiles = Vec::new();
+    for y in min_y..=max_y {
+        for x in min_x..=max_x {
+            let i = index(x, y);
+            let owned = if let Some(owner) = classified[i] {
+                Some(owner)
+            } else if let Some(slot) = region[i] {
+                Some(CellOwnership {
+                    owner: slot,
+                    owner_control: control[i][slot as usize],
+                    rival: None,
+                    contested: false,
+                })
+            } else {
+                None
+            };
+            if let Some(owner) = owned {
+                owners.insert((x, y), owner);
+                tiles.push((x, y));
+            }
+        }
+    }
+
+    let mut cells_by_pair: BTreeMap<(u8, u8), BTreeMap<(i32, i32), FrontCell>> = BTreeMap::new();
+    let mut edges_by_pair: BTreeMap<(u8, u8), Vec<(IVec2, IVec2)>> = BTreeMap::new();
+    let pair_of = |a: u8, b: u8| if a < b { (a, b) } else { (b, a) };
+    let control_of = |x: i32, y: i32, slot: u8| {
+        if x < min_x || y < min_y || x > max_x || y > max_y {
+            0.0
+        } else {
+            let i = index(x, y);
+            if present[i] { control[i][slot as usize] } else { 0.0 }
+        }
+    };
+
+    for t in &tiles {
+        let o = owners[t];
+        let tile = IVec2::new(t.0, t.1);
+        if o.contested {
+            let (rival, rv) = o.rival.expect("contested implies rival");
+            cells_by_pair.entry(pair_of(o.owner, rival)).or_default().insert(
+                (t.1, t.0),
+                FrontCell { tile, owner: o.owner, facing: rival, contested: true, margin: o.owner_control - rv },
+            );
+        }
+        for d in NEIGHBORS4 {
+            let nt = (t.0 + d.x, t.1 + d.y);
+            let Some(no) = owners.get(&nt) else { continue };
+            if no.owner == o.owner || !hostility.hostile(o.owner, no.owner) {
+                continue;
+            }
+            let pair = pair_of(o.owner, no.owner);
+            let margin = o.owner_control - control_of(t.0, t.1, no.owner);
+            cells_by_pair.entry(pair).or_default().entry((t.1, t.0)).or_insert(FrontCell {
+                tile,
+                owner: o.owner,
+                facing: no.owner,
+                contested: o.contested,
+                margin,
+            });
+            if o.owner == pair.0 {
+                edges_by_pair.entry(pair).or_default().push(boundary_edge(tile, d));
+            }
+        }
+    }
+
+    let mut segments = Vec::with_capacity(cells_by_pair.len());
+    for (pair, cells) in cells_by_pair {
+        let cells: Vec<FrontCell> = cells.into_values().collect();
+        let contested_cells = cells.iter().filter(|c| c.contested).count() as u32;
+        let polylines = chain_edges(edges_by_pair.remove(&pair).unwrap_or_default(), pair.0, pair.1);
+        let edges: u32 = polylines.iter().map(|p| p.edge_count).sum();
+        segments.push(FrontSegment {
+            pair,
+            cells,
+            polylines,
+            contested_cells,
+            length_m: edges as f32 * tile_size_m,
+        });
+    }
+    let mut ownership: Vec<(IVec2, CellOwnership)> = owners
+        .iter()
+        .map(|(k, o)| (IVec2::new(k.0, k.1), *o))
+        .collect();
+    ownership.sort_by_key(|(t, _)| (t.y, t.x));
+    (FrontDerivation { segments, ownership }, owners)
+}
+
+fn derive_fronts_sparse(
+    grid: &ControlGrid,
+    hostility: &Hostility,
+    own_min: f32,
+    contest_band: f32,
+    tile_size_m: f32,
+) -> (FrontDerivation, HashMap<(i32, i32), CellOwnership>) {
+    let mut classified: HashMap<(i32, i32), CellOwnership> = HashMap::with_capacity(grid.len());
+    for (k, c) in &grid.cells {
+        if let Some(o) = classify_cell(c, hostility, own_min, contest_band) {
+            classified.insert(*k, o);
+        }
+    }
+    let flooded = flood_from_classified(grid, &classified);
+    let mut owners: HashMap<(i32, i32), CellOwnership> = HashMap::with_capacity(grid.len());
+    for (k, o) in &classified {
+        owners.insert(*k, *o);
+    }
     for (k, owner) in &flooded {
         owners.entry(*k).or_insert_with(|| {
-            let control = grid.cells.get(k).map_or(0.0, |c| c[*owner as usize]);
-            CellOwnership {
-                owner: *owner,
-                owner_control: control,
-                rival: None,
-                contested: false,
-            }
+            ownership_of(grid, *k, None, Some(*owner)).expect("flooded cell has an owner")
         });
     }
     let mut tiles: Vec<(i32, i32)> = owners.keys().copied().collect();
@@ -443,11 +1009,11 @@ pub fn derive_fronts(grid: &ControlGrid, hostility: &Hostility, own_min: f32, co
         });
     }
     let mut ownership: Vec<(IVec2, CellOwnership)> = owners
-        .into_iter()
-        .map(|(k, o)| (IVec2::new(k.0, k.1), o))
+        .iter()
+        .map(|(k, o)| (IVec2::new(k.0, k.1), *o))
         .collect();
     ownership.sort_by_key(|(t, _)| (t.y, t.x));
-    FrontDerivation { segments, ownership }
+    (FrontDerivation { segments, ownership }, owners)
 }
 
 #[cfg(test)]
@@ -599,6 +1165,36 @@ mod tests {
             }
         }
         assert_eq!(edges, expected);
+    }
+
+    #[test]
+    fn slab_matches_ignores_cells_below_the_floor() {
+        let mut grid = ControlGrid::default();
+        let slab = [ctl(0, 0.8), ctl(0, 0.1)];
+        grid.absorb_slab(IVec2::ZERO, 2, &slab, 0.25);
+        assert!(grid.slab_matches(IVec2::ZERO, bevy::prelude::UVec2::new(2, 1), &slab, 0.25));
+        let changed = [ctl(0, 0.7), ctl(0, 0.1)];
+        assert!(!grid.slab_matches(IVec2::ZERO, bevy::prelude::UVec2::new(2, 1), &changed, 0.25));
+    }
+
+    #[test]
+    fn stable_control_drift_matches_a_full_derive() {
+        let mut grid = split_grid(8, 4, 4);
+        let hostility = Hostility::pair(0, 1);
+        let mut cache = FrontDeriveCache::default();
+        let first = cache.derive(&grid, &[], &hostility, 0.25, 0.3, 25.0, true).clone();
+        assert_eq!(first, derive_fronts(&grid, &hostility, 0.25, 0.3, 25.0));
+        grid.insert(IVec2::new(1, 1), ctl(0, 0.86));
+        let dirty = [(1, 1)];
+        let refreshed = cache.derive(&grid, &dirty, &hostility, 0.25, 0.3, 25.0, false).clone();
+        assert_eq!(refreshed, derive_fronts(&grid, &hostility, 0.25, 0.3, 25.0));
+        grid.insert(IVec2::new(4, 1), ctl(0, 0.9));
+        let moved = cache.derive(&grid, &[(4, 1)], &hostility, 0.25, 0.3, 25.0, false).clone();
+        assert_eq!(moved, derive_fronts(&grid, &hostility, 0.25, 0.3, 25.0));
+        grid.insert(IVec2::new(1, 1), ctl(0, 0.86));
+        let drifted = cache.derive(&grid, &[(1, 1)], &hostility, 0.25, 0.3, 25.0, false).clone();
+        assert_eq!(drifted, derive_fronts(&grid, &hostility, 0.25, 0.3, 25.0));
+        assert_ne!(moved.segments[0].polylines, first.segments[0].polylines);
     }
 
     #[test]

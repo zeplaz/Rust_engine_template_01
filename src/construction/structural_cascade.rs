@@ -24,11 +24,6 @@ pub fn cascade_destroyed_load_bearing(
         return 0;
     }
     let n = footprint.tiles.len().min(roles.roles.len());
-    let mut index_of: std::collections::HashMap<IVec2, usize> = std::collections::HashMap::new();
-    for i in 0..n {
-        index_of.insert(footprint.tiles[i], i);
-    }
-
     let mut seeds = Vec::new();
     for i in 0..n {
         if roles.roles[i] == StructuralRole::Foundation
@@ -39,6 +34,10 @@ pub fn cascade_destroyed_load_bearing(
     }
     if seeds.is_empty() {
         return 0;
+    }
+    let mut index_of: std::collections::HashMap<IVec2, usize> = std::collections::HashMap::new();
+    for i in 0..n {
+        index_of.insert(footprint.tiles[i], i);
     }
 
     let mut marked = 0u32;
@@ -81,11 +80,20 @@ pub struct StructuralCascadeDump {
     pub tiles_marked: u64,
 }
 
+#[derive(Default)]
+pub struct CascadeScanCache {
+    ready: bool,
+    mask_revision: u64,
+    site_count: usize,
+    tile_total: usize,
+}
+
 /// Presentation cascade — runs when mask + dam/site roles are present.
 pub fn cascade_mask_from_roles_system(
     mask: Option<ResMut<DestructionMaskBook>>,
-    q: Query<(&SiteFootprint, &SiteStructuralRoles)>,
+    q: Query<(Ref<SiteFootprint>, Ref<SiteStructuralRoles>)>,
     mut dump: ResMut<StructuralCascadeDump>,
+    mut cache: Local<CascadeScanCache>,
 ) {
     let Some(mut mask) = mask else {
         return;
@@ -93,10 +101,32 @@ pub fn cascade_mask_from_roles_system(
     if mask.width == 0 {
         return;
     }
+    let mut site_count = 0usize;
+    let mut tile_total = 0usize;
+    let mut sites_dirty = !cache.ready;
     for (fp, roles) in &q {
-        let marked = cascade_destroyed_load_bearing(&mut mask, fp, roles);
+        site_count += 1;
+        tile_total = tile_total.saturating_add(fp.tiles.len());
+        if fp.is_changed() || roles.is_changed() {
+            sites_dirty = true;
+        }
+    }
+    if cache.ready
+        && !sites_dirty
+        && cache.mask_revision == mask.revision
+        && cache.site_count == site_count
+        && cache.tile_total == tile_total
+    {
+        return;
+    }
+    for (fp, roles) in &q {
+        let marked = cascade_destroyed_load_bearing(&mut mask, &fp, &roles);
         dump.tiles_marked = dump.tiles_marked.saturating_add(u64::from(marked));
     }
+    cache.ready = true;
+    cache.mask_revision = mask.revision;
+    cache.site_count = site_count;
+    cache.tile_total = tile_total;
 }
 
 #[cfg(test)]
@@ -156,5 +186,23 @@ mod tests {
         assert_eq!(mask.cell(2, 2), MASK_INTACT);
         assert_eq!(mask.cell(2, 1), MASK_INTACT);
         assert_eq!(mask.cell(1, 2), MASK_INTACT);
+    }
+
+    #[test]
+    fn undamaged_footprint_marks_nothing() {
+        let tiles: Vec<IVec2> = (0..32)
+            .flat_map(|y| (0..32).map(move |x| IVec2::new(x, y)))
+            .collect();
+        let mut roles = SiteStructuralRoles::default();
+        roles.ensure_building_default(&tiles);
+        let fp = SiteFootprint {
+            tiles,
+            layer: crate::strategic::LayerType::Surface,
+        };
+        let mut mask = DestructionMaskBook::default();
+        mask.ensure_size(32, 32);
+        let revision = mask.revision;
+        assert_eq!(cascade_destroyed_load_bearing(&mut mask, &fp, &roles), 0);
+        assert_eq!(mask.revision, revision);
     }
 }

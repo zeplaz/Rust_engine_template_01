@@ -86,6 +86,12 @@ pub(crate) struct WorldMapFootprintStamp {
     materials: HashMap<u32, Handle<ColorMaterial>>,
     /// Cached stack/fill mesh sizes (quantized hundredths of a tile).
     stack_meshes: HashMap<u32, Handle<Mesh>>,
+    ready: bool,
+    site_count: usize,
+    site_tiles: usize,
+    request_key: u64,
+    expected: usize,
+    site_draws: Vec<FootprintDraw>,
 }
 
 fn color32_bevy(c: crate::gui::UiRgba) -> Color {
@@ -217,18 +223,59 @@ fn footprint_key(tiles: &[(IVec2, u32)]) -> u64 {
 
 const SITE_CELL: Color = Color::srgb(0.72, 0.58, 0.36);
 
+#[derive(Clone)]
 struct FootprintDraw {
     tile: IVec2,
     fill: Color,
     kind: FootprintTileColorKind,
 }
 
-fn collect_footprint_tiles(
-    requests: &ConstructionVisualRequests,
-    sites: &Query<&SiteFootprint, With<ConstructionSite>>,
-) -> Vec<FootprintDraw> {
+fn request_footprint_key(requests: &ConstructionVisualRequests) -> u64 {
+    let mut key = requests.footprint_tiles.len() as u64;
+    key = key
+        .wrapping_mul(0x9E37_79B9)
+        .wrapping_add(requests.footprint_facing_tiles.len() as u64)
+        .wrapping_add((requests.massing_columns.len() as u64) << 16)
+        .wrapping_add((requests.massing_instances.len() as u64) << 32);
+    for request in &requests.footprint_tiles {
+        key = key
+            .wrapping_mul(0x9E37_79B9)
+            .wrapping_add(request.tile.x as u64)
+            .wrapping_add((request.tile.y as u64) << 32)
+            .wrapping_add(rgba_key(footprint_fill(request.color_kind, request.fill_override)) as u64);
+    }
+    for &tile in &requests.footprint_facing_tiles {
+        key = key
+            .wrapping_mul(0x9E37_79B9)
+            .wrapping_add(tile.x as u64)
+            .wrapping_add((tile.y as u64) << 32);
+    }
+    let massing = if requests.massing_instances.is_empty() {
+        massing_key(&requests.massing_columns)
+    } else {
+        let mut mass = requests.massing_instances.len() as u64;
+        for inst in &requests.massing_instances {
+            mass = mass
+                .wrapping_mul(0x9E37_79B9)
+                .wrapping_add(inst.tile.x as u64)
+                .wrapping_add((inst.tile.y as u64) << 32)
+                .wrapping_add(u64::from(inst.floors) << 16)
+                .wrapping_add(color_kind_key(inst.color_kind));
+        }
+        mass
+    };
+    key.wrapping_mul(0xC2B2_AE3D).wrapping_add(massing)
+}
+
+fn collect_site_footprint_tiles(
+    sites: &Query<Ref<SiteFootprint>, With<ConstructionSite>>,
+) -> (usize, usize, Vec<FootprintDraw>) {
     let mut tiles: HashMap<IVec2, FootprintDraw> = HashMap::new();
+    let mut site_count = 0usize;
+    let mut site_tiles = 0usize;
     for foot in sites.iter() {
+        site_count += 1;
+        site_tiles = site_tiles.saturating_add(foot.tiles.len());
         for tile in &foot.tiles {
             tiles.entry(*tile).or_insert(FootprintDraw {
                 tile: *tile,
@@ -236,6 +283,19 @@ fn collect_footprint_tiles(
                 kind: FootprintTileColorKind::Valid,
             });
         }
+    }
+    let mut ordered: Vec<_> = tiles.into_values().collect();
+    ordered.sort_by(|a, b| a.tile.y.cmp(&b.tile.y).then(a.tile.x.cmp(&b.tile.x)));
+    (site_count, site_tiles, ordered)
+}
+
+fn collect_footprint_tiles(
+    requests: &ConstructionVisualRequests,
+    site_draws: &[FootprintDraw],
+) -> Vec<FootprintDraw> {
+    let mut tiles: HashMap<IVec2, FootprintDraw> = HashMap::new();
+    for draw in site_draws {
+        tiles.insert(draw.tile, draw.clone());
     }
     for request in &requests.footprint_tiles {
         tiles.insert(
@@ -272,7 +332,7 @@ pub fn sync_world_map_footprints(
     mut commands: Commands,
     base: Res<State<BaseState>>,
     requests: Res<ConstructionVisualRequests>,
-    sites: Query<&SiteFootprint, With<ConstructionSite>>,
+    sites: Query<Ref<SiteFootprint>, With<ConstructionSite>>,
     existing: Query<(Entity, &WorldMapFootprintTile)>,
     massing_existing: Query<(Entity, &WorldMapMassingTile)>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -287,9 +347,35 @@ pub fn sync_world_map_footprints(
             commands.entity(entity).despawn();
         }
         stamp.key = 0;
+        stamp.ready = false;
+        stamp.site_draws.clear();
         return;
     }
-    let colored = collect_footprint_tiles(&requests, &sites);
+    let mut site_count = 0usize;
+    let mut site_tiles = 0usize;
+    let mut sites_dirty = !stamp.ready;
+    for foot in sites.iter() {
+        site_count += 1;
+        site_tiles = site_tiles.saturating_add(foot.tiles.len());
+        if foot.is_changed() {
+            sites_dirty = true;
+        }
+    }
+    if site_count != stamp.site_count || site_tiles != stamp.site_tiles {
+        sites_dirty = true;
+    }
+    let request_key = request_footprint_key(&requests);
+    let drawn = existing.iter().count() + massing_existing.iter().count();
+    if stamp.ready && !sites_dirty && request_key == stamp.request_key && drawn == stamp.expected {
+        return;
+    }
+    if sites_dirty {
+        let (count, tiles, draws) = collect_site_footprint_tiles(&sites);
+        stamp.site_count = count;
+        stamp.site_tiles = tiles;
+        stamp.site_draws = draws;
+    }
+    let colored = collect_footprint_tiles(&requests, &stamp.site_draws);
     let keyed: Vec<(IVec2, u32)> = colored
         .iter()
         .map(|d| (d.tile, rgba_key(d.fill)))
@@ -316,6 +402,9 @@ pub fn sync_world_map_footprints(
     if key == stamp.key
         && existing.iter().count() + massing_existing.iter().count() == expected
     {
+        stamp.request_key = request_key;
+        stamp.expected = expected;
+        stamp.ready = true;
         return;
     }
     for (entity, _) in &existing {
@@ -326,6 +415,9 @@ pub fn sync_world_map_footprints(
     }
     if colored.is_empty() && requests.massing_columns.is_empty() {
         stamp.key = key;
+        stamp.request_key = request_key;
+        stamp.expected = expected;
+        stamp.ready = true;
         return;
     }
     let rim_mesh = stamp
@@ -397,6 +489,9 @@ pub fn sync_world_map_footprints(
         }
     }
     stamp.key = key;
+    stamp.request_key = request_key;
+    stamp.expected = expected;
+    stamp.ready = true;
 }
 
 #[cfg(test)]

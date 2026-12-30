@@ -1290,6 +1290,32 @@ pub fn supply_corridor_works_system(
     }
 }
 
+/// One pass over the directory and one over ranked sections per topology change.
+/// Keep the first directory match, including when two profiles share endpoints,
+/// just as find_edge_id_for_segment does. Only the immutable IDs survive this pass.
+fn index_work_edges(
+    network: &CorridorNetwork,
+    directory: &TransportEdgeDirectory,
+) -> HashMap<u32, Vec<TransportEdgeId>> {
+    use super::corridor_transport::transport_tile_node_key;
+    fn pair<'a>(a: &'a str, b: &'a str) -> (&'a str, &'a str) {
+        (a.min(b), a.max(b))
+    }
+    let mut edges = HashMap::with_capacity(directory.by_edge.len());
+    for (&id, meta) in &directory.by_edge {
+        edges.entry(pair(&meta.head_key, &meta.tail_key)).or_insert(id);
+    }
+    let mut result = HashMap::<u32, Vec<TransportEdgeId>>::new();
+    for (segment, a, b) in network.sections() {
+        let head = transport_tile_node_key(a);
+        let tail = transport_tile_node_key(b);
+        if let Some(&id) = edges.get(&pair(&head, &tail)) {
+            result.entry(segment.id).or_default().push(id);
+        }
+    }
+    result
+}
+
 /// Progress caps for the transport edges of unfinished lines, and the word to the network once a
 /// line has its material. Sections where an older road still carries the traffic are not capped.
 pub fn publish_corridor_works_caps_system(
@@ -1297,21 +1323,34 @@ pub fn publish_corridor_works_caps_system(
     mut network: ResMut<CorridorNetwork>,
     directory: Res<TransportEdgeDirectory>,
     mut caps: ResMut<CorridorWorksCaps>,
+    mut index: Local<Option<HashMap<u32, Vec<TransportEdgeId>>>>,
 ) {
-    if !book.is_changed() && !directory.is_changed() {
+    if !book.is_changed() && !directory.is_changed() && !network.is_changed() {
         return;
     }
-    let finished: Vec<u32> =
-        book.works.values().filter(|w| w.supplied() && network.awaits_works(w.segment_id)).map(|w| w.segment_id).collect();
-    for id in finished {
-        network.finish_works(id);
+    let mut pending = Vec::new();
+    for w in book.works.values() {
+        let id = w.segment_id;
+        // Lots and repairs share the delivery book but never own network sections.
+        if is_lot_works(id) || is_road_repair_works(id) {
+            continue;
+        }
+        if !w.supplied() {
+            pending.push((id, w.delivered_ratio()));
+        } else if network.awaits_works(id) {
+            network.finish_works(id);
+        }
+    }
+    // Completion can change the leader of a shared section in this same update.
+    if network.is_changed() || directory.is_changed() {
+        *index = None;
     }
     let mut by_edge = HashMap::new();
-    for w in book.works.values().filter(|w| !w.supplied()) {
-        let ratio = w.delivered_ratio();
-        for (a, b) in network.sections_led_by(w.segment_id) {
-            if let Some(e) = super::corridor_transport::find_edge_id_for_segment(&directory, a, b) {
-                by_edge.insert(e, ratio);
+    if !pending.is_empty() && !directory.by_edge.is_empty() {
+        let leaders = index.get_or_insert_with(|| index_work_edges(&network, &directory));
+        for (id, ratio) in pending {
+            if let Some(edges) = leaders.get(&id) {
+                by_edge.extend(edges.iter().map(|&edge| (edge, ratio)));
             }
         }
     }
@@ -1334,6 +1373,58 @@ mod tests {
         let id = net.add_segment(kind, BuildSiteTile { x: 6, z: 2 }, BuildSiteTile { x: 14, z: 2 }).expect("segment");
         net.mark_charged(id, 0);
         id
+    }
+
+    #[test]
+    fn caps_track_reversed_edges_replacement_delivery_and_completion() {
+        use super::super::corridor_transport::{find_edge_id_for_segment, transport_tile_node_key};
+        use crate::systems::transport::TransportEdgeMeta;
+        let mut app = App::new();
+        app.init_resource::<CorridorNetwork>()
+            .init_resource::<BridgeBook>()
+            .init_resource::<CorridorWorksBook>()
+            .init_resource::<CorridorWorksCaps>()
+            .init_resource::<TransportEdgeDirectory>()
+            .add_systems(Update, (register_corridor_works_system, publish_corridor_works_caps_system).chain());
+        let id = lay(&mut app);
+        let (a, b) = app.world().resource::<CorridorNetwork>().sections_led_by(id)[0];
+        let edge = TransportEdgeMeta {
+            head_key: transport_tile_node_key(b),
+            tail_key: transport_tile_node_key(a),
+            ..default()
+        };
+        {
+            let mut dir = app.world_mut().resource_mut::<TransportEdgeDirectory>();
+            dir.by_edge.insert(TransportEdgeId(7), edge.clone());
+            dir.by_edge.insert(TransportEdgeId(9), edge.clone());
+        }
+        app.update();
+        let first = find_edge_id_for_segment(app.world().resource(), a, b).unwrap();
+        let caps = |app: &App| app.world().resource::<CorridorWorksCaps>().by_edge.clone();
+        assert_eq!(caps(&app).len(), 1);
+        assert!(caps(&app).contains_key(&first));
+        app.world_mut().resource_mut::<TransportEdgeDirectory>().by_edge.clear();
+        app.update();
+        assert!(caps(&app).is_empty());
+        let new = TransportEdgeId(11);
+        app.world_mut().resource_mut::<TransportEdgeDirectory>().by_edge.insert(new, edge);
+        app.update();
+        assert!(caps(&app).contains_key(&new));
+        for share in [0.5, 1.0] {
+            {
+                let mut book = app.world_mut().resource_mut::<CorridorWorksBook>();
+                for m in &mut book.works.get_mut(&id).unwrap().bill {
+                    m.delivered = m.needed * share;
+                }
+            }
+            app.update();
+            if share < 1.0 {
+                assert_eq!(caps(&app)[&new], share);
+            } else {
+                assert!(caps(&app).is_empty());
+                assert!(!app.world().resource::<CorridorNetwork>().awaits_works(id));
+            }
+        }
     }
 
     /// Lays a line, books `share` of its bill, undoes and lays it again: `(first, redone)` rows.

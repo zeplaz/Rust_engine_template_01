@@ -414,7 +414,7 @@ impl CorridorNetwork {
     /// once, as the best of them (a finished one before one still waiting on its works), in the
     /// place and direction the first was laid, so section order stays put as lines are added.
     /// Motorway, other road and each rail profile are kept apart.
-    fn sections(&self) -> Vec<(&CorridorSegment, BuildSiteTile, BuildSiteTile)> {
+    pub(super) fn sections(&self) -> Vec<(&CorridorSegment, BuildSiteTile, BuildSiteTile)> {
         let rank = |s: &CorridorSegment| match s.kind {
             CorridorKind::Road { tier, lanes } => (!self.unfinished.contains(&s.id), tier as u8, lanes),
             CorridorKind::Rail { .. } => (true, 0, 0),

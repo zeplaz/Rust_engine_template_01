@@ -90,10 +90,109 @@ fn role_takes_flood_at(role: StructuralRole, speed_mps: f32) -> bool {
     }
 }
 
+/// Cached footprint membership and the tiles a flood sample actually reads.
+#[derive(Default)]
+pub struct FloodFootprintCache {
+    sites: std::collections::HashMap<Entity, FloodSiteGeom>,
+    by_tile: std::collections::HashMap<IVec2, Vec<Entity>>,
+}
+
+pub(crate) struct FloodSiteGeom {
+    tiles: Vec<IVec2>,
+    roles: Vec<StructuralRole>,
+    set: std::collections::HashSet<IVec2>,
+    probes: Vec<IVec2>,
+}
+
+fn flood_probe_tiles(tiles: &[IVec2], set: &std::collections::HashSet<IVec2>) -> Vec<IVec2> {
+    let mut probes = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for &tile in tiles {
+        if seen.insert(tile) {
+            probes.push(tile);
+        }
+        for delta in [IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y] {
+            let neighbour = tile + delta;
+            if set.contains(&neighbour) || !seen.insert(neighbour) {
+                continue;
+            }
+            probes.push(neighbour);
+        }
+    }
+    probes
+}
+
+fn refresh_flood_cache(
+    cache: &mut FloodFootprintCache,
+    sites: &Query<
+        (
+            Entity,
+            &SiteFootprint,
+            &PlannedSite,
+            &SiteStructuralRoles,
+            &mut DestructibleDamage,
+            Option<&mut SiteColumnIntegrity>,
+        ),
+        Without<super::dam_barrier::DamBody>,
+    >,
+) {
+    let mut live = std::collections::HashSet::new();
+    let mut cacheable = 0usize;
+    for (entity, footprint, planned, roles, _, _) in sites.iter() {
+        if super::preview_commit_guard::building_may_occupy_water(planned.catalog_id.as_deref()) {
+            continue;
+        }
+        cacheable += 1;
+        let _ = (entity, footprint, roles);
+    }
+    let mut dirty = cache.sites.len() != cacheable;
+    for (entity, footprint, planned, roles, _, _) in sites.iter() {
+        live.insert(entity);
+        if super::preview_commit_guard::building_may_occupy_water(planned.catalog_id.as_deref()) {
+            if cache.sites.remove(&entity).is_some() {
+                dirty = true;
+            }
+            continue;
+        }
+        let stale = cache.sites.get(&entity).is_none_or(|geom| {
+            geom.tiles != footprint.tiles || geom.roles != roles.roles
+        });
+        if stale {
+            dirty = true;
+            let set: std::collections::HashSet<IVec2> = footprint.tiles.iter().copied().collect();
+            let probes = flood_probe_tiles(&footprint.tiles, &set);
+            cache.sites.insert(
+                entity,
+                FloodSiteGeom {
+                    tiles: footprint.tiles.clone(),
+                    roles: roles.roles.clone(),
+                    set,
+                    probes,
+                },
+            );
+        }
+    }
+    cache.sites.retain(|entity, _| live.contains(entity));
+    if !dirty && cache.by_tile.is_empty() && !cache.sites.is_empty() {
+        dirty = true;
+    }
+    if !dirty {
+        return;
+    }
+    cache.by_tile.clear();
+    for (entity, geom) in &cache.sites {
+        for &tile in &geom.probes {
+            cache.by_tile.entry(tile).or_default().push(*entity);
+        }
+    }
+}
+
 /// Flood over Foundation tiles → per-column integrity (VD-3) + stage ladder; terminal → queue.
 ///
 /// Only **wet** foundation columns lose integrity. Cascade (span-local) then drops the walls
 /// those foundations support — a single flooded corner does not nuke the whole footprint.
+/// Footprint membership is cached; a dry site is not rescanned until water reaches one of
+/// its sample tiles.
 pub fn flood_foundation_integrity_proxy_system(
     water: WaterTileProbe,
     mut mask: Option<ResMut<DestructionMaskBook>>,
@@ -101,6 +200,7 @@ pub fn flood_foundation_integrity_proxy_system(
     clock: Res<crate::systems::sim_control::SimStepClock>,
     mut sites: Query<
         (
+            Entity,
             &SiteFootprint,
             &PlannedSite,
             &SiteStructuralRoles,
@@ -111,12 +211,29 @@ pub fn flood_foundation_integrity_proxy_system(
         // whole-site demolish from a wet foundation.
         Without<super::dam_barrier::DamBody>,
     >,
+    mut cache: Local<FloodFootprintCache>,
 ) {
     if !water.seeded() {
         return;
     }
+    refresh_flood_cache(&mut cache, &sites);
+    let mut wet_sites = std::collections::HashSet::new();
+    water.for_each_seeded_cell(|tile, depth, speed| {
+        if flood_effective_depth_m(depth, speed) < FLOOD_FOUNDATION_DEPTH_M {
+            return;
+        }
+        if let Some(entities) = cache.by_tile.get(&tile) {
+            wet_sites.extend(entities.iter().copied());
+        }
+    });
+    if wet_sites.is_empty() {
+        return;
+    }
     let dt_micros = clock.step_micros.saturating_mul(u64::from(clock.due));
-    for (fp, planned, roles, mut dmg, columns) in &mut sites {
+    for (entity, fp, planned, roles, mut dmg, columns) in &mut sites {
+        if !wet_sites.contains(&entity) {
+            continue;
+        }
         // Same rule as placement (`preview_commit_guard`): a building allowed to stand in water
         // (port, intake, rig, weir…) has a wet foundation by design, so wetness is not damage.
         if super::preview_commit_guard::building_may_occupy_water(planned.catalog_id.as_deref()) {
@@ -129,13 +246,19 @@ pub fn flood_foundation_integrity_proxy_system(
 
         let mut wet_load_bearing = 0u32;
         let mut max_effective = 0.0f32;
-        let set: std::collections::HashSet<IVec2> = fp.tiles.iter().copied().collect();
+        let owned;
+        let set = if let Some(geom) = cache.sites.get(&entity) {
+            &geom.set
+        } else {
+            owned = fp.tiles.iter().copied().collect::<std::collections::HashSet<_>>();
+            &owned
+        };
 
         if let Some(mut cols) = columns {
             cols.ensure_len(fp.tiles.len().max(n));
             for i in 0..n {
                 let t = fp.tiles[i];
-                let (depth, speed) = flood_at_footprint_tile(&water, t, &set);
+                let (depth, speed) = flood_at_footprint_tile(&water, t, set);
                 if !role_takes_flood_at(roles.roles[i], speed) {
                     continue;
                 }
@@ -192,7 +315,7 @@ pub fn flood_foundation_integrity_proxy_system(
             let mut wet_tiles: Vec<IVec2> = Vec::new();
             for i in 0..n {
                 let t = fp.tiles[i];
-                let (d, speed) = flood_at_footprint_tile(&water, t, &set);
+                let (d, speed) = flood_at_footprint_tile(&water, t, set);
                 if !role_takes_flood_at(roles.roles[i], speed) {
                     continue;
                 }
