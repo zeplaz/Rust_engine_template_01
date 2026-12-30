@@ -21,6 +21,7 @@ use crate::gui::hud::sim_hud_copy::{
     ROAD_SHEET_BUILD, ROAD_SHEET_CANCEL, ROAD_SHEET_HINT_INPUT, ROAD_SHEET_UPGRADE,
 };
 use crate::gui::hud::sim_power_tool_sheet::{SimPowerToolSheetState, POWER_TOOL_SHEET_W_PX};
+use crate::gui::hud::works_yard_controls::{press_yard_control, RoadSheetYardText, YardControl};
 use crate::gui::hud::sim_road_tool_sheet::{SimRoadToolSheetState, ROAD_TOOL_SHEET_W_PX};
 use crate::gui::hud::build_rail::build_rail_slot_anchor_xy;
 use crate::gui::style::widgets::{
@@ -289,6 +290,17 @@ pub fn spawn_sim_road_power_sheets_bevy(
             spawn_label_row(root, &kit, "Truck trip", "-", SimSheetStat::Cost);
             spawn_label_row(root, &kit, "Bridge", "-", SimSheetStat::Bridge);
             spawn_label_row(root, &kit, "Materials", "-", SimSheetStat::Bill);
+            spawn_label_row(root, &kit, "Drop-off yard", "size: auto", RoadSheetYardText);
+            root.spawn(row_node()).with_children(|row| {
+                spawn_button(row, &kit, "Yard size", UiButton::default(), YardControl::LineSize)
+                    .insert(grow_node(ROW_H))
+                    .insert(UiTooltip("Auto, small, medium or large. A larger yard unloads more trucks at once".into()))
+                    .observe(press_yard_control);
+                spawn_button(row, &kit, "Place yard", UiButton::default().disabled(true), YardControl::LinePlace)
+                    .insert(grow_node(ROW_H))
+                    .insert(UiTooltip("Click the ground where trucks should unload. Press again for auto".into()))
+                    .observe(press_yard_control);
+            });
             spawn_label_row(root, &kit, "Notes", "", SimSheetStat::Notes);
             spawn_label_row(root, &kit, "Link gaps", "links ok", SimSheetStat::LinkGaps);
             root.spawn(row_node()).with_children(|row| {
