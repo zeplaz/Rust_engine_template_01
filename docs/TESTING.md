@@ -329,7 +329,7 @@ Bands live in [`tools/sim_review/expected/ad_bands_v1.json`](../tools/sim_review
 | `VFX_CAPTURE_FRAME` | Frame index for stills |
 | `VFX_CAPTURE_VIEW` | `voxel` / `tactical` / `topdown` |
 | `VFX_CAPTURE_SERIES` | `first:step:count[,…]` frames: a run of window stills in `debug_runs/captures/series/`, taken at exactly 30 frames per game second |
-| `RUST_ENGINE_REFINERY_ATTACK` | Studio tank farm test, `loaded`, `empty` (hit a tank) or `heat` (keep a full tank hot until it splits). `RUST_ENGINE_REFINERY_ATTACK_FUEL` picks the products, `RUST_ENGINE_REFINERY_ATTACK_SELECT=1` opens the card |
+| `RUST_ENGINE_REFINERY_ATTACK` | Studio tank farm test, `loaded`, `empty` (hit a tank) or `heat` (keep a full tank hot until it splits). `RUST_ENGINE_REFINERY_ATTACK_FUEL` picks the products, `RUST_ENGINE_REFINERY_ATTACK_SELECT=1` opens the card, `RUST_ENGINE_REFINERY_ATTACK_ENGINES=4` adds a road and a fire station and calls that many engines to the first spill |
 | `RUST_ENGINE_STUDIO_MASSING` | `fixture` or `1` — presentation massing override |
 | `PERF=1` | Per-frame perf breakdown logs |
 | `HITCH_MS` | Override hitch threshold |
