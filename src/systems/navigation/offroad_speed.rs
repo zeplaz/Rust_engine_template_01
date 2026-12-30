@@ -29,6 +29,8 @@ use super::logistics_floodfill::LogisticsTile;
 use crate::economy::logistics::debris_block::{
     tile_debris_impassable, DebrisRouteBlockBook, DEBRIS_ROUTE_CRATER_M, DEBRIS_ROUTE_RUBBLE_M,
 };
+use crate::construction::site_staging::DepotYard;
+use crate::economy::logistics::orders::fire_station::StationBays;
 use crate::infrastructure::road_tier::OffroadTuning;
 use crate::terrain::ground_deform::{GroundDeltaBook, GroundDeltaJournal};
 use crate::systems::sim_control::SimStepClock;
@@ -281,6 +283,34 @@ pub struct OffroadGroundReads<'w> {
     book: Option<Res<'w, GroundDeltaBook>>,
     journal: Option<Res<'w, GroundDeltaJournal>>,
     debris: Option<Res<'w, DebrisRouteBlockBook>>,
+    paved: Option<Res<'w, PavedTiles>>,
+}
+
+/// Tiles a yard or a building has paved: level and firm in any weather.
+#[derive(Resource, Debug, Default, Clone, PartialEq)]
+pub struct PavedTiles(pub HashSet<IVec2>);
+
+/// Sole writer of [`PavedTiles`]: truck yards and fire station aprons.
+pub fn publish_paved_tiles_system(
+    yards: Query<&DepotYard>,
+    stations: Query<&StationBays>,
+    changed: Query<(), Or<(Changed<DepotYard>, Changed<StationBays>)>>,
+    mut seen: Local<usize>,
+    mut out: ResMut<PavedTiles>,
+) {
+    let n = yards.iter().count() + stations.iter().count();
+    if changed.is_empty() && *seen == n {
+        return;
+    }
+    *seen = n;
+    let yard_tiles = yards.iter().flat_map(|y| {
+        let (lo, hi) = (y.lo.round().as_ivec2(), y.hi.round().as_ivec2());
+        (lo.y..hi.y).flat_map(move |z| (lo.x..hi.x).map(move |x| IVec2::new(x, z)))
+    });
+    let tiles = yard_tiles.chain(stations.iter().flat_map(StationBays::paved_tiles)).collect();
+    if out.0 != tiles {
+        out.0 = tiles;
+    }
 }
 
 /// What the field was last built from, so a ground edit re-solves only its own tiles.
@@ -323,6 +353,7 @@ struct TileSolver<'a> {
     water: &'a WaterTileProbe<'a>,
     ground: Option<&'a GroundDeltaBook>,
     rubble: &'a HashSet<IVec2>,
+    paved: Option<&'a PavedTiles>,
 }
 
 impl TileSolver<'_> {
@@ -347,6 +378,10 @@ impl TileSolver<'_> {
             blocked = true;
         } else if stand == CELL_SHRUB {
             cost = cost.max(SHRUB_COST_MUL);
+        }
+        let mut wet = wet;
+        if self.paved.is_some_and(|p| p.0.contains(&t)) {
+            (cost, blocked, wet) = (1.0, false, (0.0, 0.0));
         }
         let delta = self.ground.map_or(0.0, |g| g.delta_at(t.x, t.y));
         offroad_cell_mul_with_scar(
@@ -422,6 +457,7 @@ pub fn publish_offroad_speed_field_system(
         || terrain.dense.as_ref().is_some_and(|d| d.is_changed())
         // Works cleared the stand under a site / track: trucks can drive there now.
         || cleared.as_ref().is_some_and(|c| c.is_changed() && !c.is_added())
+        || ground.paved.as_ref().is_some_and(|p| p.is_changed() && !p.is_added())
         || since_full >= REBUILD_EVERY_STEPS;
     let since_patch = state.last_patch.map_or(u64::MAX, |s| step.saturating_sub(s));
     let ground_due = !state.pending.is_empty() && since_patch >= GROUND_REBUILD_MIN_STEPS;
@@ -453,6 +489,7 @@ pub fn publish_offroad_speed_field_system(
         water: &water,
         ground: ground.book.as_deref(),
         rubble: &rubble,
+        paved: ground.paved.as_deref(),
     };
 
     if full {
@@ -758,7 +795,7 @@ mod tests {
             .add_systems(Update, |water: WaterTileProbe| {
                 assert!(water.seeded());
                 assert_eq!(water.depth_m(IVec2::new(3, 0)), 0.0, "the bed lies dry");
-                let (tuning, rubble) = (tuning(), HashSet::new());
+                let (tuning, rubble, paved) = (tuning(), HashSet::new(), PavedTiles([IVec2::new(1, 0), IVec2::new(3, 0)].into()));
                 let solver = TileSolver {
                     elevation: &[0.5; 8],
                     w: 8,
@@ -770,9 +807,12 @@ mod tests {
                     water: &water,
                     ground: None,
                     rubble: &rubble,
+                    paved: Some(&paved),
                 };
                 let mul = |x| solver.mul(IVec2::new(x, 0), None, 0, (0.3, 0.0));
                 assert_eq!(mul(3), 0.0, "river bed");
+                let in_mud = |x| solver.mul(IVec2::new(x, 0), None, 0, (1.0, 0.5));
+                assert!(in_mud(1) == 1.0 && in_mud(0) < 1.0, "paving stays firm in mud and snow");
                 assert!(mul(5) > 0.0 && mul(5) < mul(0), "brook is a slow ford");
                 assert_eq!(solver.crossing_depth_m(IVec2::new(3, 0), 3.5), 0.0, "filled to the bank");
             });

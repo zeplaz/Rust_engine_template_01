@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::model::{CargoClassMask, OwnerId, RoadTrip, Tick, Vehicle, VehicleId, VehicleMode};
 use super::plugin::LogisticsOrderSimRes;
 use crate::construction::{CorridorKind, CorridorNetwork};
+use super::fire_station::StationBays;
 use crate::strategic::SiteFootprint;
 use crate::systems::navigation::offroad_speed::OffroadSpeedField;
 use crate::systems::water::WaterTileProbe;
@@ -381,7 +382,7 @@ pub fn publish_road_narrows_system(
     network: Option<Res<CorridorNetwork>>,
     ground: Option<Res<OffroadSpeedField>>,
     water: WaterTileProbe,
-    buildings: Query<&SiteFootprint>,
+    buildings: Query<(&SiteFootprint, Option<&StationBays>)>,
     mut res: ResMut<LogisticsOrderSimRes>,
 ) {
     if res.sim.wrecks.is_empty() && res.sim.road_wrecks.narrows.is_empty() {
@@ -393,7 +394,10 @@ pub fn publish_road_narrows_system(
         let t = tile(p);
         !water.is_wet(t, 0.05)
             && ground.as_ref().is_none_or(|g| g.mul_at(t) > 0.0)
-            && !buildings.iter().any(|b| b.tiles.contains(&t))
+            // A fire station's apron is open ground; its hall is not.
+            && !buildings.iter().any(|(b, station)| {
+                b.tiles.contains(&t) && station.is_none_or(|s| s.hall.contains(p / TILE_METRES_GAMEPLAY))
+            })
     };
     let narrows = road_narrows(res.sim.wrecks.values(), |p| lanes_at(&network, p), open);
     if res.sim.road_wrecks.narrows != narrows {

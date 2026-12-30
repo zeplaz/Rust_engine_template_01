@@ -10,6 +10,7 @@ use super::super::site_submit::{SIGN_MARK_Y, WINDOW_MARK_Y};
 use super::super::terrain::MeshBuf;
 use super::studio_facade::textured_box;
 use super::{column, mix64, p3, shade};
+use crate::economy::logistics::orders::fire_station::StationHall;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 /// Atlas finishes the building samples; the package book packs them for it.
@@ -30,9 +31,8 @@ const RED: [f32; 3] = [0.50, 0.035, 0.025];
 const RED_DARK: [f32; 3] = [0.30, 0.02, 0.015];
 const STEEL: [f32; 3] = [0.10, 0.11, 0.12];
 const GLASS: [f32; 3] = [0.12, 0.20, 0.26];
+const HALL_DARK: [f32; 3] = [0.03, 0.03, 0.035];
 
-/// Width of one bay: a door and the pier beside it.
-const BAY_M: f32 = 6.0;
 const DOOR_TOP_M: f32 = 4.9;
 /// How far the doors and the upper windows stand out from the shell.
 const DOOR_OUT_M: f32 = 1.9;
@@ -72,10 +72,9 @@ impl Wall {
 /// What the station is drawn into and from.
 pub(super) struct Station<'a> {
     pub buf: &'a mut MeshBuf,
-    /// Footprint corners (tiles), how deep walls reach into a slope, the ground and the roof
+    /// The hall on its plot (tiles), how deep walls reach into a slope, the ground and the roof
     /// (display units).
-    pub min: Vec2,
-    pub max: Vec2,
+    pub hall: StationHall,
     pub foot: f32,
     pub lo: f32,
     pub hi: f32,
@@ -96,13 +95,13 @@ impl Station<'_> {
     }
 
     fn owner(&self, p: Vec2) -> IVec2 {
-        p.clamp(self.min, self.max - Vec2::ONE * 0.01).floor().as_ivec2()
+        p.clamp(self.hall.min, self.hall.max - Vec2::ONE * 0.01).floor().as_ivec2()
     }
 
     /// A box between two corners (tiles), `z0..z1` metres up, cut at the tile lines.
     fn solid(&mut self, a: Vec2, b: Vec2, z0: f32, z1: f32, skin: Skin) {
         let (lo, hi) = (a.min(b), a.max(b));
-        let (xs, ys) = (cuts(lo.x, hi.x, self.min.x, self.max.x), cuts(lo.y, hi.y, self.min.y, self.max.y));
+        let (xs, ys) = (cuts(lo.x, hi.x, self.hall.min.x, self.hall.max.x), cuts(lo.y, hi.y, self.hall.min.y, self.hall.max.y));
         // What stands on the ground reaches down into it.
         let d0 = if z0 <= 0.0 { self.foot.min(self.lo) } else { self.z(z0) };
         let d1 = self.z(z1);
@@ -143,7 +142,7 @@ impl Station<'_> {
         let (d0, d1) = (self.z(z[0]), self.z(z[1]));
         let color = shade(rgb, self.dim, 1.0);
         let (lo, hi) = (p.min(q), p.max(q));
-        let (xs, ys) = (cuts(lo.x, hi.x, self.min.x, self.max.x), cuts(lo.y, hi.y, self.min.y, self.max.y));
+        let (xs, ys) = (cuts(lo.x, hi.x, self.hall.min.x, self.hall.max.x), cuts(lo.y, hi.y, self.hall.min.y, self.hall.max.y));
         // It runs along one axis, so only one of the two is ever cut.
         for x in xs.windows(2) {
             for y in ys.windows(2) {
@@ -162,14 +161,13 @@ impl Station<'_> {
     }
 
     fn walls(&self) -> [Wall; 4] {
-        walls(self.min, self.max)
+        walls(self.hall)
     }
 
     pub fn draw(mut self) {
         let [front, back, side, other] = self.walls();
-        for w in [front, back] {
-            self.door_side(w);
-        }
+        self.door_side(front, true);
+        self.door_side(back, false);
         for w in [side, other] {
             self.blank_side(w);
         }
@@ -177,9 +175,10 @@ impl Station<'_> {
         self.tower(front);
     }
 
-    /// Doors between piers, the overhanging floors with their fins, and the flame.
-    fn door_side(&mut self, w: Wall) {
-        let bays = (w.len_m / BAY_M).round().max(3.0) as usize;
+    /// Engine bays between piers (tall windows at the back), the overhanging floors with their
+    /// fins, and the flame. The doors themselves move, so `fire_station_doors` draws them.
+    fn door_side(&mut self, w: Wall, doors: bool) {
+        let (_, bays) = self.hall.front();
         let bay = w.len_m / bays as f32;
         // Doors and glass stand well forward: seen from above, the overhang would hide them.
         self.on(w, [0.0, w.len_m], [0.0, DOOR_OUT_M - 0.05], [0.0, SOFFIT_M], Skin::Concrete(0.8));
@@ -192,16 +191,17 @@ impl Station<'_> {
         for k in 1..bays - 1 {
             let a = bay * k as f32;
             let (d0, d1) = (a + 0.75, a + bay - 0.75);
-            self.pane(w, [d0, d1], DOOR_OUT_M, [0.0, DOOR_TOP_M], Some(RED));
-            if !self.coarse {
-                for z in [0.9, 1.8, 3.7] {
-                    self.pane(w, [d0, d1], DOOR_OUT_M + 0.04, [z, z + 0.12], Some(RED_DARK));
-                }
-                let light = (d1 - d0) / 4.0;
-                for n in 0..4 {
-                    let g = d0 + light * n as f32;
-                    self.pane(w, [g + 0.18, g + light - 0.18], DOOR_OUT_M + 0.06, [2.6, 3.4], None);
-                }
+            if doors {
+                // The hall behind an open door: dark by day, lamplight at night.
+                let mark = [0.55 * self.supply.clamp(0.0, 1.0), WINDOW_MARK_Y];
+                self.face(w, [d0, d1], DOOR_OUT_M, [0.0, DOOR_TOP_M], HALL_DARK, Some(mark));
+                continue;
+            }
+            let panes = if self.coarse { 1 } else { 3 };
+            let light = (d1 - d0) / panes as f32;
+            for n in 0..panes {
+                let g = d0 + light * n as f32;
+                self.pane(w, [g + 0.12, g + light - 0.12], DOOR_OUT_M, [0.8, DOOR_TOP_M], None);
             }
         }
         for k in 1..bays {
@@ -212,7 +212,7 @@ impl Station<'_> {
         self.on(w, [0.0, w.len_m], [0.0, 2.6], [SOFFIT_M, 7.4], Skin::Concrete(1.0));
         self.on(w, [0.0, w.len_m], [0.0, 2.4], [9.5, 10.0], Skin::Concrete(0.96));
         self.on(w, [0.0, w.len_m], [0.0, 2.9], [12.2, 16.0], Skin::Concrete(1.04));
-        let fins = bays * 2;
+        let fins = if self.coarse { bays } else { bays * 2 };
         let step = w.len_m / fins as f32;
         for k in 0..fins {
             let a = step * k as f32;
@@ -224,7 +224,7 @@ impl Station<'_> {
             let a = (step * k as f32).clamp(0.4, w.len_m - 0.4);
             self.on(w, [a - 0.4, a + 0.4], [0.0, 2.5], [7.4, 12.2], Skin::Concrete(0.98));
         }
-        self.flame(w, sign_at(w), SIGN_OUT_M, SIGN_TOP_M, SIGN_PX_M);
+        self.flame(w, sign_at(w, bays), SIGN_OUT_M, SIGN_TOP_M, SIGN_PX_M);
         if self.coarse {
             return;
         }
@@ -295,7 +295,7 @@ impl Station<'_> {
     /// Gravel behind a parapet, rooflights, the plant room and its louvres.
     fn roof(&mut self) {
         let m = 1.0 / TILE_METRES_GAMEPLAY;
-        let (min, max) = (self.min, self.max);
+        let (min, max) = (self.hall.min, self.hall.max);
         self.solid(min, max, ROOF_M, ROOF_M + 0.1, Skin::Gravel);
         let rim = 0.9 * m;
         for (a, b) in [
@@ -358,14 +358,23 @@ impl Station<'_> {
     }
 }
 
-/// The four walls, the two with doors first.
-fn walls(min: Vec2, max: Vec2) -> [Wall; 4] {
+/// The four walls: the front with the doors, the back, then the gables.
+fn walls(hall: StationHall) -> [Wall; 4] {
+    let StationHall { min, max, out } = hall;
     let size = (max - min) * TILE_METRES_GAMEPLAY;
     let south = Wall { origin: min, out: Vec2::NEG_Y, len_m: size.x };
     let north = Wall { origin: max, out: Vec2::Y, len_m: size.x };
     let east = Wall { origin: Vec2::new(max.x, min.y), out: Vec2::X, len_m: size.y };
     let west = Wall { origin: Vec2::new(min.x, max.y), out: Vec2::NEG_X, len_m: size.y };
-    if size.x >= size.y { [south, north, east, west] } else { [east, west, south, north] }
+    if out.y < 0.0 {
+        [south, north, east, west]
+    } else if out.y > 0.0 {
+        [north, south, east, west]
+    } else if out.x > 0.0 {
+        [east, west, south, north]
+    } else {
+        [west, east, south, north]
+    }
 }
 
 /// Where the flame hangs on a door side, and its size.
@@ -383,27 +392,52 @@ fn tower_plan(w: Wall) -> ([f32; 2], [f32; 2]) {
 }
 
 /// Lights on the tower: the beacon in the middle, the four corners (tiles) and the roof (m).
-pub(crate) fn tower_lights(min: Vec2, max: Vec2) -> (Vec2, [Vec2; 4], f32) {
-    let [front, ..] = walls(min, max);
+pub(crate) fn tower_lights(hall: StationHall) -> (Vec2, [Vec2; 4], f32) {
+    let [front, ..] = walls(hall);
     let ([a0, a1], [o0, o1]) = tower_plan(front);
     let corners = [(a0, o0), (a1, o0), (a1, o1), (a0, o1)].map(|(a, o)| front.at(a, o));
     (front.at((a0 + a1) * 0.5, (o0 + o1) * 0.5), corners, TOWER_TOP_M)
 }
 
-fn sign_at(w: Wall) -> f32 {
-    0.5 * w.len_m / (w.len_m / BAY_M).round().max(3.0)
+/// A door shut, its top edge on the origin: `right` along the wall, metres to display units `k`.
+pub(super) fn door_panel(buf: &mut MeshBuf, wide_m: f32, right: Vec3, k: f32) {
+    let normal = right.cross(Vec3::Y);
+    let mut face = |a: [f32; 2], z: [f32; 2], out: f32, rgb: [f32; 3]| {
+        let at = |a: f32, z: f32| right * ((a - 0.5) * wide_m * k) + Vec3::Y * ((z - DOOR_TOP_M) * k) + normal * (out * k);
+        buf.quad([at(a[0], z[0]), at(a[1], z[0]), at(a[1], z[1]), at(a[0], z[1])], normal, [Vec2::ZERO; 4], shade(rgb, 1.0, 1.0));
+    };
+    face([0.0, 1.0], [0.0, DOOR_TOP_M], 0.0, RED);
+    for z in [0.9, 1.8, 3.7] {
+        face([0.0, 1.0], [z, z + 0.12], 0.04, RED_DARK);
+    }
+    for n in 0..4 {
+        let a = 0.25 * n as f32;
+        face([a + 0.04, a + 0.21], [2.6, 3.4], 0.06, GLASS);
+    }
+}
+
+/// Middle of each door's top edge (tiles), how far up it is (m) and how wide a door is (m).
+pub(super) fn door_tops(hall: StationHall) -> (Vec<Vec2>, f32, f32) {
+    let (len_m, bays) = hall.front();
+    let out = hall.out * ((DOOR_OUT_M + 0.03) / TILE_METRES_GAMEPLAY);
+    (hall.doors().iter().map(|d| *d + out).collect(), DOOR_TOP_M, len_m / bays as f32 - 1.5)
+}
+
+fn sign_at(w: Wall, bays: usize) -> f32 {
+    0.5 * w.len_m / bays as f32
 }
 
 /// Middle of each illuminated flame (tiles, metres up) and the way it faces, for the light it throws.
-pub(crate) fn sign_places(min: Vec2, max: Vec2) -> [(Vec2, f32, Vec2); 2] {
-    let [front, back, ..] = walls(min, max);
-    [front, back].map(|w| (w.at(sign_at(w), SIGN_OUT_M + 0.2), SIGN_TOP_M - 0.5 * SIGN_PX_M * FLAME.len() as f32, w.out))
+pub(crate) fn sign_places(hall: StationHall) -> [(Vec2, f32, Vec2); 2] {
+    let [front, back, ..] = walls(hall);
+    let (_, bays) = hall.front();
+    [front, back].map(|w| (w.at(sign_at(w, bays), SIGN_OUT_M + 0.2), SIGN_TOP_M - 0.5 * SIGN_PX_M * FLAME.len() as f32, w.out))
 }
 
 /// `lo..hi` cut at the whole numbers inside `min..max`, which are the tile lines.
 fn cuts(lo: f32, hi: f32, min: f32, max: f32) -> Vec<f32> {
     let mut at = vec![lo];
-    at.extend((min as i32 + 1..max as i32).map(|c| c as f32).filter(|c| *c > lo + 1e-3 && *c < hi - 1e-3));
+    at.extend((min.floor() as i32 + 1..max.ceil() as i32).map(|c| c as f32).filter(|c| *c > lo + 1e-3 && *c < hi - 1e-3));
     at.push(hi);
     at
 }
@@ -415,7 +449,8 @@ mod tests {
     fn station(max: Vec2, coarse: bool, stands: &dyn Fn(IVec2) -> bool) -> MeshBuf {
         let mut buf = MeshBuf::default();
         let (concrete, gravel) = (Some([Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y]), None);
-        Station { buf: &mut buf, min: Vec2::ZERO, max, foot: -0.4, lo: 0.0, hi: 0.9375, dim: 1.0, supply: 1.0, concrete, gravel, coarse, stands }.draw();
+        let hall = StationHall { min: Vec2::ZERO, max, out: if max.x >= max.y { Vec2::NEG_Y } else { Vec2::X } };
+        Station { buf: &mut buf, hall, foot: -0.4, lo: 0.0, hi: 0.9375, dim: 1.0, supply: 1.0, concrete, gravel, coarse, stands }.draw();
         buf
     }
 
@@ -436,8 +471,8 @@ mod tests {
         let lit = |supply: f32| {
             let mut buf = MeshBuf::default();
             let stands = |_: IVec2| true;
-            let (min, max) = (Vec2::ZERO, Vec2::new(3.0, 2.0));
-            Station { buf: &mut buf, min, max, foot: -0.4, lo: 0.0, hi: 0.9375, dim: 1.0, supply, concrete: None, gravel: None, coarse: false, stands: &stands }.draw();
+            let hall = StationHall { min: Vec2::ZERO, max: Vec2::new(3.0, 2.0), out: Vec2::NEG_Y };
+            Station { buf: &mut buf, hall, foot: -0.4, lo: 0.0, hi: 0.9375, dim: 1.0, supply, concrete: None, gravel: None, coarse: false, stands: &stands }.draw();
             let count = |mark: f32, on: bool| buf.tiles.iter().filter(|t| t[1] == mark && (t[0] > 0.0 || !on)).count();
             (count(WINDOW_MARK_Y, true), count(WINDOW_MARK_Y, false), count(SIGN_MARK_Y, true))
         };

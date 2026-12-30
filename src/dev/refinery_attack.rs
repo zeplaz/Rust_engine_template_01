@@ -33,9 +33,10 @@ use crate::systems::{fire::contents_spill::{ContentsSpillBook, SpillFuel}, sim_c
 const DESIGN: &str = "industrial_fuel_refinery.tank_farm";
 const STRIKE_FRAME: u32 = 200;
 const HELD_AT_C: f32 = 950.0;
-/// Row the road runs along, just north of the built copy, and the station on its far side.
-const ROAD_ROW: f32 = 22.5;
-const STATION: BuildSiteTile = BuildSiteTile { x: 44, z: 20 };
+/// Row the road runs along, south of the built copy, with room for the station between them.
+const ROAD_ROW: f32 = 20.5;
+/// Between the road and the refinery above it, which starts at row 24.
+const STATION: BuildSiteTile = BuildSiteTile { x: 44, z: 21 };
 /// South edge of the gas turbine that feeds the built copy (m).
 const TURBINE_M: Vec2 = Vec2::new(888.0, 384.5);
 const CALL_RADIUS_M: f32 = 96.0;
@@ -122,7 +123,7 @@ fn build_fire_station(
         // Power from the plot's gas turbine, end points just inside both buildings.
         lines.write(PowerLineRequest {
             owner_slot: 0,
-            points_m: vec![Vec2::new(751.5, 336.0), TURBINE_M],
+            points_m: vec![Vec2::new(751.5, 360.0), TURBINE_M],
             voltage: crate::infrastructure::VoltageClass::High,
             source: PowerLineSource::Prebuilt,
         });

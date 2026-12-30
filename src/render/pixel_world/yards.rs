@@ -14,9 +14,9 @@ use super::road_mesh::FlatTris;
 use crate::construction::corridor_works::{CorridorWorksBook, CorridorWorksSite};
 use crate::construction::lots::LotPaintGhost;
 use crate::construction::site_staging::{DepotYard, LotPlan, SiteAccessTrack, SiteStagingArea, YardTier, YARD_BAY_L, YARD_BAY_W};
-use crate::economy::logistics::orders::{LogisticsOrderSite, SiteRole};
+use crate::economy::logistics::orders::fire_station::{StationBays, StationHall, APRON};
+use crate::economy::logistics::orders::LogisticsOrderSite;
 use crate::strategic::SiteFootprint;
-use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 use crate::gui::WorldPresentationMode;
 
 /// Gravel lot: loose stone, bays marked in lime instead of paint.
@@ -24,6 +24,8 @@ const GRAVEL_LOT_RGBA: [f32; 4] = [0.52, 0.49, 0.43, 1.0];
 const GRAVEL_MARK_RGBA: [f32; 4] = [0.72, 0.70, 0.63, 1.0];
 /// Paved lot surface, bay paint and kerb colours.
 const LOT_RGBA: [f32; 4] = [0.30, 0.31, 0.33, 1.0];
+/// Fire station apron: the same dark surface as a road.
+const ASPHALT_RGBA: [f32; 4] = [0.13, 0.14, 0.15, 1.0];
 const PAINT_RGBA: [f32; 4] = [0.92, 0.92, 0.86, 1.0];
 const KERB_RGBA: [f32; 4] = [0.55, 0.55, 0.52, 1.0];
 /// Kerb of the selected depot's yard.
@@ -143,21 +145,30 @@ pub(crate) fn track_tris(track: &SiteAccessTrack, road_half: f32, flat: &mut Fla
 /// Paving round a fire station (tile units).
 const STATION_SKIRT: f32 = 0.22;
 
-/// A fire station's paving: a strip round the building, and the forecourt from its doors to the
-/// edge of the road at `road` (tile units).
-pub(crate) fn forecourt_tris(lo: Vec2, hi: Vec2, road: Option<(Vec2, f32)>, flat: &mut FlatTris) {
-    let (mut a, mut b) = (lo - Vec2::splat(STATION_SKIRT), hi + Vec2::splat(STATION_SKIRT));
-    if let Some((road, half)) = road {
-        let out = road - road.clamp(lo, hi);
-        if out.x.abs() > out.y.abs() {
-            if out.x > 0.0 { b.x = road.x - half } else { a.x = road.x + half }
-        } else if out.y > 0.0 {
-            b.y = road.y - half;
-        } else {
-            a.y = road.y + half;
-        }
+/// A fire station's paving: a strip round the plot, asphalt from the doors to the edge of the road
+/// (`road_half` from its middle, tile units) and a painted lane for every door.
+pub(crate) fn forecourt_tris(station: &StationBays, road_half: f32, flat: &mut FlatTris) {
+    let StationHall { min, max, out } = station.hall;
+    let right = station.hall.right();
+    let front = station.hall.front_left();
+    let wide = (max - min).dot(right.abs());
+    let deep = (max - min).dot(out.abs());
+    let at = |a: f32, o: f32| front + right * a + out * o;
+    let mut patch = |a: [f32; 2], o: [f32; 2], z: f32, col: [f32; 4]| {
+        let (p, q) = (at(a[0], o[0]), at(a[1], o[1]));
+        quad(flat, p.min(q), p.max(q), z, col);
+    };
+    let reach = station.road.map_or(APRON, |r| ((r - front).dot(out) - road_half).max(APRON));
+    let skirt = STATION_SKIRT;
+    patch([-skirt, 0.0], [-deep - skirt, reach], LOT_Z, LOT_RGBA);
+    patch([wide, wide + skirt], [-deep - skirt, reach], LOT_Z, LOT_RGBA);
+    patch([0.0, wide], [-deep - skirt, 0.0], LOT_Z, LOT_RGBA);
+    patch([0.0, wide], [0.0, reach], LOT_Z, ASPHALT_RGBA);
+    let (_, parts) = station.hall.front();
+    for k in 1..parts {
+        let a = wide * k as f32 / parts as f32;
+        patch([a - PAINT_W * 0.5, a + PAINT_W * 0.5], [0.16, reach - 0.06], PAINT_Z, PAINT_RGBA);
     }
-    slab(flat, [a, Vec2::new(b.x, a.y), b, Vec2::new(a.x, b.y)], LOT_RGBA);
 }
 
 fn slab(flat: &mut FlatTris, corners: [Vec2; 4], col: [f32; 4]) {
@@ -186,7 +197,8 @@ pub(crate) struct YardLayerReads<'w, 's> {
         ),
         (Or<(With<SiteFootprint>, With<CorridorWorksSite>)>, Without<DepotYard>),
     >,
-    stations: Query<'w, 's, (&'static SiteFootprint, &'static LogisticsOrderSite)>,
+    /// Paved once the building stands (it is an order site from then on).
+    stations: Query<'w, 's, &'static StationBays, With<LogisticsOrderSite>>,
     roads: Res<'w, super::roads::PixelWorldRoadSurface>,
     ghost: Option<Res<'w, LotPaintGhost>>,
     focus: Option<Res<'w, crate::gui::HudLogisticsFocus>>,
@@ -236,21 +248,13 @@ pub(crate) fn sync_pixel_world_yards(
             key = mix64(key ^ q(w.x) << 32 ^ q(w.y) ^ q(roads.half_width_at(*w)) << 16);
         }
     }
-    let mut forecourts: Vec<(Vec2, Vec2, Option<(Vec2, f32)>)> = stations
-        .iter()
-        .filter(|(_, s)| s.role == SiteRole::FireStation)
-        .filter_map(|(footprint, site)| {
-            let lo = footprint.tiles.iter().copied().reduce(IVec2::min)?.as_vec2();
-            let hi = footprint.tiles.iter().copied().reduce(IVec2::max)?.as_vec2() + Vec2::ONE;
-            let road = site.position_m.map(|p| Vec2::from(p) / TILE_METRES_GAMEPLAY);
-            Some((lo, hi, road.map(|r| (r, roads.half_width_at(r)))))
-        })
-        .collect();
-    forecourts.sort_by(|a, b| a.0.x.total_cmp(&b.0.x).then(a.0.y.total_cmp(&b.0.y)));
-    for (lo, hi, road) in &forecourts {
-        let (r, half) = road.unwrap_or_default();
-        key = mix64(key ^ q(lo.x) ^ q(lo.y) << 12 ^ q(hi.x) << 24 ^ q(hi.y) << 36);
-        key = mix64(key ^ q(r.x) ^ q(r.y) << 20 ^ q(half) << 40);
+    let mut forecourts: Vec<(&StationBays, f32)> =
+        stations.iter().map(|s| (s, s.road.map_or(0.0, |r| roads.half_width_at(r)))).collect();
+    forecourts.sort_by(|a, b| a.0.hall.min.x.total_cmp(&b.0.hall.min.x).then(a.0.hall.min.y.total_cmp(&b.0.hall.min.y)));
+    for (station, half) in &forecourts {
+        let (hall, r) = (station.hall, station.road.unwrap_or_default());
+        key = mix64(key ^ q(hall.min.x) ^ q(hall.min.y) << 12 ^ q(hall.max.x) << 24 ^ q(hall.max.y) << 36);
+        key = mix64(key ^ q(r.x) ^ q(r.y) << 20 ^ q(*half) << 40);
     }
     if state.key == Some(key) {
         return;
@@ -263,8 +267,8 @@ pub(crate) fn sync_pixel_world_yards(
         }
         pad_tris(pad, &mut flat);
     }
-    for (lo, hi, road) in forecourts {
-        forecourt_tris(lo, hi, road, &mut flat);
+    for (station, half) in forecourts {
+        forecourt_tris(station, half, &mut flat);
     }
     for (sel, l, tier) in lots {
         yard_tris(l, tier, sel, &mut flat);

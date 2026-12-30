@@ -267,7 +267,7 @@ impl Plugin for PixelWorldViewPlugin {
                         .after(PixelWorldViewSet::BuildingSupply),
                     dam_look::sync_pixel_world_dam_jets,
                     layers::publish_pixel_world_site_pick_boxes,
-                    layers::sync_studio_equipment_glbs,
+                    (layers::sync_studio_equipment_glbs, layers::fire_station_doors::sync_fire_station_doors),
                     layers::sync_pixel_world_units,
                     layers::sync_pixel_world_ghost,
                     layers::sync_pixel_world_fronts,

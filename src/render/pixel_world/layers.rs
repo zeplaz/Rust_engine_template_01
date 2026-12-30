@@ -43,6 +43,8 @@ use super::studio_package::{StudioPackageBook, StudioPackage};
 mod studio_facade;
 #[path = "fire_station_look.rs"]
 pub(super) mod fire_station_look;
+#[path = "fire_station_doors.rs"]
+pub(super) mod fire_station_doors;
 use studio_facade::Facade;
 pub(crate) use studio_facade::sync_studio_equipment_glbs;
 use super::water_gpu::WaterSheetBound;
@@ -56,7 +58,7 @@ use crate::render::vegetation_species::{Maturity, VegSpeciesTable};
 use crate::render::world_map_vegetation_mesh::{
     sample_row_instances_thinned, Cover, DeadTreeLook, Variation, VegInstance,
 };
-use crate::economy::logistics::orders::fire_station::FIRE_STATION_CATALOG_ID;
+use crate::economy::logistics::orders::fire_station::{StationBays, StationHall, FIRE_STATION_CATALOG_ID};
 use crate::strategic::{ConstructionSite, PlannedSite, SiteArchetype, SiteConstructionPhase, SiteFootprint, SitePackagePin};
 use crate::terrain::generation::ChunkCellMatrix;
 use crate::terrain::world_scale_contract::CHUNK_TILES_SIM;
@@ -629,6 +631,11 @@ fn tallest_package_floors(package: &StudioPackage) -> u8 {
     package.cells.iter().map(|b| b.floors).max().unwrap_or(1) as u8
 }
 
+fn hall_key(hall: StationHall) -> u64 {
+    let q = |v: f32| (v * 64.0).round() as i64 as u64;
+    mix64(q(hall.min.x) ^ q(hall.min.y) << 16 ^ q(hall.max.x) << 32 ^ q(hall.max.y) << 48 ^ q(hall.out.x) << 8 ^ q(hall.out.y) << 24)
+}
+
 pub(super) fn is_fire_station(planned: &PlannedSite) -> bool {
     planned.catalog_id.as_deref() == Some(FIRE_STATION_CATALOG_ID)
 }
@@ -808,6 +815,7 @@ pub(crate) fn publish_pixel_world_site_pick_boxes(
         &SiteFootprint,
         Option<&crate::construction::SiteStageProgress>,
         Option<&SitePackagePin>,
+        Option<&StationBays>,
     )>,
     packages: Option<Res<StudioPackageBook>>,
     mut out: ResMut<PixelWorldSitePickBoxes>,
@@ -823,7 +831,7 @@ pub(crate) fn publish_pixel_world_site_pick_boxes(
     // Pick boxes follow the drawn roof. Rebuilding them every frame walked every bay of every
     // large site and scanned the footprint with a linear tile search.
     let mut key = mix64(packages.as_ref().map_or(0, |p| p.revision) ^ field.ground_revision);
-    for (planned, site, fp, stage, pin) in &sites {
+    for (planned, site, fp, stage, pin, station) in &sites {
         let built = stage.map_or(0u64, |s| (s.progress.clamp(0.0, 1.0) * 20.0) as u64);
         key = mix64(
             key ^ built
@@ -833,7 +841,8 @@ pub(crate) fn publish_pixel_world_site_pick_boxes(
                 ^ fp.tiles.first().map_or(0, |t| (t.x as u32 as u64) ^ (t.y as u32 as u64) << 16)
                 ^ u64::from(planned.origin.x) << 40
                 ^ u64::from(planned.origin.z) << 48
-                ^ u64::from(planned.rotation_quarter_turns()) << 56,
+                ^ u64::from(planned.rotation_quarter_turns()) << 56
+                ^ station.map_or(0, |s| hall_key(s.hall)),
         );
     }
     if *previous == Some(key) {
@@ -841,7 +850,7 @@ pub(crate) fn publish_pixel_world_site_pick_boxes(
     }
     *previous = Some(key);
     let mut boxes = Vec::new();
-    for (planned, site, fp, stage, pin) in &sites {
+    for (planned, site, fp, stage, pin, station) in &sites {
         let progress = stage.map_or(0.0, |s| s.progress);
         let revision = pin.map(|pin| pin.package_revision);
         let floors = site_package_floors(packages.as_deref(), revision, planned, fp);
@@ -868,6 +877,9 @@ pub(crate) fn publish_pixel_world_site_pick_boxes(
         for t in &fp.tiles {
             mn = mn.min(t.as_vec2());
             mx = mx.max(t.as_vec2() + Vec2::ONE);
+        }
+        if let Some(station) = station {
+            (mn, mx) = (station.hall.min, station.hall.max);
         }
         boxes.push(SitePickBox { min: mn, max: mx, lo, hi });
     }
@@ -1546,6 +1558,7 @@ fn build_site(
     additions: Option<&crate::construction::SiteEquipmentAdditions>,
     emit: Option<studio_facade::SiteEmit>,
     instances: Option<&std::cell::RefCell<Vec<super::site_gpu::GpuSiteInstance>>>,
+    hall: Option<StationHall>,
 ) {
     if fp.tiles.is_empty() {
         return;
@@ -1661,6 +1674,11 @@ fn build_site(
         let out = |d: IVec2| if contains(*t + d) { 0.0 } else { SITE_WALL_OUTSET };
         let (x0, y0) = (t.x as f32 - out(IVec2::new(-1, 0)), t.y as f32 - out(IVec2::new(0, -1)));
         let (x1, y1) = ((t.x + 1) as f32 + out(IVec2::new(1, 0)), (t.y + 1) as f32 + out(IVec2::new(0, 1)));
+        // A fire station's hall leaves the front of its plot open.
+        let ((x0, y0), (x1, y1)) = hall.map_or(((x0, y0), (x1, y1)), |hall| {
+            let (min, max) = (hall.min - SITE_WALL_OUTSET, hall.max + SITE_WALL_OUTSET);
+            ((x0.max(min.x), y0.max(min.y)), (x1.min(max.x), y1.min(max.y)))
+        });
         let h = top_of(t);
         let broken = frac_of(*t) < 0.999;
         if broken {
@@ -1707,14 +1725,12 @@ fn build_site(
             }
         }
     }
-    if station && frac >= BUILD_FRAC_END && site.phase != SiteConstructionPhase::UnderConstruction {
-        let corner = |pick: fn(IVec2, IVec2) -> IVec2| fp.tiles.iter().copied().reduce(pick).unwrap_or_default().as_vec2();
+    if let Some(hall) = hall.filter(|_| frac >= BUILD_FRAC_END && site.phase != SiteConstructionPhase::UnderConstruction) {
         let finish = |id: &str| packages.and_then(|book| book.finishes.get(id)).copied();
         let [concrete, gravel] = fire_station_look::FINISHES.map(finish);
         fire_station_look::Station {
             buf,
-            min: corner(IVec2::min),
-            max: corner(IVec2::max) + Vec2::ONE,
+            hall,
             foot: lo,
             lo: hi - 3.0 * field.units_per_metre * f32::from(fire_station_look::FLOORS) * frac,
             hi,
@@ -2071,6 +2087,7 @@ pub(crate) fn sync_pixel_world_sites(
         Option<&crate::construction::SiteStageProgress>,
         Option<&SitePackagePin>,
         Option<&crate::construction::SiteEquipmentAdditions>,
+        Option<&StationBays>,
     )>,
     mut cache: SiteMeshCache,
 ) {
@@ -2113,7 +2130,7 @@ pub(crate) fn sync_pixel_world_sites(
     **shown = detail;
     let mut key = mix64(packages.as_ref().map_or(0, |p| p.revision.rotate_left(27)) ^ field.ground_revision ^ mask.as_ref().map_or(0, |m| m.revision) ^ detail as u64);
     key = mix64(key ^ lights.revision.rotate_left(17));
-    for (e, planned, site, fp, dam, cols, damage, stage, pin, additions) in &sites {
+    for (e, planned, site, fp, dam, cols, damage, stage, pin, additions, station) in &sites {
         let fr = col_fracs(dam, cols, damage, &fp.tiles);
         if let Some(cached) = slots.get_mut(&e) {
             refresh_damage_stamp(cached, &fp.tiles, fr.as_deref());
@@ -2131,7 +2148,8 @@ pub(crate) fn sync_pixel_world_sites(
                 ^ (planned.archetype as u64) << 56
                 ^ (fp.tiles.len() as u64) << 32
                 ^ fp.tiles.first().map_or(0, |t| (t.x as u32 as u64) ^ (t.y as u32 as u64) << 16)
-                ^ additions.map_or(0, |added| added.instances.len() as u64).rotate_left(5),
+                ^ additions.map_or(0, |added| added.instances.len() as u64).rotate_left(5)
+                ^ station.map_or(0, |s| hall_key(s.hall)),
         );
     }
     if **previous == Some(key) {
@@ -2158,7 +2176,7 @@ pub(crate) fn sync_pixel_world_sites(
     );
     let mut live = HashSet::new();
     let mut dirty = false;
-    for (entity, planned, site, fp, dam, cols, damage, stage, pin, additions) in &sites {
+    for (entity, planned, site, fp, dam, cols, damage, stage, pin, additions, station) in &sites {
         live.insert(entity);
         let progress = stage.map_or(0.0, |s| s.progress);
         let fr = col_fracs(dam, cols, damage, &fp.tiles);
@@ -2196,7 +2214,8 @@ pub(crate) fn sync_pixel_world_sites(
                 ^ (fp.tiles.len() as u64) << 16
                 ^ fp.tiles.first().map_or(0, |t| (t.x as u32 as u64) ^ (t.y as u32 as u64) << 16)
                 ^ additions.map_or(0, |added| added.instances.len() as u64).rotate_left(7)
-                ^ supply as u64,
+                ^ supply as u64
+                ^ station.map_or(0, |s| hall_key(s.hall)),
         );
         let looks = equipment
             .as_ref()
@@ -2295,6 +2314,7 @@ pub(crate) fn sync_pixel_world_sites(
                         additions,
                         Some(chunk_emit(*chunk)),
                         None,
+                        station.map(|s| s.hall),
                     );
                     let mesh_rev = cached.chunks.get(chunk).map_or(1, |seen| seen.mesh_rev.wrapping_add(1));
                     cached.chunks.insert(*chunk, CachedSiteChunk { key: *key, mesh_rev, fresh: true, mesh: site_buf, rows: Default::default() });
@@ -4782,7 +4802,7 @@ mod dw3_dam_column_tests {
         let fp = SiteFootprint { tiles: vec![IVec2::ZERO, IVec2::X], layer: LayerType::Surface };
         let draw = |supply, night| {
             let mut buf = MeshBuf::default();
-            build_site(None, None, &mut buf, &planned, &site, 1.0, &fp, &field, None, &Default::default(), Some(&[1.0, 0.0]), night, supply, SiteDetail::Carved, None, &[], true, None, None, None);
+            build_site(None, None, &mut buf, &planned, &site, 1.0, &fp, &field, None, &Default::default(), Some(&[1.0, 0.0]), night, supply, SiteDetail::Carved, None, &[], true, None, None, None, None);
             buf
         };
         let lit = draw(PowerLightState::Powered, 1.0);
@@ -4885,7 +4905,7 @@ mod dw3_dam_column_tests {
         let fp = SiteFootprint { tiles: tiles.clone(), layer: LayerType::Surface };
         let top_over = |fracs: Option<&[f32]>, x: f32| {
             let mut buf = MeshBuf::default();
-            build_site(None, None, &mut buf, &planned, &site, 0.0, &fp, &f, None, &Default::default(), fracs, 0.0, PowerLightState::Powered, SiteDetail::Carved, None, &[], true, None, None, None);
+            build_site(None, None, &mut buf, &planned, &site, 0.0, &fp, &f, None, &Default::default(), fracs, 0.0, PowerLightState::Powered, SiteDetail::Carved, None, &[], true, None, None, None, None);
             buf.positions
                 .iter()
                 .filter(|p| p[0] > x + 0.1 && p[0] < x + 0.9 || (p[0] - x).abs() < 1e-4 || (p[0] - x - 1.0).abs() < 1e-4)
@@ -4896,7 +4916,7 @@ mod dw3_dam_column_tests {
         // Up-facing tops wholly inside column x=2.
         let tops_in_2 = |fracs: &[f32]| -> Vec<f32> {
             let mut buf = MeshBuf::default();
-            build_site(None, None, &mut buf, &planned, &site, 0.0, &fp, &f, None, &Default::default(), Some(fracs), 0.0, PowerLightState::Powered, SiteDetail::Carved, None, &[], true, None, None, None);
+            build_site(None, None, &mut buf, &planned, &site, 0.0, &fp, &f, None, &Default::default(), Some(fracs), 0.0, PowerLightState::Powered, SiteDetail::Carved, None, &[], true, None, None, None, None);
             buf.positions
                 .chunks(4)
                 .zip(buf.normals.chunks(4))

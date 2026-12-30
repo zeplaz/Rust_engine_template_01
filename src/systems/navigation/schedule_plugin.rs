@@ -27,6 +27,7 @@ impl Plugin for NavigationSchedulePlugin {
             .init_resource::<crate::economy::logistics::orders::SiteLegRouteBook>()
             .init_resource::<crate::economy::logistics::road_flow::RoadFlowBook>()
             .init_resource::<crate::systems::navigation::offroad_speed::OffroadSpeedField>()
+            .init_resource::<crate::systems::navigation::offroad_speed::PavedTiles>()
             .init_resource::<crate::economy::logistics::track_wear::TrackWearBook>()
             .init_resource::<crate::economy::logistics::orders::SiteRailLegBook>()
             .init_resource::<crate::economy::logistics::rail_dispatch::RailSignalFrame>()
@@ -61,6 +62,8 @@ impl Plugin for NavigationSchedulePlugin {
                     crate::economy::logistics::road_flow::publish_road_flow_system
                         .before(crate::systems::navigation::plan_site_leg_routes_system),
                     // RD-2: off-road speed per tile, read by the leg planner (and formations).
+                    crate::systems::navigation::offroad_speed::publish_paved_tiles_system
+                        .before(crate::systems::navigation::offroad_speed::publish_offroad_speed_field_system),
                     crate::systems::navigation::offroad_speed::publish_offroad_speed_field_system
                         .before(crate::systems::navigation::plan_site_leg_routes_system),
                     crate::systems::navigation::plan_site_leg_routes_system

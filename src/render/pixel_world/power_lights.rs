@@ -51,6 +51,7 @@ use super::studio_package::{StudioPackage, StudioPackageBook};
 use super::terrain::MeshBuf;
 use crate::economy::logistics::orders::model::MachineKind;
 use crate::economy::logistics::orders::snapshot::{MachineRow, MachineState};
+use crate::economy::logistics::orders::fire_station::{StationBays, StationHall};
 use crate::economy::logistics::orders::{LogisticsOrderSiteId, LogisticsOrdersSnapshotRes};
 use crate::construction::SiteStageProgress;
 use crate::economy::facility_inputs::{FacilityInputs, PowerState};
@@ -301,6 +302,8 @@ pub struct BuildingPowerLight {
     pub package_revision: Option<u32>,
     /// Engines based here are out on a call.
     pub on_call: bool,
+    /// The hall of a fire station.
+    pub hall: Option<StationHall>,
     /// World tiles without an intact roof. Changes invalidate glow and pooled lights.
     pub broken_roof: Vec<IVec2>,
 }
@@ -384,6 +387,7 @@ pub(crate) fn publish_building_power_lights(
         Option<&crate::construction::DestructibleDamage>,
         Option<&SitePackagePin>,
         Option<&LogisticsOrderSiteId>,
+        Option<&StationBays>,
     )>,
     orders: Option<Res<LogisticsOrdersSnapshotRes>>,
     mask: Option<Res<super::DestructionMaskBook>>,
@@ -397,7 +401,7 @@ pub(crate) fn publish_building_power_lights(
         };
         orders.as_ref().is_some_and(|o| o.0.machines.iter().any(out))
     };
-    for (entity, planned, site, fp, conn, inputs, stage, columns, damage, pin, home) in &sites {
+    for (entity, planned, site, fp, conn, inputs, stage, columns, damage, pin, home, station) in &sites {
         if conn.kind != UtilityNetworkKind::Power
             || fp.tiles.is_empty()
             || !shows_building_light(planned.archetype, site.phase)
@@ -428,6 +432,7 @@ pub(crate) fn publish_building_power_lights(
         let built = stage.map_or(0, |s| (s.progress.clamp(0.0, 1.0) * 20.0) as u64);
         lights.push(BuildingPowerLight {
             on_call: home.is_some_and(engine_out),
+            hall: station.map(|s| s.hall),
             broken_roof,
             entity,
             centre: acc / fp.tiles.len() as f32,
@@ -933,10 +938,8 @@ fn push_fixture(bufs: &mut LampBufs, lamp: &LampAnchor, bulb: [f32; 4], units_pe
 /// Red halo and wall light of a fire station's flame signs while it has power.
 fn push_station_signs(bufs: &mut LampBufs, lit: &mut Vec<LampAnchor>, l: &BuildingPowerLight, ground: f32, units_per_metre: f32) {
     let share = l.state.window_output();
-    if share <= 0.0 {
-        return;
-    }
-    for (at, height_m, out) in super::layers::fire_station_look::sign_places(l.lo, l.hi) {
+    let Some(hall) = l.hall.filter(|_| share > 0.0) else { return };
+    for (at, height_m, out) in super::layers::fire_station_look::sign_places(hall) {
         let tile = at.clamp(l.lo, l.hi - Vec2::splat(0.01)).floor().as_ivec2();
         if l.broken_roof.contains(&tile) {
             continue;
@@ -974,7 +977,7 @@ const BEAM_HALF: f32 = 0.34;
 /// Corner lights and halo on the tower, with the beacon's place and the light it throws when it turns.
 fn push_tower_lights(bufs: &mut LampBufs, l: &BuildingPowerLight, ground: f32, units_per_metre: f32) -> Option<(Vec3, LampAnchor)> {
     let share = l.state.window_output();
-    let (middle, corners, top_m) = super::layers::fire_station_look::tower_lights(l.lo, l.hi);
+    let (middle, corners, top_m) = super::layers::fire_station_look::tower_lights(l.hall?);
     let tile = middle.clamp(l.lo, l.hi - Vec2::splat(0.01)).floor().as_ivec2();
     if share <= 0.0 || l.broken_roof.contains(&tile) {
         return None;
@@ -1043,6 +1046,11 @@ fn turn_beacons(
             at.rotation = rotation;
         }
     }
+}
+
+/// Edge of the road at `side` from its middle `at`, or the far edge where that is a station's drive.
+fn road_lamp_place(at: Vec2, side: Vec2, drive_at: impl Fn(Vec2) -> Option<StationHall>) -> Vec2 {
+    if drive_at(at + side).is_some_and(|h| h.out.dot(side) < 0.0) { at - side } else { at + side }
 }
 
 /// The two lamp books (one domain: power-light presentation).
@@ -1348,6 +1356,7 @@ pub(crate) fn sync_pixel_world_power_lights(
             continue;
         }
         // Road lamps stand at the road edge (left of travel), on a deck over water.
+        let drive_at = |p: Vec2| books.buildings.lights.iter().filter_map(|b| b.hall).find(|h| h.in_drive(p));
         let at = match l.kind {
             StreetLightKind::Road => view
                 .road
@@ -1360,8 +1369,9 @@ pub(crate) fn sync_pixel_world_power_lights(
                 })
                 .map_or(l.at, |s| {
                     let dir = (s.b - s.a).normalize_or_zero();
-                    l.at + Vec2::new(-dir.y, dir.x) * (s.half_width + 0.08)
+                    road_lamp_place(l.at, Vec2::new(-dir.y, dir.x) * (s.half_width + 0.08), drive_at)
                 }),
+            StreetLightKind::Entrance if drive_at(l.at).is_some() => continue,
             StreetLightKind::Entrance => l.at,
         };
         if view.cam.active && !cull.contains_point(at) {
@@ -1637,10 +1647,23 @@ impl Plugin for PowerLightsPlugin {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn no_street_lamp_stands_in_a_stations_drive() {
+        let road = Vec2::new(11.5, 22.5);
+        let hall = StationHall::on_plot(Vec2::new(10.0, 23.0), Vec2::new(13.0, 25.0), Some(road));
+        // A lamp at the road's edge on the station's side goes over the road; one further on stays.
+        let side = Vec2::new(0.0, 0.3);
+        let place = |at: Vec2| road_lamp_place(at, side, |p| Some(hall).filter(|h| h.in_drive(p)));
+        assert_eq!(place(road), road - side);
+        assert_eq!(road_lamp_place(road, -side, |p| Some(hall).filter(|h| h.in_drive(p))), road - side, "far side already");
+        assert_eq!(place(Vec2::new(16.0, 22.5)), Vec2::new(16.0, 22.8));
+        assert!(hall.in_drive(road + side) && !hall.in_drive(hall.min.midpoint(hall.max)));
+    }
+
+    #[test]
     fn the_station_beacon_throws_its_light_where_its_beams_point() {
         let station = |state, on_call| BuildingPowerLight {
             entity: Entity::PLACEHOLDER, centre: Vec2::new(1.5, 1.0), lo: Vec2::ZERO, hi: Vec2::new(3.0, 2.0),
-            state, shell_key: 0, package_revision: None, on_call, broken_roof: vec![],
+            state, shell_key: 0, package_revision: None, on_call, hall: Some(StationHall::on_plot(Vec2::ZERO, Vec2::new(3.0, 2.0), None)), broken_roof: vec![],
         };
         let mut bufs = LampBufs { posts: MeshBuf::default(), bulbs: MeshBuf::default(), glow: MeshBuf::default(), warning: MeshBuf::default() };
         assert!(push_tower_lights(&mut bufs, &station(PowerLightState::Unpowered, true), 0.0, 0.0625).is_none());
@@ -1738,7 +1761,7 @@ mod tests {
             broken_roof: vec![],
             entity: Entity::PLACEHOLDER, centre: Vec2::ZERO, lo: Vec2::new(10.0, 20.0),
             hi: Vec2::new(11.0, 22.0), state: PowerLightState::Powered, shell_key: 0,
-            package_revision: None, on_call: false,
+            package_revision: None, on_call: false, hall: None,
         };
         let expected = [
             (Vec2::new(0.125, 0.375), Vec3::NEG_Z),
@@ -1791,7 +1814,7 @@ mod tests {
         let building = BuildingPowerLight {
             broken_roof: vec![],
             entity: Entity::PLACEHOLDER, centre: Vec2::ZERO, lo: Vec2::ZERO, hi: Vec2::ONE,
-            state: PowerLightState::Powered, shell_key: 0, package_revision: None, on_call: false,
+            state: PowerLightState::Powered, shell_key: 0, package_revision: None, on_call: false, hall: None,
         };
         let near = |a: Vec3, b: Vec3| assert!((a - b).length() < 1e-4, "{a} vs {b}");
         let lamps = package_lamps(&package, &building, Vec2::ZERO, 0, false, 0.0, 1.0);
@@ -1846,7 +1869,7 @@ mod tests {
             hi: Vec2::new(11.0, 21.0),
             state: PowerLightState::Powered,
             shell_key: 0,
-            package_revision: None, on_call: false,
+            package_revision: None, on_call: false, hall: None,
         };
         let ground = 3.0;
         let upm = 0.25;
@@ -1922,7 +1945,7 @@ mod tests {
             hi: Vec2::new(11.0, 21.0),
             state: PowerLightState::Powered,
             shell_key: 0,
-            package_revision: None, on_call: false,
+            package_revision: None, on_call: false, hall: None,
         };
         let anchors = package_window_lights(&package, &building, Vec2::new(10.0, 20.0), 0, false, 3.0, 0.25);
         assert_eq!(anchors.len(), 1, "window and entrance on one face are one light");

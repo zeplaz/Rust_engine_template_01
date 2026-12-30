@@ -695,6 +695,7 @@ impl Plugin for LogisticsOrdersPlugin {
                         tag_flow_facilities_as_order_sites,
                         tag_freight_yards_as_order_sites,
                         super::fire_station::tag_fire_stations_as_order_sites,
+                        super::fire_station::lay_out_fire_stations_system,
                         super::fire_station::place_station_exits_system,
                         grant_yard_handover_trains,
                         super::fire_station::staff_fire_stations_system,

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 
+use crate::economy::logistics::orders::fire_station::StationBays;
 use crate::economy::logistics::orders::{
     CargoClassMask, LogisticsOrderSimRes, LogisticsSiteRegistry, MachineKind, SiteId, VehicleId, VehicleMode,
     VehiclePhase,
@@ -706,6 +707,7 @@ pub struct YardBays<'w, 's> {
             Without<crate::construction::site_staging::DepotYard>,
         ),
     >,
+    stations: Query<'w, 's, &'static StationBays>,
     network: Option<Res<'w, crate::construction::CorridorNetwork>>,
 }
 
@@ -722,6 +724,8 @@ struct PadGate {
     hi: Vec2,
     way: [Vec2; WAY_POINTS],
     len: usize,
+    /// The way the building faces, when its bays are indoors: trucks stand nose to their door.
+    doors: Option<Vec2>,
 }
 
 impl PadGate {
@@ -730,7 +734,7 @@ impl PadGate {
         let mut points = [Vec2::ZERO; WAY_POINTS];
         let len = way.len().min(WAY_POINTS);
         points[..len].copy_from_slice(&way[..len]);
-        (len > 0).then_some(Self { lo, hi, way: points, len })
+        (len > 0).then_some(Self { lo, hi, way: points, len, doors: None })
     }
 
     /// The way out of the yard laid out as `pad` (tile units), if one is built.
@@ -742,6 +746,14 @@ impl PadGate {
         let tm = crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
         let way = crate::construction::site_staging::yard_way_out(pad.lo, pad.hi, track, network)?;
         Self::new(pad.lo * tm, pad.hi * tm, &way.iter().map(|p| *p * tm).collect::<Vec<_>>())
+    }
+
+    /// The way from a fire station's `bay` (tile units) through its door.
+    fn of_station(station: &StationBays, bay: Vec2) -> Option<Self> {
+        let tm = crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+        let way: Vec<Vec2> = station.way_out(bay).iter().map(|p| *p * tm).collect();
+        let gate = Self::new(station.hall.min * tm, station.hall.max * tm, &way)?;
+        Some(Self { doors: Some(station.hall.out), ..gate })
     }
 
     fn holds(&self, p: Vec2) -> bool {
@@ -778,6 +790,8 @@ pub struct InDepotShed;
 const YARD_PULL_OUT_MPS: f32 = 16.0;
 /// Speed a truck is drawn driving to its bay (m per sim second): slower than on the road.
 const YARD_PARK_MPS: f32 = 8.0;
+/// Speed out of a building (m per sim second): its door is still rolling up.
+const INDOOR_MPS: f32 = 4.0;
 /// Farther than any yard reaches (m): a move this long is a loaded save, not a drive.
 const YARD_DRIVE_MAX_M: f32 = 500.0;
 
@@ -806,6 +820,12 @@ pub struct YardDrive {
 impl YardDrive {
     fn start(at: Vec2, bay: Option<Vec2>) -> Self {
         Self { at, bay, driving: false, stood: false, bayless_s: 0.0, parked_once: bay.is_some(), pad: None, via: None }
+    }
+
+    /// Where a truck is (m) while it drives between an indoor bay and the road.
+    #[must_use]
+    pub fn at_doors(&self) -> Option<Vec2> {
+        (self.driving && self.pad.is_some_and(|p| p.doors.is_some())).then_some(self.at)
     }
 
     /// Whether an idle truck is out of sight this frame. One already in the shed stays there; one
@@ -939,15 +959,19 @@ pub fn park_trucks_in_yard_bays(
             let lot = crate::construction::site_staging::DepotYard::over(&a.tiles)?;
             Some((lot, track.map_or(&[][..], |t| t.waypoints.as_slice())))
         });
+        let station = entity.and_then(|e| yards.stations.get(*e).ok());
         let way_of = |bay: Vec2| {
             let network = yards.network.as_deref();
+            if let Some(station) = station {
+                return PadGate::of_station(station, bay);
+            }
             if let Some((p, track)) = &pad {
                 return PadGate::of(p, track, network);
             }
             let on = own.into_iter().chain(yards.lots.iter()).find(|y| y.contains(bay, 0.0))?;
             PadGate::of(on, &[], network)
         };
-        let lot = lot.or_else(|| pad.as_ref().map(|(p, _)| p.bays.clone()));
+        let lot = lot.or_else(|| pad.as_ref().map(|(p, _)| p.bays.clone())).or_else(|| station.map(|s| s.bays.clone()));
         // A depot whose yard is not laid yet: nobody stands on its junction, busy or not.
         let no_yard_yet = lot.is_none()
             && entity
@@ -978,7 +1002,9 @@ pub fn park_trucks_in_yard_bays(
         let bay = slot.copied().flatten().map(|b| b * tm);
         let road = tf.translation.truncate();
         let idle_without_bay = matches!(slot, Some(None));
-        let reach = secs * if bay.is_some() { YARD_PARK_MPS } else { YARD_PULL_OUT_MPS };
+        let indoors = drive.as_ref().is_some_and(|d| d.pad.is_some_and(|p| p.doors.is_some() && p.holds(d.at)));
+        let reach = secs * if bay.is_some() { YARD_PARK_MPS } else if indoors { INDOOR_MPS } else { YARD_PULL_OUT_MPS };
+        let nose = pad_of.get(&tp.vehicle_id).copied().flatten().and_then(|p| p.doors).unwrap_or(Vec2::Y);
         let (hide, (at, way)) = if let Some(mut drive) = drive {
             if in_shed && bay.is_some() && !drive.parked_once {
                 // The yard has just been laid and nobody has seen this truck yet: it stands in its
@@ -1003,7 +1029,7 @@ pub fn park_trucks_in_yard_bays(
         };
         tf.translation.x = at.x;
         tf.translation.y = at.y;
-        match way.or(bay.map(|_| Vec2::Y)) {
+        match way.or(bay.map(|_| nose)) {
             Some(h) if heading.is_none_or(|old| old.0 != h) => {
                 commands.entity(e).try_insert(ParkedHeading(h));
             }
@@ -1195,6 +1221,31 @@ mod parked_tests {
         app.update();
         let place = app.world().get::<Transform>(truck).expect("truck").translation.truncate();
         assert!(bays.iter().any(|b| b.distance(place) < 0.1), "{place} is not in a bay");
+    }
+
+    #[test]
+    fn a_fire_engine_leaves_and_comes_home_through_its_own_door() {
+        let station = StationBays::on_plot(Vec2::new(10.0, 23.0), Vec2::new(13.0, 25.0), Some(Vec2::new(11.5, 22.5)));
+        let tm = crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+        let far = Vec2::new(5.0, 22.5) * tm;
+        for bay in &station.bays {
+            let pad = PadGate::of_station(&station, *bay).expect("a door");
+            let door = station.way_out(*bay)[0] * tm;
+            let bay = *bay * tm;
+            let mut drive = YardDrive { pad: Some(pad), ..YardDrive::start(bay, Some(bay)) };
+            assert_eq!(drive.at_doors(), None, "parked");
+            for (target, to_bay) in [(far, None), (bay, Some(bay))] {
+                let mut through = false;
+                for _ in 0..400 {
+                    let before = pad.holds(drive.at);
+                    let at = drive.follow(target, to_bay, 1.0).0;
+                    through |= at.distance(door) < 1e-3;
+                    // Never through a wall.
+                    assert!(before == pad.holds(at) || at.distance(door) < 2.0, "{at} is not at the door {door}");
+                }
+                assert!(through && drive.at == target && drive.at_doors().is_none());
+            }
+        }
     }
 
     /// No free bay, and a job given and taken back every three seconds: the truck was drawn while it
