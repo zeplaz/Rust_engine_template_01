@@ -593,20 +593,45 @@ fn validate_refit(
     Ok(target)
 }
 
-fn owner_on_hand(snap: &LogisticsOrdersSnapshot, owner: OwnerId, cargo: &str) -> u32 {
-    snap.sites
+/// Units of `cargo` the owner holds that no open works still wait for.
+fn owner_free_stock(snap: &LogisticsOrdersSnapshot, works: &BTreeMap<u64, SiteUpgradeWorks>, owner: OwnerId, cargo: &str) -> f32 {
+    let works_sites: Vec<SiteId> = works.values().filter_map(|w| w.site).collect();
+    let open = |w: &&SiteUpgradeWorks| w.owner == owner && !w.supplied;
+    let owed: f32 = works
+        .values()
+        .filter(open)
+        .flat_map(|w| &w.bill)
+        .filter(|m| m.cargo.eq_ignore_ascii_case(cargo))
+        .map(|m| (m.needed - m.delivered).max(0.0))
+        .sum();
+    // Loads already on the road to works are no longer in a depot, nor still to be taken from one.
+    let on_the_way: u32 = snap
+        .vehicles
         .iter()
-        .filter(|s| s.owner == owner)
+        .filter(|v| v.owner == owner && v.cargo.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(cargo)))
+        .filter(|v| snap.orders.iter().any(|o| Some(o.id) == v.order && works_sites.contains(&o.sink)))
+        .map(|v| v.load)
+        .sum();
+    let held: u32 = snap
+        .sites
+        .iter()
+        .filter(|s| s.owner == owner && !works_sites.contains(&s.id))
         .flat_map(|s| s.stock.iter())
         .filter(|row| row.cargo.eq_ignore_ascii_case(cargo))
         .map(|row| row.on_hand)
-        .sum()
+        .sum();
+    held as f32 - (owed - on_the_way as f32).max(0.0)
 }
 
-fn hauled_shortage(snap: &LogisticsOrdersSnapshot, owner: OwnerId, bill: &[WorksMaterial]) -> Option<String> {
+fn hauled_shortage(
+    snap: &LogisticsOrdersSnapshot,
+    works: &BTreeMap<u64, SiteUpgradeWorks>,
+    owner: OwnerId,
+    bill: &[WorksMaterial],
+) -> Option<String> {
     let missing: Vec<&str> = bill
         .iter()
-        .filter(|m| m.needed > 0.0 && !is_local_works_cargo(&m.cargo) && owner_on_hand(snap, owner, &m.cargo) == 0)
+        .filter(|m| m.needed > 0.0 && !is_local_works_cargo(&m.cargo) && owner_free_stock(snap, works, owner, &m.cargo) < 1.0)
         .map(|m| m.cargo.as_str())
         .collect();
     let hauled = bill.iter().any(|m| m.needed > 0.0 && !is_local_works_cargo(&m.cargo));
@@ -733,7 +758,7 @@ pub fn execute_site_upgrade_requests_system(
                                 bill,
                                 shortage: String::new(),
                             };
-                            match snapshot.as_deref().and_then(|s| hauled_shortage(&s.0, wait.owner, &wait.bill)) {
+                            match snapshot.as_deref().and_then(|s| hauled_shortage(&s.0, &book.works, wait.owner, &wait.bill)) {
                                 Some(shortage) => {
                                     book.waiting.insert(works_id, SiteUpgradeWait { shortage, ..wait });
                                 }
@@ -863,19 +888,17 @@ pub fn supply_site_upgrade_works_system(
     if clock.due == 0 {
         return;
     }
-    let ready: Vec<u64> = book
-        .waiting
-        .iter()
-        .filter(|(_, wait)| hauled_shortage(&snapshot.0, wait.owner, &wait.bill).is_none())
-        .map(|(id, _)| *id)
-        .collect();
-    if !ready.is_empty() {
-        for id in ready {
-            if let Some(wait) = book.waiting.remove(&id) {
-                open_refit_works(&mut book, wait);
-            }
+    // One by one: what the first takes is not there for the next.
+    let queued: Vec<u64> = book.waiting.keys().copied().collect();
+    for id in queued {
+        let wait = &book.waiting[&id];
+        if hauled_shortage(&snapshot.0, &book.works, wait.owner, &wait.bill).is_some() {
+            continue;
         }
-        book.revision = book.revision.wrapping_add(1);
+        if let Some(wait) = book.waiting.remove(&id) {
+            open_refit_works(&mut book, wait);
+            book.revision = book.revision.wrapping_add(1);
+        }
     }
     if book.works.values().all(|w| w.supplied) {
         return;
