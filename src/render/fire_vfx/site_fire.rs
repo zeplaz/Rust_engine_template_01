@@ -10,6 +10,7 @@ use bevy::prelude::*;
 
 use super::emit::fire_particle_scatter_count;
 use super::particle_anim::{animate_emitter, FireAnim, FireEmitter};
+use crate::construction::SiteColumnIntegrity;
 use crate::render::pixel_world::motion_still;
 use crate::render::{ParticleClass, WorldFireParticleFrame};
 use crate::strategic::SiteFootprint;
@@ -63,12 +64,21 @@ fn emitting_cells(tiles: &[IVec2]) -> impl Iterator<Item = IVec2> + '_ {
     tiles.iter().copied().step_by(stride)
 }
 
+/// Whether fire has reached this cell. Sites without per-column wear burn as one piece.
+fn cell_has_burnt(footprint: &SiteFootprint, columns: Option<&SiteColumnIntegrity>, tile: IVec2) -> bool {
+    let Some(columns) = columns else {
+        return true;
+    };
+    let at = footprint.tiles.iter().position(|t| *t == tile);
+    at.and_then(|i| columns.columns.get(i)).is_none_or(|left| *left < 0.98)
+}
+
 /// Append flame/ember/smoke rows for every exposed or burning site (after the fire build).
 pub fn append_site_fire_particles(
     time: Res<Time>,
     climate: Option<Res<crate::render::ClimateVisualAggregate>>,
     motion: Option<Res<crate::gui::ReducedMotionSettings>>,
-    sites: Query<(&SiteFootprint, &SiteFireState)>,
+    sites: Query<(&SiteFootprint, &SiteFireState, Option<&SiteColumnIntegrity>)>,
     mut frame: ResMut<WorldFireParticleFrame>,
 ) {
     let anim = FireAnim {
@@ -78,13 +88,16 @@ pub fn append_site_fire_particles(
     };
     let cap = frame.gpu_capacity.max(frame.instances.len());
     let mut rows = Vec::new();
-    for (footprint, state) in &sites {
+    for (footprint, state, columns) in &sites {
         let Some(template) = site_fire_emitter(state, anim.wind_mps) else {
             continue;
         };
         for tile in emitting_cells(&footprint.tiles) {
             let emitter = FireEmitter {
                 xy: tile.as_vec2() + Vec2::splat(0.5),
+                // A fire at one end must not show flames over the whole plant.
+                flame_amp: if cell_has_burnt(footprint, columns, tile) { template.flame_amp } else { 0.0 },
+                ember_amp: if cell_has_burnt(footprint, columns, tile) { template.ember_amp } else { 0.0 },
                 ..template
             };
             rows.clear();

@@ -81,24 +81,24 @@ fn emitter_seed(xy: Vec2) -> u32 {
 }
 
 #[inline]
-fn pack(
+pub(super) fn pack(
     (xy, lift_tiles): (Vec2, f32),
     heat: f32,
     alpha: f32,
-    class: ParticleClass,
+    class_id: f32,
     half_tiles: f32,
 ) -> GpuParticleInstance {
     GpuParticleInstance {
         world_xyz_heat: Vec4::new(xy.x, xy.y, FIRE_SPARK_MAP_PLANE_Z, heat),
         // `.w` is unread by `fire_particle.wgsl` for animated classes; it carries the oblique height
         // lift so a 3D view can recover true height (see `particle_height_m`).
-        ember_class_radius_smoke: Vec4::new(alpha, class.as_f32(), half_tiles, lift_tiles),
+        ember_class_radius_smoke: Vec4::new(alpha, class_id, half_tiles, lift_tiles),
     }
 }
 
 /// Screen position of a point `p_m` metres from the emitter (height drawn as an oblique offset).
 #[inline]
-fn project(origin: Vec2, off_m: Vec2, z_m: f32) -> (Vec2, f32) {
+pub(super) fn project(origin: Vec2, off_m: Vec2, z_m: f32) -> (Vec2, f32) {
     let lift = z_m * HEIGHT_TO_SCREEN / FIRE_TILE_METERS;
     (origin + off_m / FIRE_TILE_METERS + Vec2::new(0.0, lift), lift)
 }
@@ -133,7 +133,7 @@ pub fn animate_emitter(e: &FireEmitter, anim: &FireAnim, out: &mut Vec<GpuPartic
             pos,
             0.50 + 0.45 * h,
             (0.30 + 0.70 * h) * e.flame_amp,
-            e.class,
+            e.class.as_f32(),
             half,
         ));
     }
@@ -174,7 +174,7 @@ pub fn animate_emitter(e: &FireEmitter, anim: &FireAnim, out: &mut Vec<GpuPartic
                 pos,
                 u,
                 alpha,
-                ParticleClass::Ember,
+                ParticleClass::Ember.as_f32(),
                 radius_m / FIRE_TILE_METERS,
             ));
         }
@@ -236,7 +236,7 @@ pub fn smoke_puff(
         pos,
         density.clamp(0.0, 1.0),
         (0.5 + 0.5 * density.clamp(0.0, 1.0)) * env,
-        ParticleClass::Smoke,
+        ParticleClass::Smoke.as_f32(),
         radius_m / FIRE_TILE_METERS,
     ))
 }

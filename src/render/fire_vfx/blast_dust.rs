@@ -22,6 +22,7 @@ use std::collections::HashSet;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
+use super::blast_burst::blast_burst_rows;
 use super::pack::encode_smoke_tint;
 use super::particle_anim::{smoke_puff, FireAnim};
 use crate::combat::{member_heading, Formation, FormationMember, MemberDamage};
@@ -35,7 +36,7 @@ use crate::presentation::{
     InDepotShed, ParkedHeading, TruckPresentation, TruckVoxelDraw, VehicleMeshState, VehicleRoleTable, VehicleVoxelMesh,
     VehicleVoxelMeshCatalog,
 };
-use crate::render::pixel_world::vehicle_draw_heading;
+use crate::render::pixel_world::{motion_still, vehicle_draw_heading};
 use crate::render::WorldFireParticleFrame;
 use crate::strategic::{ConstructionSite, SiteFootprint};
 use crate::systems::navigation::RoadVehicleKinematics;
@@ -52,6 +53,11 @@ const PUFFS_PER_BLAST: u32 = 18;
 const PUFFS_PER_COLLAPSE: u32 = 12;
 /// Collapses can come in bursts (a dam span, a chain of burning sites): wider live window.
 const MAX_LIVE_DUST: usize = 48;
+/// Rows all bursts may add in one frame, beside the budget of ordinary fires: that one is small
+/// and would cut a burst off after its sparks.
+const BURST_ROWS_MAX: usize = 1500;
+/// Dust thickens over this time instead of standing there at once.
+const DUST_RISES_S: f32 = 0.5;
 
 #[derive(Clone, Copy, Debug)]
 struct DustBlast {
@@ -61,6 +67,8 @@ struct DustBlast {
     seed: u32,
     life_s: f32,
     puffs: u32,
+    /// True blast radius (m) of a detonation; 0 for a collapse, which has no burst.
+    burst_m: f32,
     /// Material of the collapsed structure; `None` = plain grey (blast column).
     tint: Option<SiteMaterial>,
 }
@@ -157,6 +165,7 @@ pub fn detect_collapse_dust(
                 seed: collapse_seed(centre_tiles) ^ salt,
                 life_s: COLLAPSE_DUST_S,
                 puffs: PUFFS_PER_COLLAPSE,
+                    burst_m: 0.0,
                 tint: Some(material),
             });
         }
@@ -182,6 +191,7 @@ pub fn detect_collapse_dust(
                     seed: collapse_seed(centre_tiles) ^ i as u32,
                     life_s: COLLAPSE_DUST_S,
                     puffs: PUFFS_PER_COLLAPSE,
+                    burst_m: 0.0,
                     tint: Some(SiteMaterial::Earth),
                 });
             }
@@ -345,6 +355,7 @@ pub fn append_blast_dust_particles(
                 seed: (seq as u32).wrapping_mul(2_654_435_761),
                 life_s: BLAST_DUST_S,
                 puffs: PUFFS_PER_BLAST,
+                burst_m: radius_m,
                 tint: None,
             });
         }
@@ -355,11 +366,22 @@ pub fn append_blast_dust_particles(
     }
     let anim = FireAnim { time_s: now, wind_mps: Vec2::ZERO, still: false };
     let cap = frame.gpu_capacity.max(frame.instances.len());
-    let mut pushed = false;
+    let burst_anim = FireAnim { time_s: now, wind_mps: Vec2::ZERO, still: motion_still(engines.motion.as_deref()) };
+    let mut bursts = Vec::new();
+    // Newest first: they matter most when many shells land together.
+    for b in book.live.iter().rev() {
+        blast_burst_rows(b.centre_tiles, b.burst_m, now - b.born_s, b.seed, &burst_anim, &mut bursts);
+        if bursts.len() >= BURST_ROWS_MAX {
+            break;
+        }
+    }
+    bursts.truncate(BURST_ROWS_MAX);
+    let mut pushed = !bursts.is_empty();
+    frame.instances.append(&mut bursts);
     for b in &book.live {
         let age = (now - b.born_s) / b.life_s;
         // Thick at once, thinning out; the column climbs as it ages.
-        let density = (1.0 - age).powf(1.5) * 1.4;
+        let density = (1.0 - age).powf(1.5) * 1.4 * ((now - b.born_s) / DUST_RISES_S).min(1.0);
         for k in 0..b.puffs {
             if frame.instances.len() >= cap {
                 break;

@@ -43,6 +43,7 @@ mod power;
 pub mod power_lights;
 pub mod street_lamps;
 mod rain;
+mod spill_pool;
 mod road_mesh;
 mod rubble;
 mod ruin;
@@ -50,7 +51,10 @@ pub(crate) use road_mesh::drawn_half_width;
 mod instance_cull;
 mod roads;
 mod selection_halo;
+pub(crate) mod site_gpu;
 mod site_material;
+pub(crate) mod site_diag;
+pub(crate) mod site_submit;
 mod terrain;
 mod tree_growth;
 pub(crate) mod tree_gpu;
@@ -161,8 +165,16 @@ impl Plugin for PixelWorldViewPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(PixelWorldCulling::from_env());
         crate::render::pipelines::gpu_pixel_world_trees::register_pixel_world_tree_gpu(app);
+        crate::render::pipelines::gpu_pixel_world_sites::register_pixel_world_site_gpu(app);
         app.init_resource::<layers::PixelWorldSitePickBoxes>();
+        app.init_resource::<site_submit::PixelWorldSiteDrawBook>();
+        app.add_systems(
+            Last,
+            measure::publish_frame_split_system
+                .after(crate::render::probes::frame_hitch::detect_frame_hitches),
+        );
         app.init_resource::<roads::PixelWorldRoadSurface>();
+        roads::register_truck_animation(app);
         app.insert_resource(equipment_kits::EquipmentKitBook::load_default());
         app.init_resource::<studio_package::StudioPackageBook>()
             .add_systems(PostUpdate, studio_package::refresh_packages
@@ -245,7 +257,9 @@ impl Plugin for PixelWorldViewPlugin {
                         .chain(),
                     layers::sync_pixel_world_trees,
                     (
-                        layers::sync_pixel_world_sites.pipe(layers::apply_site_mesh),
+                        layers::sync_pixel_world_sites,
+                        layers::apply_site_mesh,
+                        layers::submit_site_visibility,
                         site_material::sync_site_finish_fade,
                     )
                         .chain()
@@ -265,9 +279,14 @@ impl Plugin for PixelWorldViewPlugin {
                         .after(roads::publish_pixel_world_road_surface),
                     selection_halo::sync_pixel_world_selection_halo,
                     rain::sync_pixel_world_precip,
-                    (fire::sync_pixel_world_fire, plant_motion::sync_plant_fans, plant_motion::sync_flare_lights),
+                    (fire::sync_pixel_world_fire, spill_pool::sync_spill_pools, plant_motion::sync_plant_fans, plant_motion::sync_flare_lights),
                     clouds::sync_pixel_world_clouds,
-                    (measure::publish_pixel_world_measure_system, measure::measure_water_view_system),
+                    (
+                        measure::publish_pixel_world_measure_system,
+                        measure::measure_site_geometry_system,
+                        measure::measure_water_view_system,
+                        layers::measure_studio_drawn_heights,
+                    ),
                 )
                     .in_set(PixelWorldViewSet::Layers),
             );

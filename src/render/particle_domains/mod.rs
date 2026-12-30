@@ -8,7 +8,7 @@ mod truck_response;
 
 pub use exhaust::{
     append_exhaust_particles, publish_plant_outlets, tick_exhaust_particles, EmitterKind, PlantOutlet, PlantOutlets,
-    ExhaustParticleBook, EXHAUST_SOOT_TINT, EXHAUST_STEAM_TINT, FLARE_FLAME_CLASS,
+    ExhaustParticleBook, EXHAUST_SOOT_TINT, EXHAUST_STEAM_TINT, FIREBALL_TINT, FLARE_FLAME_CLASS,
 };
 
 pub use truck_response::{append_truck_response_particles, sample_truck_motion, TruckMotionBook};

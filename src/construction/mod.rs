@@ -16,6 +16,7 @@ pub mod building_definitions;
 pub mod studio_contents_release;
 pub mod studio_support_rubble;
 pub mod studio_equipment_blast;
+pub mod studio_equipment_fire;
 pub mod studio_equipment_parts;
 pub mod studio_equipment_repair;
 pub mod studio_equipment_state;
@@ -593,6 +594,7 @@ impl Plugin for BuildPlanningPlugin {
             .init_resource::<studio_support_rubble::EquipmentSupportHeapBook>()
             .init_resource::<studio_equipment_state::StudioEquipmentRequestQueue>()
             .init_resource::<studio_equipment_state::StudioEquipmentFrame>()
+            .init_resource::<studio_equipment_fire::EquipmentHeatBook>()
             .init_resource::<studio_equipment_repair::StudioEquipmentRepairBook>()
             .add_message::<studio_equipment_repair::StudioEquipmentCommand>()
             .add_systems(
@@ -640,6 +642,18 @@ impl Plugin for BuildPlanningPlugin {
                 Update,
                 studio_equipment_state::publish_studio_equipment_frame_system
                     .after(studio_equipment_state::StudioEquipmentSet::Apply)
+                    .run_if(in_simulation_or_editor),
+            )
+            .add_systems(
+                Update,
+                (
+                    studio_equipment_fire::enqueue_equipment_fire_damage_system
+                        .before(studio_equipment_state::StudioEquipmentSet::Apply)
+                        .before(studio_equipment_fire::warm_equipment_system),
+                    studio_equipment_fire::warm_equipment_system
+                        .after(crate::systems::fire::contents_spill::consume_accepted_releases_system)
+                        .run_if(resource_exists::<BuildingDefinitionRegistry>),
+                )
                     .run_if(in_simulation_or_editor),
             )
             .add_systems(

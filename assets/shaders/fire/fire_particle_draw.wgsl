@@ -105,6 +105,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
                 smoke_rgb = vec3<f32>(0.41, 0.33, 0.23);
             } else if tint_id == 5.0 {
                 smoke_rgb = vec3<f32>(0.92, 0.93, 0.95);
+            } else if tint_id == 7.0 {
+                // Fireball body (`FIREBALL_TINT`).
+                smoke_rgb = vec3<f32>(1.0, 0.25 + 0.4 * tone, 0.06);
             }
             let a = fall * fall * env * 0.22;
             return vec4<f32>(smoke_rgb * (0.6 + 0.4 * tone), a);

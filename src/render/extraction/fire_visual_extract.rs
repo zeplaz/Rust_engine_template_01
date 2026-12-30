@@ -259,6 +259,7 @@ impl Plugin for FireVisualFramePlugin {
                     attrib_fire_particles_before,
                     emit_world_fire_particles_from_projection,
                     crate::render::fire_vfx::site_fire::append_site_fire_particles,
+                    crate::render::fire_vfx::spill_fire::append_spill_fire_particles,
                     crate::render::fire_vfx::blast_dust::detect_collapse_dust,
                     crate::render::fire_vfx::blast_dust::append_blast_dust_particles,
                     crate::render::fire_vfx::blast_dust::append_truck_engine_smoke,

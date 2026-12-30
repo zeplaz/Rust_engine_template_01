@@ -1,9 +1,15 @@
 //! Finite spill fire from accepted contents releases.
 //!
 //! Fire reads [`AcceptedReleaseInbox`] and never debits plant stock. A positive
-//! release becomes a local spill on the next advancing tick. Burning spends that
-//! spill. Pause leaves the balance unchanged. Heavy rain suppresses ignition and
-//! burn. A neighbour cell is exposed on the following tick only.
+//! release becomes a local pool that spreads, runs downhill and throws splashes.
+//! The liquid catches once the flames that broke its tank have warmed it to its flash point:
+//! gasoline at once, crude after some seconds, all of them sooner on burning ground.
+//! The fire starts at one edge and crosses the pool at the fuel's own pace. Burning
+//! spends the pool. Pause leaves the balance unchanged. Heavy rain puts it out.
+//! Ground around the pool is heated from the following tick on, farther downwind.
+//!
+//! [`ContentsSpill::patches`] is the one description of where the liquid lies and burns:
+//! the heat here and the drawing in the voxel view both read it.
 
 use std::collections::BTreeSet;
 
@@ -11,18 +17,119 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::cell_spread::rain_mm_h_blocks_neighbor_spread;
-use super::entity_exposure::xz_to_world_tile;
+use super::ember_physics::hash01;
+use super::entity_exposure::{tile_center_world_m, xz_to_world_tile};
 use super::types::ChunkFireOverlay;
-use crate::economy::resource_flow::{slot_feeds_fire, AcceptedReleaseInbox, IncidentId};
+use crate::economy::resource_flow::{slot_feeds_fire, AcceptedReleaseInbox, CanonicalSlot, IncidentId};
+use crate::entities::types::p_enumz::ResourceType;
 use crate::systems::sim_control::FixedSimSteps;
 use crate::systems::weather::ChunkWeather;
 use crate::terrain::generation::{tile_to_chunk_coord, Chunk, ChunkCellMatrix};
+use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
-/// Units of spill consumed by one advancing burn tick.
-pub const SPILL_BURN_PER_TICK: f32 = 12.0;
+/// Head start of the spreading pool: a burst tank empties at once.
+const SPURT_SECS: f32 = 0.15;
+/// Outdoor temperature of stored liquids and equipment (degrees C).
+pub const AMBIENT_C: f32 = 20.0;
+/// How fast flames at its edge warm a spilled liquid (degrees C per second).
+const FLAME_WARMS_C_PER_SEC: f32 = 15.0;
+/// Extra warming on ground that already burns, as a multiple per unit of heat.
+const HOT_GROUND_WARMS: f32 = 4.0;
 const SPILL_IGNITION_HEAT: f32 = 0.8;
 const SPILL_NEIGHBOUR_HEAT: f32 = 0.25;
 const SPILL_FUEL: f32 = 1.0;
+/// Heat reaches this far past the edge of a burning patch, in metres.
+const SPILL_HEAT_REACH_M: f32 = 12.0;
+/// The liquid level holds the pool's width until this share is left; then the pool shrinks.
+const SHRINK_BELOW_SHARE: f32 = 0.3;
+/// Even a first lick of fire burns this share of the full rate, so every fire ends.
+const MIN_LIT_SHARE: f32 = 0.06;
+const RUNNEL_PATCHES: u32 = 6;
+const SPLASH_PATCHES: u32 = 5;
+
+/// How a spilled material lies and burns.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SpillFuel {
+    Gasoline,
+    JetFuel,
+    #[default]
+    Diesel,
+    Crude,
+    /// Coal and wood: a heap that glows where it fell.
+    Solid,
+}
+
+/// Game balance numbers per material. A bigger spill is wider, not longer burning.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpillLaw {
+    /// Pool radius in metres per square root of a spilled unit: thin liquids lie wider.
+    pub spread_m: f32,
+    /// Seconds until the pool has reached its full width.
+    pub spread_secs: f32,
+    /// Length of the stream running downhill, in pool radii.
+    pub runnel: f32,
+    /// Speed of the fire across the liquid, metres per second.
+    pub front_mps: f32,
+    /// Seconds a fully lit pool burns.
+    pub burn_secs: f32,
+    /// Flame height in burning-patch radii.
+    pub flame_height: f32,
+    /// Extra flame height in the first seconds, from vapour.
+    pub flash: f32,
+    /// Smoke density, 0..1.
+    pub smoke: f32,
+    /// Heat on the ground around the pool. Heavy soot hides part of the flame.
+    pub radiant: f32,
+    /// Catches fire beside a flame once it is this warm (degrees C).
+    pub flash_point_c: f32,
+}
+
+impl SpillFuel {
+    #[must_use]
+    pub fn from_slot(slot: &CanonicalSlot) -> Self {
+        match slot {
+            CanonicalSlot::Typed(ResourceType::Gasoline) => Self::Gasoline,
+            CanonicalSlot::Typed(ResourceType::JetFuel) => Self::JetFuel,
+            CanonicalSlot::Typed(ResourceType::Oil) => Self::Crude,
+            CanonicalSlot::Typed(ResourceType::Coal | ResourceType::Wood) => Self::Solid,
+            CanonicalSlot::Tag(tag) => match tag.as_str() {
+                "Gasoline" => Self::Gasoline,
+                "JetFuel" => Self::JetFuel,
+                // Residue is heavy fuel oil: as thick and slow as crude.
+                "Oil" | "Residue" => Self::Crude,
+                "Coal" | "Wood" => Self::Solid,
+                _ => Self::Diesel,
+            },
+            _ => Self::Diesel,
+        }
+    }
+
+    #[must_use]
+    pub const fn law(self) -> SpillLaw {
+        match self {
+            Self::Gasoline => SpillLaw {
+                spread_m: 1.45, spread_secs: 5.0, runnel: 2.6, front_mps: 9.0, burn_secs: 90.0,
+                flame_height: 2.6, flash: 1.2, smoke: 0.45, radiant: 1.3, flash_point_c: -40.0,
+            },
+            Self::JetFuel => SpillLaw {
+                spread_m: 1.25, spread_secs: 8.0, runnel: 2.2, front_mps: 2.4, burn_secs: 150.0,
+                flame_height: 2.1, flash: 0.6, smoke: 0.65, radiant: 1.1, flash_point_c: 38.0,
+            },
+            Self::Diesel => SpillLaw {
+                spread_m: 1.1, spread_secs: 12.0, runnel: 1.8, front_mps: 1.4, burn_secs: 210.0,
+                flame_height: 1.8, flash: 0.3, smoke: 0.8, radiant: 1.0, flash_point_c: 55.0,
+            },
+            Self::Crude => SpillLaw {
+                spread_m: 0.85, spread_secs: 26.0, runnel: 1.1, front_mps: 0.8, burn_secs: 360.0,
+                flame_height: 1.5, flash: 0.1, smoke: 1.0, radiant: 0.85, flash_point_c: 80.0,
+            },
+            Self::Solid => SpillLaw {
+                spread_m: 0.7, spread_secs: 1.0, runnel: 0.0, front_mps: 0.5, burn_secs: 420.0,
+                flame_height: 0.9, flash: 0.0, smoke: 0.5, radiant: 0.7, flash_point_c: 120.0,
+            },
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ContentsSpill {
@@ -32,12 +139,192 @@ pub struct ContentsSpill {
     pub remaining: f32,
     pub flashed: bool,
     pub consumed: f32,
-    /// Neighbour exposure is queued for the next advancing tick, once.
+    /// Neighbour exposure starts on the next advancing tick.
     #[serde(default)]
     pub neighbour_exposed: bool,
     /// Last advancing tick left the spill unburned because rain suppressed it.
     #[serde(default)]
     pub suppressed: bool,
+    #[serde(default)]
+    pub fuel: SpillFuel,
+    /// Unit direction the liquid runs. Zero in older saves: a fixed direction per incident.
+    #[serde(default)]
+    pub flow: Vec2,
+    /// Seconds since the liquid escaped.
+    #[serde(default)]
+    pub age_secs: f32,
+    /// Seconds the present fire has burned. Below zero the liquid is still warming up and catches
+    /// at zero. Rain sets it back.
+    #[serde(default)]
+    pub fire_secs: f32,
+    /// Where in the tile the liquid escaped, in metres from the tile's centre.
+    #[serde(default)]
+    pub place_m: Vec2,
+}
+
+/// One round piece of a spill, in metres from the centre of the spill's tile.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpillPatch {
+    pub offset_m: Vec2,
+    /// Present radius of the wet area.
+    pub radius_m: f32,
+    /// Share of the patch the fire has crossed, 0..1.
+    pub lit: f32,
+    /// Thrown clear of the pool; burns by itself.
+    pub splash: bool,
+}
+
+impl ContentsSpill {
+    #[must_use]
+    pub fn new(incident: IncidentId, site_id: u64, tile: IVec2, fuel: SpillFuel, amount: f32) -> Self {
+        Self {
+            incident,
+            site_id,
+            tile,
+            remaining: amount,
+            flashed: false,
+            consumed: 0.0,
+            neighbour_exposed: false,
+            suppressed: false,
+            fuel,
+            flow: Vec2::ZERO,
+            age_secs: 0.0,
+            fire_secs: 0.0,
+            place_m: Vec2::ZERO,
+        }
+    }
+
+    #[must_use]
+    pub fn seed(&self) -> u32 {
+        (self.incident.owner as u32).wrapping_mul(73_856_093)
+            ^ (self.incident.sequence as u32).wrapping_mul(19_349_663)
+            ^ self.incident.instance_generation
+            ^ (self.tile.x as u32).wrapping_mul(83_492_791)
+            ^ (self.tile.y as u32).wrapping_mul(2_971_215_073)
+    }
+
+    /// Seconds until the liquid is warm enough to catch, on ground with this `heat` (0..1).
+    #[must_use]
+    pub fn catches_after_secs(&self, heat: f32) -> f32 {
+        let missing = (self.fuel.law().flash_point_c - AMBIENT_C).max(0.0);
+        let rate = FLAME_WARMS_C_PER_SEC * (1.0 + HOT_GROUND_WARMS * heat.clamp(0.0, 1.0));
+        missing / rate * (0.7 + 0.6 * hash01(self.seed(), 3))
+    }
+
+    /// This spill `secs` later, for drawing between two steps. Amounts stay as they are.
+    #[must_use]
+    pub fn drawn_ahead(&self, secs: f32) -> Self {
+        let mut ahead = self.clone();
+        ahead.age_secs += secs;
+        if !ahead.suppressed {
+            ahead.fire_secs += secs;
+        }
+        ahead
+    }
+
+    /// Liquid is still arriving somewhere.
+    #[must_use]
+    pub fn still_spreading(&self) -> bool {
+        self.age_secs < self.fuel.law().spread_secs * 2.6
+    }
+
+    #[must_use]
+    pub fn released(&self) -> f32 {
+        self.remaining + self.consumed
+    }
+
+    /// Radius of the settled main pool.
+    #[must_use]
+    pub fn pool_radius_m(&self) -> f32 {
+        self.fuel.law().spread_m * self.released().max(0.0).sqrt()
+    }
+
+    fn flow_dir(&self) -> Vec2 {
+        self.flow
+            .try_normalize()
+            .unwrap_or_else(|| Vec2::from_angle(hash01(self.seed(), 1) * std::f32::consts::TAU))
+    }
+
+    /// Where the fire starts: the uphill edge, so it chases the liquid downhill.
+    #[must_use]
+    pub fn ignition_m(&self) -> Vec2 {
+        self.place_m - self.flow_dir() * self.pool_radius_m() * 0.8
+    }
+
+    /// How far the fire has run from [`Self::ignition_m`].
+    #[must_use]
+    pub fn front_m(&self) -> f32 {
+        self.fire_secs * self.fuel.law().front_mps
+    }
+
+    /// Main pool, the stream running from it, and the splashes thrown by the burst.
+    #[must_use]
+    pub fn patches(&self) -> Vec<SpillPatch> {
+        self.settled_patches()
+            .into_iter()
+            .filter_map(|(offset_m, full_m, arrives, splash)| {
+                let offset_m = self.place_m + offset_m;
+                let radius_m = full_m * self.width_share(arrives, splash);
+                if radius_m < 0.05 {
+                    return None;
+                }
+                let lit = if self.fire_secs <= 0.0 {
+                    0.0
+                } else if splash {
+                    1.0
+                } else {
+                    let near = self.ignition_m().distance(offset_m) - radius_m;
+                    ((self.front_m() - near) / (2.0 * radius_m)).clamp(0.0, 1.0)
+                };
+                Some(SpillPatch { offset_m, radius_m, lit, splash })
+            })
+            .collect()
+    }
+
+    /// `(offset, full radius, seconds until liquid arrives, splash)`.
+    fn settled_patches(&self) -> Vec<(Vec2, f32, f32, bool)> {
+        let law = self.fuel.law();
+        let (r, seed, flow) = (self.pool_radius_m(), self.seed(), self.flow_dir());
+        let mut out = vec![(Vec2::ZERO, r, 0.0, false)];
+        if law.runnel > 0.0 {
+            for i in 1..=RUNNEL_PATCHES {
+                let along = i as f32 / RUNNEL_PATCHES as f32;
+                let bend = (hash01(seed, 20 + i) - 0.5) * 0.45 * r;
+                let reach = law.runnel * (0.7 + 0.6 * hash01(seed, 4));
+                let offset = flow * r * (0.8 + reach * along) + flow.perp() * bend;
+                out.push((offset, r * (0.42 - 0.2 * along), law.spread_secs * (0.3 + 1.2 * along), false));
+            }
+            let thrown = 2 + (hash01(seed, 5) * (SPLASH_PATCHES - 1) as f32) as u32;
+            for i in 0..thrown {
+                let turn = (i as f32 + hash01(seed, 40 + i)) / thrown as f32;
+                let offset = Vec2::from_angle(turn * std::f32::consts::TAU) * r * (1.25 + 0.7 * hash01(seed, 50 + i));
+                out.push((offset, r * (0.1 + 0.12 * hash01(seed, 60 + i)), 0.0, true));
+            }
+        }
+        out
+    }
+
+    /// Present width of a patch as a share of its settled width.
+    fn width_share(&self, arrives: f32, splash: bool) -> f32 {
+        let law = self.fuel.law();
+        let left = self.remaining / self.released().max(1e-4);
+        if splash {
+            // Thrown out in the first moment, and gone long before the pool.
+            let landed = (self.age_secs / 0.6).clamp(0.0, 1.0).sqrt();
+            return landed * (1.0 - self.consumed / self.released().max(1e-4) * 4.0).clamp(0.0, 1.0).sqrt();
+        }
+        let grown = ((self.age_secs - arrives + SPURT_SECS) / law.spread_secs).clamp(0.0, 1.0).sqrt();
+        grown * (left / SHRINK_BELOW_SHARE).clamp(0.0, 1.0).sqrt()
+    }
+
+    /// Units burned per second: the settled rate times the share of the pool now on fire.
+    #[must_use]
+    pub fn burn_per_sec(&self) -> f32 {
+        let area = |r: f32| r * r;
+        let full: f32 = self.settled_patches().iter().map(|p| area(p.1)).sum();
+        let lit: f32 = self.patches().iter().map(|p| area(p.radius_m) * p.lit).sum();
+        self.released() / self.fuel.law().burn_secs * (lit / full.max(1e-4)).clamp(MIN_LIT_SHARE, 1.0)
+    }
 }
 
 /// Fire-owned spill balances and consumed incident IDs.
@@ -67,11 +354,14 @@ pub fn consume_accepted_releases_system(
     steps: FixedSimSteps,
     mut inbox: ResMut<AcceptedReleaseInbox>,
     mut book: ResMut<ContentsSpillBook>,
-    mut chunks: Query<(&Chunk, &ChunkCellMatrix, &mut ChunkFireOverlay, Option<&ChunkWeather>)>,
+    mut chunks: FireChunks,
 ) {
-    let Some((_, _)) = steps.whole_steps() else {
+    let due = steps.whole_steps().map(|(_, dt)| dt);
+    if due.is_none() && inbox.pending.is_empty() {
         return;
-    };
+    }
+    // A spill starts the moment it escapes, not at the next step: its ages count from there.
+    let born = -(steps.part_secs() + due.unwrap_or(0.0));
     for event in inbox.pending.drain(..) {
         if event.receipt.accepted <= 0.0 || !slot_feeds_fire(&event.slot) {
             continue;
@@ -80,84 +370,147 @@ pub fn consume_accepted_releases_system(
         if !book.consumed_ids.insert(key) {
             continue;
         }
-        book.spills.push(ContentsSpill {
-            incident: event.receipt.incident,
-            site_id: event.site_id,
-            tile: event.tile,
-            remaining: event.receipt.accepted,
-            flashed: false,
-            consumed: 0.0,
-            neighbour_exposed: false,
-            suppressed: false,
-        });
+        let mut spill = ContentsSpill::new(
+            event.receipt.incident,
+            event.site_id,
+            event.tile,
+            SpillFuel::from_slot(&event.slot),
+            event.receipt.accepted,
+        );
+        spill.flow = downhill(&chunks, event.tile);
+        spill.place_m = event.place_m;
+        spill.suppressed = rain_mm_h_blocks_neighbor_spread(weather_at(&chunks, event.tile).0);
+        let wait = spill.catches_after_secs(heat_at(&chunks, event.tile));
+        (spill.age_secs, spill.fire_secs) = (born, if spill.suppressed { -wait } else { born - wait });
+        book.spills.push(spill);
     }
+    let Some(dt) = due else {
+        return;
+    };
     for spill in &mut book.spills {
         if spill.remaining <= 0.0 {
             continue;
         }
-        let suppressed = tile_suppressed(&chunks, spill.tile);
-        spill.suppressed = suppressed;
-        if suppressed {
+        spill.age_secs += dt;
+        let (rain_mm_h, wind_mps) = weather_at(&chunks, spill.tile);
+        spill.suppressed = rain_mm_h_blocks_neighbor_spread(rain_mm_h);
+        if spill.suppressed {
+            spill.fire_secs = -spill.catches_after_secs(0.0);
             continue;
         }
-        if spill.flashed && !spill.neighbour_exposed {
-            ignite_tile(&mut chunks, spill.tile + IVec2::X, SPILL_NEIGHBOUR_HEAT);
-            spill.neighbour_exposed = true;
+        spill.fire_secs += dt;
+        if spill.fire_secs < 0.0 {
+            continue;
         }
-        ignite_tile(&mut chunks, spill.tile, SPILL_IGNITION_HEAT);
-        if !spill.flashed {
-            spill.flashed = true;
-        }
-        let burned = spill.remaining.min(SPILL_BURN_PER_TICK);
+        heat_ground(&mut chunks, spill, wind_mps);
+        spill.neighbour_exposed = spill.flashed;
+        spill.flashed = true;
+        let burned = spill.remaining.min(spill.burn_per_sec() * dt);
         spill.remaining -= burned;
         spill.consumed += burned;
+        if spill.remaining < spill.released() * 0.01 {
+            spill.consumed += spill.remaining;
+            spill.remaining = 0.0;
+        }
     }
     book.spills.retain(|spill| spill.remaining > 1e-4);
 }
 
-fn tile_suppressed(
-    chunks: &Query<(&Chunk, &ChunkCellMatrix, &mut ChunkFireOverlay, Option<&ChunkWeather>)>,
-    tile: IVec2,
-) -> bool {
-    if tile.x < 0 || tile.y < 0 {
-        return false;
+type FireChunks<'w, 's> = Query<
+    'w,
+    's,
+    (&'static Chunk, &'static ChunkCellMatrix, &'static mut ChunkFireOverlay, Option<&'static ChunkWeather>),
+>;
+
+/// Index of `tile` in the chunk that holds it.
+fn cell_in(chunk: &Chunk, matrix: &ChunkCellMatrix, tile: IVec2) -> Option<usize> {
+    let t = UVec2::new(u32::try_from(tile.x).ok()?, u32::try_from(tile.y).ok()?);
+    if tile_to_chunk_coord(t.x, t.y, matrix.size) != chunk.coord {
+        return None;
     }
-    let tx = tile.x as u32;
-    let tz = tile.y as u32;
-    for (chunk, matrix, _, weather) in chunks.iter() {
-        let coord = tile_to_chunk_coord(tx, tz, matrix.size);
-        if coord != chunk.coord {
-            continue;
-        }
-        return weather.is_some_and(|weather| rain_mm_h_blocks_neighbor_spread(weather.rain_mm_h));
-    }
-    false
+    let size = matrix.size.max(UVec2::ONE);
+    Some(((t.y % size.y) * size.x + t.x % size.x) as usize)
 }
 
-fn ignite_tile(
-    chunks: &mut Query<(&Chunk, &ChunkCellMatrix, &mut ChunkFireOverlay, Option<&ChunkWeather>)>,
-    tile: IVec2,
-    heat: f32,
-) {
-    if tile.x < 0 || tile.y < 0 {
-        return;
+/// Rain in mm/h and wind in m/s over a tile.
+fn weather_at(chunks: &FireChunks, tile: IVec2) -> (f32, Vec2) {
+    chunks
+        .iter()
+        .find(|(chunk, matrix, ..)| cell_in(chunk, matrix, tile).is_some())
+        .and_then(|(.., weather)| weather.map(|w| (w.rain_mm_h, w.wind_mps)))
+        .unwrap_or_default()
+}
+
+/// Heat of the ground, 0..1.
+fn heat_at(chunks: &FireChunks, tile: IVec2) -> f32 {
+    chunks
+        .iter()
+        .find_map(|(chunk, matrix, overlay, _)| cell_in(chunk, matrix, tile).and_then(|i| overlay.heat.get(i).copied()))
+        .unwrap_or_default()
+}
+
+/// Unit downhill direction from the four neighbours, or zero on level ground.
+fn downhill(chunks: &FireChunks, tile: IVec2) -> Vec2 {
+    let height = |t: IVec2| {
+        chunks.iter().find_map(|(chunk, matrix, ..)| {
+            cell_in(chunk, matrix, t).and_then(|i| matrix.elevation.get(i).copied())
+        })
+    };
+    let Some(here) = height(tile) else {
+        return Vec2::ZERO;
+    };
+    let at = |d: IVec2| height(tile + d).unwrap_or(here);
+    Vec2::new(at(IVec2::NEG_X) - at(IVec2::X), at(IVec2::NEG_Y) - at(IVec2::Y)).normalize_or_zero()
+}
+
+/// Burning liquid ignites the tiles it covers. After the first tick its radiant heat also
+/// reaches tiles around it, leaning downwind. That adds heat only: bare ground does not burn.
+fn heat_ground(chunks: &mut FireChunks, spill: &ContentsSpill, wind_mps: Vec2) {
+    let lean = (wind_mps * 1.5).clamp_length_max(SPILL_HEAT_REACH_M);
+    let origin = tile_center_world_m(spill.tile);
+    let mut tiles: std::collections::BTreeMap<(i32, i32), (f32, bool)> = std::collections::BTreeMap::new();
+    let mut add = |tile: IVec2, heat: f32, wet: bool| {
+        let at = tiles.entry((tile.x, tile.y)).or_default();
+        *at = (at.0.max(heat), at.1 || wet);
+    };
+    // The struck tile always burns; the fire starts there.
+    add(spill.tile, SPILL_IGNITION_HEAT, true);
+    if spill.flashed {
+        for patch in spill.patches().iter().filter(|p| p.lit > 0.0) {
+            let at = origin + patch.offset_m;
+            add(xz_to_world_tile(at), if patch.splash { 0.4 } else { SPILL_IGNITION_HEAT }, true);
+            let radius = patch.radius_m * patch.lit.sqrt();
+            let reach = if patch.splash { radius } else { radius + SPILL_HEAT_REACH_M };
+            let centre = at + if patch.splash { Vec2::ZERO } else { lean };
+            let span = (reach / TILE_METRES_GAMEPLAY).ceil() as i32;
+            let middle = xz_to_world_tile(centre);
+            for dy in -span..=span {
+                for dx in -span..=span {
+                    let tile = middle + IVec2::new(dx, dy);
+                    let gap = tile_center_world_m(tile).distance(centre) - radius;
+                    if gap <= 0.0 && !patch.splash {
+                        add(tile, SPILL_IGNITION_HEAT, tile_center_world_m(tile).distance(at) <= radius);
+                    } else if gap < reach - radius {
+                        let near = 1.0 - gap / SPILL_HEAT_REACH_M;
+                        add(tile, SPILL_NEIGHBOUR_HEAT * spill.fuel.law().radiant * near, false);
+                    }
+                }
+            }
+        }
     }
-    let tx = tile.x as u32;
-    let tz = tile.y as u32;
     for (chunk, matrix, mut overlay, _) in chunks.iter_mut() {
-        let coord = tile_to_chunk_coord(tx, tz, matrix.size);
-        if coord != chunk.coord {
-            continue;
+        for (&(x, y), &(heat, wet)) in &tiles {
+            let Some(i) = cell_in(chunk, matrix, IVec2::new(x, y)) else {
+                continue;
+            };
+            if i >= overlay.heat.len() || i >= overlay.fuel.len() {
+                continue;
+            }
+            if wet {
+                overlay.fuel[i] = overlay.fuel[i].max(SPILL_FUEL);
+            }
+            overlay.heat[i] = overlay.heat[i].max(heat).min(1.0);
         }
-        let cw = matrix.size.x.max(1);
-        let ch = matrix.size.y.max(1);
-        let i = ((tz % ch) * cw + (tx % cw)) as usize;
-        if i >= overlay.heat.len() || i >= overlay.fuel.len() {
-            return;
-        }
-        overlay.fuel[i] = overlay.fuel[i].max(SPILL_FUEL);
-        overlay.heat[i] = overlay.heat[i].max(heat).min(1.0);
-        return;
     }
 }
 
@@ -223,6 +576,7 @@ mod tests {
                 site_id: 1,
                 slot: CanonicalSlot::Typed(ResourceType::Diesel),
                 tile: IVec2::new(1, 1),
+                place_m: Vec2::ZERO,
             },
         );
     }
@@ -236,25 +590,112 @@ mod tests {
         assert_eq!(app.world().get::<ChunkFireOverlay>(chunk).unwrap().heat[5], 0.0);
     }
 
+    fn spill(fuel: SpillFuel, amount: f32) -> ContentsSpill {
+        ContentsSpill::new(IncidentId { owner: 7, instance_generation: 1, sequence: 1 }, 7, IVec2::ZERO, fuel, amount)
+    }
+
+    /// Seconds a spill burns when it is never rained on.
+    fn burn_time(fuel: SpillFuel, amount: f32) -> u32 {
+        let mut s = spill(fuel, amount);
+        let mut secs = 0;
+        while s.remaining > amount * 0.01 && secs < 5000 {
+            s.age_secs += 1.0;
+            s.fire_secs += 1.0;
+            let burned = s.remaining.min(s.burn_per_sec());
+            s.remaining -= burned;
+            s.consumed += burned;
+            secs += 1;
+        }
+        secs
+    }
+
     #[test]
-    fn paved_spill_burns_twelve_and_leaves_eighteen() {
+    fn paved_spill_heats_its_tile_first_then_the_ground_around_it() {
         let (mut app, chunk) = app_with_paved_cell();
-        push(&mut app, 30.0, 2);
-        app.world_mut().run_system_once(consume_accepted_releases_system).unwrap();
-        let book = app.world().resource::<ContentsSpillBook>();
-        assert!((book.remaining_for(IncidentId { owner: 1, instance_generation: 1, sequence: 2 }) - 18.0).abs() < 1e-4);
-        assert!(book.spills[0].flashed);
+        push(&mut app, 200.0, 2);
+        let mut waited = 0;
+        while app.world().resource::<ContentsSpillBook>().spills.first().is_none_or(|s| !s.flashed) {
+            app.world_mut().run_system_once(consume_accepted_releases_system).unwrap();
+            waited += 1;
+        }
+        assert!((2..6).contains(&waited), "diesel has to warm up first: {waited} s");
+        let first = app.world().resource::<ContentsSpillBook>().spills[0].clone();
+        assert!(first.flashed && first.consumed > 0.0);
+        assert!((first.released() - 200.0).abs() < 1e-3);
         let overlay = app.world().get::<ChunkFireOverlay>(chunk).unwrap();
-        assert!(overlay.heat[5] >= SPILL_IGNITION_HEAT);
-        assert!(overlay.fuel[5] >= SPILL_FUEL);
+        assert!(overlay.heat[5] >= SPILL_IGNITION_HEAT && overlay.fuel[5] >= SPILL_FUEL);
         assert_eq!(overlay.heat[6], 0.0, "neighbour waits for the next tick");
-        push(&mut app, 30.0, 2);
-        app.world_mut().run_system_once(consume_accepted_releases_system).unwrap();
+        push(&mut app, 200.0, 2);
+        for _ in 0..40 {
+            app.world_mut().run_system_once(consume_accepted_releases_system).unwrap();
+        }
         let book = app.world().resource::<ContentsSpillBook>();
-        assert!((book.spills[0].consumed - 24.0).abs() < 1e-4);
-        assert!((book.spills[0].remaining - 6.0).abs() < 1e-4);
+        assert_eq!(book.spills.len(), 1, "the same incident never spills twice");
+        assert!((book.spills[0].released() - 200.0).abs() < 1e-2);
         assert!(book.spills[0].neighbour_exposed);
-        assert!(app.world().get::<ChunkFireOverlay>(chunk).unwrap().heat[6] >= SPILL_NEIGHBOUR_HEAT);
+        let heat = &app.world().get::<ChunkFireOverlay>(chunk).unwrap().heat;
+        for i in [1, 4, 6, 9] {
+            assert!(heat[i] > 0.0, "tile {i} beside a big pool fire is heated");
+        }
+    }
+
+    #[test]
+    fn a_spill_begins_when_it_escapes_and_is_drawn_from_its_first_moment() {
+        let (mut app, _) = app_with_paved_cell();
+        app.insert_resource(SimStepClock { due: 0, part_micros: 600_000, ..SimStepClock::default() });
+        push(&mut app, 200.0, 3);
+        app.world_mut().run_system_once(consume_accepted_releases_system).unwrap();
+        let s = app.world().resource::<ContentsSpillBook>().spills[0].clone();
+        assert_eq!((s.consumed, s.remaining), (0.0, 200.0), "nothing burns between steps");
+        assert!(s.drawn_ahead(0.6).age_secs.abs() < 1e-5);
+        app.insert_resource(SimStepClock { due: 1, steps: 1, ..SimStepClock::default() });
+        app.world_mut().run_system_once(consume_accepted_releases_system).unwrap();
+        let s = &app.world().resource::<ContentsSpillBook>().spills[0];
+        assert!((s.age_secs - 0.4).abs() < 1e-5, "0.4 s old at the next step: {}", s.age_secs);
+    }
+
+    #[test]
+    fn each_substance_catches_at_its_own_temperature() {
+        use SpillFuel::{Crude, Diesel, Gasoline, JetFuel};
+        let wait = |fuel, heat| spill(fuel, 100.0).catches_after_secs(heat);
+        assert_eq!(wait(Gasoline, 0.0), 0.0, "its vapour burns at any outdoor temperature");
+        assert!(wait(JetFuel, 0.0) > 0.0 && wait(JetFuel, 0.0) < wait(Diesel, 0.0));
+        assert!(wait(Diesel, 0.0) < wait(Crude, 0.0));
+        assert!(wait(Crude, 0.8) < 0.3 * wait(Crude, 0.0), "flames nearby bring it on");
+    }
+
+    #[test]
+    fn each_liquid_spreads_and_burns_at_its_own_pace() {
+        use SpillFuel::{Crude, Diesel, Gasoline};
+        let [gasoline, diesel, crude] = [Gasoline, Diesel, Crude].map(|f| (spill(f, 200.0), burn_time(f, 200.0)));
+        assert!(gasoline.0.pool_radius_m() > diesel.0.pool_radius_m());
+        assert!(diesel.0.pool_radius_m() > crude.0.pool_radius_m());
+        assert!(gasoline.1 * 2 < diesel.1 && diesel.1 < crude.1, "{} {} {}", gasoline.1, diesel.1, crude.1);
+        let width_after = |f: SpillFuel| {
+            let mut s = spill(f, 200.0);
+            s.age_secs = 4.0;
+            s.patches()[0].radius_m / s.pool_radius_m()
+        };
+        assert!(width_after(Gasoline) > width_after(Diesel) && width_after(Diesel) > width_after(Crude));
+    }
+
+    #[test]
+    fn the_fire_runs_across_the_pool_and_down_the_stream() {
+        let mut s = spill(SpillFuel::Diesel, 200.0);
+        s.flow = Vec2::X;
+        s.age_secs = 60.0;
+        s.fire_secs = 3.0;
+        let early = s.patches();
+        assert!(early[0].lit > 0.0 && early[0].lit < 0.5, "only the edge is alight: {}", early[0].lit);
+        assert_eq!(early[RUNNEL_PATCHES as usize].lit, 0.0, "the end of the stream is still wet");
+        assert!(early[RUNNEL_PATCHES as usize].offset_m.x > s.pool_radius_m(), "it runs downhill");
+        s.fire_secs = 120.0;
+        assert!(s.patches().iter().all(|p| p.lit >= 1.0));
+        s.consumed = 180.0;
+        s.remaining = 20.0;
+        let late = s.patches();
+        assert!(late[0].radius_m < early[0].radius_m, "a pool running dry shrinks");
+        assert!(late.iter().all(|p| !p.splash), "splashes are long gone");
     }
 
     #[test]
@@ -262,14 +703,9 @@ mod tests {
         let (mut app, _) = app_with_paved_cell();
         app.insert_resource(SimStepClock { due: 0, steps: 1, ..SimStepClock::default() });
         app.world_mut().resource_mut::<ContentsSpillBook>().spills.push(ContentsSpill {
-            incident: IncidentId { owner: 1, instance_generation: 1, sequence: 3 },
-            site_id: 1,
-            tile: IVec2::new(1, 1),
-            remaining: 18.0,
             flashed: true,
             consumed: 12.0,
-            neighbour_exposed: false,
-            suppressed: false,
+            ..ContentsSpill::new(IncidentId { owner: 1, instance_generation: 1, sequence: 3 }, 1, IVec2::new(1, 1), SpillFuel::Diesel, 18.0)
         });
         app.world_mut().run_system_once(consume_accepted_releases_system).unwrap();
         assert!((app.world().resource::<ContentsSpillBook>().spills[0].remaining - 18.0).abs() < 1e-4);
@@ -304,13 +740,16 @@ mod tests {
         let text = ron::to_string(&saved).unwrap();
         let restored: ContentsSpillBook = ron::from_str(&text).unwrap();
         app.insert_resource(restored);
-        app.world_mut().run_system_once(consume_accepted_releases_system).unwrap();
+        for _ in 0..6 {
+            app.world_mut().run_system_once(consume_accepted_releases_system).unwrap();
+        }
         let book = app.world().resource::<ContentsSpillBook>();
         assert!(book.spills[0].flashed);
-        assert!((book.spills[0].remaining - 18.0).abs() < 1e-4);
+        assert!(book.spills[0].remaining < 30.0);
         let flashed = book.spills[0].flashed;
-        app.world_mut().run_system_once(consume_accepted_releases_system).unwrap();
-        app.world_mut().run_system_once(consume_accepted_releases_system).unwrap();
+        for _ in 0..1000 {
+            app.world_mut().run_system_once(consume_accepted_releases_system).unwrap();
+        }
         let book = app.world().resource::<ContentsSpillBook>();
         assert!(book.spills.is_empty(), "exhausted contents leave no spill");
         assert!(flashed);

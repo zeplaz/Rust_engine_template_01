@@ -472,6 +472,8 @@ pub struct SimStepClock {
     pub steps: u64,
     /// Steps completed this frame (0 on most frames at 1x and 60 fps).
     pub due: u32,
+    /// Sim time since the last step (micros); see [`SimStepClock::part_secs`].
+    pub part_micros: u64,
     /// Last sampled sim-time boundary (micros). `pub(crate)` so same-crate tests can FRU-construct
     /// the clock without a public setter (private fields block `..Default::default()`).
     pub(crate) last_micros: Option<u64>,
@@ -484,6 +486,7 @@ impl Default for SimStepClock {
             max_steps_per_frame: SIM_STEP_MAX_PER_FRAME,
             steps: 0,
             due: 0,
+            part_micros: 0,
             last_micros: None,
         }
     }
@@ -494,6 +497,12 @@ impl SimStepClock {
     #[must_use]
     pub fn step_secs(&self) -> f32 {
         self.step_micros as f32 / 1_000_000.0
+    }
+
+    /// Sim seconds since the last step. Presentation adds it to per-step ages so they run smoothly.
+    #[must_use]
+    pub fn part_secs(&self) -> f32 {
+        self.part_micros.min(self.step_micros) as f32 / 1_000_000.0
     }
 }
 
@@ -519,6 +528,7 @@ pub fn advance_sim_step_clock(time: Option<Res<SimTimeMicros>>, mut clock: ResMu
     let now = time.map_or(0, |t| t.0);
     let (due, last) = due_steps(clock.last_micros, now, clock.step_micros, clock.max_steps_per_frame);
     clock.last_micros = Some(last);
+    clock.part_micros = now.saturating_sub(last);
     clock.due = due;
     clock.steps = clock.steps.wrapping_add(u64::from(due));
 }
@@ -580,6 +590,12 @@ pub struct FixedSimSteps<'w> {
 }
 
 impl FixedSimSteps<'_> {
+    /// Sim seconds since the last whole step.
+    #[must_use]
+    pub fn part_secs(&self) -> f32 {
+        self.step.as_deref().map_or(0.0, SimStepClock::part_secs)
+    }
+
     fn frame_fallback(&self) -> Option<(u64, f32)> {
         let scale = self.ctrl.as_deref().map_or(1.0, SimControlState::dt_scale);
         let dt = self.time.as_deref().map_or(0.0, Time::delta_secs) * scale;

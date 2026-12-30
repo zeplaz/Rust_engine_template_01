@@ -22,6 +22,8 @@ use crate::systems::sim_control::SimControlState;
 pub const EXHAUST_STEAM_TINT: u8 = 5;
 /// Near-black soot of stacks and diesel exhausts.
 pub const EXHAUST_SOOT_TINT: u8 = 6;
+/// Body of a fireball: an opaque orange puff, so an explosion hides what is behind it.
+pub const FIREBALL_TINT: u8 = 7;
 /// Far zoom keeps one static operating puff instead of a moving plume.
 pub const EXHAUST_FAR_ZOOM_PX: f32 = 6.0;
 /// Class id of a flare flame: glows like an ember, drawn as one large soft lick of fire.
@@ -297,6 +299,7 @@ pub enum CatalogLook {
 }
 
 /// Power-plant catalog look, matching the voxel silhouette without reading render internals.
+/// Names such as `*_plant` stay unknown here: a mixer or assembly hall is not a coal station.
 #[must_use]
 pub fn power_catalog_look(catalog_id: Option<&str>, powerhouse: bool) -> CatalogLook {
     let id = catalog_id.unwrap_or("").to_ascii_lowercase();
@@ -310,14 +313,7 @@ pub fn power_catalog_look(catalog_id: Option<&str>, powerhouse: bool) -> Catalog
         CatalogLook::Nuclear
     } else if id.contains("hydro") || powerhouse {
         CatalogLook::Hydro
-    } else if !id.is_empty()
-        && (id.contains("coal")
-            || id.contains("gas")
-            || id.contains("oil")
-            || id.contains("biomass")
-            || id.contains("thermal")
-            || id.contains("plant"))
-    {
+    } else if id.contains("coal") || id.contains("biomass") || id.contains("thermal") {
         CatalogLook::Thermal
     } else {
         CatalogLook::Unknown
@@ -432,45 +428,127 @@ fn placed_outlets(row: &SiteOperatingRow, packages: Option<&StudioPackageBook>) 
 }
 
 fn catalog_outlets(row: &SiteOperatingRow) -> Vec<ExhaustOutlet> {
-    match power_catalog_look(row.catalog_id.as_deref(), row.powerhouse) {
-        CatalogLook::Thermal => vec![
+    let id = row.catalog_id.as_deref().unwrap_or("");
+    match id {
+        "industrial_fuel_refinery" => {
+            let mut outlets = vec![
+                ExhaustOutlet::from_kind("stack", EmitterKind::StackSmoke, row.look_origin, row.roof_m + 8.0),
+                ExhaustOutlet::from_kind(
+                    "flare",
+                    EmitterKind::Flare,
+                    row.look_origin + Vec2::new(1.4, -1.1),
+                    row.roof_m + 14.0,
+                ),
+            ];
+            outlets.extend(catalog_fans(row, 4));
+            outlets
+        }
+        "industrial_oil_well" => vec![ExhaustOutlet::from_kind(
+            "flare",
+            EmitterKind::Flare,
+            row.look_origin + Vec2::new(0.8, 0.6),
+            row.roof_m + 6.0,
+        )],
+        "concrete_cement_kiln" | "concrete_cement_kiln_geopolymer" | "concrete_basic_production_plant"
+        | "concrete_production_plant_copy" => {
+            let mut outlets = vec![
+                ExhaustOutlet::from_kind("kiln", EmitterKind::Flare, row.look_origin, row.roof_m + 2.0),
+                ExhaustOutlet::from_kind(
+                    "stack",
+                    EmitterKind::StackSmoke,
+                    row.look_origin + Vec2::new(0.7, 0.4),
+                    row.roof_m + 10.0,
+                ),
+            ];
+            outlets.extend(catalog_fans(row, 2));
+            outlets
+        }
+        "industrial_steel_mill" => vec![
+            ExhaustOutlet::from_kind("stack", EmitterKind::StackSmoke, row.look_origin, row.roof_m + 10.0),
+            ExhaustOutlet::from_kind(
+                "furnace",
+                EmitterKind::Flare,
+                row.look_origin + Vec2::new(1.0, 0.5),
+                row.roof_m + 12.0,
+            ),
+        ],
+        "aluminum_alumina_refinery" => vec![
+            ExhaustOutlet::from_kind("calciner", EmitterKind::Flare, row.look_origin, row.roof_m + 4.0),
             ExhaustOutlet::from_kind(
                 "stack",
                 EmitterKind::StackSmoke,
-                row.look_origin,
-                row.roof_m + 4.2 * FIRE_TILE_METERS,
-            ),
-            ExhaustOutlet::from_kind(
-                "tower",
-                EmitterKind::CoolingVapour,
-                row.look_origin + Vec2::new(1.1, 0.6),
-                row.roof_m + 4.9 * FIRE_TILE_METERS,
+                row.look_origin + Vec2::new(0.6, 0.3),
+                row.roof_m + 8.0,
             ),
         ],
-        CatalogLook::Nuclear => vec![ExhaustOutlet::from_kind(
-            "tower",
-            EmitterKind::CoolingVapour,
-            row.look_origin + Vec2::new(2.2, 1.4),
-            row.roof_m + 4.9 * FIRE_TILE_METERS,
+        "aluminum_smelter1" => vec![ExhaustOutlet::from_kind(
+            "potroom",
+            EmitterKind::VentHeat,
+            row.look_origin,
+            row.roof_m + 2.0,
         )],
-        CatalogLook::Hydro if row.powerhouse => {
-            let tiles = dam_powerhouse_tiles(&row.tiles, row.downstream);
-            if tiles.is_empty() {
-                return Vec::new();
+        "gas_turbine_cc" => vec![ExhaustOutlet::from_kind(
+            "stack",
+            EmitterKind::StackSmoke,
+            row.look_origin,
+            row.roof_m + 4.2 * FIRE_TILE_METERS,
+        )],
+        _ => match power_catalog_look(row.catalog_id.as_deref(), row.powerhouse) {
+            CatalogLook::Thermal => vec![
+                ExhaustOutlet::from_kind(
+                    "stack",
+                    EmitterKind::StackSmoke,
+                    row.look_origin,
+                    row.roof_m + 4.2 * FIRE_TILE_METERS,
+                ),
+                ExhaustOutlet::from_kind(
+                    "tower",
+                    EmitterKind::CoolingVapour,
+                    row.look_origin + Vec2::new(1.1, 0.6),
+                    row.roof_m + 4.9 * FIRE_TILE_METERS,
+                ),
+            ],
+            CatalogLook::Nuclear => vec![ExhaustOutlet::from_kind(
+                "tower",
+                EmitterKind::CoolingVapour,
+                row.look_origin + Vec2::new(2.2, 1.4),
+                row.roof_m + 4.9 * FIRE_TILE_METERS,
+            )],
+            CatalogLook::Hydro if row.powerhouse => {
+                let tiles = dam_powerhouse_tiles(&row.tiles, row.downstream);
+                if tiles.is_empty() {
+                    return Vec::new();
+                }
+                let mut acc = Vec2::ZERO;
+                for t in &tiles {
+                    acc += t.as_vec2() + Vec2::splat(0.5);
+                }
+                vec![ExhaustOutlet::from_kind(
+                    "powerhouse",
+                    EmitterKind::PipeSteam,
+                    acc / tiles.len() as f32,
+                    4.0,
+                )]
             }
-            let mut acc = Vec2::ZERO;
-            for t in &tiles {
-                acc += t.as_vec2() + Vec2::splat(0.5);
-            }
-            vec![ExhaustOutlet::from_kind(
-                "powerhouse",
-                EmitterKind::PipeSteam,
-                acc / tiles.len() as f32,
-                4.0,
-            )]
-        }
-        CatalogLook::Hydro | CatalogLook::Stackless | CatalogLook::Unknown => Vec::new(),
+            CatalogLook::Hydro | CatalogLook::Stackless | CatalogLook::Unknown => Vec::new(),
+        },
     }
+}
+
+/// Catalog silhouettes that cool with cells, not a natural-draft tower, still show turning fans.
+fn catalog_fans(row: &SiteOperatingRow, count: u16) -> Vec<ExhaustOutlet> {
+    (0..count)
+        .map(|i| {
+            let mut outlet = ExhaustOutlet::from_kind(
+                format!("fan_{i}"),
+                EmitterKind::CoolingVapour,
+                row.look_origin + Vec2::new(-0.8 + i as f32 * 0.45, 0.9),
+                row.roof_m + 3.0,
+            );
+            outlet.fan = true;
+            outlet
+        })
+        .collect()
 }
 
 fn paused(ctrl: Option<&SimControlState>) -> bool {
@@ -790,6 +868,34 @@ mod tests {
         assert_eq!(outlets[0].kind, EmitterKind::StackSmoke);
         assert_eq!(outlets[1].kind, EmitterKind::CoolingVapour);
         assert_eq!(outlets[0].xy, Vec2::new(4.5, 6.5));
+    }
+
+    #[test]
+    fn process_catalog_rows_burn_or_smoke_and_mixers_stay_quiet() {
+        let mut plant = row(Some(1.0), false, 0);
+        plant.catalog_id = Some("industrial_fuel_refinery".into());
+        let outlets = outlets_for_row(&plant, None);
+        assert!(outlets.iter().any(|o| o.kind == EmitterKind::Flare));
+        assert!(outlets.iter().any(|o| o.kind == EmitterKind::StackSmoke));
+        assert_eq!(outlets.iter().filter(|o| o.fan).count(), 4);
+        plant.catalog_id = Some("industrial_oil_well".into());
+        assert!(outlets_for_row(&plant, None).iter().any(|o| o.kind == EmitterKind::Flare));
+        plant.catalog_id = Some("concrete_cement_kiln".into());
+        let kiln = outlets_for_row(&plant, None);
+        assert!(kiln.iter().any(|o| o.kind == EmitterKind::Flare));
+        assert_eq!(kiln.iter().filter(|o| o.fan).count(), 2);
+        plant.catalog_id = Some("concrete_basic_production_plant".into());
+        assert!(outlets_for_row(&plant, None).iter().any(|o| o.kind == EmitterKind::Flare));
+        plant.catalog_id = Some("aluminum_alumina_refinery".into());
+        assert!(outlets_for_row(&plant, None).iter().any(|o| o.kind == EmitterKind::Flare));
+        plant.catalog_id = Some("concrete_mixer_plant".into());
+        assert!(outlets_for_row(&plant, None).is_empty());
+        plant.catalog_id = Some("aluminum_fabrication_plant".into());
+        assert!(outlets_for_row(&plant, None).is_empty());
+        plant.catalog_id = Some("gas_turbine_cc".into());
+        let gas = outlets_for_row(&plant, None);
+        assert_eq!(gas.len(), 1);
+        assert_eq!(gas[0].kind, EmitterKind::StackSmoke);
     }
 
     #[test]

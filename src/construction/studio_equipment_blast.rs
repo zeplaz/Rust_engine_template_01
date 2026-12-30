@@ -50,6 +50,17 @@ pub fn crater_damage_permille(
     (amount > 0).then_some(amount)
 }
 
+/// A glancing hit does more or less by chance: fragments and the unit's own cover. A direct hit
+/// does not depend on luck. Same blast and unit, same result.
+fn with_luck(raw: u16, seq: u64, id: &str) -> u16 {
+    if raw >= 1000 {
+        return raw;
+    }
+    let unit = id.bytes().fold(seq as u32, |h, b| h.wrapping_mul(16_777_619) ^ u32::from(b));
+    let share = 0.7 + 0.6 * crate::systems::fire::ember_physics::hash01(unit, 1);
+    (f32::from(raw) * share).round().clamp(1.0, 999.0) as u16
+}
+
 /// World-metre rectangle (relative to the site origin) of a bay rect `(x, y, w, d)` given in
 /// unrotated package bays, after the placement mirror and quarter turns. `pkg_bays` is the
 /// unrotated package size in bays. Same maths as `StudioPackage::local_point`.
@@ -234,6 +245,7 @@ pub fn enqueue_studio_equipment_blast_damage_system(
                         let Some(raw) = crater_damage_permille(center, radius, damage, cmin, cmax) else {
                             continue;
                         };
+                        let raw = with_luck(raw, seq, &inst.instance_id);
                         let amount = ((f32::from(raw) / rule.toughness.max(0.01)).round().clamp(1.0, FULL_HEALTH)) as u16;
                         let mut mark = hit_mark_on_piece(
                             center, radius, amount, seq, origin, pkg_bays, turns, mirror,
@@ -251,6 +263,7 @@ pub fn enqueue_studio_equipment_blast_damage_system(
                         });
                     }
                 } else if let Some(amount) = crater_damage_permille(center, radius, damage, min, max) {
+                    let amount = with_luck(amount, seq, &inst.instance_id);
                     let mark = hit_mark_on_piece(
                         center, radius, amount, seq, origin, pkg_bays, turns, mirror,
                         inst.x as f32, inst.y as f32, min, max,
@@ -266,6 +279,9 @@ pub fn enqueue_studio_equipment_blast_damage_system(
         }
     }
 }
+
+#[cfg(test)]
+mod refinery_attack;
 
 #[cfg(test)]
 mod tests {

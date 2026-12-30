@@ -11,6 +11,7 @@ use crate::construction::procedural::ProceduralModuleRegistry;
 use crate::construction::studio_equipment_state::{EquipmentHitMark, StudioEquipmentFrame, StudioEquipmentPieceFrame};
 use crate::render::extraction::{scene_for_module, ProceduralModuleSceneCatalog, ProceduralModuleVisualPolicy};
 
+#[derive(Clone)]
 pub(super) struct Facade<'a> {
     pub package: &'a StudioPackage,
     /// Prop hint -> registry module (book-wide); a missing hint draws the proxy look.
@@ -27,7 +28,6 @@ pub(super) struct Facade<'a> {
     storey: f32,
     /// Display units per metre (vertical); horizontal is one unit per 16 m tile.
     upm: f32,
-    atlas_side: f32,
     /// Valid `connectors` rows from the package, drawn between equipment ports (PK-3).
     connectors: Vec<ConnectorRow>,
     /// GLB scene resolution for this view. `None` means GLB spawning is unavailable here, so
@@ -42,6 +42,12 @@ pub(super) struct Facade<'a> {
     carve: bool,
     /// Commissioned additions for this site. Drawn with the package pieces.
     extra: Vec<PlacedPiece>,
+    /// When set, repeated windows and untextured boxes go here instead of the mesh.
+    instances: Option<&'a std::cell::RefCell<Vec<super::super::site_gpu::GpuSiteInstance>>>,
+    /// Chunk currently being written. Set by the chunk sink before each instance row.
+    instance_chunk: Option<&'a std::cell::Cell<IVec2>>,
+    /// Parallel to `instances`: the chunk that owns each row.
+    instance_chunks: Option<&'a std::cell::RefCell<Vec<IVec2>>>,
 }
 
 /// Resolve commissioned additions against the kit book. Unknown pieces are skipped.
@@ -66,6 +72,18 @@ pub(super) fn placed_additions(
         .collect()
 }
 
+/// Changes when a piece has to be drawn anew. Health counts in steps of 50, so a unit that burns
+/// slowly does not redraw its site every second.
+pub(super) fn looks_key(pieces: &[StudioEquipmentPieceFrame]) -> u64 {
+    pieces.iter().fold(0u64, |h, piece| {
+        let step = if piece.health == 0 { 0 } else { 1 + u64::from(piece.health / 50) };
+        let marks = piece.marks.iter().fold(piece.marks.len() as u64, |m, mark| {
+            mix64(m ^ u64::from(mark.x_m.to_bits()) ^ u64::from(mark.y_m.to_bits()).rotate_left(21) ^ u64::from(mark.radius_m.to_bits()).rotate_left(42) ^ u64::from(mark.strength))
+        });
+        mix64(h ^ step ^ (u64::from(piece.isolated) << 16) ^ marks)
+    })
+}
+
 /// Voxel edge used when a hit removes material from a piece, metres.
 const LOOK_VOXEL_M: f32 = 0.5;
 
@@ -80,14 +98,15 @@ fn look_marks(look: &StudioEquipmentPieceFrame, piece_id: &str, footprint_m: [f3
     if !look.marks.is_empty() || look.health >= 700 || (look.isolated && look.health > 0) {
         return look.marks.clone();
     }
-    let seed = piece_id.bytes().fold(look.health as u64 + 1, |h, b| h.wrapping_mul(16777619) ^ u64::from(b));
+    // The weakest spot belongs to the unit: it opens wider as the unit fails and does not wander.
+    let seed = look.instance_id.bytes().chain(piece_id.bytes()).fold(1u64, |h, b| h.wrapping_mul(16777619) ^ u64::from(b));
     let x = if seed & 1 == 0 { 0.4 } else { (footprint_m[0] - 0.4).max(0.4) };
     let y = if seed & 2 == 0 { 0.4 } else { (footprint_m[1] - 0.4).max(0.4) };
     vec![EquipmentHitMark {
         x_m: x,
         y_m: y,
-        radius_m: 0.7,
-        strength: 400,
+        radius_m: 0.7 + 1.6 * f32::from(700 - look.health) / 700.0,
+        strength: 700,
         blast: seed,
         component: String::new(),
     }]
@@ -101,8 +120,40 @@ fn mark_covers(marks: &[EquipmentHitMark], x_m: f32, y_m: f32, scale: f32) -> bo
     marks.iter().any(|mark| {
         let dx = x_m - mark.x_m;
         let dy = y_m - mark.y_m;
-        dx * dx + dy * dy <= (mark_radius(mark) * scale).powi(2)
+        dx * dx + dy * dy <= (mark_radius(mark) * scale * ragged(mark.blast, dy.atan2(dx))).powi(2)
     })
+}
+
+fn chance(seed: u64, n: u64) -> f32 {
+    (mix64(seed ^ n.wrapping_mul(0x9E37_79B9)) >> 40) as f32 / (1u64 << 24) as f32
+}
+
+/// Uneven edge of a tear, 0.7..1.3 by direction. Every blast tears its own shape.
+fn ragged(blast: u64, angle: f32) -> f32 {
+    let phase = |n| chance(blast, n) * std::f32::consts::TAU;
+    1.0 + 0.13 * (3.0 * angle + phase(1)).sin() + 0.1 * (5.0 * angle + phase(2)).sin() + 0.07 * (9.0 * angle + phase(3)).sin()
+}
+
+/// Share of the height left standing where a wreck was torn open: jagged shell along the rim and
+/// a little scrap inside.
+fn stub_share(marks: &[EquipmentHitMark], cx: f32, cy: f32, rim: bool) -> Option<f32> {
+    let seed = marks.last().map_or(0, |m| m.blast);
+    let spot = mix64(u64::from(cx.to_bits()) ^ u64::from(cy.to_bits()).rotate_left(32) ^ seed);
+    // Neighbouring plates bend together: the profile runs in waves along the shell.
+    let wave = 0.5 + 0.3 * (cx * 0.9 + chance(seed, 4) * 6.3).sin() + 0.2 * (cy * 1.3 + chance(seed, 5) * 6.3).sin();
+    if rim {
+        let left = 0.7 * wave + 0.2 * chance(spot, 1) - 0.08;
+        (left > 0.12).then_some(left)
+    } else {
+        (chance(spot, 2) < 0.16).then(|| 0.04 + 0.1 * chance(spot, 3))
+    }
+}
+
+/// How burnt one spot is, 0..0.85: soot comes in patches and covers more as the unit fails.
+fn soot(health: u16, seed: u64, x_m: f32, y_m: f32) -> f32 {
+    let lost = 1.0 - f32::from(health.min(1000)) / 1000.0;
+    let patch = chance(seed, 7 + (x_m / 1.5) as u64 * 64 + (y_m / 1.5) as u64);
+    ((lost * 1.9 - 0.7 * patch) * 1.1).clamp(0.0, 0.85)
 }
 
 /// One carving rule. The piece's damage class chooses how the same mark breaks it.
@@ -116,15 +167,9 @@ fn voxel_removed(damage: Damage, marks: &[EquipmentHitMark], x_m: f32, y_m: f32,
 
 fn state_dim(look: Option<&StudioEquipmentPieceFrame>) -> f32 {
     let Some(look) = look else { return 1.0 };
-    if look.health == 0 {
-        0.35
-    } else if look.health < 300 {
-        0.5
-    } else if look.health < 700 {
-        0.85
-    } else {
-        1.0
-    }
+    // Darkens steadily with the loss, so a slow burn shows no step.
+    let health = f32::from(look.health.min(1000));
+    if health >= 700.0 { 1.0 - 0.15 * (1000.0 - health) / 300.0 } else { 0.4 + 0.45 * health / 700.0 }
 }
 
 /// One resolved GLB spawn for a placed equipment piece (world pose in voxel display units).
@@ -287,7 +332,7 @@ fn draw_wall_style(
     h: f32,
     storey: f32,
     dim: f32,
-    glow_uv: Vec2,
+    mask: f32,
     glass: [f32; 4],
 ) {
     let spans: &[(_, _)] = match style {
@@ -316,17 +361,178 @@ fn draw_wall_style(
             let bar = 0.018 * storey;
             for (a, z) in [(left + 0.025, 0.49), (0.51, right - 0.025)] {
                 for (bottom, top) in [(sill, mid - bar), (mid + bar, head)] {
-                    buf.quad(quad(a, z, bottom, top, 0.003), normal, [glow_uv; 4], glass);
+                    let from = buf.positions.len();
+                    buf.quad(quad(a, z, bottom, top, 0.003), normal, [Vec2::ZERO; 4], glass);
+                    buf.mark_since(from, [mask, super::super::site_submit::WINDOW_MARK_Y]);
                 }
             }
         } else {
             let (a, z) = (left + 0.025, right - 0.025);
-            buf.quad(quad(a, z, sill, head, 0.003), normal, [glow_uv; 4], glass);
+            let from = buf.positions.len();
+            buf.quad(quad(a, z, sill, head, 0.003), normal, [Vec2::ZERO; 4], glass);
+            buf.mark_since(from, [mask, super::super::site_submit::WINDOW_MARK_Y]);
             if matches!(style, WallStyle::Gabled) {
                 let foot = quad(a, z, head, head, 0.003);
                 let peak = quad(0.5, 0.5, h + 0.91 * storey, h + 0.91 * storey, 0.003)[0];
-                buf.quad([foot[0], foot[1], peak, peak], normal, [glow_uv; 4], glass);
+                let from = buf.positions.len();
+                buf.quad([foot[0], foot[1], peak, peak], normal, [Vec2::ZERO; 4], glass);
+                buf.mark_since(from, [mask, super::super::site_submit::WINDOW_MARK_Y]);
             }
+        }
+    }
+}
+
+/// Intact bay floors on the package grid. Zero means the bay is absent, broken, or unowned.
+pub(super) struct BayGrid {
+    width: u32,
+    depth: u32,
+    floors: Vec<u32>,
+    /// Package cell index for each bay, or `u32::MAX` when the bay is empty.
+    cells: Vec<u32>,
+}
+
+impl BayGrid {
+    fn new(package: &StudioPackage) -> Self {
+        let mut width = package.size.x.max(1);
+        let mut depth = package.size.y.max(1);
+        for bay in &package.cells {
+            width = width.max(bay.x + 1);
+            depth = depth.max(bay.y + 1);
+        }
+        let n = (width * depth) as usize;
+        let mut grid = Self { width, depth, floors: vec![0; n], cells: vec![u32::MAX; n] };
+        for (i, bay) in package.cells.iter().enumerate() {
+            if let Some(slot) = grid.index(bay.x as i32, bay.y as i32) {
+                grid.cells[slot] = i as u32;
+            }
+        }
+        grid
+    }
+
+    fn index(&self, x: i32, y: i32) -> Option<usize> {
+        (x >= 0 && y >= 0 && (x as u32) < self.width && (y as u32) < self.depth)
+            .then(|| y as usize * self.width as usize + x as usize)
+    }
+
+    fn floor(&self, x: i32, y: i32) -> u32 {
+        self.index(x, y).map_or(0, |i| self.floors[i])
+    }
+
+    fn set(&mut self, x: u32, y: u32, floors: u32) {
+        if let Some(i) = self.index(x as i32, y as i32) {
+            self.floors[i] = floors;
+        }
+    }
+
+    fn cell<'a>(&self, package: &'a StudioPackage, x: u32, y: u32) -> Option<&'a Bay> {
+        let i = self.index(x as i32, y as i32)?;
+        let cell = self.cells[i];
+        (cell != u32::MAX).then(|| &package.cells[cell as usize])
+    }
+}
+
+/// Footprint ownership and column damage on the site's tile rectangle.
+struct TileLookup {
+    min: IVec2,
+    width: i32,
+    depth: i32,
+    owned: Vec<bool>,
+    damage: Vec<f32>,
+}
+
+impl TileLookup {
+    fn new(tiles: &HashSet<IVec2>, damage: &HashMap<IVec2, f32>) -> Self {
+        let Some(min) = tiles.iter().copied().reduce(IVec2::min) else {
+            return Self { min: IVec2::ZERO, width: 0, depth: 0, owned: Vec::new(), damage: Vec::new() };
+        };
+        let max = tiles.iter().copied().reduce(IVec2::max).unwrap_or(min);
+        let width = max.x - min.x + 1;
+        let depth = max.y - min.y + 1;
+        let n = (width * depth) as usize;
+        let mut lookup = Self { min, width, depth, owned: vec![false; n], damage: vec![1.0; n] };
+        for tile in tiles {
+            if let Some(i) = lookup.index(tile.x, tile.y) {
+                lookup.owned[i] = true;
+                lookup.damage[i] = damage.get(tile).copied().unwrap_or(1.0);
+            }
+        }
+        lookup
+    }
+
+    fn index(&self, x: i32, y: i32) -> Option<usize> {
+        let x = x - self.min.x;
+        let y = y - self.min.y;
+        (x >= 0 && y >= 0 && x < self.width && y < self.depth).then(|| (y * self.width + x) as usize)
+    }
+
+    fn contains(&self, tile: IVec2) -> bool {
+        self.index(tile.x, tile.y).is_some_and(|i| self.owned[i])
+    }
+
+    fn damage(&self, tile: IVec2) -> f32 {
+        self.index(tile.x, tile.y).filter(|&i| self.owned[i]).map_or(1.0, |i| self.damage[i])
+    }
+}
+
+/// Tile rectangle a section rebuild may write. Inclusive `min`, exclusive `max`.
+/// Heights still come from the whole footprint, so a chunk edge is not an exterior wall.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SiteEmit {
+    pub min: IVec2,
+    pub max: IVec2,
+}
+
+impl SiteEmit {
+    pub fn contains(self, tile: IVec2) -> bool {
+        tile.x >= self.min.x && tile.y >= self.min.y && tile.x < self.max.x && tile.y < self.max.y
+    }
+}
+
+fn emits(emit: Option<SiteEmit>, tile: IVec2) -> bool {
+    emit.is_none_or(|region| region.contains(tile))
+}
+
+/// Heights and ownership for one site draw. Built once, then reused for each dirty section.
+struct PreparedDraw {
+    owned: TileLookup,
+    heights: BayGrid,
+    floors: BayGrid,
+}
+
+const SITE_CHUNK_TILES: i32 = 8;
+
+fn site_chunk(tile: IVec2) -> IVec2 {
+    IVec2::new(tile.x.div_euclid(SITE_CHUNK_TILES), tile.y.div_euclid(SITE_CHUNK_TILES))
+}
+
+fn same_chunk(a: IVec2, b: IVec2) -> bool {
+    site_chunk(a) == site_chunk(b)
+}
+
+/// One mesh, or one mesh per 8-tile section.
+struct MeshSink<'a> {
+    one: Option<&'a mut MeshBuf>,
+    chunks: Option<&'a mut HashMap<IVec2, MeshBuf>>,
+    /// When set, only these chunks are written.
+    wanted: Option<&'a HashSet<IVec2>>,
+    chunk_tag: Option<&'a std::cell::Cell<IVec2>>,
+}
+
+impl<'a> MeshSink<'a> {
+    fn mesh(buf: &'a mut MeshBuf) -> Self {
+        Self { one: Some(buf), chunks: None, wanted: None, chunk_tag: None }
+    }
+    fn writes(&self, emit: Option<SiteEmit>, tile: IVec2) -> bool {
+        emits(emit, tile) && self.wanted.is_none_or(|wanted| wanted.contains(&site_chunk(tile)))
+    }
+    fn buf(&mut self, tile: IVec2) -> &mut MeshBuf {
+        if let Some(tag) = self.chunk_tag {
+            tag.set(site_chunk(tile));
+        }
+        if let Some(chunks) = self.chunks.as_mut() {
+            chunks.entry(site_chunk(tile)).or_default()
+        } else {
+            self.one.as_mut().expect("site mesh sink")
         }
     }
 }
@@ -369,7 +575,6 @@ impl<'a> Facade<'a> {
             props: &book.prop_modules,
             finishes: &book.finishes,
             signs: &book.signs,
-            atlas_side: book.atlas_side,
             origin,
             turns,
             mirror: plan.placement.as_ref().is_some_and(|p| p.mirror_x),
@@ -383,7 +588,51 @@ impl<'a> Facade<'a> {
             still: true,
             carve: true,
             extra: Vec::new(),
+            instances: None,
+            instance_chunk: None,
+            instance_chunks: None,
         })
+    }
+    pub fn with_instances(
+        mut self,
+        instances: &'a std::cell::RefCell<Vec<super::super::site_gpu::GpuSiteInstance>>,
+    ) -> Self {
+        self.instances = Some(instances);
+        self
+    }
+    fn tag_instance(&self) {
+        if let (Some(chunks), Some(chunk)) = (self.instance_chunks, self.instance_chunk) {
+            chunks.borrow_mut().push(chunk.get());
+        }
+    }
+    fn emit_quad(&self, buf: &mut MeshBuf, corners: [Vec3; 4], normal: Vec3, uv: [Vec2; 4], color: [f32; 4]) {
+        if let Some(instances) = self.instances {
+            instances.borrow_mut().push(super::super::site_gpu::GpuSiteInstance::quad(corners, color));
+            self.tag_instance();
+        } else {
+            buf.quad(corners, normal, uv, color);
+        }
+    }
+    /// Unlit window. `mask` is the supply mask; night glow is applied when the instance or mesh is drawn.
+    fn emit_window(&self, buf: &mut MeshBuf, corners: [Vec3; 4], normal: Vec3, mask: f32, glass: [f32; 4]) {
+        if let Some(instances) = self.instances {
+            let mut color = glass;
+            color[3] = mask.clamp(0.0, 1.0);
+            instances.borrow_mut().push(super::super::site_gpu::GpuSiteInstance::quad(corners, color));
+            self.tag_instance();
+        } else {
+            let from = buf.positions.len();
+            buf.quad(corners, normal, [Vec2::ZERO; 4], glass);
+            buf.mark_since(from, [mask.clamp(0.0, 1.0), super::super::site_submit::WINDOW_MARK_Y]);
+        }
+    }
+    fn emit_box(&self, buf: &mut MeshBuf, lo: Vec3, hi: Vec3, top: [f32; 4], side: [f32; 4]) {
+        if let Some(instances) = self.instances {
+            instances.borrow_mut().push(super::super::site_gpu::GpuSiteInstance::open_box(lo, hi, top, side));
+            self.tag_instance();
+        } else {
+            buf.open_box(lo, hi, top, side);
+        }
     }
     /// Draw commissioned additions with the authored package pieces.
     pub fn with_additions(mut self, extra: Vec<PlacedPiece>) -> Self {
@@ -434,13 +683,22 @@ impl<'a> Facade<'a> {
         (a.min(b), a.max(b))
     }
     /// Courtyard fill: grade-level decks, seeded trees and pools on authored open bays.
-    fn draw_yard(&self, buf: &mut MeshBuf, tiles: &HashSet<IVec2>, damage: &HashMap<IVec2, f32>, open_tile: impl Fn(IVec2) -> bool, dim: f32) {
+    fn draw_yard(
+        &self,
+        sink: &mut MeshSink,
+        tiles: &HashSet<IVec2>,
+        damage: &HashMap<IVec2, f32>,
+        open_tile: impl Fn(IVec2) -> bool,
+        dim: f32,
+        emit: Option<SiteEmit>,
+    ) {
         let deck = self.ground + YARD_LIFT_M * self.upm;
+        let owned = TileLookup::new(tiles, damage);
         let built: HashSet<_> = self.package.cells.iter().map(|b| self.min(b).floor().as_ivec2()).collect();
         let visible = |c: &YardCell| {
             let tile = self.cell_min(c.x, c.y).floor().as_ivec2();
-            (tiles.contains(&tile) || !built.contains(&tile) && open_tile(tile))
-                && damage.get(&tile).copied().unwrap_or(1.) >= 0.999
+            (owned.contains(tile) || !built.contains(&tile) && open_tile(tile))
+                && owned.damage(tile) >= 0.999
         };
         let pools: HashSet<(i64, i64)> = self
             .package
@@ -451,7 +709,7 @@ impl<'a> Facade<'a> {
             .collect();
         let is_pool = |x: i64, y: i64| pools.contains(&(x, y));
         for c in &self.package.yard {
-            if !visible(c) {
+            if !visible(c) || !sink.writes(emit, self.cell_min(c.x, c.y).floor().as_ivec2()) {
                 continue;
             }
             let (x, y) = (c.x as f32, c.y as f32);
@@ -461,6 +719,7 @@ impl<'a> Facade<'a> {
                 YardFill::Paved => PAVED_RGB,
                 YardFill::Pool => WATER_RGB,
             };
+            let buf = sink.buf(self.cell_min(c.x, c.y).floor().as_ivec2());
             // A plinth down to the lowest footprint grade so the deck never floats on a slope.
             column(
                 buf,
@@ -599,7 +858,7 @@ impl<'a> Facade<'a> {
     /// PK-5: one placed kit piece. Base is the roof when every bay under it is built to one
     /// height, else grade. The five starter pieces keep their prop silhouettes; every other piece
     /// draws its primitive recipe as boxes. Body colour: resolved module, else damage class.
-    fn draw_piece(&self, buf: &mut MeshBuf, p: &PlacedPiece, floors: &HashMap<(u32, u32), u32>, dim: f32, coarse: bool) {
+    fn draw_piece(&self, buf: &mut MeshBuf, p: &PlacedPiece, floors: &BayGrid, dim: f32, coarse: bool) {
         // GLB-SPAWN: a piece with a resolved module id is drawn by the GLB spawn system, never as
         // a primitive, so the two paths do not double-draw the same equipment instance — but only
         // once its scene actually resolves. A missing scene keeps the primitive (proxy) visible.
@@ -654,8 +913,13 @@ impl<'a> Facade<'a> {
             if let Some(slot) = slot {
                 textured_box(buf, lo, hi, base, base + height * self.upm, height, slot, dim);
             } else {
-                column(buf, lo.x, lo.y, hi.x, hi.y, base, base + height * self.upm,
-                    shade(body, dim, 1.), shade(body, dim * 0.8, 1.));
+                self.emit_box(
+                    buf,
+                    p3(lo.x, lo.y, base).min(p3(hi.x, hi.y, base + height * self.upm)),
+                    p3(lo.x, lo.y, base).max(p3(hi.x, hi.y, base + height * self.upm)),
+                    shade(body, dim, 1.),
+                    shade(body, dim * 0.8, 1.),
+                );
             }
             self.draw_piece_cues(buf, p, base, dim, look);
             return;
@@ -675,14 +939,12 @@ impl<'a> Facade<'a> {
                 continue;
             }
             let rgb = if b.body { body } else { PROP_DARK_RGB };
-            column(
+            let z0 = base + b.z[0] * self.upm;
+            let z1 = base + b.z[1] * self.upm;
+            self.emit_box(
                 buf,
-                lo.x,
-                lo.y,
-                hi.x,
-                hi.y,
-                base + b.z[0] * self.upm,
-                base + b.z[1] * self.upm,
+                p3(lo.x, lo.y, z0).min(p3(hi.x, hi.y, z1)),
+                p3(lo.x, lo.y, z0).max(p3(hi.x, hi.y, z1)),
                 shade(rgb, dim, 1.),
                 shade(rgb, dim * 0.8, 1.),
             );
@@ -700,6 +962,8 @@ impl<'a> Facade<'a> {
         let (bw, bd) = p.piece.footprint_bays;
         let marks = look_marks(look, &p.piece.piece_id, [bw as f32 * BAY_M, bd as f32 * BAY_M]);
         let body = kit_rgb(p.piece.damage);
+        let wrecked = look.health < 300;
+        let seed = look.instance_id.bytes().fold(7u64, |h, b| mix64(h ^ u64::from(b)));
         for b in equipment_kits::piece_boxes(&p.piece, 0) {
             let mut x = b.rect[0];
             while x < b.rect[2] - 1e-4 {
@@ -713,7 +977,16 @@ impl<'a> Facade<'a> {
                         || b.rect[2] - cx < LOOK_VOXEL_M
                         || cy - b.rect[1] < LOOK_VOXEL_M
                         || b.rect[3] - cy < LOOK_VOXEL_M;
-                    if !voxel_removed(p.piece.damage, &marks, cx, cy, rim) {
+                    let standing = if !voxel_removed(p.piece.damage, &marks, cx, cy, rim) {
+                        // The shell leans and tears beside the hole.
+                        let torn = wrecked && mark_covers(&marks, cx, cy, 1.35);
+                        Some(if torn { stub_share(&marks, cx, cy, true).map_or(0.45, |s| (s + 0.35).min(1.0)) } else { 1.0 })
+                    } else if wrecked && b.z[0] < 0.5 {
+                        stub_share(&marks, cx, cy, rim)
+                    } else {
+                        None
+                    };
+                    if let Some(standing) = standing {
                         let (rx0, ry0) = equipment_kits::rotate_local(&p.piece, x, y, p.turn);
                         let (rx1, ry1) = equipment_kits::rotate_local(&p.piece, x1, y1, p.turn);
                         let (lo, hi) = self.rect(
@@ -723,7 +996,9 @@ impl<'a> Facade<'a> {
                             p.y as f32 + ry0.max(ry1) / BAY_M,
                         );
                         let scorched = mark_covers(&marks, cx, cy, 1.35);
-                        let rgb = if scorched { [0.18, 0.14, 0.12] } else if b.body { body } else { PROP_DARK_RGB };
+                        let clean = if b.body { body } else { PROP_DARK_RGB };
+                        let burnt = if scorched { 1.0 } else { soot(look.health, seed, cx, cy) };
+                        let rgb = std::array::from_fn(|i| clean[i] + ([0.18, 0.14, 0.12][i] - clean[i]) * burnt);
                         column(
                             buf,
                             lo.x,
@@ -731,7 +1006,7 @@ impl<'a> Facade<'a> {
                             hi.x,
                             hi.y,
                             base + b.z[0] * self.upm,
-                            base + b.z[1] * self.upm,
+                            base + (b.z[0] + (b.z[1] - b.z[0]) * standing) * self.upm,
                             shade(rgb, dim, 1.),
                             shade(rgb, dim * 0.8, 1.),
                         );
@@ -781,14 +1056,20 @@ impl<'a> Facade<'a> {
             .is_some_and(|id| scene_for_module(catalog, registry, id).is_some())
     }
     /// Base height of a piece: the roof when every bay under it is built to one height, else grade.
-    fn piece_base(&self, p: &PlacedPiece, floors: &HashMap<(u32, u32), u32>) -> f32 {
+    fn piece_base(&self, p: &PlacedPiece, floors: &BayGrid) -> f32 {
         let (w, d) = equipment_kits::footprint(&p.piece, p.turn);
         let under: Vec<u32> = (0..d)
             .flat_map(|j| (0..w).map(move |i| (p.x + i, p.y + j)))
-            .map(|c| floors.get(&c).copied().unwrap_or(0))
+            .map(|(x, y)| floors.floor(x as i32, y as i32))
             .collect();
         let roof = under.iter().all(|f| *f > 0) && under.windows(2).all(|v| v[0] == v[1]);
         if roof { self.ground + self.storey * under[0] as f32 } else { self.ground }
+    }
+    /// A unit with a condition of its own stands on the ground until that condition breaks it, even
+    /// where its tile burns. On a roof, or without a condition, it goes with the tile.
+    fn piece_stands(&self, p: &PlacedPiece, floors: &BayGrid, owned: &TileLookup, tile: IVec2) -> bool {
+        (self.look_for(p).is_some() && self.piece_base(p, floors) <= self.ground)
+            || (owned.contains(tile) && owned.damage(tile) >= 0.999)
     }
     /// GLB spawn records for placed pieces that resolve to a GLB module and whose origin tile is
     /// intact. Mirrors the visibility rule in [`Self::draw`] so a GLB and its primitive never both
@@ -797,8 +1078,9 @@ impl<'a> Facade<'a> {
         &self,
         tiles: &HashSet<IVec2>,
         damage: &HashMap<IVec2, f32>,
-        floors: &HashMap<(u32, u32), u32>,
+        floors: &BayGrid,
     ) -> Vec<StudioEquipmentGlbSpawn> {
+        let owned = TileLookup::new(tiles, damage);
         let mut out = Vec::new();
         for p in self.pieces() {
             let Some(module_id) = self.piece_glb_key(p) else {
@@ -808,7 +1090,7 @@ impl<'a> Facade<'a> {
                 continue;
             }
             let tile = self.cell_min(p.x, p.y).floor().as_ivec2();
-            if !tiles.contains(&tile) || damage.get(&tile).copied().unwrap_or(1.0) < 0.999 {
+            if !self.piece_stands(p, floors, &owned, tile) {
                 continue;
             }
             let (w, d) = equipment_kits::footprint(&p.piece, p.turn);
@@ -899,6 +1181,18 @@ impl<'a> Facade<'a> {
     pub fn top(&self, b: &Bay) -> f32 {
         self.ground + self.storey * b.floors as f32
     }
+    /// Top of the shell and kit piece vertex spans that [`Self::draw`] wrote into `buf`,
+    /// in metres above the site ground, with each span's vertex count.
+    pub(super) fn drawn_heights_m(&self, buf: &MeshBuf, spans: &FacadeSpans) -> (f32, u32, f32, u32) {
+        let shell = &buf.positions[spans.shell.clone()];
+        let equipment = &buf.positions[spans.equipment.clone()];
+        (
+            vertex_height_m(shell, self.ground, self.upm),
+            shell.len() as u32,
+            vertex_height_m(equipment, self.ground, self.upm),
+            equipment.len() as u32,
+        )
+    }
     /// One pick box per bay on an owned tile; its top is the drawn roof ([`Self::top`]).
     pub fn pick_boxes(&self, owns: impl Fn(IVec2) -> bool) -> Vec<SitePickBox> {
         self.package
@@ -926,83 +1220,245 @@ impl<'a> Facade<'a> {
         supply: PowerLightState,
         phase: SiteConstructionPhase,
         coarse: bool,
-    ) {
+        emit: Option<SiteEmit>,
+    ) -> FacadeSpans {
+        let prepared = self.prepare(tiles, damage, night, supply, phase);
+        let mut sink = MeshSink::mesh(buf);
+        self.emit_prepared(&mut sink, tiles, damage, open_yard_tile, dim, supply, phase, coarse, emit, &prepared)
+    }
+
+    /// Draw each dirty section from one height pass.
+    pub fn draw_chunks(
+        &self,
+        tiles: &HashSet<IVec2>,
+        damage: &HashMap<IVec2, f32>,
+        open_yard_tile: impl Fn(IVec2) -> bool + Copy,
+        dim: f32,
+        night: f32,
+        supply: PowerLightState,
+        phase: SiteConstructionPhase,
+        coarse: bool,
+        chunks: &[(IVec2, SiteEmit)],
+        instances: bool,
+    ) -> Vec<(IVec2, MeshBuf, Vec<super::super::site_gpu::GpuSiteInstance>)> {
+        let prepared = self.prepare(tiles, damage, night, supply, phase);
+        let rows = std::cell::RefCell::new(Vec::new());
+        let row_chunks = std::cell::RefCell::new(Vec::new());
+        let chunk_tag = std::cell::Cell::new(IVec2::ZERO);
+        let mut drawn = self.clone();
+        if instances {
+            drawn.instances = Some(&rows);
+            drawn.instance_chunk = Some(&chunk_tag);
+            drawn.instance_chunks = Some(&row_chunks);
+        }
+        let wanted: HashSet<IVec2> = chunks.iter().map(|(chunk, _)| *chunk).collect();
+        let mut meshes = HashMap::new();
+        let mut sink = MeshSink {
+            one: None,
+            chunks: Some(&mut meshes),
+            wanted: Some(&wanted),
+            chunk_tag: Some(&chunk_tag),
+        };
+        drawn.emit_prepared(
+            &mut sink,
+            tiles,
+            damage,
+            open_yard_tile,
+            dim,
+            supply,
+            phase,
+            coarse,
+            None,
+            &prepared,
+        );
+        let rows = rows.into_inner();
+        let row_chunks = row_chunks.into_inner();
+        chunks
+            .iter()
+            .map(|(chunk, _)| {
+                let buf = meshes.remove(chunk).unwrap_or_default();
+                let kept = rows
+                    .iter()
+                    .zip(row_chunks.iter())
+                    .filter_map(|(row, owner)| (*owner == *chunk).then_some(*row))
+                    .collect();
+                (*chunk, buf, kept)
+            })
+            .collect()
+    }
+
+    fn prepare(
+        &self,
+        tiles: &HashSet<IVec2>,
+        damage: &HashMap<IVec2, f32>,
+        night: f32,
+        _supply: PowerLightState,
+        phase: SiteConstructionPhase,
+    ) -> PreparedDraw {
+        // Night glow is a draw-time light. The mesh stores the window mask and stays put while glow moves.
+        let _ = (night, phase);
+        let owned = TileLookup::new(tiles, damage);
+        let mut heights = BayGrid::new(self.package);
+        let mut floors = BayGrid::new(self.package);
+        for b in &self.package.cells {
+            floors.set(b.x, b.y, b.floors);
+            let tile = self.min(b).floor().as_ivec2();
+            if !owned.contains(tile) {
+                continue;
+            }
+            let f = owned.damage(tile);
+            if f <= BROKEN_COLUMN_GONE_FRAC || f < 0.999 {
+                continue;
+            }
+            heights.set(b.x, b.y, b.floors);
+        }
+        PreparedDraw { owned, heights, floors }
+    }
+
+    fn emit_prepared(
+        &self,
+        sink: &mut MeshSink,
+        tiles: &HashSet<IVec2>,
+        damage: &HashMap<IVec2, f32>,
+        open_yard_tile: impl Fn(IVec2) -> bool,
+        dim: f32,
+        supply: PowerLightState,
+        phase: SiteConstructionPhase,
+        coarse: bool,
+        emit: Option<SiteEmit>,
+        prepared: &PreparedDraw,
+    ) -> FacadeSpans {
         let mask = &self.package.masks[match supply {
             PowerLightState::Powered => 0,
             PowerLightState::Short => 1,
             _ => 2,
         }];
-        let glow = crate::render::window_glow_alpha(night, supply.window_output() > 0., phase);
-        let mut heights = HashMap::new();
+        let owned = &prepared.owned;
+        let heights = &prepared.heights;
         for b in &self.package.cells {
             let min = self.min(b);
             let tile = min.floor().as_ivec2();
-            if !tiles.contains(&tile) {
+            if !owned.contains(tile) || !sink.writes(emit, tile) {
                 continue;
             }
-            let f = damage.get(&tile).copied().unwrap_or(1.);
-            if f <= BROKEN_COLUMN_GONE_FRAC {
+            let f = owned.damage(tile);
+            if f <= BROKEN_COLUMN_GONE_FRAC || f >= 0.999 {
                 continue;
             }
-            if f < 0.999 {
-                let h = self.lo + (self.top(b) - self.lo) * f;
-                let rock = shade([0.42, 0.38, 0.33], dim, 1.);
-                column(
-                    buf,
-                    min.x,
-                    min.y,
-                    min.x + 0.25,
-                    min.y + 0.25,
-                    self.lo,
-                    h,
-                    rock,
-                    rock,
-                );
-                continue;
-            }
-            heights.insert(IVec2::new(b.x as i32, b.y as i32), b.floors);
+            let h = self.lo + (self.top(b) - self.lo) * f;
+            let rock = shade([0.42, 0.38, 0.33], dim, 1.);
+            column(sink.buf(tile), min.x, min.y, min.x + 0.25, min.y + 0.25, self.lo, h, rock, rock);
         }
-        self.draw_yard(buf, tiles, damage, open_yard_tile, dim);
+        self.draw_yard(sink, tiles, damage, open_yard_tile, dim, emit);
+        let mut equipment = 0..0;
         if props_visible(phase) {
             // Only intact bays (in `heights`) carry equipment; broken / gone tiles drop it.
             for (b, hint) in self.package.props() {
-                if heights.contains_key(&IVec2::new(b.x as i32, b.y as i32)) {
-                    self.draw_prop(buf, b, hint, dim);
+                if heights.floor(b.x as i32, b.y as i32) > 0
+                    && sink.writes(emit, self.min(b).floor().as_ivec2())
+                {
+                    self.draw_prop(sink.buf(self.min(b).floor().as_ivec2()), b, hint, dim);
                 }
             }
-            // Kit pieces: a broken or gone origin tile hides the piece (PK-0 damage rule).
-            let floors: HashMap<(u32, u32), u32> = self.package.cells.iter().map(|b| ((b.x, b.y), b.floors)).collect();
+            // Kit pieces stand by their own condition (`piece_stands`).
+            let pieces_from = sink.buf(IVec2::ZERO).positions.len();
             for p in self.pieces() {
                 let tile = self.cell_min(p.x, p.y).floor().as_ivec2();
-                if tiles.contains(&tile) && damage.get(&tile).copied().unwrap_or(1.) >= 0.999 {
-                    self.draw_piece(buf, p, &floors, dim, coarse);
+                if self.piece_stands(p, &prepared.floors, owned, tile) && sink.writes(emit, tile) {
+                    self.draw_piece(sink.buf(tile), p, &prepared.floors, dim, coarse);
                 }
             }
+            equipment = pieces_from..sink.buf(IVec2::ZERO).positions.len();
             // Pinned endpoints use the same supporting tile as their equipment, even when the
             // port anchor sits directly on the edge. Intermediate bends may cross open bays.
             for c in &self.connectors {
                 let point_tile = |p: &[f32; 2]| self.point(p[0], p[1]).floor().as_ivec2();
-                let intact = |tile| damage.get(&tile).copied().unwrap_or(1.) >= 0.999;
+                let intact = |tile| owned.damage(tile) >= 0.999;
                 let visible = if let Some(pins) = &c.pins {
-                    pins.iter().all(|pin| self.pieces().any(|piece| {
-                        let tile = self.cell_min(piece.x, piece.y).floor().as_ivec2();
-                        piece.instance_id.as_deref() == Some(pin.instance_id.as_str())
-                            && piece.piece.piece_id == pin.piece_id && tiles.contains(&tile) && intact(tile)
-                    })) && c.points[1..c.points.len() - 1].iter().all(|p| intact(point_tile(p)))
+                    let ends = |pin: &::studio_package::ConnectorPin| -> Option<(bool, bool)> {
+                        self.pieces().find(|p| p.instance_id.as_deref() == Some(pin.instance_id.as_str()) && p.piece.piece_id == pin.piece_id).map(|p| {
+                            let tile = self.cell_min(p.x, p.y).floor().as_ivec2();
+                            let look = self.look_for(p);
+                            (self.piece_stands(p, &prepared.floors, owned, tile) && look.is_none_or(|l| l.health > 0), look.is_some())
+                        })
+                    };
+                    let ends: Vec<_> = pins.iter().map(ends).collect();
+                    // A pipe between units with a condition falls with them, not with the ground.
+                    ends.iter().all(|e| e.is_some_and(|(up, _)| up))
+                        && (ends.iter().all(|e| e.is_some_and(|(_, own)| own))
+                            || c.points[1..c.points.len() - 1].iter().all(|p| intact(point_tile(p))))
                 } else {
                     c.points.iter().all(|p| {
                         let tile = point_tile(p);
-                        tiles.contains(&tile) && intact(tile)
+                        owned.contains(tile) && intact(tile)
                     })
                 };
-                if visible {
-                    self.draw_connector(buf, c, dim, coarse);
+                if visible && c.points.first().is_some_and(|p| sink.writes(emit, point_tile(p))) {
+                    let tile = point_tile(&c.points[0]);
+                    self.draw_connector(sink.buf(tile), c, dim, coarse);
                 }
+            }
+        }
+        let shell_from = sink.buf(IVec2::ZERO).positions.len();
+        let roof = shade([0.32, 0.35, 0.37], dim, 1.);
+        let mut roof_used = vec![false; heights.floors.len()];
+        for y in 0..heights.depth {
+            for x in 0..heights.width {
+                let i = (y * heights.width + x) as usize;
+                let floors = heights.floors[i];
+                if floors == 0 || roof_used[i] || !sink.writes(emit, self.cell_min(x, y).floor().as_ivec2()) {
+                    continue;
+                }
+                let mut span_x = 1;
+                while x + span_x < heights.width
+                    && heights.floor((x + span_x) as i32, y as i32) == floors
+                    && !roof_used[(y * heights.width + x + span_x) as usize]
+                    && sink.writes(emit, self.cell_min(x + span_x, y).floor().as_ivec2())
+                    && (sink.chunks.is_none()
+                        || same_chunk(
+                            self.cell_min(x, y).floor().as_ivec2(),
+                            self.cell_min(x + span_x, y).floor().as_ivec2(),
+                        ))
+                {
+                    span_x += 1;
+                }
+                let mut span_y = 1;
+                'grow: loop {
+                    if y + span_y >= heights.depth {
+                        break;
+                    }
+                    for dx in 0..span_x {
+                        let next = ((y + span_y) * heights.width + x + dx) as usize;
+                        if heights.floors[next] != floors
+                            || roof_used[next]
+                            || !sink.writes(emit, self.cell_min(x + dx, y + span_y).floor().as_ivec2())
+                            || (sink.chunks.is_some()
+                                && !same_chunk(
+                                    self.cell_min(x, y).floor().as_ivec2(),
+                                    self.cell_min(x + dx, y + span_y).floor().as_ivec2(),
+                                ))
+                        {
+                            break 'grow;
+                        }
+                    }
+                    span_y += 1;
+                }
+                for dy in 0..span_y {
+                    for dx in 0..span_x {
+                        roof_used[((y + dy) * heights.width + x + dx) as usize] = true;
+                    }
+                }
+                let (x0, y0) = (x as f32, y as f32);
+                let (x1, y1) = (x0 + span_x as f32, y0 + span_y as f32);
+                let top = self.ground + self.storey * floors as f32;
+                let corners = [self.point(x0, y0), self.point(x1, y0), self.point(x1, y1), self.point(x0, y1)];
+                sink.buf(self.cell_min(x, y).floor().as_ivec2())
+                    .quad(corners.map(|v| p3(v.x, v.y, top)), Vec3::Y, [Vec2::ZERO; 4], roof);
             }
         }
         for b in &self.package.cells {
             let ij = IVec2::new(b.x as i32, b.y as i32);
-            if !heights.contains_key(&ij) {
+            if heights.floor(ij.x, ij.y) == 0 || !sink.writes(emit, self.min(b).floor().as_ivec2()) {
                 continue;
             }
             let (x, y) = (b.x as f32, b.y as f32);
@@ -1013,15 +1469,12 @@ impl<'a> Facade<'a> {
                 self.point(x, y + 1.),
             ];
             let center = self.min(b) + Vec2::splat(0.125);
-            buf.quad(
-                corners.map(|v| p3(v.x, v.y, self.top(b))),
-                Vec3::Y,
-                [Vec2::ZERO; 4],
-                shade([0.32, 0.35, 0.37], dim, 1.),
-            );
-            let roof_light = mask.get_pixel(b.column, mask.height() - 1)[1] as f32 / 255.0 * glow;
+            let roof_light = mask.get_pixel(b.column, mask.height() - 1)[1] as f32 / 255.0;
+            let tile = self.min(b).floor().as_ivec2();
             if roof_light > 0.0 {
                 let top = self.top(b);
+                let buf = sink.buf(tile);
+                let from = buf.positions.len();
                 column(
                     buf,
                     center.x - 0.022,
@@ -1033,6 +1486,7 @@ impl<'a> Facade<'a> {
                     shade([1., 0.86, 0.64], roof_light, 1.),
                     shade([0.72, 0.64, 0.5], roof_light, 1.),
                 );
+                buf.mark_since(from, [roof_light, super::super::site_submit::ROOF_LIGHT_MARK_Y]);
             }
             for (face, offset) in [IVec2::X, IVec2::Y, IVec2::NEG_X, IVec2::NEG_Y]
                 .into_iter()
@@ -1042,10 +1496,9 @@ impl<'a> Facade<'a> {
                 let z = corners[(face + 2) % 4];
                 let out = ((a + z) * 0.5 - center).normalize();
                 let normal = p3(out.x, out.y, 0.);
-                let bottom = heights.get(&(ij + offset)).copied().unwrap_or(0);
+                let bottom = heights.floor(ij.x + offset.x, ij.y + offset.y);
                 for floor in bottom..b.floors {
                     let h = self.ground + floor as f32 * self.storey;
-                    let top = h + self.storey;
                     let quad = |l: f32, r: f32, low: f32, high: f32, lift: f32| {
                         let p = a.lerp(z, l) + out * lift;
                         let q = a.lerp(z, r) + out * lift;
@@ -1056,21 +1509,7 @@ impl<'a> Facade<'a> {
                             p3(p.x, p.y, high),
                         ]
                     };
-                    let base = if floor == 0 { self.lo } else { h };
                     let section = self.package.wall_sections.get(&[b.x, b.y, floor, face as u32]);
-                    let uv = section.and_then(|row| row.material.as_ref())
-                        .and_then(|id| self.finishes.get(id)).copied().unwrap_or(self.package.uv);
-                    let tint = if uv[0] == Vec2::ZERO {
-                        [0.55, 0.48, 0.4]
-                    } else {
-                        [1.; 3]
-                    };
-                    buf.quad(
-                        quad(0., 1., base, top, 0.),
-                        normal,
-                        uv,
-                        shade(tint, dim, 1.),
-                    );
                     // Baked sign: the wall section's `sign_ref` samples its shared sign atlas slot
                     // near the top of the storey on this exact exposed face. A `sign_ref` without a
                     // packed slot is unsupported (counted in the report) and draws nothing here.
@@ -1081,7 +1520,7 @@ impl<'a> Facade<'a> {
                         // Mirrors the Studio sign patch: 114/160 wide, 12/120 tall, top-centred.
                         let (l, r) = (23. / 160., 137. / 160.);
                         let (low, high) = (h + 1. / 120. * self.storey, h + 13. / 120. * self.storey);
-                        buf.quad(quad(l, r, low, high, 0.004), normal, sign_slot_uvs(slot, self.mirror), shade([1.; 3], dim, 1.));
+                        sink.buf(tile).quad(quad(l, r, low, high, 0.004), normal, sign_slot_uvs(slot, self.mirror), shade([1.; 3], dim, 1.));
                     }
                     let span = self.package.doors.spans.iter().find(|&&(_, start, n)| {
                         floor == 0
@@ -1090,26 +1529,17 @@ impl<'a> Facade<'a> {
                             && (start..start + n).contains(&b.x)
                     });
                     let anchor = span
-                        .and_then(|&(x, _, _)| {
-                            self.package.cells.iter().find(|c| c.x == x && c.y == b.y)
-                        })
+                        .and_then(|&(x, _, _)| heights.cell(self.package, x, b.y))
                         .unwrap_or(b);
                     let door = floor == 0
                         && anchor.entrance_face == Some(face as u32)
                         && anchor.door_hint.is_some();
-                    let intensity = mask.get_pixel(anchor.column, 4 * floor + face as u32)
+                    let mask_i = mask.get_pixel(anchor.column, 4 * floor + face as u32)
                         [if door { 2 } else { 0 }] as f32
-                        / 255.
-                        * glow;
-                    let glow_uv = if intensity > 0.0 {
-                        Vec2::new(0.5 + 126.0 * intensity.min(1.), 64.5) / self.atlas_side
-                    } else {
-                        Vec2::ZERO
-                    };
-                    let glass =
-                        Vec3::new(0.12, 0.2, 0.26) * dim + Vec3::new(1., 0.75, 0.34) * intensity;
+                        / 255.;
+                    let glass = Vec3::new(0.12, 0.2, 0.26) * dim;
                     if let Some(row) = section.filter(|row| !door && !matches!(row.style, WallStyle::Inherited)) {
-                        draw_wall_style(buf, row.style, quad, normal, h, self.storey, dim, glow_uv, glass.extend(1.).to_array());
+                        draw_wall_style(sink.buf(tile), row.style, quad, normal, h, self.storey, dim, mask_i, glass.extend(1.).to_array());
                         continue;
                     }
                     let (l, low) = if door {
@@ -1135,7 +1565,8 @@ impl<'a> Facade<'a> {
                         (0.18, h + 0.32 * self.storey)
                     };
                     let upper = h + self.storey * 0.84;
-                    buf.quad(
+                    self.emit_quad(
+                        sink.buf(tile),
                         quad(l, 1. - l, low, upper, 0.002),
                         normal,
                         [Vec2::ZERO; 4],
@@ -1147,17 +1578,153 @@ impl<'a> Facade<'a> {
                         low + 0.04 * self.storey
                     };
                     for (start, end) in [(l + 0.025, 0.486), (0.514, 0.975 - l)] {
-                        buf.quad(
+                        self.emit_window(
+                            sink.buf(tile),
                             quad(start, end, sill, upper - 0.04 * self.storey, 0.003),
                             normal,
-                            [glow_uv; 4],
+                            mask_i,
                             glass.extend(1.).to_array(),
                         );
                     }
                 }
             }
         }
+        self.draw_shell_walls(sink, &heights, dim, emit);
+        FacadeSpans { shell: shell_from..sink.buf(IVec2::ZERO).positions.len(), equipment }
     }
+
+    /// Finish and colour of one exposed wall bay.
+    fn wall_finish(&self, x: u32, y: u32, floor: u32, face: u32, dim: f32) -> ([Vec2; 4], [f32; 4]) {
+        let section = self.package.wall_sections.get(&[x, y, floor, face]);
+        let uv = section
+            .and_then(|row| row.material.as_ref())
+            .and_then(|id| self.finishes.get(id))
+            .copied()
+            .unwrap_or(self.package.uv);
+        let tint = if uv[0] == Vec2::ZERO { [0.55, 0.48, 0.4] } else { [1.; 3] };
+        (uv, shade(tint, dim, 1.))
+    }
+
+    /// Merge contiguous wall bays that share a face, storey span, finish, and colour.
+    fn draw_shell_walls(&self, sink: &mut MeshSink, heights: &BayGrid, dim: f32, emit: Option<SiteEmit>) {
+        let offsets = [IVec2::X, IVec2::Y, IVec2::NEG_X, IVec2::NEG_Y];
+        let max_floors = heights.floors.iter().copied().max().unwrap_or(0);
+        for (face, offset) in offsets.into_iter().enumerate() {
+            let face = face as u32;
+            for floor in 0..max_floors {
+                let lines = if face % 2 == 0 { heights.width } else { heights.depth };
+                let along_n = if face % 2 == 0 { heights.depth } else { heights.width };
+                for fixed in 0..lines {
+                    let mut along = 0;
+                    while along < along_n {
+                        let (x, y) = if face % 2 == 0 { (fixed, along) } else { (along, fixed) };
+                        let floors = heights.floor(x as i32, y as i32);
+                        let bottom = heights.floor(x as i32 + offset.x, y as i32 + offset.y);
+                        if floors <= floor
+                            || bottom > floor
+                            || !sink.writes(emit, self.cell_min(x, y).floor().as_ivec2())
+                        {
+                            along += 1;
+                            continue;
+                        }
+                        let (uv, color) = self.wall_finish(x, y, floor, face, dim);
+                        let base = if floor == 0 { self.lo } else { self.ground + floor as f32 * self.storey };
+                        let top = self.ground + (floor + 1) as f32 * self.storey;
+                        let start = along;
+                        along += 1;
+                        while along < along_n {
+                            let (nx, ny) = if face % 2 == 0 { (fixed, along) } else { (along, fixed) };
+                            let nf = heights.floor(nx as i32, ny as i32);
+                            let nb = heights.floor(nx as i32 + offset.x, ny as i32 + offset.y);
+                            if nf <= floor
+                                || nb > floor
+                                || !sink.writes(emit, self.cell_min(nx, ny).floor().as_ivec2())
+                            || (sink.chunks.is_some()
+                                && !same_chunk(
+                                    self.cell_min(x, y).floor().as_ivec2(),
+                                    self.cell_min(nx, ny).floor().as_ivec2(),
+                                ))
+                            {
+                                break;
+                            }
+                            let (nuv, ncolor) = self.wall_finish(nx, ny, floor, face, dim);
+                            let nbase = if floor == 0 { self.lo } else { self.ground + floor as f32 * self.storey };
+                            if nuv != uv || ncolor != color || nbase != base {
+                                break;
+                            }
+                            along += 1;
+                        }
+                        let end = along;
+                        let (bx, by) = if face % 2 == 0 { (fixed, start) } else { (start, fixed) };
+                        let tile = self.cell_min(bx, by).floor().as_ivec2();
+                        self.emit_wall_run(sink.buf(tile), face, fixed, start, end, base, top, uv, color);
+                    }
+                }
+            }
+        }
+    }
+
+    fn emit_wall_run(
+        &self,
+        buf: &mut MeshBuf,
+        face: u32,
+        fixed: u32,
+        start: u32,
+        end: u32,
+        base: f32,
+        top: f32,
+        uv: [Vec2; 4],
+        color: [f32; 4],
+    ) {
+        let (a, z) = match face {
+            0 => (self.point(fixed as f32 + 1., start as f32), self.point(fixed as f32 + 1., end as f32)),
+            1 => (self.point(end as f32, fixed as f32 + 1.), self.point(start as f32, fixed as f32 + 1.)),
+            2 => (self.point(fixed as f32, end as f32), self.point(fixed as f32, start as f32)),
+            _ => (self.point(start as f32, fixed as f32), self.point(end as f32, fixed as f32)),
+        };
+        let local_mid = match face {
+            0 => Vec2::new(fixed as f32 + 1., (start + end) as f32 * 0.5),
+            1 => Vec2::new((start + end) as f32 * 0.5, fixed as f32 + 1.),
+            2 => Vec2::new(fixed as f32, (start + end) as f32 * 0.5),
+            _ => Vec2::new((start + end) as f32 * 0.5, fixed as f32),
+        };
+        let inward = match face {
+            0 => Vec2::NEG_X,
+            1 => Vec2::NEG_Y,
+            2 => Vec2::X,
+            _ => Vec2::Y,
+        };
+        let mid = self.point(local_mid.x, local_mid.y);
+        let inside = self.point(local_mid.x + inward.x, local_mid.y + inward.y);
+        let out = (mid - inside).normalize_or_zero();
+        let normal = p3(out.x, out.y, 0.);
+        let corners = [p3(a.x, a.y, base), p3(z.x, z.y, base), p3(z.x, z.y, top), p3(a.x, a.y, top)];
+        if uv[0] == Vec2::ZERO {
+            buf.quad(corners, normal, uv, color);
+        } else {
+            let repeats = (end - start) as f32;
+            buf.tiled_quad(
+                corners,
+                normal,
+                uv,
+                [Vec2::ZERO, Vec2::new(repeats, 0.), Vec2::new(repeats, 1.), Vec2::new(0., 1.)],
+                color,
+            );
+        }
+    }
+}
+
+/// Vertex index ranges written by [`Facade::draw`].
+pub(super) struct FacadeSpans {
+    shell: std::ops::Range<usize>,
+    equipment: std::ops::Range<usize>,
+}
+
+fn vertex_height_m(positions: &[[f32; 3]], ground: f32, upm: f32) -> f32 {
+    let Some(max_y) = positions.iter().map(|p| p[1]).reduce(f32::max) else {
+        return 0.0;
+    };
+    ((max_y - ground) / upm.max(1e-6)).max(0.0)
 }
 
 /// Render-only inputs for the Studio equipment GLB spawn (one domain: site representation).
@@ -1256,12 +1823,7 @@ pub(crate) fn sync_studio_equipment_glbs(
     let mut key = packages.revision ^ field.ground_revision ^ mask.as_ref().map_or(0, |m| m.revision);
     if let Some(frame) = equipment.as_ref() {
         for site in &frame.sites {
-            for piece in &site.pieces {
-                key = mix64(key ^ u64::from(piece.health) ^ u64::from(piece.isolated) ^ piece.marks.len() as u64);
-                for mark in &piece.marks {
-                    key = mix64(key ^ mark.x_m.to_bits() as u64 ^ mark.y_m.to_bits() as u64 ^ u64::from(mark.strength) ^ mark.radius_m.to_bits() as u64);
-                }
-            }
+            key = mix64(key ^ looks_key(&site.pieces));
         }
     }
     for (entity, _planned, site, fp, dam, cols, damage, _stage, pin, additions) in &sites {
@@ -1321,8 +1883,10 @@ pub(crate) fn sync_studio_equipment_glbs(
             Some(f) if f.len() == fp.tiles.len() => fp.tiles.iter().copied().zip(f).collect(),
             _ => HashMap::new(),
         };
-        let floors: HashMap<(u32, u32), u32> =
-            facade.package.cells.iter().map(|b| ((b.x, b.y), b.floors)).collect();
+        let mut floors = BayGrid::new(facade.package);
+        for bay in &facade.package.cells {
+            floors.set(bay.x, bay.y, bay.floors);
+        }
         let upm = field.units_per_metre.max(1e-4);
         for spawn in facade.equipment_glb_spawns(&tiles, &col_damage, &floors) {
             let Some(scene) = scene_for_module(&catalog, &registry, &spawn.module_id).cloned() else {
@@ -1394,13 +1958,15 @@ mod tests {
             ground: 1.,
             storey: 3. / 16.,
             upm: 1. / 16.,
-            atlas_side: 128.,
             connectors: Vec::new(),
             glb: None,
             looks: &[],
             still: true,
             carve: true,
             extra: Vec::new(),
+            instances: None,
+            instance_chunk: None,
+            instance_chunks: None,
         }
     }
 
@@ -1416,6 +1982,7 @@ mod tests {
             PowerLightState::Powered,
             SiteConstructionPhase::Operational,
             false,
+            None,
         );
         buf
     }
@@ -1445,17 +2012,17 @@ mod tests {
             let f = facade(&pkg, turns);
             let tile = f.cell_min(5, 1).floor().as_ivec2();
             let mut buf = MeshBuf::default();
-            f.draw_yard(&mut buf, &HashSet::new(), &HashMap::new(), |t| t == tile, 1.);
+            f.draw_yard(&mut MeshSink::mesh(&mut buf), &HashSet::new(), &HashMap::new(), |t| t == tile, 1., None);
             assert!(!buf.positions.is_empty());
             assert!(inside(&buf, tile));
             let mut blocked = MeshBuf::default();
-            f.draw_yard(&mut blocked, &HashSet::new(), &HashMap::new(), |_| false, 1.);
+            f.draw_yard(&mut MeshSink::mesh(&mut blocked), &HashSet::new(), &HashMap::new(), |_| false, 1., None);
             assert!(blocked.positions.is_empty());
         }
         // A second bay on the same tile carried the destroyed shell.
         pkg.cells.push(equipped("prop_vent", false).cells.remove(0));
         let mut destroyed = MeshBuf::default();
-        facade(&pkg, 0).draw_yard(&mut destroyed, &HashSet::new(), &HashMap::new(), |_| true, 1.);
+        facade(&pkg, 0).draw_yard(&mut MeshSink::mesh(&mut destroyed), &HashSet::new(), &HashMap::new(), |_| true, 1., None);
         assert!(destroyed.positions.is_empty());
     }
 
@@ -1488,7 +2055,7 @@ mod tests {
         let tile = f.cell_min(5, 1).floor().as_ivec2();
         for dim in [0.35f32, 1.0] {
             let mut buf = MeshBuf::default();
-            f.draw_yard(&mut buf, &HashSet::from([tile]), &HashMap::new(), |_| false, dim);
+            f.draw_yard(&mut MeshSink::mesh(&mut buf), &HashSet::from([tile]), &HashMap::new(), |_| false, dim, None);
             assert!(!buf.positions.is_empty(), "dim {dim}");
             // The deck top reads exactly as grass scaled by the wall dim: dark at night, full at noon.
             let grass = shade(GRASS_RGB, dim, 1.);
@@ -1598,14 +2165,32 @@ mod tests {
     }
 
     #[test]
+    fn drawn_shell_height_stays_two_storeys_when_equipment_is_taller() {
+        let pkg = with_equipment(&[("flare_tall", 0, 0, 0)]);
+        let f = facade(&pkg, 0);
+        let mut buf = MeshBuf::default();
+        let spans = f.draw(&mut buf, &footprint(0), &HashMap::new(), |_| false, 1., 0., PowerLightState::Powered, SiteConstructionPhase::Operational, false, None);
+        let (shell_m, shell_verts, equipment_m, equipment_verts) = f.drawn_heights_m(&buf, &spans);
+        assert!(shell_verts > 0);
+        assert_eq!(spans.shell.end, buf.positions.len());
+        assert!((top_of(&buf) - (f.ground + equipment_m * f.upm)).abs() < 1e-4);
+        let mut empty = MeshBuf::default();
+        let none = f.draw(&mut empty, &HashSet::new(), &HashMap::new(), |_| false, 1., 0., PowerLightState::Powered, SiteConstructionPhase::Operational, false, None);
+        assert_eq!(f.drawn_heights_m(&empty, &none), (0.0, 0, 0.0, 0), "undrawn tiles add no height");
+        assert!((shell_m - 6.0).abs() < 0.05, "shell {shell_m}");
+        assert!(equipment_verts > 0);
+        assert!(equipment_m > shell_m + 10.0, "equipment {equipment_m} shell {shell_m}");
+    }
+
+    #[test]
     fn coarse_equipment_keeps_height_and_reduces_geometry() {
         let pkg = with_equipment(&[("fired_heater", 2, 0, 1)]);
         let f = facade(&pkg, 0);
         let piece = &pkg.equipment[0];
         let mut fine = MeshBuf::default();
         let mut coarse = MeshBuf::default();
-        f.draw_piece(&mut fine, piece, &HashMap::new(), 1., false);
-        f.draw_piece(&mut coarse, piece, &HashMap::new(), 1., true);
+        f.draw_piece(&mut fine, piece, &BayGrid::new(f.package), 1., false);
+        f.draw_piece(&mut coarse, piece, &BayGrid::new(f.package), 1., true);
         assert!(!coarse.positions.is_empty());
         assert!(coarse.positions.len() < fine.positions.len());
         assert!((top_of(&coarse) - top_of(&fine)).abs() < 1e-5);
@@ -1735,7 +2320,7 @@ mod tests {
         assert!(repeats > 10. && repeats <= 45. / FINISH_TILE_M + 1e-3, "{repeats}");
         // The far volume wears the same finish.
         let mut far = MeshBuf::default();
-        f.draw_piece(&mut far, &pkg.equipment[0], &HashMap::new(), 1., true);
+        f.draw_piece(&mut far, &pkg.equipment[0], &BayGrid::new(f.package), 1., true);
         assert!(!far.tiles.is_empty() && far.tiles.iter().all(|t| t[0] >= 0.));
         assert!((top_of(&buf) - top_of(&plain)).abs() < 1e-4, "same silhouette height");
         // Without the slot the piece falls back to the flat look.
@@ -1936,7 +2521,7 @@ mod tests {
         let mut f = facade(&pkg, 1);
         f.finishes = &finishes;
         let mut buf = MeshBuf::default();
-        f.draw_piece(&mut buf, &pkg.equipment[0], &HashMap::new(), 1., false);
+        f.draw_piece(&mut buf, &pkg.equipment[0], &BayGrid::new(f.package), 1., false);
         assert!(buf.uvs.iter().any(|uv| uv[0] >= 0.5 && uv[1] >= 0.5));
     }
 
@@ -1989,7 +2574,7 @@ mod tests {
         assert!(above_roof(&draw(&facade(&door, 0), &footprint(0), &HashMap::new())).is_empty());
         // Unfinished shells carry no equipment.
         let mut buf = MeshBuf::default();
-        facade(&pkg, 0).draw(&mut buf, &footprint(0), &HashMap::new(), |_| false, 1., 0., PowerLightState::Powered, SiteConstructionPhase::UnderConstruction, false);
+        facade(&pkg, 0).draw(&mut buf, &footprint(0), &HashMap::new(), |_| false, 1., 0., PowerLightState::Powered, SiteConstructionPhase::UnderConstruction, false, None);
         assert!(above_roof(&buf).is_empty());
     }
 
@@ -2150,8 +2735,12 @@ mod tests {
         }
     }
 
-    fn glb_floors(pkg: &StudioPackage) -> HashMap<(u32, u32), u32> {
-        pkg.cells.iter().map(|b| ((b.x, b.y), b.floors)).collect()
+    fn glb_floors(pkg: &StudioPackage) -> BayGrid {
+        let mut floors = BayGrid::new(pkg);
+        for bay in &pkg.cells {
+            floors.set(bay.x, bay.y, bay.floors);
+        }
+        floors
     }
 
     #[test]
@@ -2317,9 +2906,9 @@ mod tests {
             f.signs = &signs;
             let tiles = footprint(0);
             let mut near = MeshBuf::default();
-            f.draw(&mut near, &tiles, &HashMap::new(), |_| false, 1., 0., PowerLightState::Powered, SiteConstructionPhase::Operational, false);
+            f.draw(&mut near, &tiles, &HashMap::new(), |_| false, 1., 0., PowerLightState::Powered, SiteConstructionPhase::Operational, false, None);
             let mut far = MeshBuf::default();
-            f.draw(&mut far, &tiles, &HashMap::new(), |_| false, 1., 0., PowerLightState::Powered, SiteConstructionPhase::Operational, true);
+            f.draw(&mut far, &tiles, &HashMap::new(), |_| false, 1., 0., PowerLightState::Powered, SiteConstructionPhase::Operational, true, None);
             let uses_slot = |uv: &[f32; 2]| uv[0] >= 0.5 && uv[1] >= 0.5;
             // The sign is a decal that never degrades with zoom detail: one quad at both zooms.
             assert_eq!(near.uvs.iter().filter(|uv| uses_slot(uv)).count(), 4, "mirror {mirror}: near sign quad");
@@ -2377,7 +2966,7 @@ mod tests {
         let looks = [look("tank", health, isolated, marks)];
         let f = facade(&pkg, 0).with_looks(&looks, true);
         let mut buf = MeshBuf::default();
-        f.draw_piece(&mut buf, &pkg.equipment[0], &HashMap::new(), 1., false);
+        f.draw_piece(&mut buf, &pkg.equipment[0], &BayGrid::new(f.package), 1., false);
         buf
     }
 
@@ -2421,5 +3010,227 @@ mod tests {
         let offline = drawn_tank(vec![hit(10.4, 6.0, 1.0, 300)], 200, false);
         let destroyed = drawn_tank(vec![hit(10.4, 6.0, 1.0, 300)], 0, false);
         assert_ne!(offline.colors, destroyed.colors, "offline and destroyed are told apart");
+    }
+
+    #[test]
+    fn equal_bays_merge_roof_and_wall_runs() {
+        let mut pkg = package(Vec::new());
+        pkg.masks = std::array::from_fn(|_| image::RgbImage::new(4, 9));
+        pkg.cells = (0..2)
+            .flat_map(|y| {
+                (0..2).map(move |x| Bay {
+                    x,
+                    y,
+                    floors: 1,
+                    column: x + y * 2,
+                    entrance_face: None,
+                    door_hint: None,
+                    _bay_in_tile: [x, y],
+                    prop_hint: None,
+                })
+            })
+            .collect();
+        let f = facade(&pkg, 0);
+        let (ground, storey, lo) = (f.ground, f.storey, f.lo);
+        let tiles = footprint(0);
+        let buf = draw(&f, &tiles, &HashMap::new());
+        let roof = ground + storey;
+        let roofs = buf
+            .positions
+            .chunks(4)
+            .zip(buf.normals.chunks(4))
+            .filter(|(quad, normal)| normal.iter().all(|n| n[1] > 0.9) && quad.iter().all(|p| (p[1] - roof).abs() < 1e-4))
+            .count();
+        assert_eq!(roofs, 1, "four equal bays share one roof");
+        let wall_runs = buf
+            .positions
+            .chunks(4)
+            .zip(buf.normals.chunks(4))
+            .filter(|(quad, normal)| {
+                normal.iter().all(|n| n[1].abs() < 0.1)
+                    && quad.iter().all(|p| (p[1] - lo).abs() < 1e-3 || (p[1] - roof).abs() < 1e-3)
+                    && {
+                        let xs: Vec<f32> = quad.iter().map(|p| p[0]).collect();
+                        let zs: Vec<f32> = quad.iter().map(|p| p[2]).collect();
+                        let span = (xs.iter().copied().fold(f32::NEG_INFINITY, f32::max)
+                            - xs.iter().copied().fold(f32::INFINITY, f32::min))
+                        .max(
+                            zs.iter().copied().fold(f32::NEG_INFINITY, f32::max)
+                                - zs.iter().copied().fold(f32::INFINITY, f32::min),
+                        );
+                        (span - 0.5).abs() < 1e-3
+                    }
+            })
+            .count();
+        assert_eq!(wall_runs, 4, "each side of the 2x2 block is one wall run");
+
+        pkg.cells[3].floors = 2;
+        let stepped = draw(&facade(&pkg, 0), &tiles, &HashMap::new());
+        let tall = ground + storey * 2.;
+        assert!(
+            stepped.positions.iter().any(|p| (p[1] - tall).abs() < 1e-4),
+            "the taller bay keeps its own roof"
+        );
+    }
+
+    #[test]
+    fn a_section_keeps_the_shared_face_internal() {
+        let mut pkg = package(Vec::new());
+        pkg.masks = std::array::from_fn(|_| image::RgbImage::new(24, 5));
+        pkg.cells = (0..4)
+            .flat_map(|y| {
+                (0..6).map(move |x| Bay {
+                    x,
+                    y,
+                    floors: 1,
+                    column: x + y * 6,
+                    entrance_face: None,
+                    door_hint: None,
+                    _bay_in_tile: [x, y],
+                    prop_hint: None,
+                })
+            })
+            .collect();
+        let f = facade(&pkg, 0);
+        let tiles = footprint(0);
+        let full = draw(&f, &tiles, &HashMap::new());
+        let mut whole = MeshBuf::default();
+        f.draw(
+            &mut whole,
+            &tiles,
+            &HashMap::new(),
+            |_| false,
+            1.,
+            0.,
+            PowerLightState::Powered,
+            SiteConstructionPhase::Operational,
+            false,
+            Some(SiteEmit { min: IVec2::new(10, 20), max: IVec2::new(12, 21) }),
+        );
+        assert_eq!(whole.positions, full.positions, "an emit that covers the footprint matches the unbounded draw");
+
+        let mut left = MeshBuf::default();
+        f.draw(
+            &mut left,
+            &tiles,
+            &HashMap::new(),
+            |_| false,
+            1.,
+            0.,
+            PowerLightState::Powered,
+            SiteConstructionPhase::Operational,
+            false,
+            Some(SiteEmit { min: IVec2::new(10, 20), max: IVec2::new(11, 21) }),
+        );
+        assert!(!left.positions.is_empty());
+        let shared_wall = left.positions.chunks(4).zip(left.normals.chunks(4)).any(|(quad, normal)| {
+            normal.iter().all(|n| n[0].abs() > 0.9)
+                && quad.iter().all(|p| (p[0] - 11.0).abs() < 0.02)
+        });
+        assert!(!shared_wall, "the neighbour tile still owns the shared face");
+    }
+
+    #[test]
+    fn repeated_windows_and_boxes_can_leave_the_baked_mesh() {
+        let mut pkg = package(Vec::new());
+        pkg.masks = std::array::from_fn(|_| image::RgbImage::new(24, 5));
+        pkg.cells = (0..4)
+            .flat_map(|y| {
+                (0..6).map(move |x| Bay {
+                    x,
+                    y,
+                    floors: 1,
+                    column: x + y * 6,
+                    entrance_face: None,
+                    door_hint: None,
+                    _bay_in_tile: [x, y],
+                    prop_hint: None,
+                })
+            })
+            .collect();
+        let f = facade(&pkg, 0);
+        let tiles = footprint(0);
+        let baked = draw(&f, &tiles, &HashMap::new());
+        let rows = std::cell::RefCell::new(Vec::new());
+        let instanced = f.with_instances(&rows);
+        let mut buf = MeshBuf::default();
+        instanced.draw(
+            &mut buf,
+            &tiles,
+            &HashMap::new(),
+            |_| false,
+            1.,
+            0.,
+            PowerLightState::Powered,
+            SiteConstructionPhase::Operational,
+            false,
+            None,
+        );
+        let rows = rows.into_inner();
+        assert!(!rows.is_empty(), "windows leave the mesh as instances");
+        assert!(buf.positions.len() < baked.positions.len());
+        assert!(rows.iter().any(|row| row.origin_kind[3] < 0.5));
+    }
+
+    #[test]
+    fn a_chunk_draw_writes_only_the_requested_section() {
+        let mut pkg = package(Vec::new());
+        pkg.masks = std::array::from_fn(|_| image::RgbImage::new(24, 5));
+        pkg.cells = (0..4)
+            .flat_map(|y| {
+                (0..6).map(move |x| Bay {
+                    x,
+                    y,
+                    floors: 1,
+                    column: x + y * 6,
+                    entrance_face: None,
+                    door_hint: None,
+                    _bay_in_tile: [x, y],
+                    prop_hint: None,
+                })
+            })
+            .collect();
+        let mut f = facade(&pkg, 0);
+        // Origin on a chunk edge so the 6x4 bays occupy tiles 7 and 8.
+        f.origin = Vec2::new(7., 20.);
+        let tiles = HashSet::from([IVec2::new(7, 20), IVec2::new(8, 20)]);
+        let left = site_chunk(IVec2::new(7, 20));
+        let right = site_chunk(IVec2::new(8, 20));
+        assert_ne!(left, right);
+        let drawn = f.draw_chunks(
+            &tiles,
+            &HashMap::new(),
+            |_| false,
+            1.,
+            0.,
+            PowerLightState::Powered,
+            SiteConstructionPhase::Operational,
+            false,
+            &[(left, SiteEmit { min: left * SITE_CHUNK_TILES, max: left * SITE_CHUNK_TILES + IVec2::splat(SITE_CHUNK_TILES) })],
+            false,
+        );
+        assert_eq!(drawn.len(), 1);
+        assert_eq!(drawn[0].0, left);
+        assert!(!drawn[0].1.positions.is_empty());
+        assert!(drawn[0].1.positions.iter().all(|p| p[0] < 8.02), "the left section stays on tile 7");
+
+        let both = f.draw_chunks(
+            &tiles,
+            &HashMap::new(),
+            |_| false,
+            1.,
+            0.,
+            PowerLightState::Powered,
+            SiteConstructionPhase::Operational,
+            false,
+            &[
+                (left, SiteEmit { min: left * SITE_CHUNK_TILES, max: left * SITE_CHUNK_TILES + IVec2::splat(SITE_CHUNK_TILES) }),
+                (right, SiteEmit { min: right * SITE_CHUNK_TILES, max: right * SITE_CHUNK_TILES + IVec2::splat(SITE_CHUNK_TILES) }),
+            ],
+            true,
+        );
+        assert!(both.iter().all(|(_, buf, _)| !buf.positions.is_empty()));
+        let rows: usize = both.iter().map(|(_, _, rows)| rows.len()).sum();
+        assert!(rows > 0, "window instances stay with the section that drew them");
     }
 }

@@ -64,6 +64,9 @@ impl FromWorld for FireLayerState {
     }
 }
 
+/// Widest half-edge, in tiles, still drawn as a crisp spark.
+const SPARK_HALF_MAX: f32 = 0.05;
+
 /// Smoke rows (class 0.75) and atmosphere garnish (class 1.0) blend; the rest glow.
 #[inline]
 fn is_smoke(row: &GpuParticleInstance) -> bool {
@@ -109,17 +112,22 @@ pub(crate) fn build_fire_mesh(
                 [0.92, 0.93, 0.95]
             } else if tint_id == crate::render::particle_domains::EXHAUST_SOOT_TINT {
                 [0.05, 0.047, 0.045]
+            } else if tint_id == crate::render::particle_domains::FIREBALL_TINT {
+                // Yellow-orange while hot, dull red as it cools. Brighter than any lit surface.
+                [0.7 + 1.5 * heat, 0.08 + 0.85 * heat * heat, 0.02 + 0.10 * heat * heat]
             } else {
                 crate::construction::SiteMaterial::from_tint_id(tint_id)
                     .map_or([0.30, 0.29, 0.28], |m| m.dust_rgb())
             };
-            [r, g, b, alpha * 0.55]
+            let solid = if tint_id == crate::render::particle_domains::FIREBALL_TINT { 1.0 } else { 0.55 };
+            [r, g, b, alpha * solid]
         } else {
             // Deep red → orange → yellow-white with heat; additive, so alpha scales the glow.
             [1.0, 0.25 + 0.6 * heat, 0.04 + 0.35 * heat * heat, alpha]
         };
         // Sparks stay crisp (the solid middle of the puff); smoke and flare flames get its soft edge.
-        let soft = smoke || row.ember_class_radius_smoke.y == crate::render::particle_domains::FLARE_FLAME_CLASS;
+        // Flames wider than a spark are soft too, or they stand there as plain squares.
+        let soft = smoke || row.ember_class_radius_smoke.z > SPARK_HALF_MAX;
         let uv = if soft { [Vec2::Y, Vec2::ONE, Vec2::X, Vec2::ZERO] } else { [Vec2::splat(0.5); 4] };
         buf.quad([p - r - u, p + r - u, p + r + u, p - r + u], to_eye.normalize_or_zero(), uv, tint);
     }

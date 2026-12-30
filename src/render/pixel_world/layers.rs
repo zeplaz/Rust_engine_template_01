@@ -32,7 +32,12 @@ use super::tree_gpu::{
     PixelWorldTreeGpuReady, ResidentTreeBook,
 };
 use super::tree_growth::{crown_scale, tree_material, GrowBand, ShownGrowth, TreeMaterial, TreeMesh};
-use super::site_material::{site_material, SiteDetail, SiteMaterial};
+use super::site_material::{site_material, SiteChunkLight, SiteDetail, SiteMaterial};
+use super::site_submit::{
+    aabb_visible, camera_frustum, instance_bounds, section_bounds, PixelWorldSiteChunk,
+    PixelWorldSiteDrawBook, SiteChunkUpload, SiteLiveChunk,
+};
+use super::site_gpu::GpuSiteInstance;
 use super::studio_package::{StudioPackageBook, StudioPackage};
 #[path = "studio_facade.rs"]
 mod studio_facade;
@@ -548,12 +553,17 @@ fn publish_tree_chunk(
 #[derive(Component)]
 pub struct PixelWorldSiteLayer;
 
+struct SiteChunkDraw {
+    entity: Entity,
+    mesh: Option<Handle<Mesh>>,
+    mesh_rev: u64,
+}
+
 #[derive(Default)]
 pub(crate) struct SiteLayerState {
     material: Option<Handle<SiteMaterial>>,
-    entity: Option<Entity>,
-    /// Kept so remesh replaces the asset in place (no despawn gap → no blink).
-    mesh: Option<Handle<Mesh>>,
+    chunks: HashMap<(Entity, IVec2), SiteChunkDraw>,
+    seen_revision: u64,
 }
 
 /// Wall colour and full height (world units, one tile = one unit) per archetype.
@@ -790,13 +800,35 @@ pub(crate) fn publish_pixel_world_site_pick_boxes(
     )>,
     packages: Option<Res<StudioPackageBook>>,
     mut out: ResMut<PixelWorldSitePickBoxes>,
+    mut previous: Local<Option<u64>>,
 ) {
     if !pixel_world_on(&mode, &cam, &field) {
         if !out.0.is_empty() {
             out.0.clear();
         }
+        *previous = None;
         return;
     }
+    // Pick boxes follow the drawn roof. Rebuilding them every frame walked every bay of every
+    // large site and scanned the footprint with a linear tile search.
+    let mut key = mix64(packages.as_ref().map_or(0, |p| p.revision) ^ field.ground_revision);
+    for (planned, site, fp, stage, pin) in &sites {
+        let built = stage.map_or(0u64, |s| (s.progress.clamp(0.0, 1.0) * 20.0) as u64);
+        key = mix64(
+            key ^ built
+                ^ (site.phase as u64) << 8
+                ^ u64::from(pin.map_or(0, |pin| pin.package_revision)) << 16
+                ^ (fp.tiles.len() as u64) << 32
+                ^ fp.tiles.first().map_or(0, |t| (t.x as u32 as u64) ^ (t.y as u32 as u64) << 16)
+                ^ u64::from(planned.origin.x) << 40
+                ^ u64::from(planned.origin.z) << 48
+                ^ u64::from(planned.rotation_quarter_turns()) << 56,
+        );
+    }
+    if *previous == Some(key) {
+        return;
+    }
+    *previous = Some(key);
     let mut boxes = Vec::new();
     for (planned, site, fp, stage, pin) in &sites {
         let progress = stage.map_or(0.0, |s| s.progress);
@@ -806,7 +838,8 @@ pub(crate) fn publish_pixel_world_site_pick_boxes(
             continue;
         };
         if let Some(facade) = Facade::new(packages.as_deref(), revision, planned, fp, site, progress, &field, lo) {
-            boxes.extend(facade.pick_boxes(|t| fp.tiles.contains(&t)));
+            let owned: HashSet<IVec2> = fp.tiles.iter().copied().collect();
+            boxes.extend(facade.pick_boxes(|t| owned.contains(&t)));
             continue;
         }
         if let Some(works) = DamWorks::new(planned.archetype, site.phase, progress, &fp.tiles) {
@@ -830,6 +863,92 @@ pub(crate) fn publish_pixel_world_site_pick_boxes(
     if out.0 != boxes {
         out.0 = boxes;
     }
+}
+
+/// Dump-only Studio shell and equipment vertex heights. Does not write the site mesh.
+pub(crate) fn measure_studio_drawn_heights(
+    mode: Option<Res<WorldPresentationMode>>,
+    cam: Res<PixelWorldCameraFrame>,
+    field: Res<PixelWorldTerrainField>,
+    sites: Query<(
+        &PlannedSite,
+        &ConstructionSite,
+        &SiteFootprint,
+        Option<&crate::construction::SiteStageProgress>,
+        Option<&SitePackagePin>,
+    )>,
+    packages: Option<Res<StudioPackageBook>>,
+    mut book: ResMut<PixelWorldMeasure>,
+    mut seen: Local<u64>,
+) {
+    if !crate::dev::sim_run_dump::sim_dump_enabled(None) {
+        return;
+    }
+    if !pixel_world_on(&mode, &cam, &field) {
+        return;
+    }
+    let mut key = packages.as_ref().map_or(0, |book| book.revision);
+    for (_, site, fp, stage, pin) in &sites {
+        key = key
+            .wrapping_mul(16777619)
+            .wrapping_add(fp.tiles.len() as u64)
+            .wrapping_add(u64::from(pin.map_or(0, |pin| pin.package_revision)))
+            .wrapping_add(site.phase as u64)
+            .wrapping_add(stage.map_or(0, |s| (s.progress * 20.0) as u64));
+    }
+    if *seen == key && book.studio_packages_measured > 0 {
+        return;
+    }
+    *seen = key;
+    let mut shell_m = 0.0_f32;
+    let mut shell_verts = 0_u32;
+    let mut equipment_m = 0.0_f32;
+    let mut equipment_verts = 0_u32;
+    let mut measured = 0_u32;
+    let mut mesh_time = std::time::Duration::ZERO;
+    for (planned, site, fp, stage, pin) in &sites {
+        let progress = stage.map_or(0.0, |s| s.progress);
+        let revision = pin.map(|pin| pin.package_revision);
+        let floors = site_package_floors(packages.as_deref(), revision, planned, fp);
+        let Some((lo, _)) = site_vertical_extent_with_floors(planned, site, progress, fp.tiles.iter(), &field, floors) else {
+            continue;
+        };
+        let tiles: HashSet<IVec2> = fp.tiles.iter().copied().collect();
+        let mut mesh = MeshBuf::default();
+        let started = Instant::now();
+        let Some(facade) = Facade::new(packages.as_deref(), revision, planned, fp, site, progress, &field, lo) else {
+            continue;
+        };
+        let spans = facade.draw(
+            &mut mesh,
+            &tiles,
+            &HashMap::new(),
+            |_| true,
+            1.,
+            0.,
+            PowerLightState::Powered,
+            site.phase,
+            false,
+            None,
+        );
+        mesh_time += started.elapsed();
+        let (site_shell, site_shell_verts, site_equip, site_equip_verts) = facade.drawn_heights_m(&mesh, &spans);
+        if site_shell >= shell_m {
+            shell_m = site_shell;
+            shell_verts = site_shell_verts;
+        }
+        if site_equip >= equipment_m {
+            equipment_m = site_equip;
+            equipment_verts = site_equip_verts;
+        }
+        measured += 1;
+    }
+    book.studio_shell_height_m = shell_m;
+    book.studio_shell_vertices = shell_verts;
+    book.studio_equipment_height_m = equipment_m;
+    book.studio_equipment_vertices = equipment_verts;
+    book.studio_packages_measured = measured;
+    book.studio_mesh_ms = mesh_time.as_secs_f32() * 1000.0;
 }
 
 /// Nearest ray entry into any site box: `(t, tactical xy inside the footprint)`.
@@ -1414,6 +1533,8 @@ fn build_site(
     looks: &[crate::construction::studio_equipment_state::StudioEquipmentPieceFrame],
     still: bool,
     additions: Option<&crate::construction::SiteEquipmentAdditions>,
+    emit: Option<studio_facade::SiteEmit>,
+    instances: Option<&std::cell::RefCell<Vec<super::site_gpu::GpuSiteInstance>>>,
 ) {
     if fp.tiles.is_empty() {
         return;
@@ -1444,8 +1565,7 @@ fn build_site(
     let (wall, roof, _) = archetype_look(planned.archetype);
     let (frac, tint, dim) = phase_look(site.phase, progress);
     let powered = supply.window_output() > 0.0;
-    let night_dim = crate::render::site_night_dim(night_factor, powered);
-    let dim = dim * night_dim;
+    let _ = night_factor;
     // While the shell goes up its ochre blends toward the finished colours (half-way by the end
     // of the structural stage; Provisioning is already in archetype colours).
     let mix3 = |a: [f32; 3], b: [f32; 3], k: f32| {
@@ -1465,12 +1585,14 @@ fn build_site(
     let works = DamWorks::new(planned.archetype, site.phase, progress, &fp.tiles);
     // A column worn to nothing is gone (its rubble lies in the ground); neighbours face down to
     // the ground there.
-    let gone = |t: &IVec2| col_frac.get(t).is_some_and(|f| *f <= BROKEN_COLUMN_GONE_FRAC);
     let mut facade = Facade::new(packages, package_revision, planned, fp, site, progress, field, lo);
     if let Some((catalog, registry)) = glb {
         facade = facade.map(|f| f.with_glb(catalog, registry));
     }
     facade = facade.map(|f| f.with_looks(looks, still).with_carve(detail == SiteDetail::Carved));
+    if let Some(instances) = instances {
+        facade = facade.map(|f| f.with_instances(instances));
+    }
     if let Some(added) = additions {
         facade = facade.map(|f| f.with_additions(studio_facade::placed_additions(&added.instances)));
     }
@@ -1480,28 +1602,54 @@ fn build_site(
                 && !occupied_by_sites.contains(&tile)
                 && mask.is_none_or(|m| m.cell(tile.x, tile.y) < super::MASK_DESTROYED)
         };
-        facade.draw(buf, &tiles, &col_frac, open_yard_tile, dim, night_factor, supply, site.phase, detail.coarse());
+        facade.draw(buf, &tiles, &col_frac, open_yard_tile, dim, night_factor, supply, site.phase, detail.coarse(), emit);
         return;
     }
+    let min = tiles.iter().copied().reduce(IVec2::min).unwrap_or(IVec2::ZERO);
+    let max = tiles.iter().copied().reduce(IVec2::max).unwrap_or(min);
+    let width = max.x - min.x + 1;
+    let depth = max.y - min.y + 1;
+    let index = |t: IVec2| {
+        let x = t.x - min.x;
+        let y = t.y - min.y;
+        (x >= 0 && y >= 0 && x < width && y < depth).then(|| (y * width + x) as usize)
+    };
+    let mut owned = vec![false; (width * depth) as usize];
+    let mut column_fracs = vec![1.0f32; owned.len()];
+    for t in &tiles {
+        if let Some(i) = index(*t) {
+            owned[i] = true;
+            column_fracs[i] = col_frac.get(t).copied().unwrap_or(1.0);
+        }
+    }
+    let contains = |t: IVec2| index(t).is_some_and(|i| owned[i]);
+    let frac_of = |t: IVec2| index(t).filter(|&i| owned[i]).map_or(1.0, |i| column_fracs[i]);
+    let gone = |t: &IVec2| contains(*t) && frac_of(*t) <= BROKEN_COLUMN_GONE_FRAC;
+    let emitted = |t: IVec2| emit.is_none_or(|region| region.contains(t));
     let top_of = |t: &IVec2| -> f32 {
         if gone(t) {
             return lo;
         }
         let built = works.map_or(hi, |w| w.top(*t, field, lo, hi));
-        col_frac.get(t).map_or(built, |f| (lo + (built - lo) * f.clamp(0.0, 1.0)).max(stub.min(built)))
+        let f = frac_of(*t);
+        if f < 0.999 {
+            (lo + (built - lo) * f.clamp(0.0, 1.0)).max(stub.min(built))
+        } else {
+            built
+        }
     };
     for t in &tiles {
-        if gone(t) {
+        if gone(t) || !emitted(*t) {
             continue;
         }
         // Outer faces stand a hair outside the tile edge: the terrain's step walls sit exactly on
         // tile edges, and a building wall in the same plane z-fought them (ground blocks flickered
         // through the base of buildings on terraces).
-        let out = |d: IVec2| if tiles.contains(&(*t + d)) { 0.0 } else { SITE_WALL_OUTSET };
+        let out = |d: IVec2| if contains(*t + d) { 0.0 } else { SITE_WALL_OUTSET };
         let (x0, y0) = (t.x as f32 - out(IVec2::new(-1, 0)), t.y as f32 - out(IVec2::new(0, -1)));
         let (x1, y1) = ((t.x + 1) as f32 + out(IVec2::new(1, 0)), (t.y + 1) as f32 + out(IVec2::new(0, 1)));
         let h = top_of(t);
-        let broken = col_frac.get(t).is_some_and(|f| *f < 0.999);
+        let broken = frac_of(*t) < 0.999;
         if broken {
             // Broken masonry: four blocks of uneven height, not one flat-topped stub.
             for (k, (bx0, by0, bx1, by1)) in broken_column_blocks(x0, y0, x1, y1).into_iter().enumerate() {
@@ -1525,7 +1673,7 @@ fn build_site(
             (IVec2::new(1, 0), Vec3::X, Vec2::new(x1, y0), Vec2::new(x1, y1)),
         ] {
             let nb = *t + d;
-            let base = if tiles.contains(&nb) { top_of(&nb) } else { lo };
+            let base = if contains(nb) { top_of(&nb) } else { lo };
             if base >= h {
                 continue;
             }
@@ -1549,24 +1697,26 @@ fn build_site(
     // Masts / stacks / power props read the archetype at a glance once the shell stands.
     if frac >= BUILD_FRAC_END && site.phase != SiteConstructionPhase::UnderConstruction {
         let o = tiles.iter().copied().min_by_key(|t| (t.y, t.x)).unwrap_or_default();
-        let c = Vec2::new(o.x as f32 + 0.5, o.y as f32 + 0.5);
-        let mast = |buf: &mut MeshBuf, w: f32, h: f32, col: [f32; 3]| {
-            column(buf, c.x - w, c.y - w, c.x + w, c.y + w, hi, hi + h, shade(col, dim, 1.0), shade(col, dim * 0.85, 1.0));
-        };
-        match planned.archetype {
-            SiteArchetype::PowerPlant => {
-                push_power_building_props(buf, planned.catalog_id.as_deref(), c, hi, dim, &tiles);
+        if emitted(o) {
+            let c = Vec2::new(o.x as f32 + 0.5, o.y as f32 + 0.5);
+            let mast = |buf: &mut MeshBuf, w: f32, h: f32, col: [f32; 3]| {
+                column(buf, c.x - w, c.y - w, c.x + w, c.y + w, hi, hi + h, shade(col, dim, 1.0), shade(col, dim * 0.85, 1.0));
+            };
+            match planned.archetype {
+                SiteArchetype::PowerPlant => {
+                    push_power_building_props(buf, planned.catalog_id.as_deref(), c, hi, dim, &tiles);
+                }
+                SiteArchetype::RadarSite | SiteArchetype::SensorPost => {
+                    push_ad_building_props(buf, planned.catalog_id.as_deref(), c, hi, dim);
+                }
+                SiteArchetype::Airbase => mast(buf, 0.12, 2.8, [0.70, 0.72, 0.68]),
+                SiteArchetype::Factory => mast(buf, 0.14, 1.6, [0.50, 0.40, 0.34]),
+                // SAM / SHORAD / ABM / TEL pads — catalog picks the IRL-ish silhouette.
+                SiteArchetype::MilitaryBase => {
+                    push_ad_building_props(buf, planned.catalog_id.as_deref(), c, hi, dim);
+                }
+                _ => {}
             }
-            SiteArchetype::RadarSite | SiteArchetype::SensorPost => {
-                push_ad_building_props(buf, planned.catalog_id.as_deref(), c, hi, dim);
-            }
-            SiteArchetype::Airbase => mast(buf, 0.12, 2.8, [0.70, 0.72, 0.68]),
-            SiteArchetype::Factory => mast(buf, 0.14, 1.6, [0.50, 0.40, 0.34]),
-            // SAM / SHORAD / ABM / TEL pads — catalog picks the IRL-ish silhouette.
-            SiteArchetype::MilitaryBase => {
-                push_ad_building_props(buf, planned.catalog_id.as_deref(), c, hi, dim);
-            }
-            _ => {}
         }
     }
     // PG-7: warm window strips on powered buildings after dark.
@@ -1576,12 +1726,12 @@ fn build_site(
         let win = shade([1.0, 0.82, 0.45], supply.window_output(), glow);
         // Keep openings on surviving exterior faces in stable footprint order.
         let mut remaining = 6;
-        for t in fp.tiles.iter().filter(|t| tiles.contains(t) && !gone(t)) {
+        for t in fp.tiles.iter().filter(|t| contains(**t) && !gone(t) && emitted(**t)) {
             let h = top_of(t);
             let mid = lo + (h - lo) * 0.55;
             for delta in [IVec2::NEG_Y, IVec2::X, IVec2::Y, IVec2::NEG_X] {
                 let adjacent = *t + delta;
-                if tiles.contains(&adjacent) && top_of(&adjacent) >= mid {
+                if contains(adjacent) && top_of(&adjacent) >= mid {
                     continue;
                 }
                 let d = delta.as_vec2();
@@ -1605,8 +1755,214 @@ fn build_site(
     }
 }
 
+/// Draw every dirty studio section from one facade height pass. `None` means this site has no facade.
+#[allow(clippy::too_many_arguments)]
+fn draw_facade_chunks(
+    packages: Option<&StudioPackageBook>,
+    package_revision: Option<u32>,
+    planned: &PlannedSite,
+    site: &ConstructionSite,
+    progress: f32,
+    fp: &SiteFootprint,
+    field: &PixelWorldTerrainField,
+    mask: Option<&super::DestructionMaskBook>,
+    occupied_by_sites: &HashSet<IVec2>,
+    column_frac: Option<&[f32]>,
+    night_factor: f32,
+    supply: PowerLightState,
+    detail: SiteDetail,
+    glb: Option<(&ProceduralModuleSceneCatalog, &ProceduralModuleRegistry)>,
+    looks: &[crate::construction::studio_equipment_state::StudioEquipmentPieceFrame],
+    still: bool,
+    additions: Option<&crate::construction::SiteEquipmentAdditions>,
+    chunks: &[(IVec2, studio_facade::SiteEmit)],
+    instances: bool,
+) -> Option<Vec<(IVec2, MeshBuf, Vec<super::site_gpu::GpuSiteInstance>)>> {
+    let col_frac: HashMap<IVec2, f32> = match column_frac {
+        Some(f) if f.len() == fp.tiles.len() => fp.tiles.iter().copied().zip(f.iter().copied()).collect(),
+        _ => Default::default(),
+    };
+    let tiles: HashSet<IVec2> = fp
+        .tiles
+        .iter()
+        .copied()
+        .filter(|t| mask.is_none_or(|m| m.cell(t.x, t.y) < super::MASK_DESTROYED))
+        .collect();
+    // Equipment stands and burns by its own state, also where the ground under it is gone.
+    if tiles.is_empty() && looks.is_empty() {
+        return Some(chunks.iter().map(|(chunk, _)| (*chunk, MeshBuf::default(), Vec::new())).collect());
+    }
+    let floors = site_package_floors(packages, package_revision, planned, fp);
+    let left: Vec<&IVec2> = if tiles.is_empty() { fp.tiles.iter().collect() } else { tiles.iter().collect() };
+    let (lo, _) = site_vertical_extent_with_floors(planned, site, progress, left.into_iter(), field, floors)?;
+    let (_, _, dim) = phase_look(site.phase, progress);
+    let _ = night_factor;
+    let mut facade = Facade::new(packages, package_revision, planned, fp, site, progress, field, lo)?;
+    if let Some((catalog, registry)) = glb {
+        facade = facade.with_glb(catalog, registry);
+    }
+    facade = facade.with_looks(looks, still).with_carve(detail == SiteDetail::Carved);
+    if let Some(added) = additions {
+        facade = facade.with_additions(studio_facade::placed_additions(&added.instances));
+    }
+    let open_yard_tile = |tile: IVec2| {
+        field.index(tile.x, tile.y).is_some()
+            && !occupied_by_sites.contains(&tile)
+            && mask.is_none_or(|m| m.cell(tile.x, tile.y) < super::MASK_DESTROYED)
+    };
+    Some(facade.draw_chunks(
+        &tiles,
+        &col_frac,
+        open_yard_tile,
+        dim,
+        night_factor,
+        supply,
+        site.phase,
+        detail.coarse(),
+        chunks,
+        instances,
+    ))
+}
+
 /// A dam column worn below this crest fraction is drawn gone.
 const BROKEN_COLUMN_GONE_FRAC: f32 = 0.02;
+/// Tiles on a side of one site-mesh section. A damaged tile rebuilds its section and the halo.
+const SITE_CHUNK_TILES: i32 = 8;
+const SITE_DAMAGE_HALO: i32 = 1;
+
+struct CachedSiteChunk {
+    key: u64,
+    mesh_rev: u64,
+    fresh: bool,
+    mesh: MeshBuf,
+    rows: std::sync::Arc<Vec<GpuSiteInstance>>,
+}
+
+#[derive(Default)]
+struct CachedSiteMesh {
+    look: u64,
+    phase: SiteConstructionPhase,
+    light_center: Vec2,
+    chunks: HashMap<IVec2, CachedSiteChunk>,
+    extras: MeshBuf,
+    extras_rev: u64,
+    extras_fresh: bool,
+    damage_fracs: Option<Vec<f32>>,
+    damage_keys: HashMap<IVec2, u64>,
+    damage_global: u64,
+}
+
+/// Chunks whose damage halo covers `tile`.
+fn halo_chunks(tile: IVec2) -> [IVec2; 4] {
+    let base = site_chunk(tile);
+    let local = tile - base * SITE_CHUNK_TILES;
+    let dx = if local.x < SITE_DAMAGE_HALO {
+        -1
+    } else if local.x >= SITE_CHUNK_TILES - SITE_DAMAGE_HALO {
+        1
+    } else {
+        0
+    };
+    let dy = if local.y < SITE_DAMAGE_HALO {
+        -1
+    } else if local.y >= SITE_CHUNK_TILES - SITE_DAMAGE_HALO {
+        1
+    } else {
+        0
+    };
+    let mut chunks = [base, base, base, base];
+    let mut n = 1;
+    if dx != 0 {
+        chunks[n] = base + IVec2::new(dx, 0);
+        n += 1;
+    }
+    if dy != 0 {
+        chunks[n] = base + IVec2::new(0, dy);
+        n += 1;
+    }
+    if dx != 0 && dy != 0 {
+        chunks[n] = base + IVec2::new(dx, dy);
+        n += 1;
+    }
+    let _ = n;
+    chunks
+}
+
+/// One spatial pass: each footprint tile updates only the sections its halo touches.
+fn refresh_damage_stamp(cached: &mut CachedSiteMesh, tiles: &[IVec2], fracs: Option<&[f32]>) {
+    let same = match (cached.damage_fracs.as_deref(), fracs) {
+        (None, None) => true,
+        (Some(prev), Some(next)) => prev == next,
+        _ => false,
+    };
+    if same && (!cached.damage_keys.is_empty() || fracs.is_none()) {
+        return;
+    }
+    cached.damage_fracs = fracs.map(|f| f.to_vec());
+    cached.damage_keys.clear();
+    let Some(fracs) = fracs.filter(|fracs| fracs.len() == tiles.len()) else {
+        cached.damage_global = 0;
+        return;
+    };
+    for tile in tiles {
+        cached.damage_keys.entry(site_chunk(*tile)).or_insert(0);
+    }
+    for (tile, frac) in tiles.iter().zip(fracs) {
+        let touched = halo_chunks(*tile);
+        let mut unique = [IVec2::ZERO; 4];
+        let mut count = 0usize;
+        for chunk in touched {
+            if unique[..count].contains(&chunk) {
+                continue;
+            }
+            unique[count] = chunk;
+            count += 1;
+        }
+        for chunk in unique.into_iter().take(count) {
+            if let Some(key) = cached.damage_keys.get_mut(&chunk) {
+                *key = mix64(
+                    *key ^ (tile.x as u32 as u64)
+                        ^ (tile.y as u32 as u64).rotate_left(21)
+                        ^ (*frac * 20.0) as u64,
+                );
+            }
+        }
+    }
+    cached.damage_global = cached.damage_keys.values().fold(0u64, |hash, key| mix64(hash ^ *key));
+}
+
+fn site_chunk(tile: IVec2) -> IVec2 {
+    IVec2::new(tile.x.div_euclid(SITE_CHUNK_TILES), tile.y.div_euclid(SITE_CHUNK_TILES))
+}
+
+fn chunk_emit(chunk: IVec2) -> studio_facade::SiteEmit {
+    let min = chunk * SITE_CHUNK_TILES;
+    studio_facade::SiteEmit {
+        min,
+        max: min + IVec2::splat(SITE_CHUNK_TILES),
+    }
+}
+
+#[cfg(test)]
+fn chunk_damage_key(tiles: &[IVec2], fracs: Option<&[f32]>, chunk: IVec2) -> u64 {
+    let Some(fracs) = fracs.filter(|fracs| fracs.len() == tiles.len()) else {
+        return 0;
+    };
+    let region = chunk_emit(chunk);
+    let min = region.min - IVec2::splat(SITE_DAMAGE_HALO);
+    let max = region.max + IVec2::splat(SITE_DAMAGE_HALO);
+    tiles.iter().zip(fracs).fold(0u64, |key, (tile, frac)| {
+        if tile.x < min.x || tile.y < min.y || tile.x >= max.x || tile.y >= max.y {
+            key
+        } else {
+            mix64(
+                key ^ (tile.x as u32 as u64)
+                    ^ (tile.y as u32 as u64).rotate_left(21)
+                    ^ (*frac * 20.0) as u64,
+            )
+        }
+    })
+}
 
 /// The four quarter blocks of a broken column's tile.
 fn broken_column_blocks(x0: f32, y0: f32, x1: f32, y1: f32) -> [(f32, f32, f32, f32); 4] {
@@ -1652,9 +2008,13 @@ pub(crate) struct SiteMeshCache<'w, 's> {
     scenes: Res<'w, ProceduralModuleSceneCatalog>,
     registry: Res<'w, ProceduralModuleRegistry>,
     previous: Local<'s, Option<u64>>,
+    slots: Local<'s, HashMap<Entity, CachedSiteMesh>>,
     detail: Local<'s, SiteDetail>,
     equipment: Option<Res<'w, crate::construction::studio_equipment_state::StudioEquipmentFrame>>,
     motion: Option<Res<'w, ReducedMotionSettings>>,
+    site_gpu_ready: Option<Res<'w, super::site_gpu::PixelWorldSiteGpuReady>>,
+    book: ResMut<'w, PixelWorldSiteDrawBook>,
+    measure: ResMut<'w, PixelWorldMeasure>,
 }
 
 pub(crate) fn sync_pixel_world_sites(
@@ -1677,12 +2037,22 @@ pub(crate) fn sync_pixel_world_sites(
         Option<&crate::construction::SiteEquipmentAdditions>,
     )>,
     mut cache: SiteMeshCache,
-) -> Option<MeshBuf> {
+) {
+    let SiteMeshCache {packages, scenes, registry, previous, slots, detail: shown, equipment, motion, site_gpu_ready, book, measure} = &mut cache;
+    measure.site_rebuild_chunks_frame = 0;
+    measure.site_cached_row_clones_frame = 0;
+    measure.site_mesh_buf_clones_frame = 0;
     if !pixel_world_on(&mode, &cam, &field) {
-        return None;
+        if !book.live.is_empty() || !book.clear {
+            book.clear = true;
+            book.live.clear();
+            book.uploads.clear();
+            book.revision = book.revision.wrapping_add(1);
+        }
+        return;
     }
-    let SiteMeshCache {packages, scenes, registry, previous, detail: shown, equipment, motion} = &mut cache;
     let still = motion_still(motion.as_deref());
+    let gpu_instances = site_gpu_ready.as_ref().is_some_and(|ready| ready.is_ready());
     // Per-column remaining height: dams (DW-3) → blast-carved SiteColumnIntegrity → stage pattern
     // (D-1 fallback when fire/flood stamped a ladder without a carve).
     let col_fracs = |dam: Option<&crate::construction::DamBody>,
@@ -1702,27 +2072,22 @@ pub(crate) fn sync_pixel_world_sites(
     };
     // Sites sit on ground only — same CLOSE-V1 rule as trees: `revision` bumps every water
     // rebuild and was despawn/respawn remeshing the whole site layer each tick (blink).
-    let night_rev = night.as_ref().map_or(0, |n| n.revision);
     let night_factor = night.as_ref().map_or(0.0, |n| n.night_factor);
     let detail = shown.next(cam.px_per_tile);
     **shown = detail;
-    let mut key = mix64(packages.as_ref().map_or(0, |p| p.revision.rotate_left(27)) ^ field.ground_revision ^ mask.as_ref().map_or(0, |m| m.revision) ^ night_rev ^ detail as u64);
-    key = mix64(key ^ lights.revision.rotate_left(17) ^ u64::from(crate::render::night_read_active(night_factor)));
+    let mut key = mix64(packages.as_ref().map_or(0, |p| p.revision.rotate_left(27)) ^ field.ground_revision ^ mask.as_ref().map_or(0, |m| m.revision) ^ detail as u64);
+    key = mix64(key ^ lights.revision.rotate_left(17));
     for (e, planned, site, fp, dam, cols, damage, stage, pin, additions) in &sites {
-        // Damage in 5 % steps re-meshes the layer (erosion moves every tick).
-        let dmg = col_fracs(dam, cols, damage, &fp.tiles)
-            .map_or(0u64, |f| f.iter().fold(0u64, |h, x| mix64(h ^ (x * 20.0) as u64)));
+        let fr = col_fracs(dam, cols, damage, &fp.tiles);
+        if let Some(cached) = slots.get_mut(&e) {
+            refresh_damage_stamp(cached, &fp.tiles, fr.as_deref());
+        }
+        // Spatial revision: unchanged column fractions keep the cached section keys.
+        let dmg = slots.get(&e).map_or(0, |cached| cached.damage_global);
         let ph = dam.filter(|d| d.powerhouse).map_or(0, |d| 1 + (d.powerhouse_integrity_01 * 20.0) as u64) << 40;
         // Build progress in 5 % steps re-meshes the shell as it rises.
         let built = stage.map_or(0u64, |s| (s.progress.clamp(0.0, 1.0) * 20.0) as u64) << 24;
-        let look = equipment.as_ref().and_then(|frame| frame.sites.iter().find(|row| row.site == e)).map_or(0, |row| {
-            row.pieces.iter().fold(0u64, |h, piece| {
-                mix64(h ^ u64::from(piece.health) ^ (u64::from(piece.isolated) << 16) ^ piece.marks.len() as u64
-                    ^ piece.marks.iter().fold(0u64, |m, mark| {
-                        mix64(m ^ mark.x_m.to_bits() as u64 ^ mark.y_m.to_bits() as u64 ^ mark.radius_m.to_bits() as u64 ^ mark.strength as u64)
-                    }))
-            })
-        });
+        let look = equipment.as_ref().and_then(|frame| frame.sites.iter().find(|row| row.site == e)).map_or(0, |row| studio_facade::looks_key(&row.pieces));
         key = mix64(
             key ^ dmg ^ ph ^ built ^ e.to_bits() ^ look ^ u64::from(still)
                 ^ pin.map_or(0, |pin| u64::from(pin.package_revision).rotate_left(9))
@@ -1734,17 +2099,36 @@ pub(crate) fn sync_pixel_world_sites(
         );
     }
     if **previous == Some(key) {
-        return None;
+        return;
     }
     **previous = Some(key);
-    let mut buf = MeshBuf::default();
     let mask_ref = mask.as_deref();
     let lit = night.as_ref().map(|n| n.lit_world_xy.as_slice()).unwrap_or(&[]);
     let dark = night.as_ref().map(|n| n.dark_world_xy.as_slice()).unwrap_or(&[]);
-    let occupied_by_sites = sites.iter().flat_map(|(_, _, _, fp, ..)| fp.tiles.iter().copied()).collect();
+    let occupied_by_sites: HashSet<IVec2> = sites.iter().flat_map(|(_, _, _, fp, ..)| fp.tiles.iter().copied()).collect();
+    let occupied_key = occupied_by_sites.iter().fold(0u64, |hash, tile| {
+        hash.wrapping_add(mix64((tile.x as u32 as u64) ^ (tile.y as u32 as u64).rotate_left(21)))
+    });
+    // Night revision and raw night factor move more often than the mesh. Key the drawn dim,
+    // glow, and this site's supply instead, so a static shell stays cached through those ticks.
+    let shared = mix64(
+        packages.as_ref().map_or(0, |p| p.revision)
+            ^ field.ground_revision
+            ^ mask.as_ref().map_or(0, |m| m.revision)
+            ^ occupied_key
+            ^ detail as u64
+            ^ u64::from(still)
+            ^ u64::from(gpu_instances),
+    );
+    let mut live = HashSet::new();
+    let mut dirty = false;
     for (entity, planned, site, fp, dam, cols, damage, stage, pin, additions) in &sites {
+        live.insert(entity);
         let progress = stage.map_or(0.0, |s| s.progress);
         let fr = col_fracs(dam, cols, damage, &fp.tiles);
+        let built = stage.map_or(0u64, |s| (s.progress.clamp(0.0, 1.0) * 20.0) as u64);
+        let look = equipment.as_ref().and_then(|frame| frame.sites.iter().find(|row| row.site == entity)).map_or(0, |row| studio_facade::looks_key(&row.pieces));
+        let powerhouse = dam.filter(|d| d.powerhouse).map_or(0, |d| 1 + (d.powerhouse_integrity_01 * 20.0) as u64);
         let mut acc = Vec2::ZERO;
         for t in &fp.tiles {
             acc += Vec2::new(t.x as f32 + 0.5, t.y as f32 + 0.5);
@@ -1764,52 +2148,217 @@ pub(crate) fn sync_pixel_world_sites(
                 PowerLightState::Dark
             }
         });
-        build_site(
-            packages.as_deref(),
-            pin.map(|pin| pin.package_revision),
-            &mut buf,
-            planned,
-            site,
-            progress,
-            fp,
-            field.as_ref(),
-            mask_ref,
-            &occupied_by_sites,
-            fr.as_deref(),
-            night_factor,
-            supply,
-            detail,
-            Some((scenes.as_ref(), registry.as_ref())),
-            equipment
-                .as_ref()
-                .and_then(|frame| frame.sites.iter().find(|row| row.site == entity))
-                .map(|row| row.pieces.as_slice())
-                .unwrap_or(&[]),
-            still,
-            additions,
+        // Presentation and construction look. Damage is keyed per section, not for the whole site.
+        let look_key = mix64(
+            shared
+                ^ built
+                ^ look
+                ^ powerhouse
+                ^ entity.to_bits()
+                ^ pin.map_or(0, |pin| u64::from(pin.package_revision))
+                ^ (site.phase as u64) << 8
+                ^ (fp.tiles.len() as u64) << 16
+                ^ fp.tiles.first().map_or(0, |t| (t.x as u32 as u64) ^ (t.y as u32 as u64) << 16)
+                ^ additions.map_or(0, |added| added.instances.len() as u64).rotate_left(7)
+                ^ supply as u64,
         );
-        // A hydro dam's powerhouse is part of the dam: drawn at its downstream toe once built.
-        if let Some(dam) = dam.filter(|d| d.powerhouse) {
-            let (frac, _, dim) = phase_look(site.phase, progress);
-            if frac >= BUILD_FRAC_END && site.phase != SiteConstructionPhase::UnderConstruction {
-                let dim = dim * crate::render::site_night_dim(night_factor, supply.window_output() > 0.0);
-                let dam_top = site_vertical_extent(planned, site, progress, fp.tiles.iter(), field.as_ref()).map_or(0.0, |e| e.1);
-                push_dam_powerhouse(&mut buf, &fp.tiles, dam, field.as_ref(), dim, dam_top);
+        let looks = equipment
+            .as_ref()
+            .and_then(|frame| frame.sites.iter().find(|row| row.site == entity))
+            .map(|row| row.pieces.as_slice())
+            .unwrap_or(&[]);
+        let mut cached = slots.remove(&entity).unwrap_or_default();
+        cached.phase = site.phase;
+        cached.light_center = center;
+        refresh_damage_stamp(&mut cached, &fp.tiles, fr.as_deref());
+        if cached.look != look_key {
+            cached.look = look_key;
+            // Section keys include the look, so every section redraws below. Keep the old ones:
+            // their `mesh_rev` must keep rising or `apply_site_mesh` skips the new mesh.
+            cached.extras = MeshBuf::default();
+            // A hydro dam's powerhouse is part of the dam: drawn at its downstream toe once built.
+            if let Some(dam) = dam.filter(|d| d.powerhouse) {
+                let (frac, _, dim) = phase_look(site.phase, progress);
+                if frac >= BUILD_FRAC_END && site.phase != SiteConstructionPhase::UnderConstruction {
+                    let dam_top = site_vertical_extent(planned, site, progress, fp.tiles.iter(), field.as_ref()).map_or(0.0, |e| e.1);
+                    push_dam_powerhouse(&mut cached.extras, &fp.tiles, dam, field.as_ref(), dim, dam_top);
+                }
+            }
+            cached.extras_rev = cached.extras_rev.wrapping_add(1);
+            cached.extras_fresh = true;
+            dirty = true;
+        }
+        let mut live_chunks = HashSet::new();
+        for tile in &fp.tiles {
+            live_chunks.insert(site_chunk(*tile));
+        }
+        let before_chunks = cached.chunks.len();
+        cached.chunks.retain(|chunk, _| live_chunks.contains(chunk));
+        if cached.chunks.len() != before_chunks {
+            dirty = true;
+        }
+        let mut dirty_chunks = Vec::new();
+        for chunk in live_chunks {
+            let key = mix64(look_key ^ cached.damage_keys.get(&chunk).copied().unwrap_or(0));
+            if cached.chunks.get(&chunk).is_some_and(|seen| seen.key == key) {
+                continue;
+            }
+            dirty_chunks.push((chunk, key));
+        }
+        if !dirty_chunks.is_empty() {
+            let emits: Vec<(IVec2, studio_facade::SiteEmit)> = dirty_chunks
+                .iter()
+                .map(|(chunk, _)| (*chunk, chunk_emit(*chunk)))
+                .collect();
+            if let Some(drawn) = draw_facade_chunks(
+                packages.as_deref(),
+                pin.map(|pin| pin.package_revision),
+                planned,
+                site,
+                progress,
+                fp,
+                field.as_ref(),
+                mask_ref,
+                &occupied_by_sites,
+                fr.as_deref(),
+                night_factor,
+                supply,
+                detail,
+                Some((scenes.as_ref(), registry.as_ref())),
+                looks,
+                still,
+                additions,
+                &emits,
+                gpu_instances,
+            ) {
+                for ((chunk, key), (_, buf, rows)) in dirty_chunks.iter().zip(drawn) {
+                    let mesh_rev = cached.chunks.get(chunk).map_or(1, |seen| seen.mesh_rev.wrapping_add(1));
+                    cached.chunks.insert(*chunk, CachedSiteChunk { key: *key, mesh_rev, fresh: true, mesh: buf, rows: rows.into() });
+                }
+            } else {
+                for (chunk, key) in &dirty_chunks {
+                    let mut site_buf = MeshBuf::default();
+                    build_site(
+                        packages.as_deref(),
+                        pin.map(|pin| pin.package_revision),
+                        &mut site_buf,
+                        planned,
+                        site,
+                        progress,
+                        fp,
+                        field.as_ref(),
+                        mask_ref,
+                        &occupied_by_sites,
+                        fr.as_deref(),
+                        night_factor,
+                        supply,
+                        detail,
+                        Some((scenes.as_ref(), registry.as_ref())),
+                        looks,
+                        still,
+                        additions,
+                        Some(chunk_emit(*chunk)),
+                        None,
+                    );
+                    let mesh_rev = cached.chunks.get(chunk).map_or(1, |seen| seen.mesh_rev.wrapping_add(1));
+                    cached.chunks.insert(*chunk, CachedSiteChunk { key: *key, mesh_rev, fresh: true, mesh: site_buf, rows: Default::default() });
+                }
+            }
+            dirty = true;
+        }
+        slots.insert(entity, cached);
+    }
+    let before = slots.len();
+    slots.retain(|entity, _| live.contains(entity));
+    if !dirty && slots.len() == before && !book.clear {
+        return;
+    }
+    book.clear = false;
+    book.live.clear();
+    book.uploads.clear();
+    let mut rebuilt = 0u32;
+    let mut order: Vec<Entity> = slots.keys().copied().collect();
+    order.sort_by_key(|entity| entity.to_bits());
+    for entity in order {
+        let Some(site) = slots.get_mut(&entity) else { continue };
+        let mut chunks: Vec<IVec2> = site.chunks.keys().copied().collect();
+        chunks.sort_by_key(|chunk| (chunk.y, chunk.x));
+        for chunk in chunks {
+            let Some(section) = site.chunks.get_mut(&chunk) else { continue };
+            let (min, max) = section_bounds(&section.mesh, &section.rows);
+            let (vertices, triangles, roof_triangles) = super::site_diag::mesh_triangle_counts(&section.mesh);
+            book.live.push(SiteLiveChunk {
+                site: entity,
+                chunk,
+                min,
+                max,
+                rows: section.rows.clone(),
+                phase: site.phase,
+                light_center: site.light_center,
+                vertices,
+                triangles,
+                roof_triangles,
+            });
+            if section.fresh {
+                // Publish each section mesh on its own. A dirty section does not rebuild its neighbours.
+                measure.site_mesh_buf_clones_frame = measure.site_mesh_buf_clones_frame.saturating_add(1);
+                book.uploads.push(SiteChunkUpload {
+                    site: entity,
+                    chunk,
+                    mesh: section.mesh.clone(),
+                    mesh_rev: section.mesh_rev,
+                });
+                section.fresh = false;
+                rebuilt += 1;
+            }
+        }
+        if !site.extras.is_empty() {
+            let chunk = IVec2::splat(i32::MIN);
+            let (min, max) = section_bounds(&site.extras, &[]);
+            let (vertices, triangles, roof_triangles) = super::site_diag::mesh_triangle_counts(&site.extras);
+            book.live.push(SiteLiveChunk {
+                site: entity,
+                chunk,
+                min,
+                max,
+                rows: Default::default(),
+                phase: site.phase,
+                light_center: site.light_center,
+                vertices,
+                triangles,
+                roof_triangles,
+            });
+            if site.extras_fresh {
+                measure.site_mesh_buf_clones_frame = measure.site_mesh_buf_clones_frame.saturating_add(1);
+                book.uploads.push(SiteChunkUpload {
+                    site: entity,
+                    chunk,
+                    mesh: site.extras.clone(),
+                    mesh_rev: site.extras_rev,
+                });
+                site.extras_fresh = false;
+                rebuilt += 1;
             }
         }
     }
-    Some(buf)
+    measure.site_rebuild_chunks_frame = rebuilt;
+    book.revision = book.revision.wrapping_add(1);
 }
 
 pub(crate) fn apply_site_mesh(
-    In(update): In<Option<MeshBuf>>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<SiteMaterial>>,
     mut state: Local<SiteLayerState>,
     packages: Option<Res<StudioPackageBook>>,
+    book: Res<PixelWorldSiteDrawBook>,
+    mut measure: ResMut<PixelWorldMeasure>,
 ) {
-    let Some(buf) = update else { return };
+    measure.site_mesh_uploads_frame = 0;
+    if state.seen_revision == book.revision && !book.clear {
+        return;
+    }
+    state.seen_revision = book.revision;
     let material = state.material.get_or_insert_with(|| materials.add(site_material())).clone();
     if let Some(mut site) = materials.get_mut(&material) {
         site.extension.slot_means = packages.as_ref().and_then(|book| book.slot_means.clone()).unwrap_or_default();
@@ -1827,59 +2376,308 @@ pub(crate) fn apply_site_mesh(
             LinearRgba::BLACK
         };
     }
-    // Replace mesh asset in place (tree-chunk pattern) so a remesh never blanks a frame.
-    if buf.is_empty() {
-        if let Some(e) = state.entity {
-            commands.entity(e).try_insert(Visibility::Hidden);
+    if book.clear {
+        for slot in state.chunks.values() {
+            commands.entity(slot.entity).try_insert(Visibility::Hidden);
         }
         return;
     }
-    let mut mesh = buf.into_mesh();
-    if materials.get(&material).is_some_and(|m| m.base.normal_map_texture.is_some() || m.base.anisotropy_texture.is_some()) {
-        if let Err(error) = mesh.generate_tangents() {
-            warn!("Site tangents unavailable: {error:?}");
-            if let Some(mut site) = materials.get_mut(&material) {
-                let mat = &mut site.base;
-                mat.normal_map_texture = None;
-                mat.anisotropy_strength = 0.;
-                mat.anisotropy_texture = None;
+    let live: HashSet<(Entity, IVec2)> = book.live.iter().map(|chunk| (chunk.site, chunk.chunk)).collect();
+    state.chunks.retain(|key, slot| {
+        if live.contains(key) {
+            true
+        } else {
+            commands.entity(slot.entity).try_despawn();
+            false
+        }
+    });
+    let tangents = materials.get(&material).is_some_and(|m| m.base.normal_map_texture.is_some() || m.base.anisotropy_texture.is_some());
+    for upload in &book.uploads {
+        let key = (upload.site, upload.chunk);
+        let mut mesh = upload.mesh.clone().into_mesh();
+        if tangents {
+            if let Err(error) = mesh.generate_tangents() {
+                warn!("Site tangents unavailable: {error:?}");
+                if let Some(mut site) = materials.get_mut(&material) {
+                    let mat = &mut site.base;
+                    mat.normal_map_texture = None;
+                    mat.anisotropy_strength = 0.;
+                    mat.anisotropy_texture = None;
+                }
             }
         }
-    }
-    match (state.entity, state.mesh.as_ref().filter(|h| meshes.contains(*h))) {
-        (Some(e), Some(h)) => {
-            let _ = meshes.insert(h, mesh);
-            commands.entity(e).try_insert(Visibility::Inherited);
-        }
-        (Some(e), None) => {
-            let h = meshes.add(mesh);
-            commands.entity(e).try_insert((
-                Mesh3d(h.clone()),
-                MeshMaterial3d(material),
-                Visibility::Inherited,
-                layer(),
-                Pickable::IGNORE,
-            ));
-            state.mesh = Some(h);
-        }
-        (None, _) => {
-            let h = meshes.add(mesh);
-            state.entity = Some(
-                commands
-                    .spawn((
-                        PixelWorldSiteLayer,
+        if let Some(slot) = state.chunks.get_mut(&key) {
+            if slot.mesh_rev == upload.mesh_rev {
+                continue;
+            }
+            match slot.mesh.as_ref().filter(|h| meshes.contains(*h)) {
+                Some(h) => {
+                    let _ = meshes.insert(h, mesh);
+                    measure.site_mesh_uploads_frame = measure.site_mesh_uploads_frame.saturating_add(1);
+                }
+                None => {
+                    let h = meshes.add(mesh);
+                    measure.site_mesh_uploads_frame = measure.site_mesh_uploads_frame.saturating_add(1);
+                    commands.entity(slot.entity).try_insert((
                         Mesh3d(h.clone()),
-                        MeshMaterial3d(material),
-                        Transform::IDENTITY,
-                        Visibility::Inherited,
+                        MeshMaterial3d(material.clone()),
+                        PixelWorldSiteLayer,
+                        PixelWorldSiteChunk { site: upload.site, chunk: upload.chunk },
+                        SiteChunkLight { dim: 1.0, glow: 0.0 },
                         layer(),
                         Pickable::IGNORE,
-                    ))
-                    .id(),
-            );
-            state.mesh = Some(h);
+                    ));
+                    slot.mesh = Some(h);
+                }
+            }
+            slot.mesh_rev = upload.mesh_rev;
+        } else if !upload.mesh.is_empty() {
+            measure.site_mesh_uploads_frame = measure.site_mesh_uploads_frame.saturating_add(1);
+            let h = meshes.add(mesh);
+            let entity = commands
+                .spawn((
+                    PixelWorldSiteLayer,
+                    PixelWorldSiteChunk { site: upload.site, chunk: upload.chunk },
+                    SiteChunkLight { dim: 1.0, glow: 0.0 },
+                    Mesh3d(h.clone()),
+                    MeshMaterial3d(material.clone()),
+                    Transform::IDENTITY,
+                    Visibility::Hidden,
+                    MeshTag::new(super::site_submit::site_light_tag(0, 1.0, 0.0)),
+                    layer(),
+                    Pickable::IGNORE,
+                ))
+                .id();
+            state.chunks.insert(key, SiteChunkDraw { entity, mesh: Some(h), mesh_rev: upload.mesh_rev });
         }
     }
+}
+
+/// Mesh visibility depends on camera pose. GPU instance rows depend on the draw book.
+#[derive(Default)]
+pub(crate) struct SiteSubmitCache {
+    ready: bool,
+    book_revision: u64,
+    eye: Vec3,
+    rotation: Quat,
+    focus: Vec2,
+    px_per_tile: f32,
+    night_factor: f32,
+    night_revision: u64,
+    lights_revision: u64,
+    chunk_count: usize,
+    projection: [f32; 3],
+    occlude: bool,
+    submitted: u32,
+    culled_chunks: u32,
+    occluded: u32,
+    instance_triangles: u32,
+    indices: HashMap<(Entity, IVec2), usize>,
+}
+
+/// The explicit occlusion experiment is the only CPU filter for resident candidates.
+fn resident_site_rows(
+    sections: &[SiteLiveChunk],
+    occlusion_eye: Option<Vec3>,
+) -> (Vec<GpuSiteInstance>, u32, u32) {
+    let volumes = occlusion_eye.map(|_| {
+        sections.iter().map(|s| (s.site, s.chunk, s.min, s.max)).collect::<Vec<_>>()
+    });
+    let mut rows = Vec::with_capacity(sections.iter().map(|s| s.rows.len()).sum());
+    let mut occluded = 0;
+    let mut triangles = 0u32;
+    for (index, section) in sections.iter().enumerate() {
+        for mut row in section.rows.iter().copied() {
+            if let (Some(eye), Some(volumes)) = (occlusion_eye, &volumes) {
+                let (min, max) = instance_bounds(&row);
+                if super::site_diag::instance_occluded(
+                    eye, (min + max) * 0.5, section.site, section.chunk, volumes,
+                ) {
+                    occluded += 1;
+                    continue;
+                }
+            }
+            row.extent[3] = index as f32;
+            triangles = triangles.saturating_add(super::site_diag::instance_triangles(&row));
+            rows.push(row);
+        }
+    }
+    (rows, occluded, triangles)
+}
+
+/// Mesh sections and GPU instances consume the same indexed light state.
+pub(crate) fn submit_site_visibility(
+    cam: Res<PixelWorldCameraFrame>,
+    book: Res<PixelWorldSiteDrawBook>,
+    lights: Res<BuildingPowerLights>,
+    night: Option<Res<crate::render::PowerNightDistrictPresentation>>,
+    mut chunks: Query<(&PixelWorldSiteChunk, &mut Visibility, &mut SiteChunkLight)>,
+    mut site_gpu: ResMut<super::site_gpu::PixelWorldSiteGpuFrame>,
+    mut measure: ResMut<PixelWorldMeasure>,
+    mut cache: Local<SiteSubmitCache>,
+) {
+    measure.site_row_copies_frame = 0;
+    measure.site_gpu_uploads_frame = 0;
+    measure.site_visibility_rebuilds_frame = 0;
+    measure.site_visibility_skips_frame = 0;
+    let draw_off = super::site_diag::site_draw_disabled();
+    let occlude = super::site_diag::site_occlusion_cull();
+    let night_factor = night.as_ref().map_or(0.0, |n| n.night_factor);
+    let night_revision = night.as_ref().map_or(0, |n| n.revision);
+    let chunk_count = chunks.iter().count();
+    measure.site_camera_move_m = if cache.ready { cache.eye.distance(cam.eye) } else { 0.0 };
+    let pose_same = super::site_diag::visibility_pose_unchanged(
+        cam.eye,
+        cam.rotation,
+        cam.focus,
+        cam.px_per_tile,
+        cache.eye,
+        cache.rotation,
+        cache.focus,
+        cache.px_per_tile,
+    );
+    let projection = [cam.tan_half_fov, cam.aspect, cam.focus_height];
+    let book_changed = !cache.ready || cache.book_revision != book.revision;
+    let visibility_changed = book_changed || !pose_same
+        || cache.projection != projection || cache.chunk_count != chunk_count;
+    let masks_changed = book_changed || cache.night_revision != night_revision
+        || cache.lights_revision != lights.revision;
+    let daylight_changed = !cache.ready || cache.night_factor != night_factor;
+    let block = if !cache.ready {
+        "cold"
+    } else if draw_off {
+        "draw_off"
+    } else if cache.book_revision != book.revision {
+        "book"
+    } else if !pose_same || cache.projection != projection {
+        "pose"
+    } else if cache.chunk_count != chunk_count {
+        "chunks"
+    } else if cache.night_factor != night_factor || cache.night_revision != night_revision {
+        "night"
+    } else if cache.lights_revision != lights.revision {
+        "lights"
+    } else {
+        ""
+    };
+    measure.site_visibility_block = block;
+    if draw_off {
+        for (_, mut visibility, _) in &mut chunks {
+            *visibility = Visibility::Hidden;
+        }
+        measure.site_chunks_submitted = 0;
+        measure.site_chunks_culled = chunk_count as u32;
+        measure.site_instances_submitted = 0;
+        measure.site_instances_culled = 0;
+        measure.site_instances_occluded = 0;
+        measure.site_instance_triangles = 0;
+        if site_gpu.active || !site_gpu.lights.is_empty() {
+            measure.site_gpu_uploads_frame = u32::from(site_gpu.publish_rows(Vec::new()));
+            site_gpu.publish_lights(Vec::new());
+        }
+        cache.ready = false;
+        return;
+    }
+    if book_changed {
+        cache.indices.clear();
+        cache.indices.extend(book.live.iter().enumerate().map(|(i, s)| ((s.site, s.chunk), i)));
+    }
+    if book_changed || cache.occlude != occlude || (occlude && !pose_same) {
+        let (rows, occluded, triangles) = resident_site_rows(&book.live, occlude.then_some(cam.eye));
+        measure.site_row_copies_frame = rows.len() as u32;
+        measure.site_gpu_uploads_frame = u32::from(site_gpu.publish_rows(rows));
+        cache.occluded = occluded;
+        cache.instance_triangles = triangles;
+        cache.occlude = occlude;
+    }
+    if daylight_changed {
+        let daylight = [
+            crate::render::site_night_dim(night_factor, false),
+            crate::render::window_glow_alpha(night_factor, true, SiteConstructionPhase::Operational),
+            0.0,
+            0.0,
+        ];
+        if site_gpu.daylight != daylight {
+            site_gpu.daylight = daylight;
+        }
+        cache.night_factor = night_factor;
+    }
+    if masks_changed {
+        let lit = night.as_ref().map(|n| n.lit_world_xy.as_slice()).unwrap_or(&[]);
+        let dark = night.as_ref().map(|n| n.dark_world_xy.as_slice()).unwrap_or(&[]);
+        // Draw-book sections of a site are consecutive and share phase and centre.
+        let mut last_site = None;
+        let mut entry = [0.0; 4];
+        let mut table = Vec::with_capacity(book.live.len());
+        for section in &book.live {
+            if last_site != Some(section.site) {
+                let supply = lights.supply(section.site).unwrap_or_else(|| {
+                    let center = section.light_center;
+                    if crate::render::point_near_any(dark, center, 1.6) {
+                        PowerLightState::Unpowered
+                    } else if lit.is_empty() || crate::render::point_near_any(lit, center, 2.5) {
+                        PowerLightState::Powered
+                    } else {
+                        PowerLightState::Dark
+                    }
+                });
+                let powered = supply.window_output() > 0.0;
+                let eligible = crate::render::window_glow_alpha(1.0, powered, section.phase) > 0.0;
+                entry[0] = if powered { 1.0 } else { 0.0 };
+                entry[1] = if eligible { 1.0 } else { 0.0 };
+                last_site = Some(section.site);
+            }
+            table.push(entry);
+        }
+        site_gpu.publish_lights(table);
+        cache.night_revision = night_revision;
+        cache.lights_revision = lights.revision;
+    }
+    if masks_changed || daylight_changed || visibility_changed {
+        let frustum = camera_frustum(&cam);
+        let mut submitted = 0;
+        for (marker, mut visibility, mut light) in &mut chunks {
+            let Some(&i) = cache.indices.get(&(marker.site, marker.chunk)) else {
+                *visibility = Visibility::Hidden;
+                continue;
+            };
+            let [powered, eligible, ..] = site_gpu.lights[i];
+            let dim = if powered > 0.0 { 1.0 } else { site_gpu.daylight[0] };
+            let glow = eligible * site_gpu.daylight[1];
+            if light.dim != dim || light.glow != glow {
+                light.dim = dim;
+                light.glow = glow;
+            }
+            if visibility_changed {
+                let section = &book.live[i];
+                let visible = frustum.is_none_or(|f| aabb_visible(f, section.min, section.max, 0.25))
+                    && (section.max != section.min || !section.rows.is_empty());
+                *visibility = if visible { Visibility::Inherited } else { Visibility::Hidden };
+                submitted += u32::from(visible);
+            }
+        }
+        if visibility_changed {
+            cache.submitted = submitted;
+            cache.culled_chunks = chunk_count as u32 - submitted;
+            cache.eye = cam.eye;
+            cache.rotation = cam.rotation;
+            cache.focus = cam.focus;
+            cache.px_per_tile = cam.px_per_tile;
+            cache.projection = projection;
+            cache.chunk_count = chunk_count;
+            cache.book_revision = book.revision;
+            cache.ready = true;
+        }
+    }
+    measure.site_visibility_skips_frame = u32::from(!visibility_changed);
+    measure.site_visibility_rebuilds_frame = u32::from(visibility_changed);
+    measure.site_chunks_submitted = cache.submitted;
+    measure.site_chunks_culled = cache.culled_chunks;
+    // Input candidates, not indirect draw counts. No GPU readback on the hot path.
+    measure.site_instances_submitted = site_gpu.rows.len() as u32;
+    measure.site_instances_culled = cache.occluded;
+    measure.site_instances_occluded = cache.occluded;
+    measure.site_instance_triangles = cache.instance_triangles;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3608,6 +4406,106 @@ mod tests {
         r.frame_index = 8;
         assert_eq!(held, tree_chunk_key(&r, 0, 7, true), "no rebuild on the burn clock");
     }
+
+    #[test]
+    fn unchanged_sites_keep_the_published_pick_boxes() {
+        use crate::strategic::{BuildSiteTile, FootprintTiles, LayerType, SiteId};
+
+        let mut app = App::new();
+        app.insert_resource(WorldPresentationMode {
+            kind: crate::gui::WorldPresentationKind::PixelWorld3D,
+        })
+        .insert_resource(PixelWorldCameraFrame {
+            active: true,
+            px_per_tile: 14.0,
+            ..default()
+        })
+        .insert_resource(flat_field())
+        .init_resource::<PixelWorldSitePickBoxes>()
+        .add_systems(Update, publish_pixel_world_site_pick_boxes);
+        app.world_mut().spawn((
+            PlannedSite {
+                site_id: SiteId::UNASSIGNED,
+                origin: BuildSiteTile { x: 2, z: 3 },
+                footprint: FootprintTiles { width: 1, depth: 1 },
+                archetype: SiteArchetype::Factory,
+                layer: LayerType::Surface,
+                catalog_id: None,
+                placement: None,
+            },
+            ConstructionSite {
+                site_id: 1,
+                owner: Entity::PLACEHOLDER,
+                archetype: SiteArchetype::Factory,
+                phase: SiteConstructionPhase::UnderConstruction,
+                operational_readiness: 0.0,
+            },
+            SiteFootprint {
+                tiles: vec![IVec2::new(2, 3)],
+                layer: LayerType::Surface,
+            },
+            crate::construction::SiteStageProgress { progress: 0.10, substep: None },
+        ));
+
+        app.update();
+        let first = app.world().resource::<PixelWorldSitePickBoxes>().0.clone();
+        assert_eq!(first.len(), 1);
+        app.update();
+        assert_eq!(app.world().resource::<PixelWorldSitePickBoxes>().0, first);
+
+        let mut stage = app.world_mut().query::<&mut crate::construction::SiteStageProgress>();
+        stage.single_mut(app.world_mut()).unwrap().progress = 0.14;
+        app.update();
+        assert_eq!(
+            app.world().resource::<PixelWorldSitePickBoxes>().0,
+            first,
+            "progress inside the same 5% step must not rebuild pick boxes"
+        );
+
+        let mut stage = app.world_mut().query::<&mut crate::construction::SiteStageProgress>();
+        stage.single_mut(app.world_mut()).unwrap().progress = 0.80;
+        app.update();
+        let raised = app.world().resource::<PixelWorldSitePickBoxes>().0.clone();
+        assert_eq!(raised.len(), 1);
+        assert!(raised[0].hi > first[0].hi, "a higher build stage raises the pick box");
+    }
+
+    #[test]
+    fn damage_rebuilds_only_the_section_and_its_halo() {
+        let tiles = vec![IVec2::new(0, 0), IVec2::new(7, 0), IVec2::new(8, 0), IVec2::new(20, 0)];
+        let intact = vec![1.0, 1.0, 1.0, 1.0];
+        let near = vec![1.0, 0.4, 1.0, 1.0];
+        let halo = vec![1.0, 1.0, 0.4, 1.0];
+        let far = vec![1.0, 1.0, 1.0, 0.4];
+        let chunk = site_chunk(IVec2::ZERO);
+        let mut cached = CachedSiteMesh::default();
+        refresh_damage_stamp(&mut cached, &tiles, Some(&intact));
+        let base = cached.damage_keys.get(&chunk).copied().unwrap_or(0);
+        refresh_damage_stamp(&mut cached, &tiles, Some(&near));
+        assert_ne!(cached.damage_keys.get(&chunk).copied().unwrap_or(0), base);
+        refresh_damage_stamp(&mut cached, &tiles, Some(&intact));
+        refresh_damage_stamp(&mut cached, &tiles, Some(&halo));
+        assert_ne!(
+            cached.damage_keys.get(&chunk).copied().unwrap_or(0),
+            base,
+            "a neighbour section still changes the shared wall"
+        );
+        refresh_damage_stamp(&mut cached, &tiles, Some(&intact));
+        refresh_damage_stamp(&mut cached, &tiles, Some(&far));
+        assert_eq!(cached.damage_keys.get(&chunk).copied().unwrap_or(0), base);
+        let _ = chunk_damage_key(&tiles, Some(&intact), chunk);
+    }
+
+    #[test]
+    fn night_glow_is_a_draw_light_not_a_mesh_key() {
+        let day = crate::render::window_glow_alpha(0.10, true, SiteConstructionPhase::Operational);
+        let night = crate::render::window_glow_alpha(0.80, true, SiteConstructionPhase::Operational);
+        assert_eq!(day, 0.0);
+        assert!(night > 0.0);
+        let tag_day = super::super::site_submit::site_light_tag(0, 1.0, day);
+        let tag_night = super::super::site_submit::site_light_tag(0, 1.0, night);
+        assert_ne!(tag_day, tag_night, "glow travels in the light tag");
+    }
 }
 
 #[cfg(test)]
@@ -3848,7 +4746,7 @@ mod dw3_dam_column_tests {
         let fp = SiteFootprint { tiles: vec![IVec2::ZERO, IVec2::X], layer: LayerType::Surface };
         let draw = |supply, night| {
             let mut buf = MeshBuf::default();
-            build_site(None, None, &mut buf, &planned, &site, 1.0, &fp, &field, None, &Default::default(), Some(&[1.0, 0.0]), night, supply, SiteDetail::Carved, None, &[], true, None);
+            build_site(None, None, &mut buf, &planned, &site, 1.0, &fp, &field, None, &Default::default(), Some(&[1.0, 0.0]), night, supply, SiteDetail::Carved, None, &[], true, None, None, None);
             buf
         };
         let lit = draw(PowerLightState::Powered, 1.0);
@@ -3863,6 +4761,63 @@ mod dw3_dam_column_tests {
             assert!(y > 100.0 && y < 101.8);
             assert_eq!(short.colors[i][0], lit.colors[i][0] * 0.35);
         }
+    }
+
+    /// A finished site replaces the mesh of the site under construction. Each redraw must carry a
+    /// new section revision, or the first mesh drawn stays on screen through zoom, power and build changes.
+    #[test]
+    fn a_changed_look_replaces_the_shown_section_mesh() {
+        use super::{apply_site_mesh, sync_pixel_world_sites, PixelWorldSiteLayer, SiteMaterial};
+        let mut field = PixelWorldTerrainField::default();
+        field.width = 2;
+        field.height = 1;
+        field.ground = vec![100.0; 2];
+        field.water = vec![f32::NEG_INFINITY; 2];
+        field.class = vec![Default::default(); 2];
+        field.ground_revision = 1;
+        field.revision = 1;
+        assert!(field.is_ready());
+        let mut app = App::new();
+        app.insert_resource(field)
+            .insert_resource(crate::render::pixel_world::PixelWorldCameraFrame {
+                active: true, px_per_tile: 32.0, ..Default::default()
+            })
+            .insert_resource(crate::gui::WorldPresentationMode {
+                kind: crate::gui::WorldPresentationKind::PixelWorld3D,
+            })
+            .init_resource::<super::BuildingPowerLights>()
+            .init_resource::<super::ProceduralModuleSceneCatalog>()
+            .init_resource::<super::ProceduralModuleRegistry>()
+            .init_resource::<super::PixelWorldSiteDrawBook>()
+            .init_resource::<super::PixelWorldMeasure>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<SiteMaterial>>()
+            .add_systems(Update, (sync_pixel_world_sites, apply_site_mesh).chain());
+        let site = app.world_mut().spawn((
+            ConstructionSite {
+                site_id: 1, owner: Entity::PLACEHOLDER, archetype: SiteArchetype::CivilHousing,
+                phase: SiteConstructionPhase::UnderConstruction, operational_readiness: 0.0,
+            },
+            PlannedSite {
+                site_id: SiteId::UNASSIGNED, origin: BuildSiteTile { x: 0, z: 0 },
+                footprint: FootprintTiles { width: 2, depth: 1 }, archetype: SiteArchetype::CivilHousing,
+                layer: LayerType::Surface, catalog_id: None, placement: None,
+            },
+            SiteFootprint { tiles: vec![IVec2::ZERO, IVec2::X], layer: LayerType::Surface },
+        )).id();
+        let shown = |app: &mut App| {
+            app.update();
+            let world = app.world_mut();
+            let mesh = world.query_filtered::<&Mesh3d, With<PixelWorldSiteLayer>>().single(world).unwrap().0.clone();
+            let mesh = world.resource::<Assets<Mesh>>().get(&mesh).unwrap();
+            let top = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap()
+                .iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max);
+            top
+        };
+        let started = shown(&mut app);
+        app.world_mut().get_mut::<ConstructionSite>(site).unwrap().phase = SiteConstructionPhase::Operational;
+        let finished = shown(&mut app);
+        assert!(finished > started, "started {started}, finished {finished}");
     }
 
     /// DW-3: a broken dam column is drawn lower than the intact ones (visible notch).
@@ -3894,7 +4849,7 @@ mod dw3_dam_column_tests {
         let fp = SiteFootprint { tiles: tiles.clone(), layer: LayerType::Surface };
         let top_over = |fracs: Option<&[f32]>, x: f32| {
             let mut buf = MeshBuf::default();
-            build_site(None, None, &mut buf, &planned, &site, 0.0, &fp, &f, None, &Default::default(), fracs, 0.0, PowerLightState::Powered, SiteDetail::Carved, None, &[], true, None);
+            build_site(None, None, &mut buf, &planned, &site, 0.0, &fp, &f, None, &Default::default(), fracs, 0.0, PowerLightState::Powered, SiteDetail::Carved, None, &[], true, None, None, None);
             buf.positions
                 .iter()
                 .filter(|p| p[0] > x + 0.1 && p[0] < x + 0.9 || (p[0] - x).abs() < 1e-4 || (p[0] - x - 1.0).abs() < 1e-4)
@@ -3905,7 +4860,7 @@ mod dw3_dam_column_tests {
         // Up-facing tops wholly inside column x=2.
         let tops_in_2 = |fracs: &[f32]| -> Vec<f32> {
             let mut buf = MeshBuf::default();
-            build_site(None, None, &mut buf, &planned, &site, 0.0, &fp, &f, None, &Default::default(), Some(fracs), 0.0, PowerLightState::Powered, SiteDetail::Carved, None, &[], true, None);
+            build_site(None, None, &mut buf, &planned, &site, 0.0, &fp, &f, None, &Default::default(), Some(fracs), 0.0, PowerLightState::Powered, SiteDetail::Carved, None, &[], true, None, None, None);
             buf.positions
                 .chunks(4)
                 .zip(buf.normals.chunks(4))
