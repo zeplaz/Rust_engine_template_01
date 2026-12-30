@@ -18,5 +18,6 @@
         (id: "machine_excavator", family: "excavator_01", kinds: [excavator]),
         (id: "machine_loader", family: "loader_01", kinds: [loader]),
         (id: "machine_grader", family: "grader_01", kinds: [grader]),
+        (id: "fire_engine", family: "fire_engine_01", kinds: [truck]),
     ],
 )

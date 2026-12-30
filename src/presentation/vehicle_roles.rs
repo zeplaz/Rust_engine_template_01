@@ -29,11 +29,12 @@ pub enum VehicleRole {
     MachineExcavator,
     MachineLoader,
     MachineGrader,
+    FireEngine,
 }
 
 impl VehicleRole {
     /// In declaration order: a role's place here is its place in the table.
-    pub const ALL: [VehicleRole; 16] = [
+    pub const ALL: [VehicleRole; 17] = [
         Self::CargoLight,
         Self::CargoHeavy,
         Self::CargoTanker,
@@ -50,6 +51,7 @@ impl VehicleRole {
         Self::MachineExcavator,
         Self::MachineLoader,
         Self::MachineGrader,
+        Self::FireEngine,
     ];
 
     /// Name in the role file.
@@ -72,6 +74,7 @@ impl VehicleRole {
             Self::MachineExcavator => "machine_excavator",
             Self::MachineLoader => "machine_loader",
             Self::MachineGrader => "machine_grader",
+            Self::FireEngine => "fire_engine",
         }
     }
 
@@ -94,6 +97,7 @@ impl VehicleRole {
             Self::MachineExcavator => "excavator_01",
             Self::MachineLoader => "loader_01",
             Self::MachineGrader => "grader_01",
+            Self::FireEngine => "fire_engine_01",
         }
     }
 
@@ -102,7 +106,7 @@ impl VehicleRole {
     pub const fn kinds(self) -> &'static [VehicleKind] {
         use VehicleKind as K;
         match self {
-            Self::CargoLight | Self::CargoHeavy | Self::CargoTanker => &[K::Truck],
+            Self::CargoLight | Self::CargoHeavy | Self::CargoTanker | Self::FireEngine => &[K::Truck],
             Self::Passenger => &[K::Bus],
             Self::RailEngine => &[K::TrainEngine],
             Self::RailWagon => &[K::TrainWagon],

@@ -17,7 +17,8 @@ ROWS = (
     ("unit_air_defense", "aa_01", "aa"), ("unit_recon", "recon_01", "recon"),
     ("unit_engineer", "ural_01", "truck, dozer, excavator, loader, grader"),
     ("machine_dozer", "dozer_01", "dozer"), ("machine_excavator", "excavator_01", "excavator"),
-    ("machine_loader", "loader_01", "loader"), ("machine_grader", "grader_01", "grader"))
+    ("machine_loader", "loader_01", "loader"), ("machine_grader", "grader_01", "grader"),
+    ("fire_engine", "fire_engine_01", "truck"))
 TEXT = "// Looks only.\n(\n    schema_version: 1,\n    roles: [\n" + "".join(
     f'        (id: "{i}", family: "{f}", kinds: [{k}]), // {i} (keep)\n' for i, f, k in ROWS) + "    ],\n)\n"
 
@@ -148,7 +149,7 @@ def test_the_panel_is_driven_by_keyboard(root, roles, monkeypatch):
     heard = []
     panel = open_panel(root, "truck_b", on_changed=lambda: heard.append(1))
     assert panel.used.cget("text") == "Not used in the game"
-    assert panel.fitting == ["cargo_light", "cargo_heavy", "unit_engineer"]
+    assert panel.fitting == ["cargo_light", "cargo_heavy", "unit_engineer", "fire_engine"]
     assert "Does not fit" in panel.others.cget("text") and "Passengers (needs a bus)" in panel.others.cget("text")
     assert "Civilian truck" in panel.listing.get(0) and panel.canvas.find_withtag("other")
     assert panel.listing.cget("takefocus") != "0"
