@@ -337,9 +337,12 @@ pub enum MachineKind {
     Excavator,
     Loader,
     Grader,
+    /// Belongs to a fire station. It moves no earth and no depot buys it.
+    FireEngine,
 }
 
 impl MachineKind {
+    /// The machines a depot buys.
     pub const ALL: [Self; 4] = [Self::Dozer, Self::Excavator, Self::Loader, Self::Grader];
 
     #[must_use]
@@ -349,6 +352,7 @@ impl MachineKind {
             Self::Excavator => "Excavator",
             Self::Loader => "Front end loader",
             Self::Grader => "Grader",
+            Self::FireEngine => "Fire engine",
         }
     }
 }

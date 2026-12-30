@@ -54,6 +54,7 @@ use crate::render::vegetation_species::{Maturity, VegSpeciesTable};
 use crate::render::world_map_vegetation_mesh::{
     sample_row_instances_thinned, Cover, DeadTreeLook, Variation, VegInstance,
 };
+use crate::economy::logistics::orders::fire_station::FIRE_STATION_CATALOG_ID;
 use crate::strategic::{ConstructionSite, PlannedSite, SiteArchetype, SiteConstructionPhase, SiteFootprint, SitePackagePin};
 use crate::terrain::generation::ChunkCellMatrix;
 use crate::terrain::world_scale_contract::CHUNK_TILES_SIM;
@@ -1710,6 +1711,9 @@ fn build_site(
                     push_ad_building_props(buf, planned.catalog_id.as_deref(), c, hi, dim);
                 }
                 SiteArchetype::Airbase => mast(buf, 0.12, 2.8, [0.70, 0.72, 0.68]),
+                SiteArchetype::Factory if planned.catalog_id.as_deref() == Some(FIRE_STATION_CATALOG_ID) => {
+                    push_fire_station_props(buf, &tiles, lo, hi, dim);
+                }
                 SiteArchetype::Factory => mast(buf, 0.14, 1.6, [0.50, 0.40, 0.34]),
                 // SAM / SHORAD / ABM / TEL pads — catalog picks the IRL-ish silhouette.
                 SiteArchetype::MilitaryBase => {
@@ -1753,6 +1757,37 @@ fn build_site(
             }
         }
     }
+}
+
+/// Red doors on both long sides, a red band under the roof and a hose tower.
+fn push_fire_station_props(buf: &mut MeshBuf, tiles: &HashSet<IVec2>, lo: f32, hi: f32, dim: f32) {
+    let min = tiles.iter().copied().reduce(IVec2::min).unwrap_or_default().as_vec2();
+    let max = tiles.iter().copied().reduce(IVec2::max).unwrap_or_default().as_vec2() + Vec2::ONE;
+    let paint = |c: [f32; 3], k: f32| shade(c, dim * k, 1.0);
+    const RED: [f32; 3] = [0.62, 0.04, 0.03];
+    const WHITE: [f32; 3] = [0.80, 0.79, 0.74];
+    let along_x = max.x - min.x >= max.y - min.y;
+    let (from, to) = if along_x { (min.x, max.x) } else { (min.y, max.y) };
+    let door_top = lo + (hi - lo) * 0.62;
+    // A slab on each long side: `a..b` along the wall, `z0..z1` up, standing out `out` tiles.
+    let mut slab = |a: f32, b: f32, z0: f32, z1: f32, out: f32, c: [f32; 3]| {
+        let (top, side) = (paint(c, 1.0), paint(c, 0.85));
+        if along_x {
+            column(buf, a, min.y - out, b, min.y, z0, z1, top, side);
+            column(buf, a, max.y, b, max.y + out, z0, z1, top, side);
+        } else {
+            column(buf, min.x - out, a, min.x, b, z0, z1, top, side);
+            column(buf, max.x, a, max.x + out, b, z0, z1, top, side);
+        }
+    };
+    let bay = (to - from) / 4.0;
+    for k in 0..4 {
+        let a = from + bay * k as f32;
+        slab(a + 0.10 * bay, a + 0.90 * bay, lo, door_top + 0.04, 0.02, WHITE);
+        slab(a + 0.17 * bay, a + 0.83 * bay, lo, door_top, 0.035, RED);
+    }
+    slab(from, to, hi - 0.10, hi - 0.02, 0.03, RED);
+    column(buf, max.x - 0.42, min.y + 0.12, max.x - 0.12, min.y + 0.42, hi, hi + 0.85, paint(RED, 1.0), paint(WHITE, 0.9));
 }
 
 /// Draw every dirty studio section from one facade height pass. `None` means this site has no facade.

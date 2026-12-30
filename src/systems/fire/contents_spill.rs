@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use super::cell_spread::rain_mm_h_blocks_neighbor_spread;
 use super::ember_physics::hash01;
+use super::fire_department::{FireHoses, FireTargetKind};
 use super::entity_exposure::{tile_center_world_m, xz_to_world_tile};
 use super::types::ChunkFireOverlay;
 use crate::economy::resource_flow::{slot_feeds_fire, AcceptedReleaseInbox, CanonicalSlot, Escape, EscapeCause, IncidentId};
@@ -138,6 +139,13 @@ impl SpillFuel {
     }
 }
 
+/// Pool area one stream covers with foam per second.
+const FOAM_M2_PER_S: f32 = 22.0;
+/// Share of the blanket that burns away per second when nobody renews it.
+const FOAM_LOST_PER_S: f32 = 0.01;
+/// Seconds to clear away what is left under a full blanket.
+const CLEAN_UP_SECS: f32 = 240.0;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ContentsSpill {
     pub incident: IncidentId,
@@ -172,6 +180,9 @@ pub struct ContentsSpill {
     /// Wind when the liquid escaped.
     #[serde(default)]
     pub wind_mps: Vec2,
+    /// Share of the pool under foam, 0..1. Fully covered, it is out for good.
+    #[serde(default)]
+    pub foam: f32,
 }
 
 /// One round piece of a spill, in metres from the centre of the spill's tile.
@@ -205,7 +216,20 @@ impl ContentsSpill {
             place_m: Vec2::ZERO,
             escape: Escape::default(),
             wind_mps: Vec2::ZERO,
+            foam: 0.0,
         }
+    }
+
+    /// `jets` engines lay foam for `dt` seconds. Without them the blanket burns away again, until
+    /// it covers everything.
+    pub fn take_foam(&mut self, jets: usize, dt: f32) {
+        if self.foam >= 1.0 {
+            return;
+        }
+        let area: f32 = self.settled_patches().iter().filter(|p| !p.3).map(|p| std::f32::consts::PI * p.1 * p.1).sum();
+        let laid = FOAM_M2_PER_S * jets as f32 / area.max(1.0);
+        let lost = if jets > 0 { 0.0 } else { FOAM_LOST_PER_S };
+        self.foam = (self.foam + (laid - lost) * dt).clamp(0.0, 1.0);
     }
 
     /// Fixed for one spill, and different for another hit on the same tank.
@@ -339,7 +363,7 @@ impl ContentsSpill {
                     1.0
                 } else {
                     let near = self.ignition_m().distance(offset_m) - radius_m;
-                    ((self.front_m() - near) / (2.0 * radius_m)).clamp(0.0, 1.0)
+                    ((self.front_m() - near) / (2.0 * radius_m)).clamp(0.0, 1.0) * (1.0 - self.foam)
                 };
                 Some(SpillPatch { offset_m, radius_m, lit, splash })
             })
@@ -460,6 +484,7 @@ pub fn consume_accepted_releases_system(
     mut inbox: ResMut<AcceptedReleaseInbox>,
     mut book: ResMut<ContentsSpillBook>,
     mut chunks: FireChunks,
+    hoses: Option<Res<FireHoses>>,
 ) {
     let due = steps.whole_steps().map(|(_, dt)| dt);
     if due.is_none() && inbox.pending.is_empty() {
@@ -502,9 +527,16 @@ pub fn consume_accepted_releases_system(
         }
         spill.age_secs += dt;
         let (rain_mm_h, wind_mps) = weather_at(&chunks, spill.tile);
-        spill.suppressed = rain_mm_h_blocks_neighbor_spread(rain_mm_h);
+        spill.take_foam(hoses.as_deref().map_or(0, |h| jets_on(h, spill)), dt);
+        spill.suppressed = spill.foam >= 1.0 || rain_mm_h_blocks_neighbor_spread(rain_mm_h);
         if spill.suppressed {
             spill.fire_secs = -spill.catches_after_secs(0.0);
+            if spill.foam >= 1.0 {
+                // Pumped up and carted off.
+                let gone = spill.remaining.min(spill.released() / CLEAN_UP_SECS * dt);
+                spill.remaining -= gone;
+                spill.consumed += gone;
+            }
             continue;
         }
         spill.fire_secs += dt;
@@ -526,6 +558,14 @@ pub fn consume_accepted_releases_system(
     heat_ground(&mut chunks, &hot);
 }
 
+/// Streams that land on a spill.
+fn jets_on(hoses: &FireHoses, spill: &ContentsSpill) -> usize {
+    let origin = tile_center_world_m(spill.tile);
+    let patches = spill.patches();
+    let on = |at: Vec2| patches.iter().any(|p| !p.splash && at.distance(origin + p.offset_m) <= p.radius_m + 3.0);
+    hoses.0.iter().filter(|j| j.kind == FireTargetKind::Pool && on(j.hits_m)).count()
+}
+
 /// Heat of a tile, and the fuel lying on it where it is wet.
 type HotTiles = std::collections::BTreeMap<(i32, i32), (f32, Option<f32>)>;
 
@@ -536,7 +576,7 @@ type FireChunks<'w, 's> = Query<
 >;
 
 /// Index of `tile` in the chunk that holds it.
-fn cell_in(chunk: &Chunk, matrix: &ChunkCellMatrix, tile: IVec2) -> Option<usize> {
+pub(super) fn cell_in(chunk: &Chunk, matrix: &ChunkCellMatrix, tile: IVec2) -> Option<usize> {
     let t = UVec2::new(u32::try_from(tile.x).ok()?, u32::try_from(tile.y).ok()?);
     if tile_to_chunk_coord(t.x, t.y, matrix.size) != chunk.coord {
         return None;
@@ -650,6 +690,25 @@ pub fn spill_tile_for_site(tiles: &[IVec2], fallback_xz: Option<Vec2>) -> IVec2 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn foam_from_enough_engines_puts_a_pool_out_for_good_and_too_little_only_holds_it() {
+        let secs = |jets| {
+            let mut s = spill(SpillFuel::Gasoline, 200.0);
+            (1..600).find(|_| {
+                s.take_foam(jets, 1.0);
+                s.foam >= 1.0
+            })
+        };
+        assert_eq!(secs(0), None);
+        let (one, four) = (secs(1).unwrap(), secs(4).unwrap());
+        assert!(four < 60 && one > 3 * four, "{one} {four}");
+        let mut s = spill(SpillFuel::Gasoline, 200.0);
+        s.take_foam(4, 5.0);
+        let held = s.foam;
+        s.take_foam(0, 5.0);
+        assert!(s.foam < held && held < 1.0, "it burns through when they leave");
+    }
     use crate::economy::resource_flow::{
         CanonicalSlot, CompartmentId, ReleaseReceipt,
     };

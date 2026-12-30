@@ -17,6 +17,7 @@ pub mod studio_contents_release;
 pub mod studio_support_rubble;
 pub mod studio_equipment_blast;
 pub mod studio_equipment_fire;
+pub mod studio_tank_burst;
 pub mod studio_equipment_parts;
 pub mod studio_equipment_repair;
 pub mod studio_equipment_state;
@@ -655,6 +656,14 @@ impl Plugin for BuildPlanningPlugin {
                         .run_if(resource_exists::<BuildingDefinitionRegistry>),
                 )
                     .run_if(in_simulation_or_editor),
+            )
+            .add_systems(
+                Update,
+                studio_tank_burst::burst_hits_neighbours_system
+                    .after(crate::systems::fire::contents_spill::consume_accepted_releases_system)
+                    .run_if(in_simulation_or_editor)
+                    .run_if(resource_exists::<BuildingDefinitionRegistry>)
+                    .run_if(resource_exists::<studio_entrance::EquipmentSpecBook>),
             )
             .add_systems(
                 Update,

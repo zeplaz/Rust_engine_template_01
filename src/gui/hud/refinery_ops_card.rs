@@ -1014,6 +1014,7 @@ mod tests {
                 place_m: Vec2::ZERO,
                 escape: Default::default(),
                 wind_mps: Vec2::ZERO,
+                foam: 0.0,
                 },
                 crate::systems::fire::contents_spill::ContentsSpill {
                     incident: crate::economy::resource_flow::IncidentId { owner: 7, instance_generation: 1, sequence: 1 },
@@ -1031,6 +1032,7 @@ mod tests {
                 place_m: Vec2::ZERO,
                 escape: Default::default(),
                 wind_mps: Vec2::ZERO,
+                foam: 0.0,
                 },
             ],
             consumed_ids: Default::default(),

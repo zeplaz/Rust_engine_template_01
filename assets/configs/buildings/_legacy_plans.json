@@ -107,6 +107,12 @@
     "building_height": 1,
     "construction_cost": 6000
   },
+  "fire_station_v1": {
+    "building_size_x": 3,
+    "building_size_y": 2,
+    "building_height": 1,
+    "construction_cost": 900
+  },
   "freight_yard_v1": {
     "building_size_x": 8,
     "building_size_y": 3,

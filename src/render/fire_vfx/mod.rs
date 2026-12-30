@@ -36,11 +36,14 @@ pub mod blast_burst;
 pub mod blast_dust;
 pub mod consumable;
 pub mod emit;
+pub mod flame_sheet;
 pub mod frame;
+pub mod hot_equipment;
 pub mod pack;
 pub mod particle_anim;
 pub mod site_fire;
 pub mod spill_fire;
+pub mod water_jets;
 pub mod spark_tuning;
 
 pub use consumable::{

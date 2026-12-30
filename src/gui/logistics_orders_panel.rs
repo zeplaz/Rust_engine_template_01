@@ -161,7 +161,7 @@ pub fn consumer_for_role(role: SiteRole) -> ConsumerKind {
         SiteRole::Unit => ConsumerKind::Unit,
         // A yard holds goods in transit like a depot (RD-7).
         // A ruin only gives rubble up; nothing draws on it like a depot.
-        SiteRole::Depot | SiteRole::Yard | SiteRole::Ruin | SiteRole::Clearing => ConsumerKind::Depot,
+        SiteRole::Depot | SiteRole::Yard | SiteRole::Ruin | SiteRole::Clearing | SiteRole::FireStation => ConsumerKind::Depot,
     }
 }
 

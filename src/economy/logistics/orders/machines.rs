@@ -49,6 +49,13 @@ pub struct MachineSpecs {
     pub excavator: MachineSpec,
     pub loader: MachineSpec,
     pub grader: MachineSpec,
+    #[serde(default = "fire_engine_spec")]
+    pub fire_engine: MachineSpec,
+}
+
+/// Comes with its station, so it has no price.
+fn fire_engine_spec() -> MachineSpec {
+    MachineSpec { price: Vec::new(), speed_mps: 20.0 }
 }
 
 impl Default for MachineSpecs {
@@ -58,6 +65,7 @@ impl Default for MachineSpecs {
             excavator: MachineSpec::new(12, 8, 5.0),
             loader: MachineSpec::new(9, 5, 9.0),
             grader: MachineSpec::new(10, 6, 10.0),
+            fire_engine: fire_engine_spec(),
         }
     }
 }
@@ -70,6 +78,7 @@ impl MachineSpecs {
             MachineKind::Excavator => &self.excavator,
             MachineKind::Loader => &self.loader,
             MachineKind::Grader => &self.grader,
+            MachineKind::FireEngine => &self.fire_engine,
         }
     }
 
@@ -146,11 +155,19 @@ impl LogisticsOrderSim {
         if let Some(why) = self.machine_refusal(owner, home, kind) {
             return CommandOutcome::Rejected(why.label());
         }
-        let spec = self.machine_specs.get(kind).clone();
-        for (tag, need) in &spec.price {
+        for (tag, need) in self.machine_specs.get(kind).price.clone() {
             let e = self.stock.entry_mut(home, &CargoKind::new(tag.clone()));
-            e.on_hand = e.on_hand.saturating_sub(*need);
+            e.on_hand = e.on_hand.saturating_sub(need);
         }
+        self.park_new_machine(owner, home, kind)
+    }
+
+    /// A machine standing at its home, from nowhere.
+    pub(super) fn park_new_machine(&mut self, owner: OwnerId, home: SiteId, kind: MachineKind) -> CommandOutcome {
+        if !self.sites.contains_key(&home) {
+            return CommandOutcome::Rejected(MachineRefusal::UnknownDepot.label());
+        }
+        let speed_mps = self.machine_specs.get(kind).speed_mps;
         self.next_vehicle += 1;
         let id = VehicleId(self.next_vehicle);
         self.vehicles.insert(
@@ -160,7 +177,7 @@ impl LogisticsOrderSim {
                 owner,
                 class_mask: CargoClassMask(0),
                 capacity_units: 0,
-                speed_mps: spec.speed_mps,
+                speed_mps,
                 home,
                 at: home,
                 phase: VehiclePhase::Idle,

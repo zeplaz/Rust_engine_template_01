@@ -10,12 +10,15 @@ use crate::systems::weather::ChunkWeather;
 use crate::terrain::fire::TRUCK_FIRE_SUSCEPTIBILITY;
 use crate::terrain::generation::{Chunk, ChunkCellMatrix};
 
-use super::model::{Vehicle, VehicleId};
+use super::model::{MachineKind, Vehicle, VehicleId, VehicleMode};
 use super::plugin::{LogisticsOrderSimRes, LogisticsSiteRegistry};
 use super::vehicle_cargo_release::{
     publish_vehicle_cargo_releases, snapshot_loaded_vehicles, vehicle_incident_xz,
 };
 use crate::economy::resource_flow::AcceptedReleaseInbox;
+
+/// Share of the heat round a fire engine that reaches it: it lasts in a fire, though not for good.
+const FIRE_ENGINE_HEAT_SHARE: f32 = 0.2;
 
 /// World xz (m) of a vehicle that is mid-leg on a haul (interpolated along its trip); `None` when
 /// it is parked or its sites have no position.
@@ -47,6 +50,9 @@ pub fn apply_order_sim_vehicle_fire_system(
         };
         let tile = xz_to_world_tile(xz);
         let (heat, _) = sample_heat_at_tile(&index, tile);
+        // A crew keeps its own engine wet.
+        let engine = matches!(v.mode, VehicleMode::Machine { kind: MachineKind::FireEngine, .. });
+        let heat = if engine { heat * FIRE_ENGINE_HEAT_SHARE } else { heat };
         if heat >= 0.06 {
             hits.push((*vid, heat));
         }

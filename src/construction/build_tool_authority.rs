@@ -143,6 +143,8 @@ pub enum BuildTool {
     ClearLand,
     /// Drag a box: a bulldozer or front loader works the ground.
     LandWork(super::land_work::LandTool),
+    /// Send fire engines to a place (Emergency panel).
+    FireCall,
     Demolish,
 }
 
@@ -161,6 +163,7 @@ impl BuildTool {
             Self::Lot => "lot",
             Self::ClearLand => "clear_land",
             Self::LandWork(_) => "land_work",
+            Self::FireCall => "fire_call",
             Self::Demolish => "demolish",
         }
     }
@@ -174,7 +177,7 @@ impl BuildTool {
     #[must_use]
     pub fn to_tool_context(self) -> ToolContext {
         match self {
-            Self::None => ToolContext::None,
+            Self::None | Self::FireCall => ToolContext::None,
             Self::Zone(_) => ToolContext::Civil,
             Self::Building(id) => match id {
                 BuildingArchetypeId::Housing => ToolContext::Civil,

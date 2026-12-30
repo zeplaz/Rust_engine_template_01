@@ -126,7 +126,7 @@ pub struct DepotStartingFleet(pub Vec<(CargoClassMask, u32, f32, u32)>);
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct YardStartingTrains(pub u32, pub u8);
 
-fn owner_of(slots: &Query<&FactionSlot>, entity: Entity) -> OwnerId {
+pub(super) fn owner_of(slots: &Query<&FactionSlot>, entity: Entity) -> OwnerId {
     slots.get(entity).map_or(OwnerId::PLAYER, |s| OwnerId(s.0))
 }
 
@@ -694,7 +694,10 @@ impl Plugin for LogisticsOrdersPlugin {
                         tag_logistics_hubs_as_order_sites,
                         tag_flow_facilities_as_order_sites,
                         tag_freight_yards_as_order_sites,
+                        super::fire_station::tag_fire_stations_as_order_sites,
+                        super::fire_station::place_station_exits_system,
                         grant_yard_handover_trains,
+                        super::fire_station::staff_fire_stations_system,
                         tag_mfg_facilities_as_order_sites,
                         super::construction_demand::tag_construction_sites_as_order_sites,
                     ),

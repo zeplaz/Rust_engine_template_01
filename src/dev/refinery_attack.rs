@@ -4,6 +4,8 @@
 //! comma separated, or `all` (default Diesel). `RUST_ENGINE_REFINERY_ATTACK_SELECT=1` selects the
 //! refinery, so the capture shows its card. `RUST_ENGINE_REFINERY_ATTACK=heat` keeps those full
 //! tanks hot instead of hitting them, until they split by the ordinary rules.
+//! `RUST_ENGINE_REFINERY_ATTACK_ENGINES=n` adds a road and a fire station beside the refinery, opens
+//! the Emergency panel and calls `n` engines to the first spill.
 use bevy::prelude::*;
 
 use crate::construction::{
@@ -19,11 +21,22 @@ use crate::economy::resource_flow::{
 use crate::engine::states::BaseState;
 use crate::scenario::studio_plot::{studio_plot_active, StudioPlotScene};
 use crate::strategic::{ConstructionSite, PlannedSite, SiteConstructionPhase};
+use crate::construction::corridor_tool::{check_corridor_path, commit_corridor_path, CorridorToolKind};
+use crate::construction::{ConstructionPlanQueue, CorridorNetwork};
+use crate::economy::logistics::orders::{fire_station::FIRE_STATION_CATALOG_ID, model::OwnerId};
+use crate::gui::hud::emergency_panel::EmergencyPanelState;
+use crate::infrastructure::RoadTier;
+use crate::strategic::{BuildSiteTile, CommitConstructionSiteEvent, FootprintTiles, LayerType, SiteId};
+use crate::systems::fire::fire_department::FireDispatchRequest;
 use crate::systems::{fire::contents_spill::{ContentsSpillBook, SpillFuel}, sim_control::SimStepClock};
 
 const DESIGN: &str = "industrial_fuel_refinery.tank_farm";
 const STRIKE_FRAME: u32 = 200;
 const HELD_AT_C: f32 = 950.0;
+/// Row the road runs along, just north of the built copy, and the station on its far side.
+const ROAD_ROW: f32 = 22.5;
+const STATION: BuildSiteTile = BuildSiteTile { x: 44, z: 20 };
+const CALL_RADIUS_M: f32 = 96.0;
 
 /// Tanks kept hot until they split, by site id and instance.
 #[derive(Resource, Default)]
@@ -66,9 +79,58 @@ pub fn install(app: &mut App) {
         app.init_resource::<HeldHot>()
             .add_systems(PostUpdate, hold_hot.after(attack).run_if(in_state(BaseState::Simulation)).run_if(studio_plot_active));
     }
+    if let Some(engines) = std::env::var("RUST_ENGINE_REFINERY_ATTACK_ENGINES").ok().and_then(|n| n.parse::<u8>().ok()) {
+        app.add_systems(
+            PostUpdate,
+            (build_fire_station, move |spills: Res<ContentsSpillBook>, mut sent: Local<bool>, mut calls: MessageWriter<FireDispatchRequest>| {
+                let Some(spill) = spills.spills.first().filter(|_| !*sent) else { return };
+                *sent = true;
+                calls.write(FireDispatchRequest::Send { owner: OwnerId::PLAYER, tile: spill.tile.to_array(), radius_m: CALL_RADIUS_M, engines });
+            })
+                .run_if(in_state(BaseState::Simulation))
+                .run_if(studio_plot_active),
+        );
+    }
     if std::env::var("RUST_ENGINE_REFINERY_ATTACK_SELECT").is_ok() {
         app.add_systems(PostUpdate, select_target.run_if(in_state(BaseState::Simulation)).run_if(studio_plot_active));
     }
+}
+
+fn build_fire_station(
+    plot: Res<StudioPlotScene>,
+    roads: Res<CorridorNetwork>,
+    mut plans: ResMut<ConstructionPlanQueue>,
+    mut commands: Commands,
+    mut commit: MessageWriter<CommitConstructionSiteEvent>,
+    mut panel: ResMut<EmergencyPanelState>,
+    mut done: Local<bool>,
+) {
+    if *done || !plot.sites_seeded {
+        return;
+    }
+    *done = true;
+    panel.open = true;
+    let kind = CorridorToolKind::Road(RoadTier::Paved);
+    let path = [Vec2::new(18.5, ROAD_ROW), Vec2::new(56.5, ROAD_ROW)];
+    let map = UVec2::splat(crate::scenario::studio_plot::plot_side());
+    let checks = check_corridor_path(&path, kind, &|_| 0.0, &|_| 0.0, &roads, map);
+    let queued = commit_corridor_path(&checks, kind, &mut plans);
+    info!(target: "studio_plot", "refinery_attack road: {queued} of {} stretches", checks.len());
+    commit.write(CommitConstructionSiteEvent {
+        site_id: SiteId::UNASSIGNED,
+        owner: commands.spawn_empty().id(),
+        archetype: crate::strategic::SiteArchetype::Factory,
+        origin: STATION,
+        footprint: FootprintTiles { width: 3, depth: 2 },
+        layer: LayerType::Surface,
+        catalog_id: Some(FIRE_STATION_CATALOG_ID.into()),
+        placement: None,
+        start_built: true,
+        package_revision: 0,
+        recall_from: None,
+        recall_reason: None,
+        equipment_state: None,
+    });
 }
 
 fn hold_hot(mut held: ResMut<HeldHot>, mut book: ResMut<EquipmentHeatBook>, sites: Query<(&ConstructionSite, &StudioEquipmentState)>) {
@@ -139,6 +201,7 @@ fn attack(
     )>,
     book: Res<PlantContentsBook>,
     spills: Res<ContentsSpillBook>,
+    calls: Res<crate::systems::fire::fire_department::FireDepartmentBook>,
     clock: Res<SimStepClock>,
     mut queue: ResMut<BlastIntentQueue>,
     mut held: Option<ResMut<HeldHot>>,
@@ -164,6 +227,7 @@ fn attack(
         }
         let hurt: Vec<_> = equipment.instances().filter(|(_, health)| *health < 1000).collect();
         info!(target: "studio_plot", "refinery_attack frame={frame} hurt={hurt:?}");
+        info!(target: "studio_plot", "refinery_attack frame={frame} calls={:?}", calls.calls);
         for s in spills.spills.iter().filter(|s| s.site_id == site.site_id) {
             info!(target: "studio_plot", "refinery_attack frame={frame} spill fuel={:?} tile={} remaining={:.1} consumed={:.1} fire_secs={:.0}",
                 s.fuel, s.tile, s.remaining, s.consumed, s.fire_secs);

@@ -383,6 +383,8 @@ pub enum LogisticsOrderCommand {
     },
     /// A depot buys a construction machine at the price of [`machines::MachineSpecs`], into two
     /// bays of its yard (all or nothing).
+    /// A fire station's engine, free with the building.
+    AddFireEngine { owner: OwnerId, home: SiteId },
     BuyMachine {
         owner: OwnerId,
         home: SiteId,
@@ -1052,6 +1054,7 @@ impl LogisticsOrderSim {
                 })
             }
             C::BuyMachine { owner, home, kind } => self.buy_machine(owner, home, kind),
+            C::AddFireEngine { owner, home } => self.park_new_machine(owner, home, MachineKind::FireEngine),
             C::SendMachine { owner, vehicle, tile } => self.send_machine(owner, vehicle, tile),
             C::CallBackMachine { owner, vehicle } => self.set_machine_goal(owner, vehicle, None),
             C::BuildTrain { owner, home, wagons, wagon_capacity, speed_mps, cost } => {

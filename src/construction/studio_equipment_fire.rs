@@ -26,6 +26,7 @@ use crate::strategic::{ConstructionSite, PlannedSite};
 use crate::systems::fire::contents_spill::{ContentsSpill, ContentsSpillBook, SpillFuel, AMBIENT_C};
 use crate::systems::fire::ember_physics::hash01;
 use crate::systems::fire::entity_exposure::{build_heat_index, sample_heat_at_tile, tile_center_world_m, xz_to_world_tile};
+use crate::systems::fire::fire_department::FireHoses;
 use crate::systems::fire::types::ChunkFireOverlay;
 use crate::systems::sim_control::FixedSimSteps;
 use crate::systems::weather::ChunkWeather;
@@ -47,6 +48,11 @@ const RADIANT_REACH_M: f32 = 14.0;
 const STEEL_WEAK_C: f32 = 450.0;
 /// Health permille lost per second at [`STEEL_WEAK_C`] doubled.
 const WEAR_PER_SEC: f32 = 40.0;
+
+/// A film of water keeps the rest of the flames' heat off.
+const WET_SHARE: f32 = 0.35;
+/// Seconds one stream takes to bring a shell most of the way down.
+const SPRAY_COOLS_SECS: f32 = 14.0;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HotUnit {
@@ -103,6 +109,12 @@ pub fn warmed(temp_c: f32, exposure: f32, fill: f32, dt: f32) -> f32 {
     around + (temp_c - around) * (-dt / secs).exp()
 }
 
+/// Temperature after `jets` streams of water ran over the shell for `dt` seconds.
+#[must_use]
+pub fn sprayed(temp_c: f32, jets: usize, dt: f32) -> f32 {
+    AMBIENT_C + (temp_c - AMBIENT_C) * (-dt * jets as f32 / SPRAY_COOLS_SECS).exp()
+}
+
 /// Where the shell starts to give way: vapour pressure of volatile contents bursts it sooner.
 #[must_use]
 pub fn weak_from_c(contents: Option<SpillFuel>) -> f32 {
@@ -134,6 +146,7 @@ pub fn warm_equipment_system(
         (&ConstructionSite, &PlannedSite, Option<&crate::construction::SiteEquipmentAdditions>),
         With<StudioEquipmentState>,
     >,
+    hoses: Option<Res<FireHoses>>,
     mut book: ResMut<EquipmentHeatBook>,
 ) {
     let Some((_, dt)) = steps.whole_steps() else { return };
@@ -155,7 +168,9 @@ pub fn warm_equipment_system(
             if ground < 0.05 && before <= AMBIENT_C + 1.0 {
                 continue;
             }
-            let exposure = flame_exposure(lo, hi, spills);
+            let jets = hoses.as_deref().map_or(0, |h| h.on_rect(lo, hi, 2.0));
+            let wet = if jets > 0 { WET_SHARE } else { 1.0 };
+            let exposure = flame_exposure(lo, hi, spills) * wet;
             let held = contents.as_deref().and_then(|c| {
                 let slot = c.slot_of_tank(site.site_id, &key.1, &piece_id)?;
                 let balance = c.slots.get(&(site.site_id, slot.clone()))?;
@@ -164,7 +179,7 @@ pub fn warm_equipment_system(
             });
             let fill = held.as_ref().map_or(0.0, |(_, fill)| *fill);
             let fuel = held.filter(|(slot, _)| slot_feeds_fire(slot)).map(|(slot, _)| SpillFuel::from_slot(&slot));
-            let temp_c = warmed(before, exposure.max(ground * GROUND_SHARE), fill, dt);
+            let temp_c = sprayed(warmed(before, exposure.max(ground * GROUND_SHARE * wet), fill, dt), jets, dt);
             next.insert(
                 key,
                 HotUnit { piece_id, centre_m: centre, half_m: (hi - lo) * 0.5, temp_c, exposure, weak_from_c: weak_from_c(fuel) },
@@ -314,6 +329,16 @@ mod tests {
         book.units.insert((site, "tank".into()), unit(398.0));
         assert_eq!(hot_units_line(&book, site).unwrap(), "tank heating at 400 \u{b0}C, weakens from 450 \u{b0}C, 1 more hot");
         assert_eq!(hot_units_line(&book, other), None);
+    }
+
+    #[test]
+    fn water_saves_a_full_tank_that_stands_in_flames() {
+        let mut temp = 300.0;
+        for _ in 0..600 {
+            temp = sprayed(warmed(temp, WET_SHARE, 0.8, 1.0), 1, 1.0);
+        }
+        assert!(temp < weak_from_c(Some(SpillFuel::Gasoline)), "{temp}");
+        assert!(warmed(300.0, 1.0, 0.8, 600.0) > 900.0);
     }
 
     #[test]

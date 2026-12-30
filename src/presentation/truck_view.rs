@@ -338,6 +338,7 @@ fn machine_role(mode: VehicleMode) -> Option<VehicleRole> {
         MachineKind::Excavator => VehicleRole::MachineExcavator,
         MachineKind::Loader => VehicleRole::MachineLoader,
         MachineKind::Grader => VehicleRole::MachineGrader,
+        MachineKind::FireEngine => VehicleRole::FireEngine,
     })
 }
 
@@ -1018,9 +1019,10 @@ pub fn park_trucks_in_yard_bays(
     }
 }
 
-/// An idle truck (no job) — it may wait in a shed even before its depot has a yard.
+/// An idle truck (no job) — it may wait in a shed even before its depot has a yard. A machine sent
+/// out stands idle where it works, and there is no shed there.
 fn is_depot_idle(sim: &LogisticsOrderSimRes, id: VehicleId) -> bool {
-    sim.sim.vehicles.get(&id).is_some_and(|v| matches!(v.phase, VehiclePhase::Idle))
+    sim.sim.vehicles.get(&id).is_some_and(|v| matches!(v.phase, VehiclePhase::Idle) && (v.at == v.home || !v.mode.is_machine()))
 }
 
 fn facing_from_motion(
@@ -1240,6 +1242,20 @@ mod parked_tests {
         }
         let hidden_after = (0..60).position(|_| !second(false).0);
         assert!(hidden_after.is_some_and(|s| s > 20), "still goes into the shed in the end: {hidden_after:?}");
+    }
+
+    /// Fire engines vanished from the picture half a minute after they stopped, still spraying.
+    #[test]
+    fn a_machine_at_work_away_from_home_never_goes_in_the_shed() {
+        use crate::economy::logistics::orders::{LogisticsOrderCommand, OwnerId};
+        let mut res = LogisticsOrderSimRes::default();
+        let home = SiteId(1);
+        res.sim.apply(LogisticsOrderCommand::RegisterSite { site: home, name: "Fire station".into() });
+        res.sim.apply(LogisticsOrderCommand::AddFireEngine { owner: OwnerId(0), home });
+        let id = *res.sim.vehicles.keys().next().expect("one engine");
+        assert!(is_depot_idle(&res, id), "at home it waits inside");
+        res.sim.vehicles.get_mut(&id).expect("engine").at = SiteId(99);
+        assert!(!is_depot_idle(&res, id));
     }
 
     /// Dam opening: trucks that arrived with a load to fetch at their own depot were first drawn on

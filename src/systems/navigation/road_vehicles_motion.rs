@@ -822,6 +822,8 @@ pub fn plan_site_leg_routes_system(
     };
     let tick = clock.as_ref().map(|c| c.steps).unwrap_or(0);
     let site_of = |site: SiteId| registry.entity_of.get(&site).and_then(|e| footprints.get(*e).ok());
+    // A fire station's place is the road at its doors; its engines never use the builders' yard.
+    let on_the_road = |site: SiteId| registry.meta.get(&site).is_some_and(|m| m.role == SiteRole::FireStation);
     // None is legacy access. An empty authored approach is a disconnected vehicle endpoint.
     let approach = |id| site_of(id).and_then(|(_, _, doors, track)| {
         // A works yard's track has waypoints too.
@@ -980,7 +982,7 @@ pub fn plan_site_leg_routes_system(
         &mut planner, book, &sim.sim.vehicles, registry.restore_epoch, hard_key,
         |pair, planner| {
             let (from_xz, to_xz) = (site_xz(&registry, pair.0)?, site_xz(&registry, pair.1)?);
-            let fp_of = |site| site_of(site).map(|(footprint, staging, _, _)| (footprint, staging));
+            let fp_of = |site| site_of(site).filter(|_| !on_the_road(site)).map(|(footprint, staging, _, _)| (footprint, staging));
             let (from_c, to_c) = (from_xz / TILE_METRES_GAMEPLAY, to_xz / TILE_METRES_GAMEPLAY);
             let (exit, entry) = (approach(pair.0), approach(pair.1));
             let field = planner.offroad.as_deref();
@@ -1000,7 +1002,7 @@ pub fn plan_site_leg_routes_system(
             continue;
         };
         let concern = concern_for_sink(&concerns, &registry, pair.1);
-        let fp_of = |site| site_of(site).map(|(footprint, staging, _, _)| (footprint, staging));
+        let fp_of = |site| site_of(site).filter(|_| !on_the_road(site)).map(|(footprint, staging, _, _)| (footprint, staging));
         let (from_c, to_c) = (from_xz / TILE_METRES_GAMEPLAY, to_xz / TILE_METRES_GAMEPLAY);
         let field = planner.offroad.as_deref();
         let (exit, entry) = (approach(pair.0), approach(pair.1));

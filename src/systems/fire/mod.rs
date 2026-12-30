@@ -17,6 +17,7 @@ pub mod ecology_metrics;
 pub mod ember_physics;
 mod ember_spot_ignition;
 pub mod entity_exposure;
+pub mod fire_department;
 mod fire_fuel;
 mod fire_light_emission;
 mod play_fire_visibility;
@@ -82,6 +83,11 @@ impl Plugin for FirePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ecology_metrics::FireEcologyStats>()
             .init_resource::<contents_spill::ContentsSpillBook>()
+            .init_resource::<fire_department::FireDepartmentBook>()
+            .init_resource::<fire_department::FireTargets>()
+            .init_resource::<fire_department::FireHoses>()
+            .add_message::<fire_department::FireDispatchRequest>()
+            .add_message::<crate::economy::logistics::orders::LogisticsOrderRequest>()
             .init_resource::<crate::economy::resource_flow::AcceptedReleaseInbox>()
             .init_resource::<entity_exposure::FireCollapseQueue>()
             .init_resource::<entity_exposure::FireEntityExposureStats>()
@@ -151,7 +157,14 @@ impl Plugin for FirePlugin {
             )
             .add_systems(
                 Update,
-                contents_spill::consume_accepted_releases_system
+                (
+                    fire_department::take_fire_requests_system,
+                    fire_department::list_fires_system,
+                    fire_department::run_fire_calls_system,
+                    contents_spill::consume_accepted_releases_system,
+                    fire_department::soak_ground_system,
+                )
+                    .chain()
                     .after(chunk_fire_overlay_tick)
                     .before(entity_exposure::site_fire_exposure_tick)
                     .in_set(ChunkEnvironmentSet::Fire),

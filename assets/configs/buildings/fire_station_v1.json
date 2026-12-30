@@ -1,0 +1,16 @@
+{
+    "library_subcategory": "civic.services",
+    "asset_name": "Fire station",
+    "asset_type": "Building",
+    "segment": "Civilian",
+    "description": "Comes with four fire engines. Send them from the Emergency panel: pick how many and the area, and they drive there by road and fight the fires in it. Build it beside a road",
+    "is_building": true,
+    "is_productive": false,
+    "role_only": true,
+    "construction_cost_per_tile_floor": 150,
+    "power_generation": 0,
+    "power_consumption": 6,
+    "produces_resources": [],
+    "consumes_resources": ["Labour"],
+    "version": "1.0.0"
+}

@@ -127,6 +127,7 @@ impl MachineWorkRates {
             MachineKind::Excavator => &self.excavator,
             MachineKind::Loader => &self.loader,
             MachineKind::Grader => &self.grader,
+            MachineKind::FireEngine => return 0.0,
         };
         machine.work.get(work).max(0.0)
     }
@@ -810,6 +811,7 @@ impl GroundJobBook {
                 .iter()
                 .filter(|m| {
                     m.owner == job.owner
+                        && m.kind != MachineKind::FireEngine
                         && m.state == MachineState::OnSite
                         && !m.held
                         && !busy.contains(&m.id)

@@ -63,7 +63,8 @@ pub fn saved_site_matches(saved: &SavedSite, meta: &SiteMeta) -> bool {
     (saved.name == meta.name || old_plant_name())
         && saved.owner == meta.owner
         && saved.role == meta.role
-        && dx * dx + dz * dz <= METRES_PER_TILE * METRES_PER_TILE
+        // A fire station's place moves to the road that reaches it; its name carries its id.
+        && (saved.role == SiteRole::FireStation || dx * dx + dz * dz <= METRES_PER_TILE * METRES_PER_TILE)
 }
 
 pub fn logistics_orders_save_to_ron(save: &LogisticsOrdersSave) -> Result<String, String> {

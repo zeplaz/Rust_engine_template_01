@@ -943,6 +943,10 @@ fn spawn_simulation_command_shell(
                                     slot.insert(crate::gui::style::widgets::UiTooltip(tip.to_string()));
                                 }
                             }
+                            crate::gui::hud::emergency_panel::spawn_emergency_rail_button(
+                                rail,
+                                &crate::gui::style::widgets::UiKit::new(&palette, font.clone()),
+                            );
                         });
 
                     // OBJ floating card (~280px) — upper-left, not a full-height column.

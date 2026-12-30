@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::construction::studio_equipment_fire::EquipmentHeatBook;
 use crate::systems::fire::contents_spill::ContentsSpillBook;
+use crate::systems::fire::fire_department::FireDepartmentBook;
 use crate::systems::fire::{ChunkFireOverlay, ChunkSmokeField, ChunkSurfaceFire};
 use crate::terrain::generation::Chunk;
 
@@ -58,6 +59,9 @@ pub struct ChunkFireStateSnapshot {
     /// Absent on older saves, which load with cool equipment.
     #[serde(default)]
     pub hot_units: Option<EquipmentHeatBook>,
+    /// Open calls of the fire department.
+    #[serde(default)]
+    pub calls: Option<FireDepartmentBook>,
 }
 
 #[must_use]
@@ -224,6 +228,7 @@ pub fn capture_chunk_fire_state(
         rows: collect_fire_rows(query.iter()),
         spills: None,
         hot_units: None,
+        calls: None,
     }
 }
 
@@ -237,6 +242,7 @@ pub fn capture_chunk_fire_state_from_rows(rows: Vec<SavedFireChunkRow>) -> Chunk
         rows,
         spills: None,
         hot_units: None,
+        calls: None,
     }
 }
 
@@ -257,6 +263,7 @@ pub fn hash_surface_fire_rows(rows: &[SavedFireChunkRow]) -> u64 {
         rows: surface_only,
         spills: None,
         hot_units: None,
+        calls: None,
     })
 }
 
@@ -388,6 +395,7 @@ pub fn write_fire_overlay_on_save_flush(
     )>,
     spills: Option<Res<ContentsSpillBook>>,
     heat: Option<Res<EquipmentHeatBook>>,
+    calls: Option<Res<FireDepartmentBook>>,
 ) {
     if !flush.0 {
         return;
@@ -395,8 +403,9 @@ pub fn write_fire_overlay_on_save_flush(
     let mut snap = capture_chunk_fire_state(&q);
     snap.spills = spills.map(|book| book.clone());
     snap.hot_units = heat.filter(|book| !book.units.is_empty()).map(|book| book.clone());
+    snap.calls = calls.filter(|book| !book.calls.is_empty()).map(|book| book.clone());
     let spills_done = snap.spills.as_ref().is_none_or(|book| book.spills.is_empty() && book.consumed_ids.is_empty());
-    if snap.rows.is_empty() && spills_done && snap.hot_units.is_none() {
+    if snap.rows.is_empty() && spills_done && snap.hot_units.is_none() && snap.calls.is_none() {
         return;
     }
     let path = settings.bundle_dir.join(FIRE_STATE_REL_PATH);
@@ -440,6 +449,7 @@ pub fn try_hydrate_fire_overlay_on_bundle_dir(world: &mut World) {
         world.insert_resource(spills);
     }
     world.insert_resource(snap.hot_units.unwrap_or_default());
+    world.insert_resource(snap.calls.unwrap_or_default());
     world
         .resource_mut::<FireOverlayHydrateState>()
         .hydrated_from_manifest = true;
@@ -541,6 +551,7 @@ mod tests {
             rows: collect_fire_rows(q.iter(&world)),
             spills: None,
         hot_units: None,
+        calls: None,
         };
         assert_eq!(snap.schema_version, 2);
         let row = &snap.rows[0];
@@ -579,6 +590,7 @@ mod tests {
                 place_m: Vec2::ZERO,
                 escape: Default::default(),
                 wind_mps: Vec2::ZERO,
+                foam: 0.0,
             }],
             consumed_ids: [(5, 1, 1)].into_iter().collect(),
         });
@@ -651,10 +663,12 @@ mod tests {
                 place_m: Vec2::ZERO,
                 escape: Default::default(),
                 wind_mps: Vec2::ZERO,
+                foam: 0.0,
                 }],
                 consumed_ids: [(5, 1, 1)].into_iter().collect(),
             }),
             hot_units: None,
+        calls: None,
         };
         let mut snap = snap;
         let mut heat = EquipmentHeatBook::default();
