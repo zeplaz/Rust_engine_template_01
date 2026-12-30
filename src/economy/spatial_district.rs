@@ -5,9 +5,9 @@
 
 use bevy::prelude::*;
 
-use crate::entities::production::power::components::{
-    ElectricalComponent, TransformerComponent,
-};
+#[cfg(test)]
+use crate::entities::production::power::components::ElectricalComponent;
+use crate::entities::production::power::components::TransformerComponent;
 use crate::entities::production::power::PowerFlowBook;
 use crate::entities::structure::components::Building;
 use crate::infrastructure::{PowerAttachBook, PowerBusRole};

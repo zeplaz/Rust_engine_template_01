@@ -455,7 +455,9 @@ mod tests {
                 assert!(t.columns * t.rows >= t.aims, "{}: turret grid too small", fam.id);
                 // The drawn size may shrink to keep a long gun in its cell, never grow.
                 let most = pivot[0] / longest;
-                assert!((most * 0.8 - 1e-4..=most + 1e-4).contains(&t.forward), "{}: pivot {}", fam.id, t.forward);
+                // A pivot behind the centre is negative, so order the two limits first.
+                let (low, high) = (most.min(most * 0.8), most.max(most * 0.8));
+                assert!((low - 1e-4..=high + 1e-4).contains(&t.forward), "{}: pivot {}", fam.id, t.forward);
                 for sheet in &t.sheets {
                     let size = image::image_dimensions(format!("assets/{}", sheet.path)).expect("turret sheet");
                     assert_eq!(size, (t.columns * t.tile_px, t.rows * t.tile_px), "{}", sheet.path);

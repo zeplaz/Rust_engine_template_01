@@ -22,7 +22,9 @@ use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 
-use super::model::{SiteId, Vehicle, VehicleId, VehiclePhase};
+use super::model::{SiteId, Vehicle, VehicleId};
+#[cfg(test)]
+use super::model::VehiclePhase;
 use super::plugin::{LogisticsOrderSimRes, LogisticsSiteRegistry};
 use super::travel::{LegReplanRequests, SiteLegRouteBook};
 use crate::systems::navigation::{point_along_polyline, truck_leg_key};

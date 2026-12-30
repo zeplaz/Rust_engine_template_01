@@ -368,6 +368,7 @@ pub fn segment_preview_valid(start: Vec3, end: Vec3, mode: PowerLineRoutingMode)
 }
 
 #[must_use]
+#[cfg(test)]
 pub fn regenerate_power_line_segments(
     control_points: &[Vec3],
     cursor_world: Option<Vec3>,

@@ -16,6 +16,7 @@ use super::CorridorNetwork;
 
 pub(crate) struct PlacedSiteAccess {
     pub entrances: Option<SiteEntrances>,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub reserved_tiles: Vec<IVec2>,
     pub claims: Vec<(IVec2, AccessClaim)>,
 }
@@ -433,6 +434,7 @@ pub fn oriented_footprint(width: u32, depth: u32, turns: u8) -> Option<(u32, u32
 
 /// Tiles the occupancy probe reads. Odd quarter-turns use the swapped footprint. Empty sides list nothing.
 #[must_use]
+#[cfg(test)]
 pub fn oriented_rect_tiles(
     origin_x: i32,
     origin_z: i32,

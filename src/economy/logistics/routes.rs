@@ -81,6 +81,7 @@ impl Ord for EdgeDijkstraState {
 /// successors and predecessors, so a truck driving against an edge's stored direction could not
 /// turn onto a sibling edge at a junction — return trips found no road and went cross-country.)
 /// The path starts at `from` and ends arriving at `to`, so [`chain_edge_nodes`] always chains it.
+#[cfg(test)]
 pub(super) fn dijkstra_path_between_nodes(
     ends: &HashMap<TransportEdgeId, (String, String)>,
     from: &str,
