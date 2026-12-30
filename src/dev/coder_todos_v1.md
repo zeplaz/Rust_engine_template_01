@@ -188,6 +188,7 @@ Earlier [access work](plan_artist_parity_v2.md#multi-sided-access-and-truck-serv
 - [Wave 148](#wave-148) - Fire water, engines and stations: FIRE-WATER, FIRE-ENGINE
 - [Wave 149](#wave-149) - Sending fire engines: FIRE-ORDER
 - [Wave 150](#wave-150) - Vehicle wrecks on roads: TRUCK-WRECK
+- [Wave 151](#wave-151) - Work yards sized, dressed and managed: WORKS-YARD
 
 ## Wave 1
 
@@ -831,7 +832,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ### [TY-5] Works pads
 - **Track:** C | **Wave:** 7 | **Status:** [PARTIAL] | **Depends On:** None
 - **Subsystem Scope:** `src/render/pixel_world/yards.rs` | **Edit Scope:** `Read only`
-- **Contract / Entry Points:** `src/render/pixel_world/yards.rs` → `fn pad_tris(pad: &SiteStagingArea, flat: &mut FlatTris)`
+- **Contract / Entry Points:** `src/render/pixel_world/yards.rs` → `pub(crate) fn yard_tris(`
 - **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** Compare works pad with TY-1. Capture gravel edge without bay markings. Keep pad geometry separate from parking capacity.
 - **Evidence 2026-12-23:** Left: a person must judge a still of a gravel works pad.
@@ -4355,5 +4356,24 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- logistics::orders debris_block ground_jobs
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
+```
+
+## Wave 151
+
+### [WORKS-YARD] Work yards fit their job and the player runs them
+- **Track:** A | **Wave:** 151 | **Status:** [PARTIAL] | **Depends On:** TY-5
+- **Subsystem Scope:** `src/construction/works_yard.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/construction/works_yard.rs`, `src/gui/hud/works_yard_controls.rs`, `src/render/pixel_world/yard_look.rs`, `src/economy/logistics/orders/yard_surface.rs` → `pub fn preview_works_yard_system(`
+- **Request (operator, 2026-12-30):** The 80 x 48 m gravel square beside every new road was too big and said nothing. Yards need the right size, markings, material and the road crew's vehicles, in every game. Players set a yard before or after building and add vehicles to it.
+- **Built:** Rules and controls as in [Work yards](plan_truck_yards_v1.md#work-yards).
+- **Evidence 2026-12-30:** On `--scene roads` the lines got small, medium and large yards beside their roads, and bins filled as trucks unloaded. The refinery scene got a medium one. Size, place, resize, move and loaders are covered by unit tests only.
+- **Remaining:** Use the road sheet row and the yard card by hand in play. Trucks on their way to a moved yard should turn to the new ground.
+- **Hard Constraints (Bevy 0.20):** Construction owns the yard's ground, the order simulation owns unloading time and machines, the interface only asks. The preview changes nothing in the game.
+- **Design trade-off:** Agency: auto works without a click, and size, place and loaders are there for a player who wants a road sooner. Room: a small yard leaves frontage free, a large one buys speed with land. Readability: full and empty bins show what has come and what is awaited.
+- **Acceptance & Verification Gate:** A short road gets a small yard and a long one a large yard, for the player and for the AI. Resize, move and add a loader, and unloading time changes as the card says. A saved game keeps the yard's ground. Play check: a new player looks at a yard for five seconds and says what is being built with it and which material is missing.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- works_yard corridor_works yard_surface yard_look
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
 ```

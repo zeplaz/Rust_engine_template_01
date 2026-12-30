@@ -16,7 +16,7 @@ off-road ramp.
 | **TY-2** | **Lot paint tool**: `BuildTool::Lot` (build picker Roads → Yards, road sheet list). Drag a box (`construction/lots.rs`: `lot_paint_input_system`, `check_lot_ghost_system`); ghost in the yard layer (bays + lit kerb when it fits, red slab when not); rules: ≤ 12 tiles a side, not on water / road + verge / footprint / pad / yard; release → `LotPlanQueue` → `site_staging::lay_lot_plans_system` | **IN CODE** — no materials bill yet (lots are free); eye check open |
 | **TY-3** | **Extend a yard**: a plan that squares off a yard (same span, touching edge; `grown_box`) grows it — pad tiles and `DepotYard` re-laid over the union, levelled again; any other free plan is a standalone `TruckLot` with its own Gravel driveway | **IN CODE** |
 | **TY-4** | **Lots in logistics**: a depot parks trucks in its bays plus those of `TruckLot`s touching its yard (`site_bays`; truck view + yard card). Over capacity: idle trucks wait in the depot shed, hidden (`InDepotShed`; operator call 12-11, replaces the drawn shoulder queue). AI depots over capacity for 120 sim steps ask for one more row / column, a side per try (`ai_extend_full_yards_system`) | **IN CODE** |
-| **TY-5** | Works sites' laydown pads drawn as gravel pads with an edge (`yards::pad_tris`); no bays (they are not lots) | **IN CODE** |
+| **TY-5** | Works sites' laydown pads drawn as gravel lots with bays (`yards::yard_tris`), material bins and a crew hut (`yard_look`); see [Work yards](#work-yards) | **IN CODE** |
 
 ## Rules
 
@@ -63,6 +63,23 @@ Planned 2026-12-24 from the code; not built. Numbers wait for the user's answer.
 - **Play check:** damage two trucks at a paved depot and place a workshop; the bays drop and an engine is
   repaired in half the time.
 - **Not in this version:** blast damage to the workshop.
+
+## Work yards
+
+Asked for by the operator on 2026-12-30: a yard is as big as its use needs, shows what it is for, and the player can set it before and after building. The rules hold for every side and every map.
+
+| Yard | Size | What stands in it |
+|------|------|-------------------|
+| Road and railway works | By the material the line needs: 2x2 tiles up to 250 units, 3x2 up to 1,000, 4x3 beyond | Bays, a bin per cargo (empty while awaited), crew hut, roller, grader, sign without words, barriers |
+| Building site | 2 tiles deep for a building of up to 12 tiles, deeper for large ones | Bays, a bin per cargo there, crew hut, barriers |
+| Depot | Unchanged | Bays, stock piles |
+| Truck lot | Drawn by the player | Bays, tyres, fuel point |
+
+- **Before building:** the road sheet has Yard size (auto, small, medium, large) and Place yard (within 12 tiles of the line). The map shows the yard while the line is drawn.
+- **After building:** the yard's card makes it smaller or larger, moves it while no truck stands in it, and sends, buys or calls back front end loaders.
+- **Why it matters:** trucks beyond the bays share the unloading time. Up to three loaders each take a share of the work (2, 3 or 4 times as fast).
+- **Drawn only:** the hut, the roller and the grader are not vehicles of the game.
+- **Limits:** a truck already on its way when the yard moves ends its trip at the old ground first. A shared yard serves lines within 48 tiles, unless the player chose a size or a place.
 
 ## Still open
 
