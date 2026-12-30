@@ -184,6 +184,9 @@ Earlier [access work](plan_artist_parity_v2.md#multi-sided-access-and-truck-serv
 - [Wave 144](#wave-144) - LNG fire, gas processing and ports: LNG-FIRE, LNG-PROCESS, PORT-BASE
 - [Wave 145](#wave-145) - Ships and gas heating: SHIP-FREIGHT, LNG-HEAT
 - [Wave 146](#wave-146) - LNG by sea and fuel for vehicles: LNG-PORT, VEH-FUEL
+- [Wave 147](#wave-147) - Fire department contract: FIRE-DEPT
+- [Wave 148](#wave-148) - Fire water, engines and stations: FIRE-WATER, FIRE-ENGINE
+- [Wave 149](#wave-149) - Sending fire engines: FIRE-ORDER
 
 ## Wave 1
 
@@ -3992,9 +3995,9 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Subsystem Scope:** `src/construction/studio_equipment_fire.rs` | **Edit Scope:** `src/construction/studio_equipment_fire.rs`
 - **Contract / Entry Points:** `src/construction/studio_equipment_fire.rs`, `src/render/pixel_world/studio_facade.rs`, `src/systems/fire/contents_spill.rs` → `pub fn warm_equipment_system(`. [Contents contract](plan_damage_contents_v1.md#adopted-ownership-contract).
 - **Decision (2026-12-29, user):** Nothing vanishes because its ground tile burns. Fire damages each unit by its condition, its contents and how much of it burns. Temperature plays a part, and each substance catches at its own point.
-- **Built:** `src/construction/studio_equipment_fire.rs`. `warm_equipment_system` is the sole writer of `EquipmentHeatBook`: flames cover a share of the unit, a full tank warms about twice as slowly as an empty one, flames close by count for up to 0.8 of standing in them, and it cools without fire. Above 450 °C (350 for gasoline) the shell loses health through the equipment request queue, faster when worn. A shell that fails tears open and spills as after a hit. Spilled liquid waits until it reaches its flash point (`SpillLaw::flash_point_c`). `Facade::piece_stands` draws units from their own health. The refinery card names the hottest unit before it fails.
+- **Built:** `src/construction/studio_equipment_fire.rs`. `warm_equipment_system` is the sole writer of `EquipmentHeatBook`: flames cover a share of the unit, a full tank warms about twice as slowly as an empty one, flames close by count for up to 0.8 of standing in them, and it cools without fire. Above 450 °C (350 for gasoline) the shell loses health through the equipment request queue, faster when worn. A shell that fails tears open and spills as after a hit. Spilled liquid waits until it reaches its flash point (`SpillLaw::flash_point_c`). `Facade::piece_stands` draws units from their own health. The refinery card names the hottest unit before it fails and says how much spilled fuel is left and when it burns out. The fire overlay saves temperatures by site and unit. A hit throws liquid to its far side, by its force and the wind; a tank that splits from heat pours through its tear. The fuel on the ground follows the spill, and a cold site shows no flames.
 - **Evidence (2026-12-30):** Gasoline tank struck on the tank farm. The loading rack beside it fell to 18 % after 90 s, the jet fuel tank tore open after about two minutes and burned in its own pool, and the other tanks stayed whole. Crude caught 5 s after the hit, gasoline at once. Focused tests: 1457 passed, 2 older failures (vehicle_atlas spg_01, second refit).
-- **Remaining:** The save-the-next-tank play check, and close against wide tank spacing. Temperatures are not saved. Isolating or cooling a hot tank does not slow it yet.
+- **Remaining:** The save-the-next-tank play check, and close against wide tank spacing. Players cannot cool a hot tank yet: [FIRE-DEPT](#wave-147).
 - **Hard Constraints (Bevy 0.20):** One equipment health writer. A chain of tank fires must stay slow enough to see and stop. No unit may be drawn gone while it still holds stock.
 - **Design trade-off:** Tank spacing starts to matter and one hit can grow into a plant fire. The player needs time and a means to cut it off.
 - **Acceptance & Verification Gate:** Burn a tank farm with close and with wide spacing. Every unit is drawn as its record says, and stock lost equals stock spilled. Play check: see which tank will fail next and save it.
@@ -4256,4 +4259,73 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- logistics::orders resource_flow
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
+```
+
+## Wave 147
+
+### [FIRE-DEPT] A fire department the player can send out
+- **Track:** A | **Wave:** 147 | **Status:** [PLANNING] | **Depends On:** HAZ-TILE
+- **Subsystem Scope:** `src/economy/logistics/orders/machines.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/economy/logistics/orders/machines.rs`, `src/economy/logistics/orders/model.rs`, `src/construction/ground_jobs.rs` → `pub fn load_machine_specs_system(`
+- **Request (operator, 2026-12-30):** Players need a way to cool tanks: send a fire department that sprays water. Plan it as cards.
+- **Present gap:** Only rain puts out a spill fire. A hot tank can be isolated but not cooled, so the player sees the next tank fail and can only watch.
+- **Decision needed:** Recommend a fire engine as a new machine kind that stands in a yard or fire station and drives there with the existing `SendMachine` order. It arrives by road, so a cut road delays it. Alternative: a separate emergency service with its own dispatcher, which copies route, yard and purchase code. Sources: `src/economy/logistics/orders/machines.rs`, `src/construction/ground_jobs.rs`.
+- **Parts:** FIRE-WATER (what water does), FIRE-ENGINE (vehicle, station, water supply), FIRE-ORDER (how the player sends and aims it).
+- **Hard Constraints (Bevy 0.20):** The order simulation owns the engine, fire owns spills, `warm_equipment_system` owns temperatures. Water reaches them as a published list of sprayed areas. No fire goes out because an order was given: the engine has to be there with water in it.
+- **Design trade-off:** Agency: with few engines the player chooses between putting out the fire and saving the next tank. Room: stations need a road, a plot and a short way to the plants, and wide tank spacing buys time. Readability: hose reach, water left and each tank's temperature are visible while choosing.
+- **Acceptance & Verification Gate:** The three parts are closed. Play check: strike one tank on the tank farm, send an engine, and keep the jet fuel tank whole that fails after two minutes without help.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- logistics::orders studio_equipment_fire contents_spill
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel --ticks 1000 --min-secs 20
+```
+
+## Wave 148
+
+### [FIRE-WATER] Water cools equipment and holds back fire
+- **Track:** A | **Wave:** 148 | **Status:** [PLANNING] | **Depends On:** FIRE-DEPT
+- **Subsystem Scope:** `src/construction/studio_equipment_fire.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/construction/studio_equipment_fire.rs`, `src/systems/fire/contents_spill.rs`, `src/systems/fire/chunk_fire_overlay.rs` → `pub fn warm_equipment_system(`
+- **Present gap:** Fire reads rain only: `suppressed` on a spill, and wet weather on the ground. Equipment cools by itself over about a minute and nothing speeds it up.
+- **Decision needed:** Recommend one published list of sprayed areas (place, reach, litres per second) that the three owners read. Water on a tank takes heat out of the shell faster than nearby flames put it in. On burning grass and buildings it puts the fire out. On a pool of fuel it only slows the fire, because fuel floats; foam covers the pool and puts it out. Alternative: water puts out everything, which is simpler but makes cooling the neighbours pointless. Sources: `src/construction/studio_equipment_fire.rs`, `src/systems/fire/contents_spill.rs`.
+- **Hard Constraints (Bevy 0.20):** Keep each sole writer. Water used equals water taken from the engine. Fuel left over after foam stays on the ground and can be lit again by heat. Runoff stays out of the first slice.
+- **Design trade-off:** Cooling and putting out are different jobs, so one engine has to choose. Foam is scarce and strong, water is plentiful and defensive.
+- **Acceptance & Verification Gate:** A tank beside a pool fire stays under its weak temperature while sprayed and fails without it. Foam ends a gasoline pool with the same fuel balance before and after. Play check: tell from the card whether the water is winning.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- studio_equipment_fire contents_spill chunk_fire
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel --ticks 1000 --min-secs 20
+```
+
+### [FIRE-ENGINE] Fire engine, fire station and water supply
+- **Track:** A | **Wave:** 148 | **Status:** [PLANNING] | **Depends On:** FIRE-DEPT
+- **Subsystem Scope:** `src/economy/logistics/orders/machines.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/economy/logistics/orders/machines.rs`, `src/economy/logistics/orders/model.rs`, `assets/configs/vehicles/grammar/tanker_01.ron` → `pub fn load_machine_specs_system(`
+- **Present gap:** No fire engine, station or hydrant exists. The tanker truck is the closest model.
+- **Decision needed:** Recommend an engine with its own water tank (about 8000 litres) and a small foam tank. It refills at a fire station, a water plant or a hydrant in a plant, and from open water at a slower rate. The station is a small civic plot with two to four bays and a hose tower. Alternative: engines that never run dry, which removes the reason to place hydrants. Sources: `src/economy/logistics/orders/machines.rs`, `assets/configs/vehicles/grammar/tanker_01.ron`.
+- **Art:** Engine from the vehicle file format: cab, water body, roof monitor that turns to its target, lamps. Station and hydrant as Studio kit pieces in the existing scale. Every picture comes from the art tools.
+- **Hard Constraints (Bevy 0.20):** Use the machine yard, purchase and road trip that exist. Saved engines keep place, water and order. An engine in the flames is damaged like any truck.
+- **Design trade-off:** A station near the plants answers fast but takes valuable frontage and can be hit in the same strike. Hydrants inside a plant take open ground between tanks.
+- **Acceptance & Verification Gate:** Buy an engine, send it, empty it, refill it and call it back, across a save. Cut the road and show the reason it waits. Play check: guess the arrival time from the map before sending.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- logistics::orders vehicle_grammar
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
+```
+
+## Wave 149
+
+### [FIRE-ORDER] Send and aim fire engines
+- **Track:** A | **Wave:** 149 | **Status:** [PLANNING] | **Depends On:** FIRE-WATER, FIRE-ENGINE
+- **Subsystem Scope:** `src/gui/hud/refinery_ops_card.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/gui/hud/refinery_ops_card.rs`, `src/gui/hud/yard_card_section.rs` → `pub fn hazard_line_for_site(`
+- **Present gap:** The refinery card names the hottest unit and says when the spill burns out, but offers nothing to do about it.
+- **Decision needed:** Recommend a Send fire engine button in the hazard section and on the map menu of any fire. It shows engines free, arrival time and water. The player then picks a target: a tank to cool or a fire to put out. Left alone, the crew cools the unit nearest failure. Alternative: crews always choose, which is easier but takes the decision away. Sources: `src/gui/hud/refinery_ops_card.rs`, `src/gui/hud/yard_card_section.rs`.
+- **Hard Constraints (Bevy 0.20):** The button sends an existing order and never writes fire state. Keyboard access, a disabled state with its reason, and no map click through the card. An alert takes the player to the fire.
+- **Design trade-off:** Crews that act by themselves keep a busy player safe, and a chosen target beats them. The card stays in one short section so the fire remains visible.
+- **Acceptance & Verification Gate:** Send, retarget and call back from the card and from the map. No engine, no road and no water each give their own reason. Play check: a new player finds the button within ten seconds of the first hot tank warning.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- refinery_ops_card yard_card_section
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel --ticks 1000 --min-secs 20
 ```
