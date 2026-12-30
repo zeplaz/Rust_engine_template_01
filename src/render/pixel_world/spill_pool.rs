@@ -15,8 +15,13 @@ use crate::systems::fire::ember_physics::hash01;
 use crate::systems::sim_control::SimStepClock;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
-const EDGE_POINTS: u32 = 28;
-const RINGS: u32 = 5;
+/// Side of one cell of the pool's surface (m).
+const CELL_M: f32 = 1.6;
+/// How far apart two bodies of liquid already flow together (m).
+const JOIN_M: f32 = 3.0;
+/// The rim thins out over this width (m).
+const RIM_M: f32 = 2.2;
+const DROP_POINTS: u32 = 14;
 const LIFT: f32 = 0.012;
 const REDRAWS_PER_SEC: f32 = 15.0;
 
@@ -34,42 +39,119 @@ fn liquid_tint(fuel: SpillFuel) -> [f32; 4] {
     }
 }
 
-/// Uneven outline, fixed per patch.
-fn edge(seed: u32, k: u32) -> f32 {
-    let a = k as f32 / EDGE_POINTS as f32 * std::f32::consts::TAU;
-    let wave = |n: f32, s: u32| (a * n + hash01(seed, s) * std::f32::consts::TAU).sin();
+/// Fire foam covers the liquid with an off-white blanket.
+fn under_foam(tint: [f32; 4], foam: f32) -> [f32; 4] {
+    const FOAM: [f32; 4] = [0.78, 0.77, 0.70, 0.92];
+    std::array::from_fn(|i| tint[i] + (FOAM[i] - tint[i]) * foam.clamp(0.0, 1.0))
+}
+
+/// Uneven outline by direction, fixed per patch.
+fn edge(seed: u32, turn: f32) -> f32 {
+    let wave = |n: f32, s: u32| (turn * n + hash01(seed, s) * std::f32::consts::TAU).sin();
     1.0 + 0.10 * wave(3.0, 1) + 0.07 * wave(5.0, 2) + 0.04 * wave(9.0, 3)
+}
+
+/// Distance (m) of `p` to the rim of all the liquid, negative inside. Patches flow into one another.
+fn rim_distance(patches: &[(Vec2, f32, u32)], p: Vec2) -> f32 {
+    patches.iter().fold(f32::MAX, |near, &(centre, radius, seed)| {
+        let off = p - centre;
+        let d = off.length() - radius * edge(seed, off.to_angle());
+        if near == f32::MAX {
+            return d;
+        }
+        let blend = (0.5 + 0.5 * (near - d) / JOIN_M).clamp(0.0, 1.0);
+        near + (d - near) * blend - JOIN_M * blend * (1.0 - blend)
+    })
+}
+
+/// The pool, its stream and lobes as one body with a soft rim.
+fn pool_mesh(patches: &[(Vec2, f32, u32)], origin: Vec2, tint: [f32; 4], field: &PixelWorldTerrainField, buf: &mut MeshBuf) {
+    let reach = |r: f32| Vec2::splat(r * 1.25 + RIM_M + JOIN_M);
+    let Some((lo, hi)) = patches
+        .iter()
+        .map(|&(c, r, _)| (c - reach(r), c + reach(r)))
+        .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    else {
+        return;
+    };
+    let size = ((hi - lo) / CELL_M).ceil().as_uvec2() + UVec2::ONE;
+    let [r, g, b, cover] = tint;
+    let mut row_of = vec![None; (size.x * size.y) as usize];
+    for (i, slot) in row_of.iter_mut().enumerate() {
+        let p = lo + UVec2::new(i as u32 % size.x, i as u32 / size.x).as_vec2() * CELL_M;
+        let inside = ((RIM_M * 0.5 - rim_distance(patches, p)) / RIM_M).clamp(0.0, 1.0);
+        let at = origin + p / TILE_METRES_GAMEPLAY;
+        *slot = field.surface_at(at).map(|h| (tile_to_world3(at, h + LIFT), cover * inside * inside * (3.0 - 2.0 * inside)));
+    }
+    let mut index = vec![u32::MAX; row_of.len()];
+    for y in 0..size.y - 1 {
+        for x in 0..size.x - 1 {
+            let k = y * size.x + x;
+            let corners = [k, k + 1, k + size.x + 1, k + size.x].map(|k| k as usize);
+            let [Some(a), Some(b1), Some(c), Some(d)] = corners.map(|k| row_of[k]) else { continue };
+            if a.1 + b1.1 + c.1 + d.1 <= 0.0 {
+                continue;
+            }
+            let [a, b1, c, d] = corners.map(|k| {
+                if index[k] == u32::MAX {
+                    let (at, alpha) = row_of[k].expect("checked");
+                    index[k] = buf.positions.len() as u32;
+                    buf.positions.push(at.to_array());
+                    buf.normals.push([0.0, 1.0, 0.0]);
+                    buf.uvs.push([0.5, 0.5]);
+                    buf.colors.push([r, g, b, alpha]);
+                }
+                index[k]
+            });
+            buf.indices.extend([a, b1, c, a, c, d]);
+        }
+    }
+}
+
+/// One drop thrown clear of the pool, thin at its rim.
+fn drop_mesh((centre, radius, seed): (Vec2, f32, u32), origin: Vec2, tint: [f32; 4], field: &PixelWorldTerrainField, buf: &mut MeshBuf) {
+    let at = |p: Vec2| {
+        let p = origin + p / TILE_METRES_GAMEPLAY;
+        field.surface_at(p).map(|h| tile_to_world3(p, h + LIFT))
+    };
+    let rim = |k: u32, share: f32| {
+        let turn = k as f32 / DROP_POINTS as f32 * std::f32::consts::TAU;
+        at(centre + Vec2::from_angle(turn) * radius * share * edge(seed, turn))
+    };
+    let points: Option<Vec<Vec3>> = std::iter::once(at(centre))
+        .chain((0..DROP_POINTS).map(|k| rim(k, 0.55)))
+        .chain((0..DROP_POINTS).map(|k| rim(k, 1.15)))
+        .collect();
+    let Some(points) = points else { return };
+    let base = buf.positions.len() as u32;
+    let [r, g, b, cover] = tint;
+    for (i, p) in points.iter().enumerate() {
+        buf.positions.push(p.to_array());
+        buf.normals.push([0.0, 1.0, 0.0]);
+        buf.uvs.push([0.5, 0.5]);
+        buf.colors.push([r, g, b, if i as u32 <= DROP_POINTS { cover } else { 0.0 }]);
+    }
+    for k in 0..DROP_POINTS {
+        let next = (k + 1) % DROP_POINTS;
+        let (inner, inner_next) = (base + 1 + k, base + 1 + next);
+        let (outer, outer_next) = (inner + DROP_POINTS, inner_next + DROP_POINTS);
+        buf.indices.extend([base, inner, inner_next, inner, outer, outer_next, inner, outer_next, inner_next]);
+    }
 }
 
 pub(crate) fn build_spill_mesh(spills: &[ContentsSpill], field: &PixelWorldTerrainField) -> MeshBuf {
     let mut buf = MeshBuf::default();
     for spill in spills {
         let origin = spill.tile.as_vec2() + Vec2::splat(0.5);
-        let [r, g, b, cover] = liquid_tint(spill.fuel);
+        let tint = under_foam(liquid_tint(spill.fuel), spill.foam);
+        let (mut pool, mut drops) = (Vec::new(), Vec::new());
         for (i, patch) in spill.patches().iter().enumerate() {
             let seed = spill.seed() ^ (i as u32 + 1).wrapping_mul(2_654_435_761);
-            let centre = origin + patch.offset_m / TILE_METRES_GAMEPLAY;
-            let half = patch.radius_m / TILE_METRES_GAMEPLAY;
-            // A hair of height per patch: overlapping patches must not flicker.
-            let lift = LIFT + i as f32 * 0.0008;
-            let at = |k: u32, ring: u32| {
-                let k = k % EDGE_POINTS;
-                let turn = k as f32 / EDGE_POINTS as f32 * std::f32::consts::TAU;
-                let out = ring as f32 / RINGS as f32;
-                let p = centre + Vec2::from_angle(turn) * half * out * (1.0 + (edge(seed, k) - 1.0) * out);
-                field.surface_at(p).map(|h| tile_to_world3(p, h + lift))
-            };
-            for ring in 0..RINGS {
-                // The rim is thinner than the middle.
-                let alpha = cover * if ring + 1 == RINGS { 0.75 } else { 1.0 };
-                for k in 0..EDGE_POINTS {
-                    let corners = (at(k, ring), at(k, ring + 1), at(k + 1, ring + 1), at(k + 1, ring));
-                    let (Some(a), Some(b1), Some(c), Some(d)) = corners else {
-                        continue;
-                    };
-                    buf.quad([a, b1, c, d], Vec3::Y, [Vec2::splat(0.5); 4], [r, g, b, alpha]);
-                }
-            }
+            if patch.splash { &mut drops } else { &mut pool }.push((patch.offset_m, patch.radius_m, seed));
+        }
+        pool_mesh(&pool, origin, tint, field, &mut buf);
+        for drop in drops {
+            drop_mesh(drop, origin, tint, field, &mut buf);
         }
     }
     buf
@@ -158,5 +240,16 @@ mod tests {
         assert!(!buf.is_empty());
         assert!(buf.positions.iter().all(|p| p[1] > 1.0 && p[1] < 1.05), "lies on the surface");
         assert!(build_spill_mesh(&[], &field).is_empty());
+        let thin = buf.colors.iter().filter(|c| c[3] < 0.05).count();
+        assert!(thin > 8, "the rim fades out");
+    }
+
+    #[test]
+    fn two_patches_close_together_are_one_pool() {
+        let two = [(Vec2::ZERO, 5.0, 1), (Vec2::new(11.5, 0.0), 5.0, 2)];
+        let between = Vec2::new(5.75, 0.0);
+        let alone = two.iter().map(|one| rim_distance(&[*one], between)).fold(f32::MAX, f32::min);
+        assert!(rim_distance(&two, between) < alone);
+        assert!(rim_distance(&two, Vec2::new(40.0, 0.0)) > 0.0);
     }
 }

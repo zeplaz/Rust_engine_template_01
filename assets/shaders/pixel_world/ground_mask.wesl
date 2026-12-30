@@ -51,15 +51,19 @@ fn fire_heat(tile: vec2<i32>) -> f32 {
     return textureSampleLevel(scorch_tex, scorch_samp, uv, 0.0).r;
 }
 
-/// Fire heat between tile centres, so burning ground has no square edges.
+/// Fire heat at `p`, blended over the nine tiles around it, so no tile corner shows.
 fn fire_heat_at(p: vec2<f32>) -> f32 {
-    let q = p - vec2<f32>(0.5);
-    let base = floor(q);
-    let f = smoothstep(vec2<f32>(0.0), vec2<f32>(1.0), q - base);
+    let base = floor(p);
+    let f = p - base;
+    let near = array<vec2<f32>, 3>(0.5 * (1.0 - f) * (1.0 - f), 0.75 - (f - 0.5) * (f - 0.5), 0.5 * f * f);
     let t = vec2<i32>(base);
-    let low = mix(fire_heat(t), fire_heat(t + vec2<i32>(1, 0)), f.x);
-    let high = mix(fire_heat(t + vec2<i32>(0, 1)), fire_heat(t + vec2<i32>(1, 1)), f.x);
-    return mix(low, high, f.y);
+    var heat = 0.0;
+    for (var y = 0; y < 3; y++) {
+        for (var x = 0; x < 3; x++) {
+            heat += near[x].x * near[y].y * fire_heat(t + vec2<i32>(x - 1, y - 1));
+        }
+    }
+    return heat;
 }
 
 fn mask_state(tile: vec2<i32>) -> f32 {
@@ -160,8 +164,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.base_color = vec4<f32>(mix(c, SCORCH, w), pbr_input.material.base_color.a);
     }
     // Burning ground: darken toward char and glow with the fire's heat.
-    let heat = fire_heat_at(at);
+    var heat = fire_heat_at(at);
     if (heat > 0.01) {
+        // The edge of the hot ground wanders and frays instead of following the tiles.
+        let sway = vec2<f32>(rough(at * 1.3), rough(at * 1.3 + vec2<f32>(19.0, 47.0))) - vec2<f32>(0.5);
+        heat = fire_heat_at(at + 0.9 * sway) * (0.55 + 0.9 * rough(at * 2.1 + vec2<f32>(7.0, 3.0)));
+        heat = clamp(heat, 0.0, 1.0) * smoothstep(0.03, 0.3, heat);
         let c = pbr_input.material.base_color.rgb;
         pbr_input.material.base_color = vec4<f32>(mix(c, SCORCH, 0.6 * heat), pbr_input.material.base_color.a);
     }

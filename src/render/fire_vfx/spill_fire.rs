@@ -6,7 +6,7 @@
 
 use bevy::prelude::*;
 
-use super::blast_burst::{fuel_fireball_rows, split_jet_rows};
+use super::blast_burst::{fuel_fireball_rows, rupture_rows, split_jet_rows};
 use super::pack::encode_smoke_tint;
 use super::particle_anim::{pack, project, FireAnim};
 use crate::render::particle_domains::{EXHAUST_SOOT_TINT, FLARE_FLAME_CLASS};
@@ -109,6 +109,7 @@ pub fn append_spill_fire_particles(
         let spill = spill.drawn_ahead(part_secs);
         spill_fire_rows(&spill, &anim, &mut rows);
         fuel_fireball_rows(&spill, &anim, &mut rows);
+        rupture_rows(&spill, &anim, &mut rows);
         split_jet_rows(&spill, &anim, &mut rows);
         if rows.len() >= SPILL_ROWS_MAX {
             break;

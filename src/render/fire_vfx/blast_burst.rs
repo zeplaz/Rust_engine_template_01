@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use super::pack::{encode_smoke_tint, GpuParticleInstance, ParticleClass};
 use super::particle_anim::{pack, project, FireAnim};
 use crate::economy::resource_flow::{Escape, EscapeCause};
-use crate::render::particle_domains::{EXHAUST_SOOT_TINT, FIREBALL_TINT, FLARE_FLAME_CLASS};
+use crate::render::particle_domains::{EXHAUST_SOOT_TINT, EXHAUST_STEAM_TINT, FIREBALL_TINT, FLARE_FLAME_CLASS};
 use crate::systems::fire::contents_spill::{ContentsSpill, SpillFuel};
 use crate::systems::fire::ember_physics::{hash01, FIRE_TILE_METERS, GRAVITY_MPS2};
 
@@ -29,6 +29,8 @@ const JET_DROPS: u32 = 110;
 const JET_FLIGHT_S: f32 = 0.9;
 /// Height of the tear over the ground (m).
 const JET_HEIGHT_M: f32 = 3.5;
+/// Seconds until the vapour of a rupture is gone.
+const RUPTURE_S: f32 = 3.5;
 
 /// Fast at first, then settling at 1.
 fn ease_out(t: f32, rate: f32) -> f32 {
@@ -163,8 +165,8 @@ pub fn blast_burst_rows(centre: Vec2, radius_m: f32, t: f32, seed: u32, anim: &F
 fn fireball_radius_m(spill: &ContentsSpill) -> f32 {
     let mist = match spill.escape.cause {
         EscapeCause::Struck => 0.7 + 0.6 * spill.escape.force,
-        // Poured liquid makes little mist to go up at once.
-        EscapeCause::Split => 0.35,
+        // What boils in a full shell flashes to vapour when it lets go; a nearly empty one only pours.
+        EscapeCause::Split => 0.4 + 0.45 * spill.escape.force,
     };
     (spill.pool_radius_m() * (0.22 + 0.42 * spill.fuel.law().flash) * mist).clamp(2.0, 26.0)
 }
@@ -211,6 +213,41 @@ pub fn fuel_fireball_rows(spill: &ContentsSpill, anim: &FireAnim, out: &mut Vec<
         if soot > 0.01 {
             out.push(smoke(at, EXHAUST_SOOT_TINT, soot, r * (0.34 + 0.035 * t)));
         }
+    }
+}
+
+/// The shell letting go: a crack of white vapour out of the tear, plates and sparks after it.
+pub fn rupture_rows(spill: &ContentsSpill, anim: &FireAnim, out: &mut Vec<GpuParticleInstance>) {
+    let (t, seed) = (spill.age_secs, spill.seed());
+    let Escape { cause, toward, force } = spill.escape;
+    if cause != EscapeCause::Split || anim.still || !(0.0..RUPTURE_S).contains(&t) {
+        return;
+    }
+    let origin = spill.tile.as_vec2() + Vec2::splat(0.5) + spill.place_m / FIRE_TILE_METERS;
+    let size = 3.0 + 5.0 * force;
+    if t < 0.3 {
+        out.push(flame(project(origin, toward * 1.5, JET_HEIGHT_M), 1.0, 1.0 - t / 0.3, size * (0.8 + 2.0 * t)));
+    }
+    // Vapour bursts out of the tear in a cone, then hangs and thins.
+    for k in 0..46 {
+        let wide = (hash01(seed, 1_500 + k) - 0.5) * 1.5;
+        let reach = size * (0.5 + 2.6 * hash01(seed, 1_550 + k)) * ease_out(t, 3.5);
+        let z = JET_HEIGHT_M + reach * (0.15 + 0.7 * hash01(seed, 1_600 + k)) + 1.5 * t;
+        let side = Vec2::from_angle(wide).rotate(toward) * reach + anim.wind_mps * t * 0.5;
+        let alpha = 0.85 * ease_out(t, 25.0) * fade(t, 0.3, RUPTURE_S * (0.5 + 0.5 * hash01(seed, 1_650 + k)));
+        out.push(smoke(project(origin, side, z), EXHAUST_STEAM_TINT, alpha, size * (0.16 + 0.26 * ease_out(t, 1.6))));
+    }
+    // Torn plate and glowing scale.
+    for k in 0..26 {
+        let speed = (6.0 + 16.0 * hash01(seed, 1_700 + k)) * (0.6 + 0.6 * force);
+        let climb = speed * (0.35 + 0.5 * hash01(seed, 1_750 + k));
+        let lands = 2.0 * climb / GRAVITY_MPS2;
+        if t >= lands {
+            continue;
+        }
+        let way = Vec2::from_angle((hash01(seed, 1_800 + k) - 0.5) * 2.6).rotate(toward);
+        let at = project(origin, way * speed * t, JET_HEIGHT_M + climb * t - 0.5 * GRAVITY_MPS2 * t * t);
+        out.push(pack(at, 0.75 - 0.5 * t / lands, 0.9, 0.0, 0.016));
     }
 }
 
@@ -338,7 +375,7 @@ mod tests {
             (jet.len(), fireball_radius_m(&s))
         };
         let (struck, split) = (rows(EscapeCause::Struck, 1.0), rows(EscapeCause::Split, 1.0));
-        assert!(struck.0 == 0 && split.0 > 0 && struck.1 > 2.0 * split.1);
+        assert!(struck.0 == 0 && split.0 > 0 && struck.1 > 1.4 * split.1);
         assert_eq!(rows(EscapeCause::Split, 60.0).0, 0, "the tank has run empty");
     }
 }

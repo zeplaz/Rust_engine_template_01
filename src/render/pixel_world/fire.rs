@@ -23,6 +23,7 @@ use super::{tile_to_world3, PIXEL_WORLD_RENDER_LAYER};
 use crate::gui::WorldPresentationMode;
 use crate::render::fire_vfx::particle_anim::particle_ground_and_height_m;
 use crate::render::fire_vfx::{GpuParticleInstance, WorldFireParticleFrame};
+use crate::render::fire_vfx::flame_sheet::{flame_cell_uv, flame_sheet_image};
 use crate::render::weather_vfx::cloud_sheets::soft_puff_image;
 
 #[derive(Component)]
@@ -43,12 +44,13 @@ pub(crate) struct FireLayerState {
 impl FromWorld for FireLayerState {
     fn from_world(world: &mut World) -> Self {
         let puff = world.get_resource_mut::<Assets<Image>>().map(|mut images| images.add(soft_puff_image()));
-        let mut pass = |alpha_mode, unlit| FirePass {
+        let flames = world.get_resource_mut::<Assets<Image>>().map(|mut images| images.add(flame_sheet_image()));
+        let mut pass = |alpha_mode, unlit, sprite: Option<Handle<Image>>| FirePass {
             material: world.get_resource_mut::<Assets<StandardMaterial>>().map(|mut materials| {
                 materials.add(StandardMaterial {
                     base_color: Color::WHITE,
                     unlit,
-                    base_color_texture: puff.clone(),
+                    base_color_texture: sprite.clone(),
                     alpha_mode,
                     perceptual_roughness: 1.0,
                     reflectance: 0.0,
@@ -60,7 +62,7 @@ impl FromWorld for FireLayerState {
             }),
             ..default()
         };
-        Self { glow: pass(AlphaMode::Add, true), smoke: pass(AlphaMode::Blend, false) }
+        Self { glow: pass(AlphaMode::Add, true, flames), smoke: pass(AlphaMode::Blend, false, puff) }
     }
 }
 
@@ -73,6 +75,12 @@ fn is_smoke(row: &GpuParticleInstance) -> bool {
     row.ember_class_radius_smoke.y > 0.5
 }
 
+/// Licks of flame get a tongue; flashes (full heat) and glows stay round.
+#[inline]
+fn is_flame_tongue(row: &GpuParticleInstance) -> bool {
+    row.ember_class_radius_smoke.y == crate::render::particle_domains::FLARE_FLAME_CLASS && row.world_xyz_heat.w < 0.99
+}
+
 /// Billboard quads for the rows of one pass, standing on the voxel surface.
 pub(crate) fn build_fire_mesh(
     rows: &[GpuParticleInstance],
@@ -83,7 +91,7 @@ pub(crate) fn build_fire_mesh(
     let mut buf = MeshBuf::default();
     // Keep tiny embers readable at any zoom (view runs 1.5–64 px per tile).
     let min_half = (cam.eye.y - cam.focus_height).max(6.0) * 0.0025;
-    for row in rows.iter().filter(|r| is_smoke(r) == smoke) {
+    for (nth, row) in rows.iter().filter(|r| is_smoke(r) == smoke).enumerate() {
         let alpha = row.ember_class_radius_smoke.x.clamp(0.0, 1.0);
         if alpha <= 0.01 {
             continue;
@@ -128,7 +136,13 @@ pub(crate) fn build_fire_mesh(
         // Sparks stay crisp (the solid middle of the puff); smoke and flare flames get its soft edge.
         // Flames wider than a spark are soft too, or they stand there as plain squares.
         let soft = smoke || row.ember_class_radius_smoke.z > SPARK_HALF_MAX;
-        let uv = if soft { [Vec2::Y, Vec2::ONE, Vec2::X, Vec2::ZERO] } else { [Vec2::splat(0.5); 4] };
+        let uv = if smoke {
+            [Vec2::Y, Vec2::ONE, Vec2::X, Vec2::ZERO]
+        } else if soft {
+            flame_cell_uv(is_flame_tongue(row).then_some(nth as u32))
+        } else {
+            [(flame_cell_uv(None)[0] + flame_cell_uv(None)[2]) * 0.5; 4]
+        };
         buf.quad([p - r - u, p + r - u, p + r + u, p - r + u], to_eye.normalize_or_zero(), uv, tint);
     }
     buf
