@@ -1,6 +1,7 @@
 //! Engineering quality console — PLAN-ENGINEERING-QUALITY-FLOWS EQ-3…EQ-5.
 //! Reads [`EngineeringFrame`]; enqueues [`EngineeringCommandQueue`] only.
 
+use crate::gui::style::widgets::{button_node, UiButton, UiButtonLabel, UiButtonVariant};
 use bevy::prelude::*;
 use bevy::ui_widgets::Button;
 
@@ -118,17 +119,15 @@ fn spawn_engineering_console(commands: &mut Commands, look: &UiPalette) {
                 ));
                 bar.spawn((
                     Button,
+                    UiButton::new(UiButtonVariant::Normal),
                     EngineeringCloseButton,
                     DeprecatedInteraction::default(),
-                    Node {
-                        padding: UiRect::axes(Val::Px(8.0), Val::Px(2.0)),
-                        ..default()
-                    },
+                    button_node(),
                     BackgroundColor(look.bevy_button_idle()),
                 ))
                 .with_children(|b| {
                     b.spawn((
-                        Text::new("Close"),
+                        UiButtonLabel, Text::new("Close"),
                         TextFont::from_font_size(12.0),
                         TextColor(look.bevy_primary_text()),
                     ));
@@ -177,17 +176,15 @@ fn spawn_engineering_console(commands: &mut Commands, look: &UiPalette) {
                 ] {
                     row.spawn((
                         Button,
+                        UiButton::new(UiButtonVariant::Normal),
                         EngineeringDoctrineButton { doctrine },
                         DeprecatedInteraction::default(),
-                        Node {
-                            padding: UiRect::axes(Val::Px(8.0), Val::Px(2.0)),
-                            ..default()
-                        },
+                        button_node(),
                         BackgroundColor(look.bevy_button_idle()),
                     ))
                     .with_children(|b| {
                         b.spawn((
-                            Text::new(label),
+                            UiButtonLabel, Text::new(label),
                             TextFont::from_font_size(11.0),
                             TextColor(look.bevy_primary_text()),
                         ));
@@ -200,21 +197,19 @@ fn spawn_engineering_console(commands: &mut Commands, look: &UiPalette) {
                 ] {
                     row.spawn((
                         Button,
+                        UiButton::new(UiButtonVariant::Normal),
                         EngineeringFlowNudge {
                             stream: EngineeringStream::Military,
                             aspect,
                             delta,
                         },
                         DeprecatedInteraction::default(),
-                        Node {
-                            padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
-                            ..default()
-                        },
+                        button_node(),
                         BackgroundColor(look.bevy_button_idle()),
                     ))
                     .with_children(|b| {
                         b.spawn((
-                            Text::new(label),
+                            UiButtonLabel, Text::new(label),
                             TextFont::from_font_size(11.0),
                             TextColor(look.bevy_primary_text()),
                         ));

@@ -6,6 +6,7 @@
 //! Pick: the shared map cursor (`FrontMapCursor`), like the road card. Writes only
 //! [`HudPowerLineFocus`] / [`HudPowerLineReport`] and switch requests. Read-only otherwise.
 
+use crate::gui::style::widgets::{button_node, UiButton, UiButtonLabel, UiButtonVariant};
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
 use crate::gui::DeprecatedInteraction;
@@ -245,18 +246,13 @@ pub fn sync_power_line_card_system(
             root.spawn((
                 PowerLineCardSwitchButton,
                 Button,
-                Node {
-                    display: if report.switch_label.is_some() { Display::Flex } else { Display::None },
-                    padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
-                    border: UiRect::all(Val::Px(1.0)),
-                    align_self: AlignSelf::FlexStart,
-                    ..default()
-                },
+                UiButton::new(UiButtonVariant::Normal),
+                Node { display: if report.switch_label.is_some() { Display::Flex } else { Display::None }, align_self: AlignSelf::FlexStart, ..button_node() },
                 BorderColor::all(palette.bevy_border_subtle()),
                 BackgroundColor(palette.bevy_hud_panel_fill()),
             ))
             .with_children(|b| {
-                b.spawn((Text::new(report.switch_label.unwrap_or("")), font, TextColor(palette.bevy_primary_text())));
+                b.spawn((UiButtonLabel, Text::new(report.switch_label.unwrap_or("")), font, TextColor(palette.bevy_primary_text())));
             });
         });
 }

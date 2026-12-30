@@ -25,7 +25,7 @@ impl Plugin for BuildRailPlugin {
 }
 
 /// UI-4 — wide enough for "Defense" / "Industry" at [`UiSpacing::TYPE_SMALL`] without clip.
-pub const BUILD_RAIL_W_PX: f32 = 96.0;
+pub const BUILD_RAIL_W_PX: f32 = 104.0;
 
 /// Build rail container + slot geometry (must match `in_game_hud` spawn).
 pub const BUILD_RAIL_CONTAINER_PAD_PX: f32 = UiSpacing::SPACE_XS;
@@ -147,7 +147,7 @@ pub(crate) fn build_rail_icon_tint(palette: &UiPalette, interaction: &Deprecated
 
 /// Idle chip fill: a dark backing under every rail button so its label reads on a bright
 /// (daytime) map as well as at night.
-const RAIL_IDLE_FILL_ALPHA: f32 = 0.78;
+const RAIL_IDLE_FILL_ALPHA: f32 = 0.94;
 
 #[must_use]
 fn build_rail_slot_border_color(
@@ -160,7 +160,7 @@ fn build_rail_slot_border_color(
     } else if matches!(*interaction, DeprecatedInteraction::Hovered | DeprecatedInteraction::Pressed) {
         palette.bevy_accent_hot()
     } else {
-        palette.bevy_border_subtle()
+        palette.bevy_button_border()
     }
 }
 
@@ -192,9 +192,9 @@ fn sync_build_rail_from_strip_system(
             *interaction,
             DeprecatedInteraction::Hovered | DeprecatedInteraction::Pressed
         ) {
-            BackgroundColor(palette.bevy_hud_panel_fill().with_alpha(0.95))
+            BackgroundColor(palette.bevy_bg_vellum())
         } else {
-            BackgroundColor(palette.bevy_hud_panel_fill().with_alpha(RAIL_IDLE_FILL_ALPHA))
+            BackgroundColor(palette.bevy_button_idle().with_alpha(RAIL_IDLE_FILL_ALPHA))
         };
         if *bg != next_bg {
             *bg = next_bg;
@@ -243,7 +243,7 @@ mod tests {
         let gold = build_rail_slot_border_color(&palette, &DeprecatedInteraction::None, true);
         assert_eq!(gold, palette.bevy_accent_gold());
         let subtle = build_rail_slot_border_color(&palette, &DeprecatedInteraction::None, false);
-        assert_eq!(subtle, palette.bevy_border_subtle());
+        assert_eq!(subtle, palette.bevy_button_border());
     }
 
     #[test]

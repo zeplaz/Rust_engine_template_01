@@ -1,6 +1,7 @@
 //! Plot editor for a selected Studio site. The panel sends requests. Construction owns the order.
 //! Appearance, paid refit and additive equipment stay separate actions.
 
+use crate::gui::style::widgets::{button_node, UiButton, UiButtonLabel, UiButtonVariant};
 use super::simulation_pointer_gate::PointerGateSet;
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
@@ -175,18 +176,16 @@ fn sync_edit_plot_button_system(
     commands.entity(card).with_children(|card| {
         card.spawn((
             Button,
+            UiButton::new(UiButtonVariant::Normal),
             EditPlotButton { site, label },
-            Node {
-                padding: UiRect::all(Val::Px(6.0)),
-                ..default()
-            },
+            button_node(),
             BackgroundColor(palette.bevy_border_subtle()),
             FocusPolicy::Block,
         ))
         .observe(open_plot_editor)
         .with_children(|button| {
             button.spawn((
-                Text::new(label),
+                UiButtonLabel, Text::new(label),
                 TextFont::from_font_size(11.5).with_font(mono.0.clone()),
                 TextColor(palette.bevy_primary_text()),
             ));
@@ -975,18 +974,16 @@ fn spawn_plot_button(
 ) {
     root.spawn((
         Button,
+        UiButton::new(UiButtonVariant::Normal),
         PlotEditorButton(action),
-        Node {
-            padding: UiRect::all(Val::Px(4.0)),
-            ..default()
-        },
+        button_node(),
         BackgroundColor(palette.bevy_border_subtle()),
         FocusPolicy::Block,
     ))
     .observe(plot_editor_button_system)
     .with_children(|button| {
         button.spawn((
-            Text::new(label.to_owned()),
+            UiButtonLabel, Text::new(label.to_owned()),
             TextFont::from_font_size(12.0).with_font(mono.0.clone()),
             TextColor(palette.bevy_primary_text()),
         ));

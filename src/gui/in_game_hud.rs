@@ -544,17 +544,15 @@ fn spawn_simulation_command_shell(
                                 time_row
                                     .spawn((
                                         Button,
-                                        Node {
-                                            padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
-                                            border: UiRect::all(Val::Px(1.0)),
-                                            ..default()
-                                        },
+                                        crate::gui::style::widgets::UiButton::default(),
+                                        crate::gui::style::widgets::button_node_compact(),
                                         BackgroundColor(palette.bevy_paper_fill()),
                                         BorderColor::all(palette.bevy_border_subtle()),
                                         action,
                                     ))
                                     .with_children(|b| {
                                         b.spawn((
+                                            crate::gui::style::widgets::UiButtonLabel,
                                             Text::new(label),
                                             TextFont::from_font_size(fs).with_font(font.clone()),
                                             TextColor(palette.bevy_fg_data()),
@@ -765,11 +763,13 @@ fn spawn_simulation_command_shell(
                                 margin: UiRect::left(Val::Px(
                                     crate::gui::style::UiSpacing::SPACE_XS,
                                 )),
+                                border: UiRect::all(Val::Px(crate::gui::style::UiSpacing::FRAME_BORDER)),
+                                border_radius: BorderRadius::all(Val::Px(crate::gui::style::UiSpacing::FRAME_RADIUS)),
                                 flex_shrink: 0.0,
                                 ..default()
                             },
-                            BackgroundColor(Color::NONE),
-                            BorderColor::all(Color::NONE),
+                            BackgroundColor(palette.bevy_button_idle()),
+                            BorderColor::all(palette.bevy_button_border()),
                             OpsStripZone::Minimap,
                         ))
                         .with_children(|z| {
@@ -901,7 +901,7 @@ fn spawn_simulation_command_shell(
                                             crate::gui::hud::build_rail::BUILD_RAIL_SLOT_MIN_H_PX,
                                         ),
                                         padding: UiRect::axes(
-                                            Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
+                                            Val::Px(crate::gui::style::UiSpacing::SPACE_INTER),
                                             Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
                                         ),
                                         flex_direction: FlexDirection::Row,
@@ -912,17 +912,14 @@ fn spawn_simulation_command_shell(
                                             left: Val::Px(
                                                 crate::gui::style::UiSpacing::ACCENT_UNDERLINE,
                                             ),
-                                            bottom: Val::Px(
-                                                crate::gui::style::UiSpacing::FRAME_BORDER,
-                                            ),
-                                            ..UiRect::all(Val::Px(0.0))
+                                            ..UiRect::all(Val::Px(crate::gui::style::UiSpacing::FRAME_BORDER))
                                         },
                                         border_radius: BorderRadius::all(Val::Px(
                                             crate::gui::style::UiSpacing::FRAME_RADIUS,
                                         )),
                                         ..default()
                                     },
-                                    BackgroundColor(palette.bevy_hud_panel_fill().with_alpha(0.78)),
+                                    BackgroundColor(palette.bevy_button_idle()),
                                     BorderColor::all(palette.bevy_border_subtle()),
                                     BuildRailToolSlot(tool),
                                 ));
@@ -932,7 +929,7 @@ fn spawn_simulation_command_shell(
                                             crate::gui::hud::sim_hud_copy::rail_slot_text(tool),
                                         ),
                                         TextFont::from_font_size(
-                                            crate::gui::style::UiSpacing::TYPE_SMALL,
+                                            crate::gui::style::UiSpacing::TYPE_BODY,
                                         )
                                         .with_font(font.clone()),
                                         TextColor(palette.bevy_primary_text()),
@@ -994,17 +991,16 @@ fn spawn_simulation_command_shell(
                                     ));
                                     hdr.spawn((
                                         Button,
-                                        Node {
-                                            padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
-                                            border: UiRect::all(Val::Px(1.0)),
-                                            ..default()
-                                        },
+                                        crate::gui::style::widgets::UiButton::default(),
+                                        crate::gui::style::widgets::button_node_compact(),
+                                        crate::gui::style::widgets::UiTooltip("Close objectives".to_string()),
                                         BackgroundColor(palette.bevy_hud_panel_fill()),
                                         BorderColor::all(palette.bevy_border_subtle()),
                                         LeftContextStackCollapse,
                                     ))
                                     .with_children(|b| {
                                         b.spawn((
+                                            crate::gui::style::widgets::UiButtonLabel,
                                             Text::new("×"),
                                             TextFont::from_font_size(11.0).with_font(font.clone()),
                                             TextColor(palette.bevy_text_muted()),
@@ -1220,6 +1216,7 @@ fn spawn_simulation_command_shell(
                                     ))
                                     .with_children(|b| {
                                         b.spawn((
+                                            crate::gui::style::widgets::UiButtonLabel,
                                             Text::new(label),
                                             tf_hud(HUD_MONO_PT),
                                             TextColor(palette.bevy_primary_text()),
@@ -1349,6 +1346,7 @@ fn spawn_simulation_command_shell(
                                         border_radius: BorderRadius::all(Val::Px(
                                             crate::gui::style::UiSpacing::FRAME_RADIUS,
                                         )),
+                                        border: UiRect::all(Val::Px(crate::gui::style::UiSpacing::FRAME_BORDER)),
                                         flex_shrink: 0.0,
                                         ..default()
                                     },
@@ -1378,6 +1376,7 @@ fn spawn_simulation_command_shell(
                                         border_radius: BorderRadius::all(Val::Px(
                                             crate::gui::style::UiSpacing::FRAME_RADIUS,
                                         )),
+                                        border: UiRect::all(Val::Px(crate::gui::style::UiSpacing::FRAME_BORDER)),
                                         flex_shrink: 0.0,
                                         ..default()
                                     },

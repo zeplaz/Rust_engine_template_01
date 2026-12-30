@@ -436,6 +436,7 @@ fn sync_context_tray_tab_chrome_system(
     mut tabs: Query<
         (
             &ContextTrayTabButton,
+            &DeprecatedInteraction,
             &mut BackgroundColor,
             &mut BorderColor,
             &mut Node,
@@ -446,13 +447,14 @@ fn sync_context_tray_tab_chrome_system(
     mut labels: Query<&mut TextColor, With<ContextTrayTabLabel>>,
 ) {
     // UI-3: tabs are a flat row; active = accent underline only (no chip outline).
-    for (btn, mut bg, mut border, mut node, children) in &mut tabs {
+    for (btn, pointer, mut bg, mut border, mut node, children) in &mut tabs {
         let selected = if btn.0 == ContextTrayTab::Logistics {
             orders_window.as_ref().is_some_and(|window| window.visible)
         } else {
             btn.0 == tray.active_tab
         };
-        *bg = BackgroundColor(Color::NONE);
+        let hovered = *pointer != DeprecatedInteraction::None;
+        *bg = BackgroundColor(if selected || hovered { palette.bevy_button_idle() } else { Color::NONE });
         if selected {
             *border = BorderColor {
                 bottom: palette.bevy_accent_terminal(),
@@ -465,7 +467,7 @@ fn sync_context_tray_tab_chrome_system(
         }
         for child in children.iter() {
             if let Ok(mut color) = labels.get_mut(child) {
-                *color = if selected {
+                *color = if selected || hovered {
                     TextColor(palette.bevy_primary_text())
                 } else {
                     TextColor(palette.bevy_text_muted())

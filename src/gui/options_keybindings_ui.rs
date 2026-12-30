@@ -7,6 +7,7 @@
 //! Ref-books **INPUT-03** · Input remapping (GEA 4e I §9.5.7): one action table — rebinds write
 //! through [`assign_binding`] then persist via [`InputBindings::save_to_ron_path`].
 
+use crate::gui::style::widgets::{button_node, UiButton, UiButtonLabel, UiButtonVariant};
 use bevy::prelude::*;
 use crate::gui::DeprecatedInteraction;
 use bevy::ui_widgets::Button;
@@ -469,19 +470,15 @@ fn sync_keybindings_bevy_panel(
                 root.spawn((
                     KeybindingsRowButton(*slot),
                     Button,
-                    Node {
-                        width: Val::Percent(100.0),
-                        padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
-                        border: UiRect::all(Val::Px(1.0)),
-                        ..default()
-                    },
+                    UiButton::new(UiButtonVariant::Normal),
+                    Node { width: Val::Percent(100.0), ..button_node() },
                     BackgroundColor(palette.bevy_button_idle()),
                     BorderColor::all(palette.bevy_wire_magenta()),
                     FocusPolicy::Block,
                 ))
                 .with_children(|btn| {
                     btn.spawn((
-                        Text::new(label),
+                        UiButtonLabel, Text::new(label),
                         tf.clone(),
                         TextColor(palette.bevy_primary_text()),
                     ));

@@ -3,6 +3,7 @@
 //! The section sends [`HudUiScaleRequest`]; [`crate::gui::hud::hud_ui_scale`] writes
 //! [`HudDensityProfile`]. The chosen value is stored with the other per-user options.
 
+use crate::gui::style::widgets::{button_node, UiButton, UiButtonLabel, UiButtonVariant};
 use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
@@ -136,11 +137,8 @@ fn sync_text_size_options_section(
                     row.spawn((
                         TextSizeButton(preset),
                         Button,
-                        Node {
-                            padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
-                            border: UiRect::all(Val::Px(1.0)),
-                            ..default()
-                        },
+                        UiButton::new(UiButtonVariant::Normal).selected(selected),
+                        button_node(),
                         BackgroundColor(if selected {
                             palette.bevy_selection_wash()
                         } else {
@@ -149,7 +147,7 @@ fn sync_text_size_options_section(
                         BorderColor::all(palette.bevy_wire_magenta()),
                         FocusPolicy::Block,
                         children![(
-                            Text::new(percent_label(preset)),
+                            UiButtonLabel, Text::new(percent_label(preset)),
                             tf.clone(),
                             TextColor(palette.bevy_primary_text())
                         )],

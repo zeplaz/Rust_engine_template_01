@@ -46,12 +46,12 @@ impl Default for UiPalette {
             bg_deep: UiRgba::BLACK,
             bg_elevated: UiRgba::from_rgb(0x06, 0x08, 0x08),
             bg_paper: UiRgba::from_rgb(0x0a, 0x0c, 0x0a),
-            bg_interactive: UiRgba::from_rgb(0x0c, 0x12, 0x12),
+            bg_interactive: UiRgba::from_rgb(0x10, 0x1e, 0x20),
             bg_vellum: UiRgba::from_rgb(0x08, 0x10, 0x10),
             bg_header: UiRgba::from_rgb(0x0a, 0x10, 0x10),
             // Cyan ink (primary readouts)
             fg_primary: UiRgba::from_rgb(0x5e, 0xe0, 0xdc),
-            fg_muted: UiRgba::from_rgb(0x4a, 0x78, 0x78),
+            fg_muted: UiRgba::from_rgb(0x72, 0xa4, 0xa4),
             // Terminal green (ACT / Targeting / READY)
             accent_terminal: UiRgba::from_rgb(0x5d, 0xca, 0x31),
             fg_data: UiRgba::from_rgb(0x5d, 0xca, 0x31),
@@ -139,6 +139,12 @@ impl UiPalette {
     #[must_use]
     pub fn bevy_button_state_idle_bg(&self) -> Color {
         self.bevy_button_idle()
+    }
+
+    /// Outline of an idle button: brighter than a panel edge, so buttons stand out from panels.
+    #[must_use]
+    pub fn bevy_button_border(&self) -> Color {
+        Color::srgb_u8(0x34, 0x60, 0x62)
     }
 
     /// Button fill — disabled.

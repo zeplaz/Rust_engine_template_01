@@ -5,6 +5,7 @@
 //! pause); the sim's [`crate::systems::sim_control::SimDayClock`] keeps the time of day when it
 //! changes. The HUD clock, sun, sky and lamps all follow it.
 
+use crate::gui::style::widgets::{button_node, UiButton, UiButtonLabel, UiButtonVariant};
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
 use bevy::ui_widgets::Button;
@@ -80,15 +81,12 @@ fn sync_day_length_options_section(
         (
             which,
             Button,
-            Node {
-                padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
-                border: UiRect::all(Val::Px(1.0)),
-                ..default()
-            },
+            UiButton::new(UiButtonVariant::Normal),
+            button_node(),
             BackgroundColor(palette.bevy_button_idle()),
             BorderColor::all(palette.bevy_wire_magenta()),
             FocusPolicy::Block,
-            children![(Text::new(label), tf.clone(), TextColor(palette.bevy_primary_text()))],
+            children![(UiButtonLabel, Text::new(label), tf.clone(), TextColor(palette.bevy_primary_text()))],
         )
     };
     let section = commands

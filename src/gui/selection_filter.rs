@@ -296,10 +296,6 @@ pub struct SelectionFilterStripRoot;
 #[derive(Component, Clone, Copy)]
 pub struct SelectionFilterButton(pub SelectionFilter);
 
-/// Label inside a [`SelectionFilterButton`]; coloured accent when its filter is active.
-#[derive(Component, Clone, Copy)]
-pub struct SelectionFilterLabel(pub SelectionFilter);
-
 /// Pinned top-right just under the ops strip: a small row of text buttons, no panel box, not
 /// draggable. The minimap's default spot starts below it.
 pub fn spawn_selection_filter_strip_system(
@@ -349,10 +345,8 @@ pub fn spawn_selection_filter_strip_system(
             for f in SelectionFilter::ALL {
                 row.spawn((
                     bevy::ui_widgets::Button,
-                    Node {
-                        padding: UiRect::axes(Val::Px(UiSpacing::SPACE_XS), Val::Px(0.0)),
-                        ..default()
-                    },
+                    crate::gui::style::widgets::UiButton::new(crate::gui::style::widgets::UiButtonVariant::Tab),
+                    crate::gui::style::widgets::button_node_compact(),
                     BackgroundColor(Color::NONE),
                     crate::gui::DeprecatedInteraction::default(),
                     SelectionFilterButton(f),
@@ -363,34 +357,30 @@ pub fn spawn_selection_filter_strip_system(
                 ))
                 .with_children(|b| {
                     b.spawn((
+                        crate::gui::style::widgets::UiButtonLabel,
                         Text::new(f.label()),
                         font.clone(),
                         TextColor(palette.bevy_text_muted()),
-                        SelectionFilterLabel(f),
                     ));
                 });
             }
         });
 }
 
-/// Buttons set the filter; the active label is accent-coloured.
+/// Buttons set the filter; the active one shows as selected.
 pub fn selection_filter_strip_system(
     mut filter: ResMut<SelectionFilter>,
-    buttons: Query<(&crate::gui::DeprecatedInteraction, &SelectionFilterButton), Changed<crate::gui::DeprecatedInteraction>>,
-    mut labels: Query<(&SelectionFilterLabel, &mut TextColor)>,
-    palette: Option<Res<crate::gui::style::UiPalette>>,
+    mut buttons: Query<(&crate::gui::DeprecatedInteraction, &SelectionFilterButton, &mut crate::gui::style::widgets::UiButton)>,
 ) {
-    for (i, b) in &buttons {
+    for (i, b, _) in &buttons {
         if *i == crate::gui::DeprecatedInteraction::Pressed && *filter != b.0 {
             *filter = b.0;
         }
     }
-    if let Some(palette) = palette.as_ref() {
-        for (l, mut color) in &mut labels {
-            let want = if l.0 == *filter { palette.bevy_accent_terminal() } else { palette.bevy_text_muted() };
-            if color.0 != want {
-                color.0 = want;
-            }
+    for (_, b, mut ui) in &mut buttons {
+        let on = b.0 == *filter;
+        if ui.selected != on {
+            ui.selected = on;
         }
     }
 }

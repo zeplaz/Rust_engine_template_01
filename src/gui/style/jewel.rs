@@ -84,7 +84,7 @@ pub fn spawn_jewel_button<B: Bundle>(
                 border: UiRect::all(Val::Px(1.0)),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
-                border_radius: BorderRadius::ZERO,
+                border_radius: BorderRadius::all(Val::Px(super::UiSpacing::FRAME_RADIUS)),
                 min_height: Val::Px(22.0),
                 ..default()
             },
@@ -159,7 +159,7 @@ fn jewel_colors(look: &UiPalette, lamp: &JewelLamp, flash_gate: f32) -> (Color, 
     let border = if t > 0.45 {
         lit
     } else {
-        look.bevy_jewel_unlit_rim()
+        look.bevy_button_border()
     };
     let fg = if t > 0.55 {
         look.bevy_fg_on_accent()

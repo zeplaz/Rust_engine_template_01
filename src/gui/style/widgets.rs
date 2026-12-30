@@ -181,7 +181,7 @@ pub fn button_colors(
 ) -> (Color, Color, Color) {
     let base = palette.bevy_button_state_idle_bg();
     let fg = UiKit::rgba(palette.fg_primary);
-    let border = palette.bevy_border_subtle();
+    let border = palette.bevy_button_border();
     if button.disabled {
         return (
             palette.bevy_button_state_disabled_bg(),
@@ -199,7 +199,7 @@ pub fn button_colors(
             UiKit::rgba(palette.fg_on_accent),
         ),
         UiButtonVariant::Danger => (
-            mix(base, UiKit::rgba(palette.danger), 0.35),
+            mix(base, UiKit::rgba(palette.danger), 0.28),
             UiKit::rgba(palette.danger),
             fg,
         ),
@@ -207,14 +207,10 @@ pub fn button_colors(
         UiButtonVariant::Normal => (base, border, fg),
     };
     if button.selected {
-        if button.variant == UiButtonVariant::Tab {
-            bg = mix(base, UiKit::rgba(palette.selection_bg), 0.9);
-            bd = wire;
-            tx = fg;
-        } else if button.variant != UiButtonVariant::Primary {
+        if button.variant != UiButtonVariant::Primary {
             bg = mix(base, wire, 0.28);
             bd = wire;
-            tx = UiKit::rgba(palette.fg_on_accent);
+            tx = Color::WHITE;
         } else {
             bd = wire;
         }
@@ -233,6 +229,9 @@ pub fn button_colors(
         DeprecatedInteraction::Pressed => {
             bg = mix(bg, UiKit::rgba(palette.accent_terminal), 0.28);
             bd = wire;
+            if button.variant == UiButtonVariant::Tab {
+                tx = Color::WHITE;
+            }
         }
         DeprecatedInteraction::None => {}
     }
@@ -377,6 +376,32 @@ pub fn spawn_label_row(
         });
 }
 
+/// Box of a standard button: one height, padding, outline and corner everywhere.
+#[must_use]
+pub fn button_node() -> Node {
+    Node {
+        min_height: Val::Px(ROW_H),
+        padding: UiRect::axes(Val::Px(SECTION_GAP), Val::Px(GAP)),
+        border: UiRect::all(Val::Px(FRAME_BORDER_PX)),
+        border_radius: BorderRadius::all(Val::Px(FRAME_RADIUS_PX)),
+        column_gap: Val::Px(GAP),
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        ..default()
+    }
+}
+
+/// [`button_node`] for one-line bars and list rows.
+#[must_use]
+pub fn button_node_compact() -> Node {
+    Node {
+        min_width: Val::Px(20.0),
+        min_height: Val::Px(20.0),
+        padding: UiRect::axes(Val::Px(UiSpacing::SPACE_INTER), Val::Px(1.0)),
+        ..button_node()
+    }
+}
+
 /// Button with hover / pressed / selected / disabled painting. Returns the button entity.
 pub fn spawn_button<'a>(
     parent: &'a mut ChildSpawnerCommands<'_>,
@@ -402,15 +427,7 @@ pub fn spawn_button_with<'a>(
         Button,
         state,
         marker,
-        Node {
-            min_height: Val::Px(ROW_H),
-            padding: UiRect::axes(Val::Px(SECTION_GAP), Val::Px(GAP)),
-            border: UiRect::all(Val::Px(FRAME_BORDER_PX)),
-            column_gap: Val::Px(GAP),
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            ..default()
-        },
+        button_node(),
         BackgroundColor(bg),
         BorderColor::all(bd),
         FocusPolicy::Block,
@@ -439,11 +456,8 @@ pub fn spawn_list_button<'a>(
     ec.insert(Node {
         width: Val::Percent(100.0),
         min_height: Val::Px(ROW_H + UiSpacing::SPACE_INTER),
-        padding: UiRect::axes(Val::Px(SECTION_GAP), Val::Px(GAP)),
-        border: UiRect::all(Val::Px(FRAME_BORDER_PX)),
         justify_content: JustifyContent::FlexStart,
-        align_items: AlignItems::Center,
-        ..default()
+        ..button_node()
     });
     ec
 }
@@ -854,6 +868,28 @@ mod tests {
         let b = UiButton::new(UiButtonVariant::Primary).disabled(true);
         assert!(!ui_button_fired(&DeprecatedInteraction::Pressed, &b));
         assert!(ui_button_fired(&DeprecatedInteraction::Pressed, &UiButton::default()));
+    }
+
+    /// WCAG contrast of two opaque colours.
+    fn contrast(a: Color, b: Color) -> f32 {
+        let (a, b) = (a.to_linear().luminance() + 0.05, b.to_linear().luminance() + 0.05);
+        a.max(b) / a.min(b)
+    }
+
+    #[test]
+    fn every_button_label_is_readable_in_every_state() {
+        let pal = UiPalette::default();
+        for variant in [UiButtonVariant::Normal, UiButtonVariant::Primary, UiButtonVariant::Danger, UiButtonVariant::Tab] {
+            for selected in [false, true] {
+                for pointer in [DeprecatedInteraction::None, DeprecatedInteraction::Hovered, DeprecatedInteraction::Pressed] {
+                    let (bg, _, text) = button_colors(&pal, &UiButton::new(variant).selected(selected), pointer);
+                    let got = contrast(bg, text);
+                    assert!(got >= 4.5, "{variant:?} selected={selected} {pointer:?}: {got:.1}");
+                }
+            }
+            let (bg, _, text) = button_colors(&pal, &UiButton::new(variant).disabled(true), DeprecatedInteraction::None);
+            assert!(contrast(bg, text) >= 3.0, "{variant:?} disabled");
+        }
     }
 
     #[test]

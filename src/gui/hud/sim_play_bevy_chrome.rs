@@ -4,6 +4,7 @@
 //! plant card and power hover as small satellites under the status line, the
 //! crosshair on the pointer. None of them write the placement grid.
 
+use crate::gui::style::widgets::{button_node_compact, UiButton, UiButtonLabel, UiButtonVariant};
 use bevy::prelude::*;
 use crate::gui::DeprecatedInteraction;
 use bevy::ui_widgets::Button;
@@ -293,18 +294,15 @@ fn spawn_repair_rows(
 ) {
     list.spawn((
         Button,
-        Node {
-            padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
-            border: UiRect::all(Val::Px(1.0)),
-            ..default()
-        },
+        UiButton::new(UiButtonVariant::Normal),
+        button_node_compact(),
         BackgroundColor(palette.bevy_hud_panel_fill()),
         BorderColor::all(palette.bevy_border_subtle()),
         PowerRepairQueueAllButton,
     ))
     .with_children(|b| {
         b.spawn((
-            Text::new(format!("Queue all damaged · {}", queue.jobs.len())),
+            UiButtonLabel, Text::new(format!("Queue all damaged · {}", queue.jobs.len())),
             font.clone(),
             TextColor(palette.bevy_accent_gold()),
         ));
@@ -346,16 +344,14 @@ fn spawn_repair_rows(
             for (label, delta) in [("+", 5i16), ("-", -5)] {
                 row.spawn((
                     Button,
-                    Node {
-                        padding: UiRect::axes(Val::Px(4.0), Val::Px(1.0)),
-                        ..default()
-                    },
+                    UiButton::new(UiButtonVariant::Normal),
+                    button_node_compact(),
                     BackgroundColor(palette.bevy_hud_panel_fill()),
                     PowerRepairPriority { id: job.id, delta },
                 ))
                 .with_children(|b| {
                     b.spawn((
-                        Text::new(label),
+                        UiButtonLabel, Text::new(label),
                         font.clone(),
                         TextColor(palette.bevy_secondary_text()),
                     ));
@@ -363,16 +359,14 @@ fn spawn_repair_rows(
             }
             row.spawn((
                 Button,
-                Node {
-                    padding: UiRect::axes(Val::Px(4.0), Val::Px(1.0)),
-                    ..default()
-                },
+                UiButton::new(UiButtonVariant::Normal),
+                button_node_compact(),
                 BackgroundColor(palette.bevy_hud_panel_fill()),
                 PowerRepairCancel(job.id),
             ))
             .with_children(|b| {
                 b.spawn((
-                    Text::new("×"),
+                    UiButtonLabel, Text::new("×"),
                     font.clone(),
                     TextColor(palette.bevy_secondary_text()),
                 ));

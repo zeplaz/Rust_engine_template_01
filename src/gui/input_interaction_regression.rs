@@ -116,6 +116,7 @@ impl InteractionHarness {
                 .insert_state(base)
                 .init_resource::<CommandLeftStackState>()
                 .init_resource::<MinimapShellState>()
+                .init_resource::<bevy::ui::UiScale>()
                 .init_resource::<ContextTrayState>();
             add_pointer_gate_systems(&mut h.app);
         }

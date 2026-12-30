@@ -2,6 +2,7 @@
 //!
 //! See `prompts/guides/ui_boundary_guide_v1.md` + shell refactor direction.
 
+use crate::gui::style::widgets::{UiButton, UiButtonLabel, UiButtonVariant};
 use crate::engine::states::{BaseState, MainMenuState, WorldGenFlowState};
 use crate::engine::AppState;
 use crate::engine::ux_orchestration::{ux_begin_world_gen_from_menu, UxBridgeSet};
@@ -234,6 +235,7 @@ fn spawn_main_menu(
                 parent
                     .spawn((
                         Button,
+                        UiButton::new(UiButtonVariant::Normal),
                         Node {
                             min_width: Val::Px(340.0),
                             padding: UiRect::axes(Val::Px(16.0), Val::Px(10.0)),
@@ -249,7 +251,7 @@ fn spawn_main_menu(
                     .insert(action)
                     .with_children(|b| {
                         b.spawn((
-                            Text::new(label),
+                            UiButtonLabel, Text::new(label),
                             tf(menu_pt),
                             TextColor(palette.bevy_primary_text()),
                         ));
@@ -318,6 +320,7 @@ fn spawn_load_menu(
                 parent
                     .spawn((
                         Button,
+                        UiButton::new(UiButtonVariant::Normal),
                         Node {
                             min_width: Val::Px(260.0),
                             padding: UiRect::axes(Val::Px(14.0), Val::Px(8.0)),
@@ -333,7 +336,7 @@ fn spawn_load_menu(
                     .insert(action)
                     .with_children(|b| {
                         b.spawn((
-                            Text::new(label),
+                            UiButtonLabel, Text::new(label),
                             tf(menu_pt),
                             TextColor(palette.bevy_primary_text()),
                         ));

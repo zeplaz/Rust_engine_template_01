@@ -9,6 +9,7 @@
 //! (`dam_ops_card`), not a second card on top of it. The card moves by dragging it anywhere and
 //! reopens where the player left it ([`crate::gui::hud::panel_drag::HudCardPlacements`]).
 
+use crate::gui::style::widgets::{button_node, UiButton, UiButtonLabel, UiButtonVariant};
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
 use bevy::ui_widgets::{Activate, Button};
@@ -308,15 +309,16 @@ pub(crate) fn sync_facility_info_card_system(
             commands.entity(root).with_children(|card| {
                 card.spawn((
                     Button,
+                    UiButton::new(UiButtonVariant::Normal),
                     action,
-                    Node { padding: UiRect::all(Val::Px(6.0)), ..default() },
+                    button_node(),
                     BackgroundColor(palette.bevy_border_subtle()),
                     FocusPolicy::Block,
                 ))
                 .observe(request_look_update)
                 .with_children(|button| {
                     button.spawn((
-                        Text::new(format!("Apply revision {}", action.to_revision)),
+                        UiButtonLabel, Text::new(format!("Apply revision {}", action.to_revision)),
                         TextFont::from_font_size(11.5).with_font(mono.0.clone()),
                         TextColor(palette.bevy_primary_text()),
                     ));
@@ -345,15 +347,16 @@ pub(crate) fn sync_facility_info_card_system(
             commands.entity(root).with_children(|card| {
                 card.spawn((
                     Button,
+                    UiButton::new(UiButtonVariant::Normal),
                     want,
-                    Node { padding: UiRect::all(Val::Px(6.0)), ..default() },
+                    button_node(),
                     BackgroundColor(palette.bevy_border_subtle()),
                     FocusPolicy::Block,
                 ))
                 .observe(request_refit)
                 .with_children(|button| {
                     button.spawn((
-                        Text::new(label),
+                        UiButtonLabel, Text::new(label),
                         TextFont::from_font_size(11.5).with_font(mono.0.clone()),
                         TextColor(palette.bevy_primary_text()),
                     ));
@@ -374,19 +377,20 @@ pub(crate) fn sync_facility_info_card_system(
     commands
         .spawn((
             FacilityInfoCardRoot,
-            Node {
+            // A big plant lists more than fits, so the card scrolls inside the window.
+            crate::gui::style::widgets::scroll_column_bundle(Node {
                 position_type: PositionType::Absolute,
                 top,
                 right,
                 width: Val::Px(380.0),
-                flex_direction: FlexDirection::Column,
+                max_height: Val::Vh(76.0),
                 padding: UiRect::all(Val::Px(8.0)),
                 border: UiRect::all(Val::Px(crate::gui::style::UiSpacing::FRAME_BORDER)),
                 border_radius: BorderRadius::all(Val::Px(
                     crate::gui::style::UiSpacing::FRAME_RADIUS,
                 )),
                 ..default()
-            },
+            }),
             anchor,
             drag,
             BackgroundColor(palette.bevy_hud_panel_fill()),

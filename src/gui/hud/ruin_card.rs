@@ -10,6 +10,7 @@
 //! Pick: the shared map cursor (`FrontMapCursor`), after the site pick (a standing building on
 //! the tile wins). Writes only [`HudRuinFocus`] / [`HudRuinReport`] and clear requests.
 
+use crate::gui::style::widgets::{button_node, UiButton, UiButtonLabel, UiButtonVariant};
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
 use bevy::ui_widgets::Button;
@@ -286,18 +287,13 @@ pub fn sync_ruin_card_system(
             root.spawn((
                 RuinCardClearButton,
                 Button,
-                Node {
-                    display,
-                    padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
-                    border: UiRect::all(Val::Px(1.0)),
-                    align_self: AlignSelf::FlexStart,
-                    ..default()
-                },
+                UiButton::new(UiButtonVariant::Normal),
+                Node { align_self: AlignSelf::FlexStart, ..button_node() },
                 BorderColor::all(palette.bevy_border_subtle()),
                 BackgroundColor(palette.bevy_hud_panel_fill()),
             ))
             .with_children(|b| {
-                b.spawn((RuinCardAction, Text::new(word), font, TextColor(palette.bevy_primary_text())));
+                b.spawn((RuinCardAction, UiButtonLabel, Text::new(word), font, TextColor(palette.bevy_primary_text())));
             });
         });
 }

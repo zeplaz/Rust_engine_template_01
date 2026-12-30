@@ -1,6 +1,7 @@
 //! One two-way choice as a section inside the Options panel ([`KeybindingsBevyRoot`]): a note and a
 //! button that flips and stores it. Each option says what it is through [`OptionToggle`].
 
+use crate::gui::style::widgets::{button_node, UiButton, UiButtonLabel, UiButtonVariant};
 use std::marker::PhantomData;
 
 use bevy::ecs::component::Mutable;
@@ -76,15 +77,12 @@ fn sync_toggle_section<S: OptionToggle>(
             s.spawn((
                 ToggleButton::<S>(PhantomData),
                 Button,
-                Node {
-                    padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
-                    border: UiRect::all(Val::Px(1.0)),
-                    ..default()
-                },
+                UiButton::new(UiButtonVariant::Normal),
+                button_node(),
                 BackgroundColor(palette.bevy_button_idle()),
                 BorderColor::all(palette.bevy_wire_magenta()),
                 FocusPolicy::Block,
-                children![(Text::new(settings.label()), tf.clone(), TextColor(palette.bevy_primary_text()))],
+                children![(UiButtonLabel, Text::new(settings.label()), tf.clone(), TextColor(palette.bevy_primary_text()))],
             ));
         })
         .id();

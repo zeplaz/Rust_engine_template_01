@@ -1,6 +1,7 @@
 //! AD-8 — air-defence section on the focused site card (channels / mag / hold / leak why).
 //! Reads [`AirPictureSnapshot`] + [`AirLeakEventLog`]; writes only [`AirDefenseSiteCommandQueue`].
 
+use crate::gui::style::widgets::{button_node, UiButton, UiButtonLabel, UiButtonVariant};
 use bevy::prelude::*;
 use bevy::ui_widgets::Button;
 
@@ -197,44 +198,32 @@ fn sync_ad_site_card_section_system(
             .with_children(|row| {
                 row.spawn((
                     Button,
+                    UiButton::new(UiButtonVariant::Normal),
                     AdSiteHoldButton { site: focus_e },
-                    Node {
-                        padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
-                        border: UiRect::all(Val::Px(crate::gui::style::UiSpacing::FRAME_BORDER)),
-                        border_radius: BorderRadius::all(Val::Px(
-                            crate::gui::style::UiSpacing::FRAME_RADIUS,
-                        )),
-                        ..default()
-                    },
+                    button_node(),
                     BackgroundColor(palette.bevy_paper_fill()),
                     BorderColor::all(palette.bevy_border_subtle()),
                 ))
                 .with_children(|b| {
                     b.spawn((
                         AdSiteHoldLabel,
-                        Text::new(label),
+                        UiButtonLabel, Text::new(label),
                         TextFont::from_font_size(11.0).with_font(mono.0.clone()),
                         TextColor(palette.bevy_fg_data()),
                     ));
                 });
                 row.spawn((
                     Button,
+                    UiButton::new(UiButtonVariant::Normal),
                     AdSitePriorityButton { site: focus_e },
-                    Node {
-                        padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
-                        border: UiRect::all(Val::Px(crate::gui::style::UiSpacing::FRAME_BORDER)),
-                        border_radius: BorderRadius::all(Val::Px(
-                            crate::gui::style::UiSpacing::FRAME_RADIUS,
-                        )),
-                        ..default()
-                    },
+                    button_node(),
                     BackgroundColor(palette.bevy_paper_fill()),
                     BorderColor::all(palette.bevy_border_subtle()),
                 ))
                 .with_children(|b| {
                     b.spawn((
                         AdSitePriorityLabel,
-                        Text::new(prio_label),
+                        UiButtonLabel, Text::new(prio_label),
                         TextFont::from_font_size(11.0).with_font(mono.0.clone()),
                         TextColor(palette.bevy_fg_data()),
                     ));
