@@ -910,11 +910,13 @@ impl Plugin for FramePerfPlugin {
     fn build(&self, app: &mut App) {
         // `GPU_PASS_DIAG=1`: per-render-pass GPU/CPU time (timestamp queries) logged once a second.
         // Measurement only — answers "is a GPU pass the real cost behind the present wait?".
-        if env_flag_once!("GPU_PASS_DIAG") {
-            app.add_plugins((
-                bevy::render::diagnostic::RenderDiagnosticsPlugin,
-                bevy::diagnostic::LogDiagnosticsPlugin::default(),
-            ));
+        let log_passes = env_flag_once!("GPU_PASS_DIAG");
+        let dump_passes = crate::dev::test_run_instrumentation::env_flag("RUST_ENGINE_SIM_DUMP");
+        if log_passes || dump_passes {
+            app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
+            if log_passes {
+                app.add_plugins(bevy::diagnostic::LogDiagnosticsPlugin::default());
+            }
             if !app.is_plugin_added::<bevy::diagnostic::FrameTimeDiagnosticsPlugin>() {
                 app.add_plugins(bevy::diagnostic::FrameTimeDiagnosticsPlugin::default());
             }

@@ -409,6 +409,11 @@ impl Plugin for SimRunDumpPlugin {
         if !cfg!(debug_assertions) && !cfg!(feature = "sim_dump") {
             return;
         }
+        #[cfg(debug_assertions)]
+        {
+            super::refinery_attack::install(app);
+            super::cargo_attack::install(app);
+        }
         use super::sim_run_dump_reporters as r;
         #[cfg(feature = "perf_spans")]
         app.add_systems(
@@ -421,6 +426,14 @@ impl Plugin for SimRunDumpPlugin {
         app.add_plugins(super::sim_run_dump_rail::RailTrackDumpPlugin);
         app.add_plugins(super::sim_run_dump_fidelity::FidelityDumpPlugin);
         app.add_plugins(super::sim_run_dump_massing::PresentationDumpPlugin);
+        if super::sim_run_dump_save::dump_save_enabled() {
+            use super::sim_run_dump_save as save;
+            app.add_plugins(save::PlaySaveDumpPlugin);
+            app.add_systems(
+                Last,
+                save::dump_play_save_section.in_set(SimDumpSet).after(arm_sim_dump),
+            );
+        }
         app.init_resource::<SimRunDumpState>()
             .init_resource::<SimRunDump>()
             .init_resource::<SimDumpArm>()

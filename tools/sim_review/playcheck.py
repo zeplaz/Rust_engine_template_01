@@ -147,13 +147,11 @@ def _mem_log(line: str) -> None:
         pass
 
 
-_STUDIO_PACKAGE_DIR = (
-    _REPO / "assets" / "buildings" / "studio"
-    / "industrial_fuel_refinery.pk7_twin_hc_successor" / "rev_1"
-)
+# RUST_ENGINE_STUDIO_VARIANT picks another published refinery, such as the one with a full tank farm.
+_STUDIO_VARIANT = os.environ.get("RUST_ENGINE_STUDIO_VARIANT") or "industrial_fuel_refinery.pk7_twin_hc_successor"
+_STUDIO_PACKAGE_DIR = _REPO / "assets" / "buildings" / "studio" / _STUDIO_VARIANT / "rev_1"
 _STUDIO_PACKAGE = _STUDIO_PACKAGE_DIR / "building_bays.json"
-_STUDIO_VARIANT = "industrial_fuel_refinery.pk7_twin_hc_successor"
-_STUDIO_CATALOG = "industrial_fuel_refinery"
+_STUDIO_CATALOG = _STUDIO_VARIANT.split(".")[0]
 _STUDIO_PACKAGE_FILES = (
     "building_bays.json",
     "albedo.png",
@@ -277,6 +275,11 @@ def ensure_studio_plot(env: dict[str, str], scene: str) -> None:
     if catalog.is_file():
         row = json.loads(catalog.read_text(encoding="utf-8"))
         stock = {tag: _STUDIO_STOCK for tag in row.get("consumes_resources") or [] if tag not in ("Labour", "Electricity")}
+    if env.get("RUST_ENGINE_REFINERY_ATTACK") in ("loaded", "empty"):
+        # Continuous plot top-ups would replace the inventory under test.
+        stock = {}
+        x, z = _studio_slots(tiles)[1]
+        env.setdefault("VFX_CAPTURE_FOCUS", f"{x + tiles[0]/2},{z + tiles[1]/2},64")
     # The bare role has no package folder. The published successor variant owns the art.
     plot = {"catalog_id": _STUDIO_VARIANT, "footprint": tiles, "stock": stock}
     request = folder / "studio_plot.json"

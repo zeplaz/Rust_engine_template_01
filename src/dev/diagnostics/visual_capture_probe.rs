@@ -21,6 +21,7 @@
 //!
 //! - `debug_runs/captures/window_live.png` — primary window swapchain capture.
 //! - `debug_runs/captures/tactical_rtt_live.png` — tactical map RTT image capture (if bound).
+//! - `debug_runs/captures/series/f<frame>.png` — window stills named by `VFX_CAPTURE_SERIES`.
 //! - `debug_runs/captures/capture_meta_live.json` — frame/camera/window metadata for correlation.
 
 use std::path::Path;
@@ -28,6 +29,7 @@ use std::path::Path;
 use bevy::camera::RenderTarget;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
+use bevy::time::TimeUpdateStrategy;
 use bevy::window::PrimaryWindow;
 
 use crate::engine::states::BaseState;
@@ -63,6 +65,8 @@ pub fn visual_capture_probe_enabled() -> bool {
 pub struct VisualCaptureProbeState {
     pub frames_in_simulation: u32,
     pub fired: bool,
+    /// Frames of the capture series (`VFX_CAPTURE_SERIES`), ascending.
+    pub series: Vec<u32>,
 }
 
 /// Count frames spent in [`BaseState::Simulation`] while the probe is armed.
@@ -76,8 +80,38 @@ pub fn tick_visual_capture_probe_frames_system(mut state: ResMut<VisualCapturePr
 /// Reset the counter/latch on (re)entry to [`BaseState::Simulation`] — matches sibling witness
 /// resets in this module (see [`super::subscribers::reset_witnesses_on_enter_simulation`]).
 pub fn reset_visual_capture_probe_on_enter_simulation(mut state: ResMut<VisualCaptureProbeState>) {
-    *state = VisualCaptureProbeState::default();
+    let raw = std::env::var(crate::render::probes::vfx_capture_env::VFX_CAPTURE_SERIES_ENV).ok();
+    *state = VisualCaptureProbeState {
+        series: crate::render::probes::vfx_capture_env::parse_vfx_capture_series(raw.as_deref()),
+        ..default()
+    };
 }
+
+/// Take the stills of the capture series. Time runs in fixed frames meanwhile, so writing the
+/// pictures cannot stretch the event they show.
+pub fn capture_series_system(mut commands: Commands, state: Res<VisualCaptureProbeState>) {
+    let (Some(&first), Some(&last)) = (state.series.first(), state.series.last()) else {
+        return;
+    };
+    let frame = state.frames_in_simulation;
+    if frame + SERIES_LEAD_FRAMES == first {
+        commands.insert_resource(TimeUpdateStrategy::ManualDuration(SERIES_FRAME_TIME));
+    }
+    if state.series.binary_search(&frame).is_ok() && std::fs::create_dir_all(SERIES_DIR).is_ok() {
+        info!(target: "studio_plot", "capture_series frame={frame}");
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(Path::new(SERIES_DIR).join(format!("f{frame:05}.png"))));
+    }
+    if frame == last {
+        commands.insert_resource(TimeUpdateStrategy::Automatic);
+    }
+}
+
+/// Frames of fixed time before the first still of a series.
+const SERIES_LEAD_FRAMES: u32 = 30;
+const SERIES_FRAME_TIME: std::time::Duration = std::time::Duration::from_nanos(33_333_333);
+const SERIES_DIR: &str = "debug_runs/captures/series";
 
 /// Frames before the capture that the camera is aimed at `VFX_CAPTURE_FOCUS` (it eases in).
 const FOCUS_LEAD_FRAMES: u32 = 60;
@@ -92,7 +126,7 @@ pub fn aim_visual_capture_camera_system(
     let Some((at, scale)) = crate::render::probes::vfx_capture_env::vfx_capture_focus() else {
         return;
     };
-    let fire = capture_at_frame();
+    let fire = state.series.first().map_or(capture_at_frame(), |first| capture_at_frame().min(*first));
     if state.fired || state.frames_in_simulation + FOCUS_LEAD_FRAMES < fire {
         return;
     }
@@ -252,6 +286,7 @@ impl Plugin for VisualCaptureProbePlugin {
                 (
                     tick_visual_capture_probe_frames_system,
                     aim_visual_capture_camera_system,
+                    capture_series_system,
                     fire_visual_capture_batch_system,
                 )
                     .chain()

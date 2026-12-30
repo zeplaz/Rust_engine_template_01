@@ -23,6 +23,7 @@
 //! | `VFX_CAPTURE_VIEW` | `voxel` / `pixel` / `3d` / `world` → PixelWorld3D; `topdown` / `tactical` / `2d` → tactical. |
 //! | `VFX_CAPTURE_NO_MACRO_ZOOM` | Reserved for harness zoom parity (playcheck sets `1`). |
 //! | `VFX_CAPTURE_FOCUS` | `x,y[,scale]` (tiles; scale = map camera zoom in **pixels per tile**, larger = closer; the PixelWorld view clamps it to `PIXEL_WORLD_ZOOM_RANGE`, 1.5–64): the camera is aimed there 60 frames before the capture fires. |
+//! | `VFX_CAPTURE_SERIES` | `first:step:count[,first:step:count…]` (frames): window stills `debug_runs/captures/series/f00200.png`; from 30 frames before the first still every frame is exactly 1/30 s of game time, however long the disk takes. |
 //! | `RTT_SPRITE_TRACE` | Sibling DBG-04 probe — render-world sprite visibility trace. |
 //!
 //! ## PlayQuad + PixelWorld weather / massing (voxels **in scope**)
@@ -96,6 +97,23 @@ pub fn vfx_capture_frame() -> u32 {
 /// `VFX_CAPTURE_FOCUS`: camera aim for the capture (tiles) and optional map camera scale.
 pub const VFX_CAPTURE_FOCUS_ENV: &str = "VFX_CAPTURE_FOCUS";
 
+/// `VFX_CAPTURE_SERIES`: frames of a run of window stills.
+pub const VFX_CAPTURE_SERIES_ENV: &str = "VFX_CAPTURE_SERIES";
+
+/// Parse `first:step:count[,…]` into sorted frame numbers; empty when unset or malformed.
+#[must_use]
+pub fn parse_vfx_capture_series(raw: Option<&str>) -> Vec<u32> {
+    let mut frames = Vec::new();
+    for run in raw.unwrap_or_default().split(',').filter(|r| !r.trim().is_empty()) {
+        let parts: Vec<u32> = run.split(':').filter_map(|p| p.trim().parse().ok()).collect();
+        let [first, step, count] = parts.as_slice() else { return Vec::new() };
+        frames.extend((0..*count).map(|i| first + i * step));
+    }
+    frames.sort_unstable();
+    frames.dedup();
+    frames
+}
+
 /// Parse `x,y[,scale]`.
 #[must_use]
 pub fn parse_vfx_capture_focus(raw: Option<&str>) -> Option<(Vec2, Option<f32>)> {
@@ -151,6 +169,13 @@ mod tests {
                 Some(VfxCapturePresentation::PixelWorld3D)
             );
         }
+    }
+
+    #[test]
+    fn a_capture_series_lists_its_frames_in_order() {
+        assert_eq!(parse_vfx_capture_series(Some("300:30:2, 200:2:3")), [200, 202, 204, 300, 330]);
+        assert!(parse_vfx_capture_series(Some("200:2")).is_empty());
+        assert!(parse_vfx_capture_series(None).is_empty());
     }
 
     #[test]

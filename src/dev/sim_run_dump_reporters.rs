@@ -1259,14 +1259,76 @@ pub fn dump_pixel_world_measure_section(
             "ground_chunks_live": m.ground_chunks_live,
             "tree_chunks_live": m.tree_chunks_live,
             "site_roots_live": m.site_roots_live,
+            "site_rebuild_chunks_frame": m.site_rebuild_chunks_frame,
+            "site_chunks_submitted": m.site_chunks_submitted,
+            "site_chunks_culled": m.site_chunks_culled,
+            "site_instances_submitted": m.site_instances_submitted,
+            "site_instances_culled": m.site_instances_culled,
             "water_view_mismatch_cells": m.water_view_mismatch,
             "water_view_worst": m.water_view_worst.iter().map(|(t, sim, drawn)| json!({ "tile": [t.x, t.y], "sim_m": sim, "drawn_m": drawn })).collect::<Vec<_>>(),
             "water_bed_mismatch_cells": m.water_bed_mismatch,
             "water_gpu_mismatch_cells": m.water_gpu_mismatch,
             "water_gpu_worst": m.water_gpu_worst.iter().map(|(t, sim, drawn)| json!({ "tile": [t.x, t.y], "sim_m": sim, "gpu_m": drawn })).collect::<Vec<_>>(),
             "water_bed_worst": m.water_bed_worst.iter().map(|(t, bed, g)| json!({ "tile": [t.x, t.y], "sim_bed_m": bed, "drawn_ground_m": g })).collect::<Vec<_>>(),
+            "studio_shell_height_m": m.studio_shell_height_m,
+            "studio_shell_vertices": m.studio_shell_vertices,
+            "studio_equipment_height_m": m.studio_equipment_height_m,
+            "studio_equipment_vertices": m.studio_equipment_vertices,
+            "studio_packages_measured": m.studio_packages_measured,
+            "studio_mesh_ms": m.studio_mesh_ms,
+            "site_draw_disabled": m.site_draw_disabled,
+            "site_occlusion_cull": m.site_occlusion_cull,
+            "shadows_disabled": m.shadows_disabled,
+            "site_live_chunks": m.site_live_chunks,
+            "site_mesh_vertices": m.site_mesh_vertices,
+            "site_mesh_triangles": m.site_mesh_triangles,
+            "site_roof_triangles": m.site_roof_triangles,
+            "site_instance_triangles": m.site_instance_triangles,
+            "site_cached_row_clones_frame": m.site_cached_row_clones_frame,
+            "site_mesh_buf_clones_frame": m.site_mesh_buf_clones_frame,
+            "site_mesh_uploads_frame": m.site_mesh_uploads_frame,
+            "site_row_copies_frame": m.site_row_copies_frame,
+            "site_gpu_uploads_frame": m.site_gpu_uploads_frame,
+            "site_visibility_rebuilds_frame": m.site_visibility_rebuilds_frame,
+            "site_visibility_skips_frame": m.site_visibility_skips_frame,
+            "site_visibility_block": m.site_visibility_block,
+            "site_camera_move_m": m.site_camera_move_m,
+            "site_instances_occluded": m.site_instances_occluded,
+            "cpu_ms": m.cpu_ms,
+            "sync_wait_ms": m.sync_wait_ms,
+            "gpu_exec_ms": m.gpu_exec_ms,
+            "shadow_gpu_ms": m.shadow_gpu_ms,
+            "fragment_invocations": m.fragment_invocations,
+            "vertex_invocations": m.vertex_invocations,
+            "overdraw": m.overdraw,
+            "split_samples": m.split_samples,
+            "cpu_ms_mean": mean(m.cpu_ms_sum, m.split_samples),
+            "sync_wait_ms_mean": mean(m.sync_wait_ms_sum, m.split_samples),
+            "gpu_exec_ms_mean": mean(m.gpu_exec_ms_sum, m.split_samples),
+            "shadow_gpu_ms_mean": mean(m.shadow_gpu_ms_sum, m.split_samples),
+            "overdraw_mean": mean(m.overdraw_sum, m.split_samples),
+            "copy_samples": m.copy_samples,
+            "site_mesh_uploads_mean": mean64(m.site_mesh_uploads_sum, m.copy_samples),
+            "site_row_copies_mean": mean64(m.site_row_copies_sum, m.copy_samples),
+            "site_gpu_uploads_mean": mean64(m.site_gpu_uploads_sum, m.copy_samples),
+            "site_visibility_skips_mean": mean64(m.site_visibility_skips_sum, m.copy_samples),
+            "site_visibility_rebuilds_mean": mean64(m.site_visibility_rebuilds_sum, m.copy_samples),
+            "site_instances_occluded_max": m.site_instances_occluded_max,
+            "gpu_passes": m.gpu_passes.iter().map(|(name, ms)| json!({ "pass": name, "gpu_ms": ms })).collect::<Vec<_>>(),
         }),
     );
+}
+
+fn mean(sum: f64, samples: u32) -> f64 {
+    if samples == 0 {
+        0.0
+    } else {
+        sum / f64::from(samples)
+    }
+}
+
+fn mean64(sum: u64, samples: u32) -> f64 {
+    mean(sum as f64, samples)
 }
 
 /// Water sheet render chain (debug attribution): field texture -> bed texture -> sheet entity,

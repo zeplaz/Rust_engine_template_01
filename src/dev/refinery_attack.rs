@@ -1,0 +1,201 @@
+//! Opt-in Studio fixture. Initialise just the first built copy, before the
+//! stock owner partitions its stock. Only a BlastIntent is injected.
+//! `RUST_ENGINE_REFINERY_ATTACK_FUEL` lists the products whose tanks are hit in the same step,
+//! comma separated, or `all` (default Diesel). `RUST_ENGINE_REFINERY_ATTACK_SELECT=1` selects the
+//! refinery, so the capture shows its card.
+use bevy::prelude::*;
+
+use crate::construction::{
+    building_definitions::studio_package_id, studio_equipment_blast::site_unit_rects,
+    studio_equipment_state::StudioEquipmentState, BlastIntent, BlastIntentQueue,
+    BuildingDefinitionRegistry,
+};
+use crate::economy::resource_flow::{
+    canonical_slot_from_tag, node_slot_amount, CanonicalSlot, PlantContentsBook, ResourceFlowNode,
+    PRODUCT_TANK_TAGS,
+};
+use crate::engine::states::BaseState;
+use crate::scenario::studio_plot::{studio_plot_active, StudioPlotScene};
+use crate::strategic::{ConstructionSite, PlannedSite, SiteConstructionPhase};
+use crate::systems::{fire::contents_spill::ContentsSpillBook, sim_control::SimStepClock};
+
+const DESIGN: &str = "industrial_fuel_refinery.tank_farm";
+const STRIKE_FRAME: u32 = 200;
+
+pub fn install(app: &mut App) {
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let loaded = match std::env::var("RUST_ENGINE_REFINERY_ATTACK").as_deref() {
+        Ok("loaded") => true,
+        Ok("empty") => false,
+        _ => return,
+    };
+    app.add_observer(move |event: On<Add<ResourceFlowNode>>,
+                           plot: Option<Res<StudioPlotScene>>,
+                           mut sites: Query<(&PlannedSite, &mut ResourceFlowNode)>| {
+        let Some(plot) = plot else { return };
+        let Ok((planned, mut node)) = sites.get_mut(event.entity) else { return };
+        if !is_target(&plot, planned) || !node.inventory.is_empty() {
+            return;
+        }
+        // Full product tanks also keep the plant idle, so the stock under test holds still.
+        let amount = if loaded { node.output_buffer_cap } else { 0.0 };
+        for tag in PRODUCT_TANK_TAGS.into_iter().chain(["Oil"]) {
+            match canonical_slot_from_tag(tag) {
+                CanonicalSlot::Typed(resource) => node.inventory.insert(resource, amount),
+                CanonicalSlot::Tag(tag) => node.buffer_by_tag.insert(tag, amount),
+            };
+        }
+        info!(target: "studio_plot", "refinery_attack seed site={} each={amount}", planned.site_id.0);
+    });
+    app.add_systems(
+        PostUpdate,
+        attack
+            .run_if(in_state(BaseState::Simulation))
+            .run_if(studio_plot_active),
+    );
+    if std::env::var("RUST_ENGINE_REFINERY_ATTACK_SELECT").is_ok() {
+        app.add_systems(PostUpdate, select_target.run_if(in_state(BaseState::Simulation)).run_if(studio_plot_active));
+    }
+}
+
+fn select_target(
+    plot: Res<StudioPlotScene>,
+    sites: Query<(Entity, &PlannedSite)>,
+    mut focus: ResMut<crate::gui::HudLogisticsFocus>,
+) {
+    let target = sites.iter().find(|(_, planned)| is_target(&plot, planned)).map(|(entity, _)| entity);
+    if target.is_some() && focus.tracked_entity != target {
+        focus.tracked_entity = target;
+    }
+}
+
+fn struck_slots() -> Vec<CanonicalSlot> {
+    let fuels = std::env::var("RUST_ENGINE_REFINERY_ATTACK_FUEL").unwrap_or_else(|_| "Diesel".into());
+    if fuels == "all" {
+        return PRODUCT_TANK_TAGS.into_iter().chain(["Oil"]).map(canonical_slot_from_tag).collect();
+    }
+    fuels.split(',').map(canonical_slot_from_tag).collect()
+}
+
+fn is_target(plot: &StudioPlotScene, planned: &PlannedSite) -> bool {
+    plot.sites_seeded
+        && plot.catalog_id.as_deref() == Some(DESIGN)
+        && planned.catalog_id.as_deref().map(studio_package_id) == Some(DESIGN)
+        && plot
+            .placements
+            .iter()
+            .any(|row| row.slot == "built" && row.origin == [planned.origin.x, planned.origin.z])
+}
+
+#[derive(Default)]
+struct Shot {
+    frame: u32,
+    /// The struck site and each tank with the slot it held.
+    target: Option<(Entity, Vec<(CanonicalSlot, String)>)>,
+    breached: usize,
+    waiting: Option<&'static str>,
+}
+
+impl Shot {
+    /// Log each reason the strike is held back once.
+    fn wait(&mut self, frame: u32, why: &'static str) {
+        if self.waiting != Some(why) {
+            warn!(target: "studio_plot", "refinery_attack held frame={frame}: {why}");
+            self.waiting = Some(why);
+        }
+    }
+}
+
+fn attack(
+    mut shot: Local<Shot>,
+    plot: Res<StudioPlotScene>,
+    registry: Res<BuildingDefinitionRegistry>,
+    sites: Query<(
+        Entity,
+        &PlannedSite,
+        &ConstructionSite,
+        &StudioEquipmentState,
+        &ResourceFlowNode,
+    )>,
+    book: Res<PlantContentsBook>,
+    spills: Res<ContentsSpillBook>,
+    clock: Res<SimStepClock>,
+    mut queue: ResMut<BlastIntentQueue>,
+) {
+    shot.frame += 1;
+    let frame = shot.frame;
+    if frame < STRIKE_FRAME {
+        return;
+    }
+    if let Some((entity, tanks)) = &shot.target {
+        let Ok((_, _, site, equipment, node)) = sites.get(*entity) else {
+            return;
+        };
+        let breached = tanks.iter().filter(|(_, tank)| equipment.containment_breached(tank)).count();
+        if breached == shot.breached && !frame.is_multiple_of(200) {
+            return;
+        }
+        for (slot, tank) in tanks {
+            info!(target: "studio_plot",
+                "refinery_attack frame={frame} tick={} tank={tank} slot={slot:?} health={} breached={} stock={}",
+                clock.steps, equipment.health(tank).unwrap_or_default(), equipment.containment_breached(tank),
+                node_slot_amount(node, slot));
+        }
+        let hurt: Vec<_> = equipment.instances().filter(|(_, health)| *health < 1000).collect();
+        info!(target: "studio_plot", "refinery_attack frame={frame} hurt={hurt:?}");
+        for s in spills.spills.iter().filter(|s| s.site_id == site.site_id) {
+            info!(target: "studio_plot", "refinery_attack frame={frame} spill fuel={:?} tile={} remaining={:.1} consumed={:.1} fire_secs={:.0}",
+                s.fuel, s.tile, s.remaining, s.consumed, s.fire_secs);
+        }
+        shot.breached = breached;
+        return;
+    }
+    let Some((entity, planned, site, equipment, _)) = sites
+        .iter()
+        .find(|(_, planned, _, _, _)| is_target(&plot, planned))
+    else {
+        if frame == STRIKE_FRAME {
+            warn!(target: "studio_plot", "refinery_attack waiting for the built successor and its stock node");
+        }
+        return;
+    };
+    if clock.due == 0 {
+        return;
+    }
+    if site.phase != SiteConstructionPhase::Operational {
+        shot.wait(frame, "the site is not operational");
+        return;
+    }
+    let rects = site_unit_rects(planned, &registry, registry.equipment_specs(), None);
+    let mut struck = Vec::new();
+    for slot in struck_slots() {
+        let Some((held, allocated)) = book
+            .slots
+            .get(&(site.site_id, slot.clone()))
+            .and_then(|balance| balance.compartments.first_key_value())
+        else {
+            shot.wait(frame, "no tank holds a product under test");
+            return;
+        };
+        let Some((tank, _, lo, hi)) = rects.iter().find(|(id, _, _, _)| *id == held.0) else {
+            shot.wait(frame, "a tank under test is not placed");
+            return;
+        };
+        struck.push((slot, tank.clone(), (*lo + *hi) * 0.5, *allocated));
+    }
+    for (slot, tank, center, allocated) in &struck {
+        info!(target: "studio_plot",
+            "refinery_attack launch frame={frame} tick={} site={} slot={slot:?} tank={tank} centre_m={center:?} health={:?} allocated={allocated}",
+            clock.steps, site.site_id, equipment.health(tank));
+        queue.enqueue(BlastIntent {
+            center_xz: *center,
+            radius_m: 6.0,
+            damage: 1.0,
+            penetration_m: 0.0,
+            source_flight: 1,
+        });
+    }
+    shot.target = Some((entity, struck.into_iter().map(|(slot, tank, _, _)| (slot, tank)).collect()));
+}

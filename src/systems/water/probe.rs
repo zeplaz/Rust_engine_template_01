@@ -95,6 +95,24 @@ impl WaterTileProbe<'_> {
             .unwrap_or(Vec2::ZERO)
     }
 
+    /// Visit every live field cell as `(tile, depth_m, speed_mps)`. No-op until the field is seeded.
+    pub fn for_each_seeded_cell(&self, mut visit: impl FnMut(IVec2, f32, f32)) {
+        let Some(field) = self.field.as_deref().filter(|field| field.wired) else {
+            return;
+        };
+        for z in 0..field.height {
+            for x in 0..field.width {
+                let tile = IVec2::new(field.origin_x + x as i32, field.origin_z + z as i32);
+                let depth = field.depth_m.get(field.idx(x, z)).copied().unwrap_or(0.0);
+                let speed = field
+                    .velocity_at_world(tile.x, tile.y)
+                    .map(|flow| flow.length())
+                    .unwrap_or(0.0);
+                visit(tile, depth, speed);
+            }
+        }
+    }
+
     /// `tile` is under at least `min_depth_m` of water. Before the field is seeded the static
     /// stamp (then the catalog) decides, ignoring `min_depth_m`.
     #[must_use]

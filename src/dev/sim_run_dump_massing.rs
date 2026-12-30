@@ -74,6 +74,7 @@ pub fn sample_presentation_series(
     studio: Option<Res<StudioMassingOverride>>,
     mode: Option<Res<WorldPresentationMode>>,
     pixel: Option<Res<PixelWorldCameraFrame>>,
+    measure: Option<Res<crate::render::pixel_world::PixelWorldMeasure>>,
 ) {
     if !super::sim_run_dump::sim_dump_enabled(None) {
         return;
@@ -118,6 +119,14 @@ pub fn sample_presentation_series(
         "voxel_pixel_world_active",
         if pixel_world_active { 1.0 } else { 0.0 },
     );
+    if let Some(measure) = measure.as_ref().filter(|m| m.studio_packages_measured > 0) {
+        track(&mut s, "studio_shell_height_m", f64::from(measure.studio_shell_height_m));
+        track(&mut s, "studio_shell_vertices", f64::from(measure.studio_shell_vertices));
+        track(&mut s, "studio_equipment_height_m", f64::from(measure.studio_equipment_height_m));
+        track(&mut s, "studio_equipment_vertices", f64::from(measure.studio_equipment_vertices));
+        track(&mut s, "studio_packages_measured", f64::from(measure.studio_packages_measured));
+        track(&mut s, "studio_mesh_ms", f64::from(measure.studio_mesh_ms));
+    }
 }
 
 /// `presentation` block of the dump (`samples: 0` when the collector never ran).

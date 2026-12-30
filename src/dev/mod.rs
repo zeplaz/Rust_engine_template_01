@@ -3,6 +3,10 @@
 //! This module may import the rest of the crate; other modules should avoid
 //! importing `dev` except at explicit hook sites to prevent accidental coupling.
 
+#[cfg(debug_assertions)]
+mod refinery_attack;
+#[cfg(debug_assertions)]
+mod cargo_attack;
 pub mod diagnostics;
 pub mod mig_a_adoption;
 pub mod schedule_cycle_probe;
@@ -37,6 +41,7 @@ pub mod sim_run_dump_construction;
 pub mod sim_run_dump_ground_jobs;
 pub mod sim_run_dump_reporters;
 pub mod sim_run_dump_water_layers;
+pub mod sim_run_dump_save;
 pub mod orchestrator_health;
 pub mod city_faction_progress;
 
