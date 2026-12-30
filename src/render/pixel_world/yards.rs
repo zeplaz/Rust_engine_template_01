@@ -14,7 +14,9 @@ use super::road_mesh::FlatTris;
 use crate::construction::corridor_works::{CorridorWorksBook, CorridorWorksSite};
 use crate::construction::lots::LotPaintGhost;
 use crate::construction::site_staging::{DepotYard, LotPlan, SiteAccessTrack, SiteStagingArea, YardTier, YARD_BAY_L, YARD_BAY_W};
+use crate::economy::logistics::orders::{LogisticsOrderSite, SiteRole};
 use crate::strategic::SiteFootprint;
+use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 use crate::gui::WorldPresentationMode;
 
 /// Gravel lot: loose stone, bays marked in lime instead of paint.
@@ -122,11 +124,49 @@ pub(crate) fn pad_tris(pad: &SiteStagingArea, flat: &mut FlatTris) {
     }
 }
 
-/// The cleared track from the road to a works yard: bare gravel tiles up to the pad's edge.
-pub(crate) fn track_tris(track: &SiteAccessTrack, pad: &SiteStagingArea, flat: &mut FlatTris) {
-    for t in track.tiles.iter().filter(|t| !pad.tiles.contains(t)) {
-        quad(flat, t.as_vec2(), t.as_vec2() + Vec2::ONE, LOT_Z, PAD_RGBA);
+/// Half width of the gravel way into a works yard (tile units): 8 m across.
+const TRACK_HALF_W: f32 = 0.25;
+
+/// The cleared way from the road's edge to a works yard: bare gravel, square into the pad.
+/// `road_half`: half the drawn width of the road (tile units).
+pub(crate) fn track_tris(track: &SiteAccessTrack, road_half: f32, flat: &mut FlatTris) {
+    let [road, inside, ..] = track.waypoints[..] else { return };
+    let Some(way) = (inside - road).try_normalize() else { return };
+    // The way comes in at the middle of an edge tile of the pad.
+    let edge = inside - way * (0.5 / way.abs().max_element());
+    let (from, side) = (road + way * road_half, way.perp() * TRACK_HALF_W);
+    if (edge - from).dot(way) > 0.0 {
+        slab(flat, [from - side, edge - side, edge + side, from + side], PAD_RGBA);
     }
+}
+
+/// Paving round a fire station (tile units).
+const STATION_SKIRT: f32 = 0.22;
+
+/// A fire station's paving: a strip round the building, and the forecourt from its doors to the
+/// edge of the road at `road` (tile units).
+pub(crate) fn forecourt_tris(lo: Vec2, hi: Vec2, road: Option<(Vec2, f32)>, flat: &mut FlatTris) {
+    let (mut a, mut b) = (lo - Vec2::splat(STATION_SKIRT), hi + Vec2::splat(STATION_SKIRT));
+    if let Some((road, half)) = road {
+        let out = road - road.clamp(lo, hi);
+        if out.x.abs() > out.y.abs() {
+            if out.x > 0.0 { b.x = road.x - half } else { a.x = road.x + half }
+        } else if out.y > 0.0 {
+            b.y = road.y - half;
+        } else {
+            a.y = road.y + half;
+        }
+    }
+    slab(flat, [a, Vec2::new(b.x, a.y), b, Vec2::new(a.x, b.y)], LOT_RGBA);
+}
+
+fn slab(flat: &mut FlatTris, corners: [Vec2; 4], col: [f32; 4]) {
+    let base = flat.positions.len() as u32;
+    for v in corners {
+        flat.positions.push([v.x, v.y, LOT_Z]);
+        flat.colors.push(col);
+    }
+    flat.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
 }
 
 /// What the yard layer draws (truck-yard presentation reads only).
@@ -146,6 +186,8 @@ pub(crate) struct YardLayerReads<'w, 's> {
         ),
         (Or<(With<SiteFootprint>, With<CorridorWorksSite>)>, Without<DepotYard>),
     >,
+    stations: Query<'w, 's, (&'static SiteFootprint, &'static LogisticsOrderSite)>,
+    roads: Res<'w, super::roads::PixelWorldRoadSurface>,
     ghost: Option<Res<'w, LotPaintGhost>>,
     focus: Option<Res<'w, crate::gui::HudLogisticsFocus>>,
 }
@@ -160,7 +202,7 @@ pub(crate) fn sync_pixel_world_yards(
     mut assets: LayerAssets,
     mut state: Local<YardLayerState>,
 ) {
-    let YardLayerReads { yards, pads, ghost, focus } = reads;
+    let YardLayerReads { yards, pads, stations, roads, ghost, focus } = reads;
     if !pixel_world_on(&mode, &cam, &field) {
         if let Some(e) = state.entity {
             commands.entity(e).try_insert(Visibility::Hidden);
@@ -190,9 +232,25 @@ pub(crate) fn sync_pixel_world_yards(
         .collect();
     for (pad, track) in &pads {
         key = mix64(key ^ q(pad.centre.x) << 4 ^ q(pad.centre.y) << 28 ^ pad.tiles.len() as u64);
-        for t in track.iter().flat_map(|t| &t.tiles) {
-            key = mix64(key ^ (t.x as u32 as u64) << 32 ^ t.y as u32 as u64);
+        for w in track.iter().flat_map(|t| &t.waypoints) {
+            key = mix64(key ^ q(w.x) << 32 ^ q(w.y) ^ q(roads.half_width_at(*w)) << 16);
         }
+    }
+    let mut forecourts: Vec<(Vec2, Vec2, Option<(Vec2, f32)>)> = stations
+        .iter()
+        .filter(|(_, s)| s.role == SiteRole::FireStation)
+        .filter_map(|(footprint, site)| {
+            let lo = footprint.tiles.iter().copied().reduce(IVec2::min)?.as_vec2();
+            let hi = footprint.tiles.iter().copied().reduce(IVec2::max)?.as_vec2() + Vec2::ONE;
+            let road = site.position_m.map(|p| Vec2::from(p) / TILE_METRES_GAMEPLAY);
+            Some((lo, hi, road.map(|r| (r, roads.half_width_at(r)))))
+        })
+        .collect();
+    forecourts.sort_by(|a, b| a.0.x.total_cmp(&b.0.x).then(a.0.y.total_cmp(&b.0.y)));
+    for (lo, hi, road) in &forecourts {
+        let (r, half) = road.unwrap_or_default();
+        key = mix64(key ^ q(lo.x) ^ q(lo.y) << 12 ^ q(hi.x) << 24 ^ q(hi.y) << 36);
+        key = mix64(key ^ q(r.x) ^ q(r.y) << 20 ^ q(half) << 40);
     }
     if state.key == Some(key) {
         return;
@@ -201,9 +259,12 @@ pub(crate) fn sync_pixel_world_yards(
     let mut flat = FlatTris::default();
     for (pad, track) in pads {
         if let Some(track) = track {
-            track_tris(track, pad, &mut flat);
+            track_tris(track, track.waypoints.first().map_or(0.0, |w| roads.half_width_at(*w)), &mut flat);
         }
         pad_tris(pad, &mut flat);
+    }
+    for (lo, hi, road) in forecourts {
+        forecourt_tris(lo, hi, road, &mut flat);
     }
     for (sel, l, tier) in lots {
         yard_tris(l, tier, sel, &mut flat);

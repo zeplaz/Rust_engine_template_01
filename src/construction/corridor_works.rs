@@ -855,7 +855,9 @@ pub fn sync_corridor_works_sites_system(
         return;
     }
     let mut used = road_and_verge_tiles(Some(&*network));
-    used.extend(buildings.iter().flat_map(|b| b.tiles.iter().copied()));
+    // A strip stays free round every building, for its doors and its own yard.
+    let around = |t: IVec2| (-1..=1).flat_map(move |z| (-1..=1).map(move |x| t + IVec2::new(x, z)));
+    used.extend(buildings.iter().flat_map(|b| b.tiles.iter().copied()).flat_map(around));
     used.extend(yards.iter().flat_map(|y| y.tiles.iter().copied()));
     used.extend(book.restored_yards.iter().flat_map(|y| y.tiles.iter().copied()));
     used.extend(lots.iter().flat_map(|l| l.waiting_tiles()));
