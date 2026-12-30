@@ -14,6 +14,9 @@ use std::path::Path;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+#[path = "wreck_clearing.rs"]
+pub mod wreck_clearing;
+
 use super::{route_to, Route, WayIn, WayInBlocked, WayInSet, SIDES};
 use crate::construction::corridor_network::CorridorNetwork;
 use crate::construction::site_staging::road_tiles;
@@ -494,6 +497,9 @@ pub struct GroundJobBook {
     /// Number of the last land order; none is used twice.
     #[serde(default)]
     pub next_land: u32,
+    /// Burnt-out vehicles being cleared.
+    #[serde(default)]
+    pub wrecks: Vec<wreck_clearing::WreckJob>,
     /// The last refused land order of each side.
     #[serde(skip)]
     refused: BTreeMap<OwnerId, LandRefusal>,
@@ -705,23 +711,12 @@ impl GroundJobBook {
     /// Follows the machines sent, sends the nearest free one that can do the work at the front,
     /// and calls them back when there is no work left.
     pub fn dispatch(&mut self, snap: &LogisticsOrdersSnapshot, rates: &MachineWorkRates, secs: f32) {
-        let Self { jobs, outbox, manual_depots, .. } = self;
-        let mut taken: BTreeSet<VehicleId> = jobs.iter().flat_map(|j| j.sent.iter().map(|s| s.id)).collect();
+        let Self { jobs, wrecks, outbox, manual_depots, .. } = self;
+        let mut taken: BTreeSet<VehicleId> =
+            jobs.iter().flat_map(|j| j.sent.iter()).chain(wrecks.iter().filter_map(|j| j.sent.as_ref())).map(|s| s.id).collect();
         for job in jobs {
             let stand = job.stand;
-            job.sent.retain_mut(|sent| match snap.machines.iter().find(|m| m.id == sent.id) {
-                None => false,
-                Some(m) if m.tile == Some(stand) => {
-                    sent.seen = true;
-                    true
-                }
-                // Sent elsewhere or home since.
-                Some(_) if sent.seen => false,
-                Some(_) => {
-                    sent.waited_s += secs;
-                    sent.waited_s < SEND_WAIT_S
-                }
-            });
+            job.sent.retain_mut(|sent| follow_sent(sent, stand, snap, secs));
             let Some(front) = job.front() else {
                 call_back(job, snap, outbox);
                 continue;
@@ -741,14 +736,7 @@ impl GroundJobBook {
                 .machines
                 .iter()
                 .filter(|m| {
-                    m.owner == job.owner
-                        && m.tile.is_none()
-                        && matches!(m.state, MachineState::InYard | MachineState::Returning)
-                        && !m.held
-                        && able(m.kind)
-                        && !job.barred.contains(&m.id)
-                        && !taken.contains(&m.id)
-                        && !manual_depots.contains(&m.home.0)
+                    free_to_send(m, job.owner, &taken, manual_depots) && able(m.kind) && !job.barred.contains(&m.id)
                 })
                 .min_by(|a, b| {
                     // The kind a land order asked for comes first.
@@ -777,6 +765,9 @@ impl GroundJobBook {
         else {
             return;
         };
+        for job in self.wrecks.iter_mut().filter(|j| j.sent.is_some_and(|s| s.id == *vehicle)) {
+            (job.sent, job.auto_send) = (None, false);
+        }
         for job in &mut self.jobs {
             job.barred.insert(*vehicle);
             let before = job.sent.len();
@@ -880,10 +871,41 @@ impl GroundJobBook {
     }
 }
 
+/// Whether a machine sent to `stand` is still on that order.
+fn follow_sent(sent: &mut SentMachine, stand: [i32; 2], snap: &LogisticsOrdersSnapshot, secs: f32) -> bool {
+    match snap.machines.iter().find(|m| m.id == sent.id) {
+        None => false,
+        Some(m) if m.tile == Some(stand) => {
+            sent.seen = true;
+            true
+        }
+        // Sent elsewhere or home since.
+        Some(_) if sent.seen => false,
+        Some(_) => {
+            sent.waited_s += secs;
+            sent.waited_s < SEND_WAIT_S
+        }
+    }
+}
+
+/// A machine of `owner` without work that may be sent by itself.
+fn free_to_send(m: &MachineRow, owner: OwnerId, taken: &BTreeSet<VehicleId>, manual_depots: &BTreeSet<u32>) -> bool {
+    m.owner == owner
+        && m.tile.is_none()
+        && matches!(m.state, MachineState::InYard | MachineState::Returning)
+        && !m.held
+        && !taken.contains(&m.id)
+        && !manual_depots.contains(&m.home.0)
+}
+
+/// Only one still on the job's own order (or not taken yet) is called back.
+fn still_ours(sent: &SentMachine, stand: [i32; 2], snap: &LogisticsOrdersSnapshot) -> bool {
+    snap.machines.iter().any(|m| m.id == sent.id && (!sent.seen || m.tile == Some(stand)))
+}
+
 fn call_back(job: &mut GroundJob, snap: &LogisticsOrdersSnapshot, outbox: &mut Vec<LogisticsOrderCommand>) {
     for sent in job.sent.drain(..) {
-        // Only one still on the job's own order (or not taken yet).
-        if snap.machines.iter().any(|m| m.id == sent.id && (!sent.seen || m.tile == Some(job.stand))) {
+        if still_ours(&sent, job.stand, snap) {
             outbox.push(LogisticsOrderCommand::CallBackMachine { owner: job.owner, vehicle: sent.id });
         }
     }
@@ -1122,8 +1144,11 @@ pub fn send_ground_job_machines_system(
         return;
     }
     book.dispatch(&snapshot.0, &rates, secs);
+    book.clear_wrecks(&snapshot.0, secs);
     for order in std::mem::take(&mut book.outbox) {
-        book.ordered.push(order.clone());
+        if !matches!(order, LogisticsOrderCommand::ClearWreck { .. }) {
+            book.ordered.push(order.clone());
+        }
         requests.write(LogisticsOrderRequest(order));
     }
     let extra = book.ordered.len().saturating_sub(64);

@@ -96,6 +96,8 @@ pub fn vehicle_card_lines(v: &Vehicle, site_name: &dyn Fn(u32) -> String, select
                 Some(SuffixFailure::NoRoute) => "no open route from here to the destination",
             };
             lines.push(format!("Road held: {reason}"));
+        } else if trip.at_wreck {
+            lines.push("Waiting:   for its turn past a wreck on the road".into());
         } else if trip.is_suffix {
             lines.push(format!("Validated bypass: {:.0}% of remaining route", trip.fraction() * 100.0));
         }

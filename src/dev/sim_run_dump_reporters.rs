@@ -405,6 +405,9 @@ pub fn dump_logistics_section(
             "lost_to_fire_total": s.sim.vehicles_lost_to_fire,
             "lost_to_flood_total": s.sim.vehicles_lost_to_flood,
             "lost_to_blast_total": s.sim.vehicles_lost_to_blast,
+            "wrecks": s.sim.wrecks.len(),
+            "wreck_places": s.sim.road_wrecks.narrows.iter().map(|n| format!("{:?}", n.pass)).collect::<Vec<_>>(),
+            "waiting_at_wrecks": s.sim.vehicles.values().filter(|v| v.road_trip.as_ref().is_some_and(|t| t.at_wreck)).count(),
         }));
     }
     let standing = snap.standing_lines().count();

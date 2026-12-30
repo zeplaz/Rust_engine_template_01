@@ -91,6 +91,9 @@ pub fn install(app: &mut App) {
                 .run_if(studio_plot_active),
         );
     }
+    if std::env::var("RUST_ENGINE_REFINERY_ATTACK_LOSE").is_ok() {
+        app.add_systems(PostUpdate, lose_vehicles.run_if(in_state(BaseState::Simulation)).run_if(studio_plot_active));
+    }
     if std::env::var("RUST_ENGINE_REFINERY_ATTACK_SELECT").is_ok() {
         app.add_systems(PostUpdate, select_target.run_if(in_state(BaseState::Simulation)).run_if(studio_plot_active));
     }
@@ -103,22 +106,30 @@ fn build_fire_station(
     mut commands: Commands,
     mut commit: MessageWriter<CommitConstructionSiteEvent>,
     mut panel: ResMut<EmergencyPanelState>,
-    mut done: Local<bool>,
+    mut step: Local<u8>,
 ) {
-    if *done || !plot.sites_seeded {
+    if !plot.sites_seeded || *step > 1 {
         return;
     }
-    *done = true;
-    panel.open = true;
+    *step += 1;
+    // The station first: the road's supply yard then keeps clear of it.
+    if *step == 1 {
+        panel.open = true;
+        commit.write(station(commands.spawn_empty().id()));
+        return;
+    }
     let kind = CorridorToolKind::Road(RoadTier::Paved);
     let path = [Vec2::new(18.5, ROAD_ROW), Vec2::new(56.5, ROAD_ROW)];
     let map = UVec2::splat(crate::scenario::studio_plot::plot_side());
     let checks = check_corridor_path(&path, kind, &|_| 0.0, &|_| 0.0, &roads, map);
     let queued = commit_corridor_path(&checks, kind, &mut plans);
     info!(target: "studio_plot", "refinery_attack road: {queued} of {} stretches", checks.len());
-    commit.write(CommitConstructionSiteEvent {
+}
+
+fn station(owner: Entity) -> CommitConstructionSiteEvent {
+    CommitConstructionSiteEvent {
         site_id: SiteId::UNASSIGNED,
-        owner: commands.spawn_empty().id(),
+        owner,
         archetype: crate::strategic::SiteArchetype::Factory,
         origin: STATION,
         footprint: FootprintTiles { width: 3, depth: 2 },
@@ -130,7 +141,26 @@ fn build_fire_station(
         recall_from: None,
         recall_reason: None,
         equipment_state: None,
-    });
+    }
+}
+
+/// The first engine is lost on the open road, and the second while it squeezes past the first.
+fn lose_vehicles(mut res: ResMut<crate::economy::logistics::orders::LogisticsOrderSimRes>, mut lost: Local<u8>) {
+    let at_x = 40.5 * crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+    let there = |v: &crate::economy::logistics::orders::Vehicle| {
+        let trip = v.road_trip.as_ref()?;
+        let way = crate::economy::logistics::orders::wrecks::trip_way(trip)?;
+        let at = Vec2::from(trip.confirmed_pose_m());
+        let squeezing = res.sim.road_wrecks.lane_m(at, way) < -2.0;
+        ((at.x - at_x).abs() < 16.0 && squeezing == (*lost == 1)).then_some(v.id)
+    };
+    if *lost < 2 {
+        if let Some(id) = res.sim.vehicles.values().find_map(there) {
+            res.sim.apply_vehicle_blast_losses(&[id]);
+            *lost += 1;
+            info!(target: "studio_plot", "refinery_attack lost vehicle={} narrows={:?}", id.0, res.sim.road_wrecks.narrows);
+        }
+    }
 }
 
 fn hold_hot(mut held: ResMut<HeldHot>, mut book: ResMut<EquipmentHeatBook>, sites: Query<(&ConstructionSite, &StudioEquipmentState)>) {

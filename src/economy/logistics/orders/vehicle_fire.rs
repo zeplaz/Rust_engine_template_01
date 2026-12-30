@@ -80,6 +80,22 @@ pub fn apply_order_sim_vehicle_fire_system(
     }
 }
 
+/// Notes which wrecks still lie in a fire: no crew is sent to those.
+pub fn mark_hot_wrecks_system(
+    mut res: ResMut<LogisticsOrderSimRes>,
+    chunks: Query<(&Chunk, &ChunkCellMatrix, &ChunkFireOverlay, Option<&ChunkWeather>)>,
+) {
+    if res.sim.wrecks.is_empty() && res.sim.road_wrecks.hot.is_empty() {
+        return;
+    }
+    let index = build_heat_index(chunks.iter());
+    let burning = |at: Vec2| sample_heat_at_tile(&index, xz_to_world_tile(at)).0 >= 0.06;
+    let hot = res.sim.wrecks.values().filter(|w| burning(w.place_m())).map(|w| w.id).collect();
+    if res.sim.road_wrecks.hot != hot {
+        res.sim.road_wrecks.hot = hot;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::economy::logistics::orders::model::{

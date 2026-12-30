@@ -310,7 +310,7 @@ mod tests {
             points_m: vec![[8.0, 8.0], [308.0, 8.0]], accepted_revision: 0, pair, pose_m: [8.0, 8.0],
             segment: 0, segment_offset_m: 0.0, driven_m: 0.0, length_m: 300.0, delay_ticks: 0,
             held: false, generation: 0, provenance: Vec::new(), caps_mps: vec![10.0],
-            is_suffix: true, prior_driven_m: 0.0, hold_reason: None,
+            is_suffix: true, prior_driven_m: 0.0, hold_reason: None, at_wreck: false,
         };
         let mut sim = LogisticsOrderSimRes::default();
         sim.sim.vehicles.insert(VehicleId(1), Vehicle {
@@ -420,7 +420,7 @@ mod tests {
             points_m: vec![[0.0, 0.0], [320.0, 0.0]], accepted_revision: 0, pair: (depot, pit), pose_m: [160.0, 0.0],
             segment: 0, segment_offset_m: 160.0, driven_m: 160.0, length_m: 320.0, delay_ticks: 0,
             held: false, generation: 0, provenance: Vec::new(), caps_mps: vec![10.0],
-            is_suffix: false, prior_driven_m: 0.0, hold_reason: None,
+            is_suffix: false, prior_driven_m: 0.0, hold_reason: None, at_wreck: false,
         });
         sim.apply(C::Cancel { order });
         assert!(sim.vehicles[&vid].assignment.is_none(), "job over");

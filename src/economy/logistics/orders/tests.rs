@@ -366,7 +366,7 @@ fn managed_road_legacy_unknown_hold_is_atomic_and_conserves_claims() {
         points_m: vec![[0.0, 0.0], [100.0, 0.0]], accepted_revision: 1, pair: (DEPOT, SITE),
         pose_m: [50.0, 0.0], segment: 9, segment_offset_m: 0.0, driven_m: 50.0,
         length_m: 100.0, delay_ticks: 0, held: true,
-        generation: 0, provenance: Vec::new(), caps_mps: Vec::new(), is_suffix: false, prior_driven_m: 0.0, hold_reason: None,
+        generation: 0, provenance: Vec::new(), caps_mps: Vec::new(), is_suffix: false, prior_driven_m: 0.0, hold_reason: None, at_wreck: false,
     });
     let invalid_ron = logistics_orders_save_to_ron(&invalid).unwrap();
     assert!(logistics_orders_save_from_ron(&invalid_ron).is_err());
@@ -379,7 +379,7 @@ fn managed_road_legacy_unknown_hold_is_atomic_and_conserves_claims() {
         points_m: vec![], accepted_revision: 0, pair: (DEPOT, SITE),
         pose_m: [99.0, 21.0], segment: 0, segment_offset_m: 0.0, driven_m: -1.0,
         length_m: 0.0, delay_ticks: 0, held: true,
-        generation: 0, provenance: Vec::new(), caps_mps: Vec::new(), is_suffix: false, prior_driven_m: 0.0, hold_reason: None,
+        generation: 0, provenance: Vec::new(), caps_mps: Vec::new(), is_suffix: false, prior_driven_m: 0.0, hold_reason: None, at_wreck: false,
     });
     let sentinel_ron = logistics_orders_save_to_ron(&sentinel).unwrap();
     let recovered = logistics_orders_save_from_ron(&sentinel_ron).unwrap();

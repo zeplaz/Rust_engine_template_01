@@ -44,6 +44,7 @@ pub mod particle_anim;
 pub mod site_fire;
 pub mod spill_fire;
 pub mod water_jets;
+pub mod wreck_smoke;
 pub mod spark_tuning;
 
 pub use consumable::{

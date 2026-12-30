@@ -4,6 +4,7 @@ pub mod formation_turrets;
 pub mod formation_view;
 pub mod site_operating;
 pub mod truck_view;
+pub mod wreck_view;
 pub mod vehicle_atlas;
 pub mod vehicle_grammar;
 pub mod vehicle_roles;
@@ -83,6 +84,7 @@ impl Plugin for PresentationAsmPlugin {
                     sync_truck_presentation,
                     truck_view::pull_broken_trucks_onto_verge.after(sync_truck_presentation),
                     truck_view::park_trucks_in_yard_bays.after(truck_view::pull_broken_trucks_onto_verge),
+                    wreck_view::sync_wreck_presentation,
                     sync_formation_presentation,
                     formation_turrets::turn_member_turrets.after(sync_formation_presentation),
                     spawn_formation_wrecks_system,

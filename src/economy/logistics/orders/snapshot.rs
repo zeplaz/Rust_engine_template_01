@@ -255,6 +255,14 @@ pub struct MachineRow {
     pub held: bool,
 }
 
+/// A burnt-out vehicle that stays where it was lost.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WreckRow {
+    pub wreck: super::wrecks::VehicleWreck,
+    /// Burnt out and out of the fire, so a crew can work on it.
+    pub cold: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct MachineOffer {
     pub kind: MachineKind,
@@ -303,6 +311,7 @@ pub struct LogisticsOrdersSnapshot {
     pub vehicles: Vec<VehicleRow>,
     pub fleets: Vec<FleetRow>,
     pub machines: Vec<MachineRow>,
+    pub wrecks: Vec<WreckRow>,
     /// One row per depot with a truck yard.
     pub machine_yards: Vec<MachineYardRow>,
     pub events: Vec<EventRow>,
@@ -453,6 +462,14 @@ pub fn build_snapshot_with_forecast(
         cancel_refused: sim.uncancellable_orders().map(|id| (id, CANCEL_HELD_REASON)).collect(),
         auto_made: sim.orders.values().filter(|o| o.auto_made).map(|o| o.id).collect(),
         pickup_cut: sim.pickup_cut.clone(),
+        wrecks: sim
+            .wrecks
+            .values()
+            .map(|w| WreckRow {
+                cold: sim.tick.saturating_sub(w.lost_tick) >= super::wrecks::BURN_OUT_TICKS && !sim.road_wrecks.hot.contains(&w.id),
+                wreck: w.clone(),
+            })
+            .collect(),
         ..Default::default()
     };
 

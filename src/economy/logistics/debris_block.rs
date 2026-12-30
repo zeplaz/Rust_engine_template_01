@@ -6,7 +6,7 @@
 //! (a clearing op lowers the rubble -> the tile leaves the book). Same consumer pattern as the flood
 //! book: routes read [`DebrisRouteBlockBook::blocks_key`] and dirty tiles invalidate cached paths.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use bevy::prelude::*;
 
@@ -26,6 +26,8 @@ pub struct DebrisRouteBlockBook {
     pub blocked: HashSet<String>,
     /// Ruin footprints ([`publish_ruin_route_blocks_system`]).
     pub ruins: HashSet<String>,
+    /// Road tiles no truck can pass for wrecks ([`publish_wreck_route_blocks_system`]).
+    pub wrecks: BTreeSet<String>,
     pub revision: u64,
     /// What each recent revision blocked or reopened. Cleared on a full rebuild.
     flips: BlockFlipLog,
@@ -34,7 +36,7 @@ pub struct DebrisRouteBlockBook {
 impl DebrisRouteBlockBook {
     #[must_use]
     pub fn blocks_key(&self, key: &str) -> bool {
-        self.blocked.contains(key) || self.ruins.contains(key)
+        self.blocked.contains(key) || self.ruins.contains(key) || self.wrecks.contains(key)
     }
 
     #[must_use]
@@ -48,9 +50,27 @@ impl DebrisRouteBlockBook {
         self.flips.since(self.revision, since)
     }
 
-    /// Every blocked tile key, ground debris and ruins alike.
+    /// Every blocked tile key once, whatever blocks it.
     pub fn blocked_keys(&self) -> impl Iterator<Item = &String> {
+        let only_wrecks = |k: &&String| !self.blocked.contains(*k) && !self.ruins.contains(*k);
+        self.ground_and_ruin_keys().chain(self.wrecks.iter().filter(only_wrecks))
+    }
+
+    fn ground_and_ruin_keys(&self) -> impl Iterator<Item = &String> {
         self.blocked.iter().chain(self.ruins.difference(&self.blocked))
+    }
+
+    /// Note a changed section: `old` tile keys were blocked by it, `next` are now.
+    fn section_changed(&mut self, old: &BTreeSet<String>, next: &BTreeSet<[i32; 2]>, dirty: Option<&mut LogisticsRouteDirtyTiles>) {
+        let key = |t: &[i32; 2]| tile_key(t[0], t[1]);
+        let now: BTreeSet<String> = next.iter().map(key).collect();
+        let closed: Vec<IVec2> = next.iter().filter(|t| !old.contains(&key(t))).map(|t| IVec2::from_array(*t)).collect();
+        let opened = old.iter().any(|k| !now.contains(k));
+        self.revision = self.revision.wrapping_add(1);
+        self.flips.push(self.revision, closed, opened);
+        if let Some(dirty) = dirty {
+            dirty.keys.extend(old.symmetric_difference(&now).cloned());
+        }
     }
 }
 
@@ -145,21 +165,30 @@ pub fn publish_ruin_route_blocks_system(
         return;
     }
     *seen = Some(ruins.revision);
-    let next: HashSet<String> = ruins.tiles.keys().map(|t| tile_key(t.x, t.y)).collect();
+    let tiles: BTreeSet<[i32; 2]> = ruins.tiles.keys().map(|t| t.to_array()).collect();
+    let next: HashSet<String> = tiles.iter().map(|t| tile_key(t[0], t[1])).collect();
     if next == blocks.ruins {
         return;
     }
-    let changed: Vec<String> = blocks.ruins.symmetric_difference(&next).cloned().collect();
-    let closed: Vec<IVec2> =
-        ruins.tiles.keys().filter(|t| !blocks.ruins.contains(&tile_key(t.x, t.y))).copied().collect();
-    let opened = blocks.ruins.iter().any(|k| !next.contains(k));
-    blocks.ruins = next;
-    blocks.revision = blocks.revision.wrapping_add(1);
-    let revision = blocks.revision;
-    blocks.flips.push(revision, closed, opened);
-    if let Some(dirty) = dirty.as_mut() {
-        dirty.keys.extend(changed);
+    let old = std::mem::replace(&mut blocks.ruins, next).into_iter().collect();
+    blocks.section_changed(&old, &tiles, dirty.as_deref_mut());
+}
+
+/// Road tiles shut by wrecks with no way round them: routes take another road or wait, as for rubble.
+pub fn publish_wreck_route_blocks_system(
+    orders: Option<Res<super::orders::LogisticsOrderSimRes>>,
+    mut blocks: ResMut<DebrisRouteBlockBook>,
+    mut dirty: Option<ResMut<LogisticsRouteDirtyTiles>>,
+) {
+    let Some(orders) = orders else { return };
+    let shut = orders.sim.road_wrecks.narrows.iter().filter(|n| n.pass == super::orders::wrecks::WreckPass::Closed);
+    let tiles: BTreeSet<[i32; 2]> = shut.map(|n| n.tile().to_array()).collect();
+    let next: BTreeSet<String> = tiles.iter().map(|t| tile_key(t[0], t[1])).collect();
+    if next == blocks.wrecks {
+        return;
     }
+    let old = std::mem::replace(&mut blocks.wrecks, next);
+    blocks.section_changed(&old, &tiles, dirty.as_deref_mut());
 }
 
 #[cfg(test)]

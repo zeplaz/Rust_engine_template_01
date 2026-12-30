@@ -739,6 +739,9 @@ impl Plugin for LogisticsOrdersPlugin {
                     super::haul_amplify::sync_haul_amplify_mul_system,
                     super::vehicle_fire::apply_order_sim_vehicle_fire_system
                         .after(super::weather_haul::sync_haul_weather_mul_system),
+                    super::vehicle_fire::mark_hot_wrecks_system
+                        .after(super::vehicle_fire::apply_order_sim_vehicle_fire_system)
+                        .before(super::wrecks::publish_road_narrows_system),
                     super::vehicle_blast::apply_order_sim_vehicle_blast_system
                         .after(super::weather_haul::sync_haul_weather_mul_system),
                     super::vehicle_flood::apply_order_sim_vehicle_flood_system
@@ -759,6 +762,7 @@ impl Plugin for LogisticsOrdersPlugin {
                         super::fleet_arrival::arrive_waiting_fleets_system,
                         super::fleet_arrival::report_waiting_trucks_system,
                         super::yard_surface::sync_paved_yards_system,
+                        super::wrecks::publish_road_narrows_system,
                         step_logistics_orders_system,
                         super::stuck_watchdog::truck_stuck_watchdog_system,
                     )

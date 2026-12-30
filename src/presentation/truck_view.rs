@@ -22,7 +22,7 @@ use crate::systems::navigation::{
 use crate::systems::sim_control::SimTimeMicros;
 
 /// Sideways distance (metres) of a moving truck from its route centre line: right-hand lane.
-const TRUCK_LANE_OFFSET_M: f32 = 2.8;
+const TRUCK_LANE_OFFSET_M: f32 = crate::economy::logistics::orders::wrecks::LANE_M;
 /// Nose-to-nose spacing (m) of trucks drawn on the same leg: one truck (~8 m) plus a gap.
 const TRUCK_FOLLOW_GAP_M: f32 = 13.0;
 /// Parking spacing (m) for trucks standing at the same spot: across and back.
@@ -232,7 +232,7 @@ fn parked_xz(site_xz: Vec2, route_m: &[Vec2]) -> Vec2 {
 }
 
 /// Right-hand side of a heading.
-fn right_of(dir: Vec2) -> Vec2 {
+pub(super) fn right_of(dir: Vec2) -> Vec2 {
     Vec2::new(dir.y, -dir.x)
 }
 
@@ -314,7 +314,7 @@ fn voxel_mesh_state(load: VehicleLoadKey, lighting: VehicleLightingKey) -> super
 }
 
 /// Job a vehicle of the order sim is drawn for, by its mode, cargo class and load capacity.
-fn truck_role(is_rail: bool, class_mask: CargoClassMask, capacity_units: u32) -> VehicleRole {
+pub(super) fn truck_role(is_rail: bool, class_mask: CargoClassMask, capacity_units: u32) -> VehicleRole {
     if is_rail {
         VehicleRole::RailEngine
     } else if class_mask == CargoClassMask::TANKER {
@@ -329,7 +329,7 @@ fn truck_role(is_rail: bool, class_mask: CargoClassMask, capacity_units: u32) ->
 }
 
 /// A machine is drawn with its own role.
-fn machine_role(mode: VehicleMode) -> Option<VehicleRole> {
+pub(super) fn machine_role(mode: VehicleMode) -> Option<VehicleRole> {
     let VehicleMode::Machine { kind, .. } = mode else {
         return None;
     };
@@ -598,7 +598,8 @@ pub fn sync_truck_presentation(
     for p in placed {
         let Ok((_, mut tf, .., mut verge)) = q.get_mut(p.entity) else { continue };
         let lane = !p.is_rail && (p.along.is_some() || p.confirmed);
-        let pos = if lane { in_lane(p.at, p.heading) } else { p.at };
+        // Past a wreck it leaves its lane.
+        let pos = if lane { p.at + right_of(p.heading) * sim.sim.road_wrecks.lane_m(p.at, p.heading) } else { p.at };
         verge.heading = (lane && p.heading != Vec2::ZERO).then_some(p.heading);
         verge.stopped = p.stopped;
         tf.translation.x = pos.x;

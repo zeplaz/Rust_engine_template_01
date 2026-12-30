@@ -26,7 +26,7 @@ pub use propagation::{
     dispatch_freight_from_solver_system, freight_movement_for_transport, freight_transit_ticks,
 };
 pub use debris_block::{
-    publish_debris_route_blocks_system, publish_ruin_route_blocks_system, tile_debris_impassable,
+    publish_debris_route_blocks_system, publish_ruin_route_blocks_system, publish_wreck_route_blocks_system, tile_debris_impassable,
     DebrisRouteBlockBook,
 };
 pub use routes::{
@@ -128,6 +128,7 @@ impl Plugin for LogisticsThroughputPlugin {
                 (
                     publish_debris_route_blocks_system,
                     publish_ruin_route_blocks_system,
+                    publish_wreck_route_blocks_system,
                     accumulate_logistics_route_dirty_tiles_system,
                     refresh_resource_flow_routes_system,
                 )

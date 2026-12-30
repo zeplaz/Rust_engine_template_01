@@ -396,6 +396,8 @@ pub enum LogisticsOrderCommand {
         vehicle: VehicleId,
         tile: [i32; 2],
     },
+    /// A wreck was dragged off and is gone.
+    ClearWreck { wreck: VehicleId },
     CallBackMachine {
         owner: OwnerId,
         vehicle: VehicleId,
@@ -660,6 +662,15 @@ pub struct LogisticsOrderSim {
     /// Not persisted.
     #[serde(skip)]
     road_queue: super::road_queue::RoadQueue,
+    /// Burnt-out vehicles, by the id they had.
+    #[serde(default)]
+    pub wrecks: BTreeMap<VehicleId, super::wrecks::VehicleWreck>,
+    /// The places they narrow and whose turn it is there. Not persisted.
+    #[serde(skip)]
+    pub road_wrecks: super::wrecks::RoadWrecks,
+    /// Way each vehicle drove at the end of its last trip. Not persisted.
+    #[serde(skip)]
+    came_way: BTreeMap<VehicleId, [f32; 2]>,
     /// Ticks each truck has stood without work. Not persisted.
     #[serde(skip)]
     idle_ticks: BTreeMap<VehicleId, u32>,
@@ -840,6 +851,11 @@ impl LogisticsOrderSim {
     fn remove_destroyed_vehicle(&mut self, vid: VehicleId) -> Option<u32> {
         if self.vehicles.get(&vid)?.unknown_legacy_held { return None; }
         let v = self.vehicles.remove(&vid)?;
+        let stop = v.mode.is_machine().then(|| self.machine_stops.get(&v.at).copied()).flatten();
+        let came = self.came_way.remove(&vid);
+        if let Some(wreck) = super::wrecks::wreck_of(&v, self.tick, stop, came, &self.road_wrecks) {
+            self.wrecks.insert(vid, wreck);
+        }
         self.vehicle_fire_accum.remove(&vid);
         self.vehicle_flood_wear.remove(&vid);
         self.truck_damage.remove(&vid);
@@ -1056,6 +1072,10 @@ impl LogisticsOrderSim {
             C::BuyMachine { owner, home, kind } => self.buy_machine(owner, home, kind),
             C::AddFireEngine { owner, home } => self.park_new_machine(owner, home, MachineKind::FireEngine),
             C::SendMachine { owner, vehicle, tile } => self.send_machine(owner, vehicle, tile),
+            C::ClearWreck { wreck } => {
+                self.wrecks.remove(&wreck);
+                CommandOutcome::Ok
+            }
             C::CallBackMachine { owner, vehicle } => self.set_machine_goal(owner, vehicle, None),
             C::BuildTrain { owner, home, wagons, wagon_capacity, speed_mps, cost } => {
                 if !self.sites.contains_key(&home) {
@@ -1713,6 +1733,8 @@ impl LogisticsOrderSim {
         let parked: BTreeSet<VehicleId> =
             self.vehicles.keys().copied().filter(|&v| self.truck_stopped(v) || self.load_stranded(v)).collect();
         self.road_queue.rebuild(self.vehicles.iter().filter(|(id, _)| !parked.contains(id)));
+        let gap_m = f64::from(self.config.road_exit_gap_m);
+        self.road_wrecks.begin_tick(self.tick, gap_m, self.vehicles.iter().filter(|(id, _)| !parked.contains(id)));
         let ids: Vec<VehicleId> = self.vehicles.keys().copied().collect();
         for vid in ids {
             // It keeps its phase, load and claims until it is repaired or a way opens.
@@ -1842,7 +1864,7 @@ impl LogisticsOrderSim {
                 segment: 0, segment_offset_m: 0.0,
                 driven_m: 0.0, length_m: 0.0, delay_ticks: 0, held: true,
                 generation: self.tick, provenance: Vec::new(), caps_mps: Vec::new(),
-                is_suffix: false, prior_driven_m: 0.0, hold_reason: None,
+                is_suffix: false, prior_driven_m: 0.0, hold_reason: None, at_wreck: false,
             });
         }
         let trip = v.road_trip.as_mut().expect("initialized");
@@ -1957,7 +1979,13 @@ impl LogisticsOrderSim {
             leg.remaining = leg.remaining.saturating_sub(1).max(1);
             return Some(false);
         }
+        trip.at_wreck = false;
         while trip.segment + 1 < trip.points_m.len() {
+            let (cap, reach) = self.road_wrecks.limit(vid, trip);
+            if reach <= 0.0 {
+                trip.at_wreck = true;
+                break;
+            }
             let start = trip.points_m[trip.segment];
             let end = trip.points_m[trip.segment + 1];
             let length = road_distance(start, end);
@@ -1969,19 +1997,23 @@ impl LogisticsOrderSim {
                 continue;
             }
             let left = (length - trip.segment_offset_m).max(0.0);
-            let free = speed.min(f64::from(trip.caps_mps[trip.segment]));
+            let free = speed.min(f64::from(trip.caps_mps[trip.segment])).min(cap);
             let velocity = super::road_queue::following_speed(free, gap, stand_m, f64::from(seconds_per_tick));
             if !velocity.is_finite() || velocity <= 0.0 {
                 trip.held = true;
                 return Some(false);
             }
-            let distance = (velocity * seconds).min(left);
+            let distance = (velocity * seconds).min(left).min(reach);
             trip.segment_offset_m += distance;
             trip.driven_m += distance;
             if distance < left {
                 let t = (trip.segment_offset_m / length) as f32;
                 trip.pose_m = [start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t];
-                break;
+                seconds -= distance / velocity;
+                if distance < reach || seconds <= 1e-6 {
+                    break;
+                }
+                continue;
             }
             seconds = (seconds - left / velocity).max(0.0);
             trip.pose_m = end;
@@ -1989,6 +2021,9 @@ impl LogisticsOrderSim {
             trip.segment_offset_m = 0.0;
         }
         let arrived = trip.segment + 1 >= trip.points_m.len();
+        if arrived {
+            self.came_way.extend(super::wrecks::trip_way(trip).map(|w| (vid, w.to_array())));
+        }
         leg.remaining = if arrived { 0 } else { leg.remaining.saturating_sub(1).max(1) };
         Some(arrived)
     }

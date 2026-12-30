@@ -329,7 +329,7 @@ mod tests {
             points_m: vec![[0.0, 0.0], [100.0, 0.0]], accepted_revision: 0, pair, pose_m: [0.0, 0.0],
             segment: 0, segment_offset_m: 0.0, driven_m: 0.0, length_m: 100.0, delay_ticks: 1_000,
             held: false, generation: 0, provenance: Vec::new(), caps_mps: Vec::new(),
-            is_suffix: false, prior_driven_m: 0.0, hold_reason: None,
+            is_suffix: false, prior_driven_m: 0.0, hold_reason: None, at_wreck: false,
         };
         sim.sim.vehicles.insert(vid, Vehicle {
             id: vid, owner: super::super::model::OwnerId::PLAYER,

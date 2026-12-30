@@ -16,6 +16,7 @@ use super::layers::{layer, mix64, p3, pixel_world_on, road_height_at, shade};
 use super::terrain::MeshBuf;
 use crate::construction::ConstructionVisualRequests;
 use crate::gui::WorldPresentationMode;
+use crate::presentation::wreck_view::WreckPresentation;
 use crate::presentation::vehicle_roles::{VehicleRole, VehicleRoleTable};
 use crate::presentation::vehicle_voxel_mesher::DamageLook;
 use crate::presentation::{
@@ -31,13 +32,14 @@ pub(super) use truck_animation::register_truck_animation;
 
 /// Pixel-world truck draw domain (keeps the sync system ≤8 params).
 #[derive(SystemParam)]
-pub(crate) struct PixelWorldTruckCtx<'w> {
+pub(crate) struct PixelWorldTruckCtx<'w, 's> {
     mode: Option<Res<'w, WorldPresentationMode>>,
     cam: Res<'w, PixelWorldCameraFrame>,
     field: Res<'w, PixelWorldTerrainField>,
     road: Res<'w, PixelWorldRoadSurface>,
     catalog: Res<'w, VehicleVoxelMeshCatalog>,
     roles: Res<'w, VehicleRoleTable>,
+    wrecks: Query<'w, 's, (&'static WreckPresentation, &'static TruckVoxelDraw, &'static Transform)>,
 }
 
 /// One drawn committed road segment (tactical tile XY).
@@ -66,6 +68,16 @@ pub struct RoadSurfaceSeg {
 pub struct PixelWorldRoadSurface(pub Vec<RoadSurfaceSeg>);
 
 impl PixelWorldRoadSurface {
+    /// Half the drawn width of the road whose centre line runs through `p` (tile units); 0 without one.
+    #[must_use]
+    pub fn half_width_at(&self, p: Vec2) -> f32 {
+        let off = |s: &RoadSurfaceSeg| {
+            let d = s.b - s.a;
+            p.distance(s.a + d * ((p - s.a).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0))
+        };
+        self.0.iter().filter(|s| off(s) <= 0.5).map(|s| s.half_width).fold(0.0, f32::max)
+    }
+
     /// Deck top height under `p` when it lies on a bridge deck.
     #[must_use]
     pub fn deck_height_at(&self, p: Vec2) -> Option<f32> {
@@ -742,6 +754,19 @@ pub(crate) fn sync_pixel_world_trucks(
                 place(ctx.roles.family(VehicleRole::RailWagon), mesh_state, DamageLook::default(), p, turned, Some(h), 2, 0.42, 0.42);
             }
         }
+    }
+
+    // Husks lie still and have nothing that moves.
+    for (wreck, draw, at) in &ctx.wrecks {
+        let p = at.translation.truncate() / tm;
+        let Some(mesh) = ctx.catalog.get(&draw.family_id, draw.state).filter(|_| cull.contains_point(p)) else { continue };
+        let along = Some(wreck.heading);
+        let (base_h, gradient) =
+            ctx.road.deck_under_vehicle(p, along).unwrap_or_else(|| (road_height_at(&ctx.field, p), Vec2::ZERO));
+        let buf = buckets.entry((draw.family_id.clone(), draw.state, draw.damage.mesh_key())).or_default();
+        let from = buf.positions.len();
+        stamp_vehicle_voxel(buf, mesh, p, wreck.heading, base_h, tm, upm, (0.0, 0.0));
+        tilt_with_road(buf, from, p, gradient);
     }
 
     if let (Some(animated), Some(buffers)) = (animated.as_deref_mut(), buffers.as_deref_mut()) {
