@@ -112,7 +112,8 @@ pub fn register_minimap_composite_gpu(app: &mut App) {
             RenderGraph,
             minimap_composite_pass
                 .in_set(RenderGraphSystems::Render)
-                .in_set(MinimapCompositePassSet),
+                .in_set(MinimapCompositePassSet)
+                .before(bevy::core_pipeline::schedule::camera_driver),
         );
 }
 

@@ -22,6 +22,7 @@
 
 pub mod gpu_fire_particle_raster;
 pub mod gpu_frustum_cull;
+pub mod gpu_pixel_world_sites;
 pub mod gpu_pixel_world_trees;
 pub mod gpu_indirect_draw;
 pub mod gpu_particle_draw;
@@ -55,6 +56,38 @@ pub mod infrastructure_overlay;
 pub mod power_night;
 pub mod light;
 pub mod core2d_overlay_order;
+
+#[cfg(test)]
+mod camera_order_tests {
+    //! A camera draws what the root graph passes compute. Unordered, the schedule may run the
+    //! camera first, after `PrepareBindGroups` zeroed the draw counts, and nothing is drawn.
+
+    /// Passes ordered through the set chain in `gpu_weather_fire_field.rs`.
+    const CHAINED: [&str; 3] = ["gpu_spark_compute.rs", "gpu_frustum_cull.rs", "gpu_particle_draw.rs"];
+
+    #[test]
+    fn root_graph_passes_run_before_the_camera() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/render/pipelines");
+        let mut passes = 0;
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if name == "mod.rs" || path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let src: String = std::fs::read_to_string(&path).unwrap().split_whitespace().collect();
+            if !src.contains("add_systems(RenderGraph,") {
+                continue;
+            }
+            passes += 1;
+            assert!(
+                CHAINED.contains(&name.as_str()) || src.contains(".before(bevy::core_pipeline::schedule::camera_driver)"),
+                "{name}: order its RenderGraph pass before `camera_driver`"
+            );
+        }
+        assert!(passes >= 8, "expected >=8 root graph passes, got {passes}");
+    }
+}
 
 #[cfg(test)]
 mod rnd10_pso_tests {

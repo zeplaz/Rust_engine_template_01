@@ -166,7 +166,9 @@ pub fn register_pixel_world_tree_gpu(app: &mut App) {
             RenderGraph,
             (ensure_tree_gpu_ready, tree_frustum_cull_pass.after(ensure_tree_gpu_ready))
                 .chain()
-                .in_set(RenderGraphSystems::Render),
+                .in_set(RenderGraphSystems::Render)
+                // The indirect count is zeroed each frame, so drawing first draws no trees.
+                .before(bevy::core_pipeline::schedule::camera_driver),
         )
         .add_systems(
             Core3d,

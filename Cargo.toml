@@ -133,3 +133,6 @@ opt-level = 0
 [lints.clippy]
 too_many_arguments = "allow"
 empty_line_after_outer_attr = "warn"
+
+[dev-dependencies]
+naga = { version = "30", features = ["wgsl-in"] }

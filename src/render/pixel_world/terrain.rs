@@ -32,7 +32,7 @@ pub struct PixelWorldTerrainChunkCoord {
 }
 
 /// Vertex buffers for one mesh (positions / normals / uvs / colours).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct MeshBuf {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
@@ -95,6 +95,17 @@ impl MeshBuf {
         let order: [usize; 4] = if face.dot(n) >= 0.0 { [0, 1, 2, 3] } else { [0, 3, 2, 1] };
         self.quad(p, n, uv, c);
         self.tiles.extend(order.map(|k| tile[k].to_array()));
+    }
+
+    /// Tag the vertices added since `from` so the site shader can light them at draw time.
+    pub fn mark_since(&mut self, from: usize, mark: [f32; 2]) {
+        if self.positions.len() <= from {
+            return;
+        }
+        self.tiles.resize(self.positions.len(), UNTILED);
+        for tile in &mut self.tiles[from..] {
+            *tile = mark;
+        }
     }
 
     /// [`Self::quad`] with one colour per corner (soft gradients: halos, glows).

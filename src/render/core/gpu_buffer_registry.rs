@@ -83,6 +83,11 @@ pub const PIXEL_WORLD_TREE_INDIRECT_DRAW_BUFFER: BufferId = BufferId(21);
 pub const PIXEL_WORLD_TREE_CULL_COUNTER_BUFFER: BufferId = BufferId(22);
 /// Packed vegetation species rows for the PixelWorld tree draw shader.
 pub const PIXEL_WORLD_TREE_SPECIES_BUFFER: BufferId = BufferId(23);
+/// Repeated PixelWorld site window and equipment instance rows.
+pub const PIXEL_WORLD_SITE_INSTANCES_BUFFER: BufferId = BufferId(24);
+pub const SITE_VISIBLE_INDICES: BufferId = BufferId(25);
+pub const SITE_DRAW_ARGS: BufferId = BufferId(26);
+pub const SITE_LIGHTS: BufferId = BufferId(27);
 
 /// Prevents accidental cross-graph buffer sharing until explicitly allowed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -354,6 +359,19 @@ impl GPUBufferRegistry {
         data: &[T],
         frame: u64,
     ) -> Result<(), RegistryError> {
+        self.write_changed(queue, id, data, frame, &[])
+    }
+
+    /// Previous must describe this exact allocation. Compare in blocks so scattered
+    /// edits never generate one queue submission per instance.
+    pub fn write_changed<T: Pod>(
+        &mut self,
+        queue: &RenderQueue,
+        id: BufferId,
+        data: &[T],
+        frame: u64,
+        previous: &[T],
+    ) -> Result<(), RegistryError> {
         let entry = self
             .buffers
             .get_mut(&id)
@@ -373,8 +391,13 @@ impl GPUBufferRegistry {
             let n = std::mem::size_of::<T>();
             let pad = vec![0u8; n];
             queue.write_buffer(&entry.buffer, 0, &pad);
-        } else {
+        } else if previous.is_empty() {
             queue.write_buffer(&entry.buffer, 0, bytemuck::cast_slice(data));
+        } else {
+            let bytes = bytemuck::cast_slice(data);
+            for range in dirty_pages(bytes, bytemuck::cast_slice(previous)) {
+                queue.write_buffer(&entry.buffer, range.start as u64, &bytes[range]);
+            }
         }
         Ok(())
     }
@@ -383,6 +406,45 @@ impl GPUBufferRegistry {
     pub fn get(&self, id: BufferId) -> Option<&GPUBufferEntry> {
         self.buffers.get(&id)
     }
+}
+
+fn dirty_pages(current: &[u8], previous: &[u8]) -> Vec<std::ops::Range<usize>> {
+    const PAGE: usize = 4096;
+    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+    if current.is_empty() {
+        return ranges;
+    }
+    if previous.is_empty() {
+        ranges.push(0..current.len());
+        return ranges;
+    }
+    for (i, page) in current.chunks(PAGE).enumerate() {
+        let start = i * PAGE;
+        let end = start + page.len();
+        if previous.get(start..end) == Some(page) {
+            continue;
+        }
+        match ranges.last_mut() {
+            Some(last) if last.end == start => last.end = end,
+            _ => ranges.push(start..end),
+        }
+    }
+    ranges
+}
+
+#[cfg(test)]
+#[test]
+fn site_dirty_pages_merge_and_handle_resize() {
+    let old = vec![0u8; 16384];
+    let mut new = old.clone();
+    assert!(dirty_pages(&new, &old).is_empty());
+    new[4096] = 1;
+    new[8192] = 2;
+    assert_eq!(dirty_pages(&new, &old), [4096..12288]);
+    new.extend([0; 64]);
+    assert_eq!(dirty_pages(&new, &old), [4096..12288, 16384..16448]);
+    assert!(dirty_pages(&new[..64], &old).is_empty());
+    assert_eq!(dirty_pages(&new, &[]), [0..new.len()]);
 }
 
 #[cfg(test)]
@@ -408,6 +470,7 @@ mod tests {
         assert_eq!(VEG_QUAD_INSTANCES_BUFFER, BufferId(18));
         assert_eq!(PIXEL_WORLD_TREE_INSTANCES_BUFFER, BufferId(19));
         assert_eq!(PIXEL_WORLD_TREE_SPECIES_BUFFER, BufferId(23));
+        assert_eq!(PIXEL_WORLD_SITE_INSTANCES_BUFFER, BufferId(24));
     }
 
     #[test]

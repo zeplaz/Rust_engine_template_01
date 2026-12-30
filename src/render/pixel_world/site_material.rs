@@ -13,6 +13,7 @@ use bevy::shader::ShaderRef;
 
 use super::camera::PixelWorldCameraFrame;
 use super::layers::PixelWorldSiteLayer;
+use super::site_submit::{site_light_tag, PixelWorldSiteChunk};
 
 const SITE_FINISH: &str = "shaders/pixel_world/site_finish.wesl";
 
@@ -103,14 +104,23 @@ pub(super) fn site_material() -> SiteMaterial {
 pub(super) fn sync_site_finish_fade(
     mut commands: Commands,
     cam: Res<PixelWorldCameraFrame>,
-    sites: Query<(Entity, Option<&MeshTag>), With<PixelWorldSiteLayer>>,
+    sites: Query<(Entity, Option<&MeshTag>, Option<&SiteChunkLight>), Or<(With<PixelWorldSiteLayer>, With<PixelWorldSiteChunk>)>>,
 ) {
-    let tag = fade_tag(cam.px_per_tile);
-    for (e, shown) in &sites {
+    let fade = fade_tag(cam.px_per_tile);
+    for (e, shown, light) in &sites {
+        let (dim, glow) = light.map_or((1.0, 0.0), |light| (light.dim, light.glow));
+        let tag = site_light_tag(fade, dim, glow);
         if shown.is_none_or(|t| t.value != tag) {
             commands.entity(e).try_insert(MeshTag::new(tag));
         }
     }
+}
+
+/// Night dim and window glow for one site section. Lighting writes this; the mesh stays cached.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct SiteChunkLight {
+    pub dim: f32,
+    pub glow: f32,
 }
 
 pub struct SiteMaterialPlugin;
@@ -154,5 +164,7 @@ mod tests {
         let src = std::fs::read_to_string(format!("assets/{SITE_FINISH}")).unwrap();
         assert!(src.contains(&format!("TAG_STEPS: f32 = {TAG_STEPS:?};")));
         assert_eq!(fade_tag(FINISH_PX), TAG_STEPS as u32);
+        assert!(src.contains("night_dim"));
+        assert!(src.contains("1023u"));
     }
 }

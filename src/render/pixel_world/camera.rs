@@ -384,7 +384,12 @@ pub fn sync_pixel_world_camera(
     let tex_extent = simulation_map_texture_extent(tex.as_ref(), images.as_ref());
     let view_px = map_camera_rtt_view_pixels(fill.as_ref(), tex_extent);
     let zoom = clamp_pixel_world_zoom(desired.scale.x);
-    let focus = desired.translation.truncate();
+    let mut focus = desired.translation.truncate();
+    // Debug pan for SITE-PAN-VERIFY. Unset in normal play.
+    if std::env::var_os("RUST_ENGINE_SITE_PAN").is_some() {
+        let t = time.elapsed_secs();
+        focus += Vec2::new((t * 0.7).sin() * 48.0, (t * 0.45).cos() * 32.0);
+    }
 
     // Yaw eases toward the rig along the short way round; pitch eases at the same rate.
     let target_yaw = rig.yaw_radians();
@@ -568,6 +573,9 @@ pub fn sync_pixel_world_day_cycle(
         tf.rotation = pose.sun_rotation;
         light.illuminance = pose.sun_illuminance * level;
         light.color = pose.sun_color;
+        if super::site_diag::shadows_disabled() {
+            light.shadow_maps_enabled = false;
+        }
     }
     for (mut camera, mut ambient, mut fog) in &mut cam {
         camera.clear_color = ClearColorConfig::Custom(pose.sky);

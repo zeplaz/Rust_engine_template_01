@@ -5354,6 +5354,7 @@ dependencies = [
  "linfa-kernel",
  "linfa-nn",
  "log",
+ "naga",
  "nalgebra",
  "noise",
  "rand 0.8.6",

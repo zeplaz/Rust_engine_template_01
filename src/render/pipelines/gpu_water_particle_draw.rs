@@ -133,7 +133,8 @@ pub fn register_world_water_particle_draw(app: &mut App) {
             )
                 .chain()
                 .in_set(RenderGraphSystems::Render)
-                .in_set(WorldWaterParticleDrawPassSet),
+                .in_set(WorldWaterParticleDrawPassSet)
+                .before(bevy::core_pipeline::schedule::camera_driver),
         );
 }
 

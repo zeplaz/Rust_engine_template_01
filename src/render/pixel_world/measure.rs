@@ -6,7 +6,9 @@
 
 use bevy::prelude::*;
 
+use super::camera::PixelWorldSun;
 use super::layers::{PixelWorldSiteLayer, PixelWorldTreeChunk};
+use super::site_submit::PixelWorldSiteDrawBook;
 use super::terrain::PixelWorldTerrainChunk;
 use crate::gui::WorldPresentationMode;
 
@@ -31,6 +33,16 @@ pub struct PixelWorldMeasure {
     pub ground_chunks_live: u32,
     pub tree_chunks_live: u32,
     pub site_roots_live: u32,
+    /// Site sections rebuilt this frame. Zero while static geometry stays cached.
+    pub site_rebuild_chunks_frame: u32,
+    /// Site sections submitted this frame after camera visibility.
+    pub site_chunks_submitted: u32,
+    /// Site sections hidden because their full bounds miss the camera.
+    pub site_chunks_culled: u32,
+    /// Resident window and equipment candidates before GPU compaction.
+    pub site_instances_submitted: u32,
+    /// CPU omissions only. GPU frustum rejection is never read back.
+    pub site_instances_culled: u32,
     /// True when PixelWorld3D is the active presentation.
     pub pixel_world_active: bool,
     /// Drawn water vs the water sim: cells whose drawn depth differs from the sim's by more than
@@ -45,6 +57,82 @@ pub struct PixelWorldMeasure {
     /// sim's by more than the tolerance plus the 8-bit code error, and the worst of them.
     pub water_gpu_mismatch: u32,
     pub water_gpu_worst: Vec<(IVec2, f32, f32)>,
+    /// Tallest Studio shell roof/wall vertex, metres above that site's ground. Equipment is separate.
+    pub studio_shell_height_m: f32,
+    pub studio_shell_vertices: u32,
+    /// Tallest Studio equipment vertex, metres above the same site ground.
+    pub studio_equipment_height_m: f32,
+    pub studio_equipment_vertices: u32,
+    pub studio_packages_measured: u32,
+    /// CPU milliseconds to rebuild the measured Studio facades once. Zero until a dump measures.
+    pub studio_mesh_ms: f32,
+    /// Site drawing was suppressed for this diagnostic run.
+    pub site_draw_disabled: bool,
+    /// Occlusion culling was applied, not only counted.
+    pub site_occlusion_cull: bool,
+    /// Sun shadow maps were disabled for this diagnostic run.
+    pub shadows_disabled: bool,
+    /// Live cached site sections, including those hidden from the camera.
+    pub site_live_chunks: u32,
+    /// Cached site-mesh vertices currently published.
+    pub site_mesh_vertices: u32,
+    /// Cached site-mesh triangles currently published.
+    pub site_mesh_triangles: u32,
+    /// Upward site-mesh triangles, the roof surfaces.
+    pub site_roof_triangles: u32,
+    /// Triangles in the submitted window and equipment instances.
+    pub site_instance_triangles: u32,
+    /// Instance rows copied out of the chunk cache while publishing live sections.
+    pub site_cached_row_clones_frame: u32,
+    /// Mesh buffers cloned into the upload list.
+    pub site_mesh_buf_clones_frame: u32,
+    /// Site meshes written into `Assets<Mesh>` this frame. Each write is extracted and uploaded.
+    pub site_mesh_uploads_frame: u32,
+    /// Instance rows copied into the visibility submit list this frame.
+    pub site_row_copies_frame: u32,
+    /// Frames where the instance GPU buffer revision changed.
+    pub site_gpu_uploads_frame: u32,
+    /// Visibility rebuilds this frame. Zero when the camera, lights and chunks were unchanged.
+    pub site_visibility_rebuilds_frame: u32,
+    /// Visibility frames skipped because nothing that affects submission changed.
+    pub site_visibility_skips_frame: u32,
+    /// Why the last visibility pass rebuilt instead of skipping. Empty when it skipped.
+    pub site_visibility_block: &'static str,
+    /// Camera-eye movement since the previous visibility pass, metres.
+    pub site_camera_move_m: f32,
+    /// Frustum-visible instances whose centre lies behind another site volume.
+    pub site_instances_occluded: u32,
+    /// Main-schedule CPU milliseconds for the latest stamped frame.
+    pub cpu_ms: f32,
+    /// Wall minus stamped CPU. Present and render-sync wait, not GPU execution.
+    pub sync_wait_ms: f32,
+    /// Longest render-pass GPU timestamp this frame, milliseconds.
+    pub gpu_exec_ms: f32,
+    /// Sum of shadow-pass GPU timestamps this frame, milliseconds.
+    pub shadow_gpu_ms: f32,
+    /// Fragment shader invocations summed across passes that reported them.
+    pub fragment_invocations: f64,
+    /// Vertex shader invocations summed across passes that reported them.
+    pub vertex_invocations: f64,
+    /// Fragment invocations divided by the primary window pixel count.
+    pub overdraw: f32,
+    /// Running means after the first 90 frames.
+    pub split_samples: u32,
+    pub cpu_ms_sum: f64,
+    pub sync_wait_ms_sum: f64,
+    pub gpu_exec_ms_sum: f64,
+    pub shadow_gpu_ms_sum: f64,
+    pub overdraw_sum: f64,
+    /// Running copy and visibility totals after the first frames.
+    pub copy_samples: u32,
+    pub site_mesh_uploads_sum: u64,
+    pub site_row_copies_sum: u64,
+    pub site_gpu_uploads_sum: u64,
+    pub site_visibility_skips_sum: u64,
+    pub site_visibility_rebuilds_sum: u64,
+    pub site_instances_occluded_max: u32,
+    /// Costliest GPU passes from the latest diagnostic sample.
+    pub gpu_passes: Vec<(String, f32)>,
 }
 
 /// Depth difference (m) between the drawn water and the sim that counts as a mismatch.
@@ -147,6 +235,92 @@ pub fn publish_pixel_world_measure_system(
     if book.remesh_chunks_frame == 0 {
         book.remesh_ms_frame = 0.0;
     }
+}
+
+/// Record cached site triangles and the diagnostic switches. Counts come from the live chunk book.
+pub fn measure_site_geometry_system(
+    book: Option<Res<PixelWorldSiteDrawBook>>,
+    sun: Query<&DirectionalLight, With<PixelWorldSun>>,
+    mut measure: ResMut<PixelWorldMeasure>,
+) {
+    measure.site_draw_disabled = super::site_diag::site_draw_disabled();
+    measure.site_occlusion_cull = super::site_diag::site_occlusion_cull();
+    measure.shadows_disabled = super::site_diag::shadows_disabled()
+        || sun.iter().next().is_some_and(|light| !light.shadow_maps_enabled);
+    measure.copy_samples = measure.copy_samples.saturating_add(1);
+    measure.site_mesh_uploads_sum += u64::from(measure.site_mesh_uploads_frame);
+    measure.site_row_copies_sum += u64::from(measure.site_row_copies_frame);
+    measure.site_gpu_uploads_sum += u64::from(measure.site_gpu_uploads_frame);
+    measure.site_visibility_skips_sum += u64::from(measure.site_visibility_skips_frame);
+    measure.site_visibility_rebuilds_sum += u64::from(measure.site_visibility_rebuilds_frame);
+    measure.site_instances_occluded_max = measure.site_instances_occluded_max.max(measure.site_instances_occluded);
+    let Some(book) = book else {
+        return;
+    };
+    measure.site_live_chunks = book.live.len() as u32;
+    if book.live.is_empty() {
+        if book.clear {
+            measure.site_mesh_vertices = 0;
+            measure.site_mesh_triangles = 0;
+            measure.site_roof_triangles = 0;
+        }
+        return;
+    }
+    let mut vertices = 0u32;
+    let mut triangles = 0u32;
+    let mut roof = 0u32;
+    for chunk in &book.live {
+        vertices = vertices.saturating_add(chunk.vertices);
+        triangles = triangles.saturating_add(chunk.triangles);
+        roof = roof.saturating_add(chunk.roof_triangles);
+    }
+    measure.site_mesh_vertices = vertices;
+    measure.site_mesh_triangles = triangles;
+    measure.site_roof_triangles = roof;
+}
+
+/// Separate stamped CPU time, GPU pass time, and the wait outside those stamps.
+pub fn publish_frame_split_system(
+    diagnostics: Option<Res<bevy::diagnostic::DiagnosticsStore>>,
+    wall: Option<Res<crate::render::FrameWallClock>>,
+    hitch: Option<Res<crate::render::FrameHitchLog>>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    map: Option<Res<crate::gui::SimulationMapTexture>>,
+    images: Res<Assets<Image>>,
+    mut measure: ResMut<PixelWorldMeasure>,
+) {
+    if let Some(wall) = wall.as_deref() {
+        measure.cpu_ms = wall.cpu_pre_egui_ms + wall.cpu_egui_ms + wall.cpu_post_egui_ms;
+        let main_ms = wall.stamped_wall_ms();
+        let wall_ms = hitch.as_ref().map_or(main_ms, |log| log.last_frame_ms);
+        measure.sync_wait_ms = (wall_ms - main_ms.min(wall_ms)).max(0.0);
+    }
+    if let Some(store) = diagnostics.as_deref() {
+        let sample = super::site_diag::classify_gpu_passes(store.iter().filter_map(|diag| {
+            Some((diag.path().as_str(), diag.value()?))
+        }));
+        measure.gpu_exec_ms = sample.gpu_exec_ms;
+        measure.shadow_gpu_ms = sample.shadow_gpu_ms;
+        measure.fragment_invocations = sample.fragment_invocations;
+        measure.vertex_invocations = sample.vertex_invocations;
+        measure.gpu_passes = sample.passes;
+    }
+    let window = windows.iter().next().map(|window| (window.physical_width(), window.physical_height()));
+    let map_size = map.as_ref().and_then(|tex| images.get(&tex.0)).map(|image| (image.width(), image.height()));
+    measure.overdraw = match super::site_diag::overdraw_pixels(window, map_size) {
+        Some(pixels) if measure.fragment_invocations > 0.0 => (measure.fragment_invocations as f32) / pixels,
+        _ => 0.0,
+    };
+    let frame = hitch.as_ref().map_or(0, |log| log.frame);
+    if frame < 90 {
+        return;
+    }
+    measure.split_samples = measure.split_samples.saturating_add(1);
+    measure.cpu_ms_sum += f64::from(measure.cpu_ms);
+    measure.sync_wait_ms_sum += f64::from(measure.sync_wait_ms);
+    measure.gpu_exec_ms_sum += f64::from(measure.gpu_exec_ms);
+    measure.shadow_gpu_ms_sum += f64::from(measure.shadow_gpu_ms);
+    measure.overdraw_sum += f64::from(measure.overdraw);
 }
 
 /// Depth (m) the sheet shows on a cell, for comparison with the simulated `sim_m`. Where the

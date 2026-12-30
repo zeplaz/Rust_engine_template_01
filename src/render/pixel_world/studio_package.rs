@@ -529,7 +529,101 @@ impl StudioPackage {
         }
         let counts = (placed.len() as u32, dropped.len() as u32);
         self.equipment = placed;
+        self.fill_kit_outlets();
         counts
+    }
+    /// Painted roof props as FB-3 anchors, matching Studio export ids and heights.
+    fn painted_outlet_anchors(&self) -> Vec<OutletAnchor> {
+        self.emitter_props()
+            .filter_map(|(x, y, floors, hint)| {
+                let (kind, rate) = match hint {
+                    "stack_chimney_1u" | "prop_chimney" | "Smokestack" => ("stack_smoke", 8.0),
+                    "prop_vent" | "Vent" => ("pipe_steam", 6.0),
+                    "prop_tank" | "Tank" => ("pipe_steam", 4.0),
+                    "prop_transformer" | "Transformer" | "prop_ac" | "AC" => ("vent_heat", 3.0),
+                    _ => return None,
+                };
+                Some(OutletAnchor {
+                    id: format!("{kind}_{x:02}_{y:02}"),
+                    kind: kind.to_owned(),
+                    local_m: [4.0 * x as f32 + 2.0, 3.0 * floors as f32, 4.0 * y as f32 + 2.0],
+                    particles_per_s: rate,
+                })
+            })
+            .collect()
+    }
+    /// Storey height under a roof-mounted piece; yard pieces sit on the ground.
+    fn piece_base_m(&self, placed: &PlacedPiece) -> f32 {
+        let (w, d) = super::equipment_kits::footprint(&placed.piece, placed.turn);
+        let mut floors = Vec::new();
+        for dy in 0..d {
+            for dx in 0..w {
+                let Some(cell) = self.cells.iter().find(|c| c.x == placed.x + dx && c.y == placed.y + dy) else {
+                    return 0.0;
+                };
+                if cell.floors == 0 {
+                    return 0.0;
+                }
+                floors.push(cell.floors);
+            }
+        }
+        3.0 * floors.into_iter().max().unwrap_or(0) as f32
+    }
+    /// Kit outlets follow the placed piece. A stale or missing package table cannot silence a flare,
+    /// a fan bank or a fired heater; painted stacks stay unless the same bay already carries that piece.
+    fn fill_kit_outlets(&mut self) {
+        let prefixes: Vec<String> = self
+            .equipment
+            .iter()
+            .filter(|p| !p.piece.outlets.is_empty())
+            .map(|p| format!("{}_{:02}_{:02}_", p.piece.piece_id, p.x, p.y))
+            .collect();
+        let mut kept = match self.outlets.take() {
+            Some(rows) => rows
+                .into_iter()
+                .filter(|o| !prefixes.iter().any(|p| o.id.starts_with(p)))
+                .collect::<Vec<_>>(),
+            None => self.painted_outlet_anchors(),
+        };
+        kept.retain(|o| {
+            let bay = ((o.local_m[0] / 4.0).floor() as u32, (o.local_m[2] / 4.0).floor() as u32);
+            !self.equipment.iter().any(|p| {
+                p.x == bay.0
+                    && p.y == bay.1
+                    && matches!(
+                        p.piece.piece_id.as_str(),
+                        "stack_chimney_1u" | "prop_vent" | "prop_tank" | "prop_transformer" | "prop_ac"
+                    )
+            })
+        });
+        let mut seen: std::collections::HashSet<String> = kept.iter().map(|o| o.id.clone()).collect();
+        for placed in &self.equipment {
+            let prefix = format!("{}_{:02}_{:02}_", placed.piece.piece_id, placed.x, placed.y);
+            let base = self.piece_base_m(placed);
+            for outlet in &placed.piece.outlets {
+                let id = format!("{prefix}{}", outlet.outlet_id);
+                if !seen.insert(id.clone()) {
+                    continue;
+                }
+                let (lx, ly) = super::equipment_kits::rotate_local(
+                    &placed.piece,
+                    outlet.local_m.0,
+                    outlet.local_m.1,
+                    placed.turn,
+                );
+                kept.push(OutletAnchor {
+                    id,
+                    kind: outlet.kind.clone(),
+                    local_m: [
+                        placed.x as f32 * 4.0 + lx,
+                        base + outlet.local_m.2,
+                        placed.y as f32 * 4.0 + ly,
+                    ],
+                    particles_per_s: outlet.particles_per_s,
+                });
+            }
+        }
+        self.outlets = Some(kept);
     }
     pub fn local_point(&self, x: f32, y: f32, turns: u8, mirror: bool) -> Vec2 {
         // Rotate about the padded commit footprint so partial tiles stay in their occupied column.
@@ -1726,6 +1820,47 @@ mod tests {
             package.local_point(outlets[0].local_m[0] / 4.0, outlets[0].local_m[2] / 4.0, 0, false),
             Vec2::new(1.375, 0.875)
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn placed_kit_pieces_fill_missing_flare_fan_and_heater_flame() {
+        let dir = std::env::temp_dir().join(format!(
+            "studio-kit-outlets-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let mut layout = serde_json::json!({
+            "schema":"artist_bays_v1", "bay_m":4,"storey_m":3,"tile_m":16,
+            "width":8,"depth":8,
+            "cells":[{"x":7,"y":7,"column":0,"floors":1,"bay_in_tile":[3,3]}],
+            "equipment": [
+                {"piece_id":"flare_stack","x":0,"y":0,"turn":0},
+                {"piece_id":"cooling_cells","x":2,"y":0,"turn":0},
+                {"piece_id":"fired_heater","x":5,"y":0,"turn":0}
+            ],
+            "outlets": [],
+            "emission":{"lamp_row":4,"maps":{}}
+        });
+        for (state, value) in [("powered", 255), ("brownout", 75), ("off", 0)] {
+            let name = format!("emission_{state}.png");
+            RgbImage::from_pixel(1, 5, image::Rgb([value, 0, 0])).save(dir.join(&name)).unwrap();
+            layout["emission"]["maps"][state] = Value::String(name);
+        }
+        std::fs::write(dir.join("building_bays.json"), layout.to_string()).unwrap();
+        let (mut package, _, _) = StudioPackage::load(&dir).unwrap();
+        assert_eq!(package.outlets.as_deref(), Some(&[][..]));
+        let kits = super::super::equipment_kits::EquipmentKitBook::load_default();
+        assert_eq!(package.resolve_equipment(&kits), (3, 0));
+        let outlets = package.outlets.as_ref().unwrap();
+        assert!(outlets.iter().any(|o| o.id == "flare_stack_00_00_flare" && o.kind == "flare"));
+        assert_eq!(outlets.iter().filter(|o| o.id.starts_with("cooling_cells_02_00_fan")).count(), 4);
+        assert!(outlets.iter().any(|o| o.id == "fired_heater_05_00_firebox" && o.kind == "flare"));
+        assert!(outlets.iter().any(|o| o.id == "fired_heater_05_00_stack" && o.kind == "stack_smoke"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

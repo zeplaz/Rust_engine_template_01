@@ -16,6 +16,27 @@ const SLOT_PX: f32 = 128.0;
 @fragment
 fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var in = vertex_output;
+    let tag = get_tag(in.instance_index);
+    let night_dim = f32((tag >> 10u) & 255u) / 255.0;
+    let glow = f32((tag >> 18u) & 255u) / 255.0;
+    @if(VERTEX_COLORS) {
+        in.color = vec4<f32>(in.color.rgb * night_dim, in.color.a);
+    }
+    @if(VERTEX_UVS_A && VERTEX_UVS_B && VERTEX_COLORS) {
+        if (in.uv_b.y < -2.5) {
+            in.color = vec4<f32>(in.color.rgb * glow, in.color.a);
+        } else if (in.uv_b.y < -1.5) {
+            let intensity = clamp(in.uv_b.x, 0.0, 1.0) * glow;
+            let side = f32(textureDimensions(slot_means).x) * SLOT_PX;
+            if (intensity > 0.0 && side > 1.0) {
+                in.uv = vec2<f32>(0.5 + 126.0 * intensity, 64.5) / side;
+            } else {
+                in.uv = vec2<f32>(0.0);
+            }
+            let glass = vec3<f32>(0.12, 0.2, 0.26) * night_dim + vec3<f32>(1.0, 0.75, 0.34) * intensity;
+            in.color = vec4<f32>(glass, 1.0);
+        }
+    }
     var tiled = false;
     var cell = vec2<i32>(0);
     @if(VERTEX_UVS_A && VERTEX_UVS_B) {
@@ -39,7 +60,7 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
     );
     @if(VERTEX_COLORS) {
         if (tiled) {
-            let fade = f32(get_tag(in.instance_index)) / TAG_STEPS;
+            let fade = f32(tag & 1023u) / TAG_STEPS;
             let mean = textureLoad(slot_means, cell, 0).rgb * in.color.rgb;
             let c = pbr_input.material.base_color;
             pbr_input.material.base_color = vec4<f32>(mix(mean, c.rgb, fade), c.a);

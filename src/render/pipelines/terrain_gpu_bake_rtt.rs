@@ -186,7 +186,8 @@ pub fn register_terrain_gpu_bake_rtt(app: &mut App) {
             RenderGraph,
             terrain_bake_rtt_pass
                 .in_set(RenderGraphSystems::Render)
-                .in_set(TerrainBakeRttPassSet),
+                .in_set(TerrainBakeRttPassSet)
+                .before(bevy::core_pipeline::schedule::camera_driver),
         );
 }
 

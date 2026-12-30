@@ -224,7 +224,8 @@ impl Plugin for HeatShimmerPlugin {
                 RenderGraph,
                 HeatMaskPassSet
                     .after(super::gpu_weather_fire_field::WeatherFireFieldPassSet)
-                    .in_set(RenderGraphSystems::Render),
+                    .in_set(RenderGraphSystems::Render)
+                    .before(bevy::core_pipeline::schedule::camera_driver),
             );
     }
 }

@@ -510,7 +510,8 @@ impl Plugin for GpuWeatherFireFieldPlugin {
                 crate::render::pipelines::gpu_particle_draw::WorldFireParticleDrawPassSet,
             )
                 .chain()
-                .in_set(RenderGraphSystems::Render),
+                .in_set(RenderGraphSystems::Render)
+                .before(bevy::core_pipeline::schedule::camera_driver),
         );
     }
 }

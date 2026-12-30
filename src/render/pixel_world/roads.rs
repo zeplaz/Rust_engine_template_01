@@ -25,6 +25,10 @@ use crate::presentation::{
 use crate::systems::navigation::RoadVehicleKinematics;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
+#[path = "truck_animation.rs"]
+mod truck_animation;
+pub(super) use truck_animation::register_truck_animation;
+
 /// Pixel-world truck draw domain (keeps the sync system ≤8 params).
 #[derive(SystemParam)]
 pub(crate) struct PixelWorldTruckCtx<'w> {
@@ -254,6 +258,7 @@ type TruckLookKey = (String, VehicleMeshState, DamageLook);
 
 #[derive(Default)]
 pub(crate) struct TruckLayerState {
+    gpu: truck_animation::TruckInstances,
     // Last visible pose only. Never infer travel after culling or a depot visit.
     rolling: HashMap<Entity, (Vec2, Vec2, f32, f32)>,
     /// One draw entity per look (U-2), kept while no truck has that look.
@@ -611,8 +616,11 @@ pub(crate) fn sync_pixel_world_trucks(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut state: Local<TruckLayerState>,
+    mut animated: Option<ResMut<Assets<truck_animation::TruckMaterial>>>,
+    mut buffers: Option<ResMut<Assets<bevy::render::storage::ShaderBuffer>>>,
 ) {
     if !pixel_world_on(&ctx.mode, &ctx.cam, &ctx.field) {
+        state.gpu.hide(&mut commands);
         state.rolling.clear();
         for b in state.buckets.values_mut() {
             if let Some(e) = b.entity {
@@ -635,10 +643,13 @@ pub(crate) fn sync_pixel_world_trucks(
     let mut buckets: HashMap<TruckLookKey, MeshBuf> = HashMap::new();
     if ctx.catalog.is_changed() {
         state.damaged.clear();
+        state.gpu.invalidate();
     }
     let previous = std::mem::take(&mut state.rolling);
     let state = &mut *state;
     let damaged = &mut state.damaged;
+    let use_gpu = animated.is_some() && buffers.is_some();
+    let gpu = &mut state.gpu;
     let mut greybox = MeshBuf::default();
     let colours = [
         (shade([0.78, 0.58, 0.22], 1.0, 1.0), shade([0.42, 0.32, 0.14], 1.0, 1.0)),
@@ -688,6 +699,13 @@ pub(crate) fn sync_pixel_world_trucks(
             if let Some(mesh) = ctx.catalog.get(family, state) {
                 let key: TruckLookKey = (family.to_string(), state, damage.mesh_key());
                 let mesh = if key.2.any() { damaged_mesh(damaged, mesh, &key) } else { mesh };
+                if use_gpu && tp.wagons == 0 && mesh_state != VehicleMeshState::Wreck {
+                    let pose = truck_animation::TruckPose::new(
+                        p, heading, base_h, mesh.ground_contact_y, tm, upm, travel, gradient,
+                    );
+                    gpu.push(&mut meshes, key, mesh, pose);
+                    return;
+                }
                 let buf = buckets.entry(key).or_default();
                 let from = buf.positions.len();
                 stamp_vehicle_voxel(buf, mesh, p, heading, base_h, tm, upm, travel);
@@ -726,6 +744,9 @@ pub(crate) fn sync_pixel_world_trucks(
         }
     }
 
+    if let (Some(animated), Some(buffers)) = (animated.as_deref_mut(), buffers.as_deref_mut()) {
+        gpu.publish(&mut commands, animated, buffers);
+    }
     let material = state
         .material
         .get_or_insert_with(|| {
