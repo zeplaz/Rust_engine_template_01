@@ -75,6 +75,8 @@ impl Eq for EquipmentHitMark {}
 impl EquipmentHitMark {
     /// Set in [`Self::blast`] of a tear made by heat. Blast sequences never reach it.
     pub const HEAT_TEAR: u64 = 1 << 32;
+    /// Set in [`Self::blast`] when another tank going up did it.
+    pub const NEIGHBOUR_BURST: u64 = 1 << 33;
 
     #[must_use]
     pub const fn torn_by_heat(&self) -> bool {

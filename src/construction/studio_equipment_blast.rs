@@ -27,6 +27,9 @@ use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 const BAY_M: f32 = 4.0;
 const FULL_HEALTH: f32 = 1000.0;
 
+/// Share of a unit's short side that a blast beside it tears open.
+const SIDE_TEAR_SHARE: f32 = 0.3;
+
 /// Damage permille for a crater against a world-metre rectangle; `None` when not overlapped
 /// or the falloff yields zero. Direct hit (centre inside) at full damage destroys (1000).
 #[must_use]
@@ -48,6 +51,12 @@ pub fn crater_damage_permille(
     let scaled = (damage.min(1.0) * FULL_HEALTH * (1.0 - dist / radius)).round();
     let amount = scaled.clamp(0.0, FULL_HEALTH) as u16;
     (amount > 0).then_some(amount)
+}
+
+/// How wide a blast tears a unit on `lo..hi` open. One that goes off beside it dents the near side,
+/// however far the shock is felt; one on top of it takes out all it covers.
+fn tear_radius_m(center: Vec2, radius: f32, lo: Vec2, hi: Vec2) -> f32 {
+    if center.distance(center.clamp(lo, hi)) > 0.01 { radius.min((hi - lo).min_element() * SIDE_TEAR_SHARE) } else { radius }
 }
 
 /// A glancing hit does more or less by chance: fragments and the unit's own cover. A direct hit
@@ -230,63 +239,91 @@ pub fn enqueue_studio_equipment_blast_damage_system(
     *last_seq = max_seq;
     let mut ordered: Vec<_> = sites.iter().collect();
     ordered.sort_by_key(|(entity, _, _)| *entity);
+    let strike = EquipmentStrike { registry: &registry, specs: &specs, table: table.as_deref() };
     for (seq, center, radius, damage) in fresh {
         for (entity, site, added) in &ordered {
-            let Some(catalog_id) = site.catalog_id.as_deref() else { continue };
-            let origin = Vec2::new(site.origin.x as f32, site.origin.z as f32) * TILE_METRES_GAMEPLAY;
-            let turns = site.rotation_quarter_turns();
-            let mirror = site.placement.as_ref().is_some_and(|p| p.mirror_x);
-            let (fw, fd) = (site.footprint.width as f32, site.footprint.depth as f32);
-            let pkg_bays = if turns % 2 == 1 { Vec2::new(fd, fw) } else { Vec2::new(fw, fd) } * 4.0;
-            let owned = crate::construction::site_instances(registry.equipment_instances(catalog_id), *added);
-            let mut instances: Vec<_> = owned.iter().collect();
-            instances.sort_by(|a, b| a.instance_id.cmp(&b.instance_id));
-            for inst in instances {
-                let Some(spec) = specs.pieces.get(&inst.piece_id) else { continue };
-                let (w, d) = spec.footprint(inst.turn);
-                let (lo, hi) =
-                    placed_bay_rect(pkg_bays, turns, mirror, inst.x as f32, inst.y as f32, w as f32, d as f32);
-                let (min, max) = (origin + lo, origin + hi);
-                let rules = table.as_ref().and_then(|table| table.piece(&inst.piece_id));
-                if let Some(rules) = rules {
-                    for rule in &rules.components {
-                        let (clo, chi) = placed_component_rect(
-                            spec, pkg_bays, turns, mirror, inst.x as f32, inst.y as f32, inst.turn, rule.box_m,
-                        );
-                        let (cmin, cmax) = (origin + clo, origin + chi);
-                        let Some(raw) = crater_damage_permille(center, radius, damage, cmin, cmax) else {
-                            continue;
-                        };
-                        let raw = with_luck(raw, seq, &inst.instance_id);
-                        let amount = ((f32::from(raw) / rule.toughness.max(0.01)).round().clamp(1.0, FULL_HEALTH)) as u16;
-                        let mut mark = hit_mark_on_piece(
-                            center, radius, amount, seq, origin, pkg_bays, turns, mirror,
-                            inst.x as f32, inst.y as f32, cmin, cmax,
-                        );
-                        mark.component = rule.label().to_owned();
-                        queue.push(StudioEquipmentRequest {
-                            site: *entity,
-                            instance_id: inst.instance_id.clone(),
-                            kind: StudioEquipmentRequestKind::DamageComponent {
-                                component: rule.label().to_owned(),
-                                amount,
-                            },
-                            mark: Some(mark),
-                        });
-                    }
-                } else if let Some(amount) = crater_damage_permille(center, radius, damage, min, max) {
-                    let amount = with_luck(amount, seq, &inst.instance_id);
-                    let mark = hit_mark_on_piece(
-                        center, radius, amount, seq, origin, pkg_bays, turns, mirror,
-                        inst.x as f32, inst.y as f32, min, max,
+            strike.site(&mut queue, *entity, site, *added, (seq, center, radius, damage), &|_, _| true);
+        }
+    }
+}
+
+/// What one blast does to the equipment of a site.
+pub(crate) struct EquipmentStrike<'a> {
+    pub registry: &'a BuildingDefinitionRegistry,
+    pub specs: &'a EquipmentSpecBook,
+    pub table: Option<&'a EquipmentComponentsTable>,
+}
+
+impl EquipmentStrike<'_> {
+    /// Queues the damage of a blast `(id, centre, radius, damage 0..1)` to the units `takes` lets
+    /// through, by the rectangle they stand on.
+    pub fn site(
+        &self,
+        queue: &mut StudioEquipmentRequestQueue,
+        entity: Entity,
+        site: &PlannedSite,
+        added: Option<&crate::construction::SiteEquipmentAdditions>,
+        (seq, center, radius, damage): (u64, Vec2, f32, f32),
+        takes: &dyn Fn(Vec2, Vec2) -> bool,
+    ) {
+        let Some(catalog_id) = site.catalog_id.as_deref() else { return };
+        let origin = Vec2::new(site.origin.x as f32, site.origin.z as f32) * TILE_METRES_GAMEPLAY;
+        let turns = site.rotation_quarter_turns();
+        let mirror = site.placement.as_ref().is_some_and(|p| p.mirror_x);
+        let (fw, fd) = (site.footprint.width as f32, site.footprint.depth as f32);
+        let pkg_bays = if turns % 2 == 1 { Vec2::new(fd, fw) } else { Vec2::new(fw, fd) } * 4.0;
+        let owned = crate::construction::site_instances(self.registry.equipment_instances(catalog_id), added);
+        let mut instances: Vec<_> = owned.iter().collect();
+        instances.sort_by(|a, b| a.instance_id.cmp(&b.instance_id));
+        for inst in instances {
+            let Some(spec) = self.specs.pieces.get(&inst.piece_id) else { continue };
+            let (w, d) = spec.footprint(inst.turn);
+            let (lo, hi) =
+                placed_bay_rect(pkg_bays, turns, mirror, inst.x as f32, inst.y as f32, w as f32, d as f32);
+            let (min, max) = (origin + lo, origin + hi);
+            if !takes(min, max) {
+                continue;
+            }
+            let tear = tear_radius_m(center, radius, min, max);
+            let rules = self.table.and_then(|table| table.piece(&inst.piece_id));
+            if let Some(rules) = rules {
+                for rule in &rules.components {
+                    let (clo, chi) = placed_component_rect(
+                        spec, pkg_bays, turns, mirror, inst.x as f32, inst.y as f32, inst.turn, rule.box_m,
                     );
+                    let (cmin, cmax) = (origin + clo, origin + chi);
+                    let Some(raw) = crater_damage_permille(center, radius, damage, cmin, cmax) else {
+                        continue;
+                    };
+                    let raw = with_luck(raw, seq, &inst.instance_id);
+                    let amount = ((f32::from(raw) / rule.toughness.max(0.01)).round().clamp(1.0, FULL_HEALTH)) as u16;
+                    let mut mark = hit_mark_on_piece(
+                        center, tear, amount, seq, origin, pkg_bays, turns, mirror,
+                        inst.x as f32, inst.y as f32, cmin, cmax,
+                    );
+                    mark.component = rule.label().to_owned();
                     queue.push(StudioEquipmentRequest {
-                        site: *entity,
+                        site: entity,
                         instance_id: inst.instance_id.clone(),
-                        kind: StudioEquipmentRequestKind::Damage(amount),
+                        kind: StudioEquipmentRequestKind::DamageComponent {
+                            component: rule.label().to_owned(),
+                            amount,
+                        },
                         mark: Some(mark),
                     });
                 }
+            } else if let Some(amount) = crater_damage_permille(center, radius, damage, min, max) {
+                let amount = with_luck(amount, seq, &inst.instance_id);
+                let mark = hit_mark_on_piece(
+                    center, tear, amount, seq, origin, pkg_bays, turns, mirror,
+                    inst.x as f32, inst.y as f32, min, max,
+                );
+                queue.push(StudioEquipmentRequest {
+                    site: entity,
+                    instance_id: inst.instance_id.clone(),
+                    kind: StudioEquipmentRequestKind::Damage(amount),
+                    mark: Some(mark),
+                });
             }
         }
     }
@@ -298,6 +335,14 @@ mod refinery_attack;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_blast_beside_a_tank_never_tears_all_of_it_away() {
+        let (lo, hi) = (Vec2::ZERO, Vec2::splat(12.0));
+        assert!(tear_radius_m(Vec2::new(-16.0, 6.0), 40.0, lo, hi) < 4.0);
+        assert_eq!(tear_radius_m(Vec2::new(-1.0, 6.0), 2.0, lo, hi), 2.0, "a small blast stays small");
+        assert_eq!(tear_radius_m(Vec2::splat(6.0), 9.0, lo, hi), 9.0);
+    }
 
     #[test]
     fn direct_hit_destroys() {
