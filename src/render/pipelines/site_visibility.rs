@@ -3,10 +3,11 @@
 
 use super::{GpuSiteInstance, SITE_TEMPLATE_VERTS_BOX};
 use bevy::prelude::*;
-use bevy::render::{render_resource::*, renderer::RenderDevice};
+use bevy::render::{render_resource::*, renderer::RenderDevice, RenderStartup};
 
 const LANES: u32 = 128;
 
+#[derive(Resource)]
 pub(super) struct SiteVisibilityPipeline {
     layout: BindGroupLayoutDescriptor,
     pipeline: CachedComputePipelineId,
@@ -26,46 +27,55 @@ fn dispatch_size(count: u32) -> (u32, u32) {
     (groups.div_ceil(y), y)
 }
 
-impl SiteVisibilityPipeline {
-    pub(super) fn new(device: &RenderDevice, cache: &PipelineCache, assets: &AssetServer) -> Self {
-        let entry = |binding, ty| BindGroupLayoutEntry {
-            binding,
-            visibility: ShaderStages::COMPUTE,
-            ty: BindingType::Buffer {
-                ty,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        };
-        let layout = BindGroupLayoutDescriptor {
-            label: "site_visibility".into(),
-            entries: vec![
-                entry(0, BufferBindingType::Uniform),
-                entry(1, BufferBindingType::Storage { read_only: true }),
-                entry(2, BufferBindingType::Storage { read_only: false }),
-                entry(3, BufferBindingType::Storage { read_only: false }),
-            ],
-        };
-        let pipeline = cache.queue_compute_pipeline(ComputePipelineDescriptor {
-            label: Some("site_visibility".into()),
-            layout: vec![layout.clone()],
-            shader: assets.load("shaders/cull/site_visibility.wgsl"),
-            entry_point: Some("compact_sites".into()),
-            ..default()
-        });
-        let reset = device.create_buffer_with_data(&BufferInitDescriptor {
-            label: Some("site_empty_draw"),
-            contents: bytemuck::cast_slice(&[SITE_TEMPLATE_VERTS_BOX, 0, 0, 0]),
-            usage: BufferUsages::COPY_SRC,
-        });
-        Self {
-            layout,
-            pipeline,
-            reset,
-        }
-    }
+pub(super) fn register(render_app: &mut SubApp) {
+    render_app.add_systems(RenderStartup, init_site_visibility_pipeline);
+}
 
+fn init_site_visibility_pipeline(
+    mut commands: Commands,
+    device: Res<RenderDevice>,
+    cache: Res<PipelineCache>,
+    assets: Res<AssetServer>,
+) {
+    let entry = |binding, ty| BindGroupLayoutEntry {
+        binding,
+        visibility: ShaderStages::COMPUTE,
+        ty: BindingType::Buffer {
+            ty,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    };
+    let layout = BindGroupLayoutDescriptor {
+        label: "site_visibility".into(),
+        entries: vec![
+            entry(0, BufferBindingType::Uniform),
+            entry(1, BufferBindingType::Storage { read_only: true }),
+            entry(2, BufferBindingType::Storage { read_only: false }),
+            entry(3, BufferBindingType::Storage { read_only: false }),
+        ],
+    };
+    let pipeline = cache.queue_compute_pipeline(ComputePipelineDescriptor {
+        label: Some("site_visibility".into()),
+        layout: vec![layout.clone()],
+        shader: assets.load("shaders/cull/site_visibility.wgsl"),
+        entry_point: Some("compact_sites".into()),
+        ..default()
+    });
+    let reset = device.create_buffer_with_data(&BufferInitDescriptor {
+        label: Some("site_empty_draw"),
+        contents: bytemuck::cast_slice(&[SITE_TEMPLATE_VERTS_BOX, 0, 0, 0]),
+        usage: BufferUsages::COPY_SRC,
+    });
+    commands.insert_resource(SiteVisibilityPipeline {
+        layout,
+        pipeline,
+        reset,
+    });
+}
+
+impl SiteVisibilityPipeline {
     pub(super) fn ready(&self, cache: &PipelineCache) -> bool {
         cache.get_compute_pipeline(self.pipeline).is_some()
     }

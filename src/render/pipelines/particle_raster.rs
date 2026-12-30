@@ -26,7 +26,7 @@ use crate::render::core::gpu_buffer_registry::GPUBufferEntry;
 use crate::render::pipelines::core2d_overlay_order::CORE2D_OVERLAY_SDR_FORMAT;
 use crate::render::ExtractedCameraMetrics;
 
-const MSAA_SAMPLES: [u32; 4] = [1, 2, 4, 8];
+pub const MSAA_SAMPLES: [u32; 4] = [1, 2, 4, 8];
 
 /// Index of a sample count in the prebuilt `[hdr][msaa]` pipeline table.
 #[inline]

@@ -39,6 +39,8 @@ use crate::render::pixel_world::tree_gpu::{
     GpuTreeInstance, GpuTreeSpecies, PixelWorldTreeGpuFrame, PixelWorldTreeGpuReady,
     TREE_TEMPLATE_VERTS,
 };
+use crate::render::pipelines::core2d_overlay_order::{core2d_overlay_pipeline_hdr_index, CORE2D_OVERLAY_SDR_FORMAT};
+use crate::render::pipelines::particle_raster::{msaa_index, MSAA_SAMPLES};
 use crate::render::pipelines::gpu_frustum_cull::{encode_instance_cull, FRUSTUM_INSTANCE_CULL_WGSL};
 
 pub const PIXEL_WORLD_TREE_WGSL: &str = "shaders/cull/pixel_world_tree.wgsl";
@@ -109,7 +111,8 @@ struct TreeDrawPipeline {
     globals_layout: BindGroupLayoutDescriptor,
     trees_layout: BindGroupLayoutDescriptor,
     species_layout: BindGroupLayoutDescriptor,
-    pipeline: CachedRenderPipelineId,
+    /// By target format (SDR, HDR), then sample count.
+    pipelines: [[CachedRenderPipelineId; 4]; 2],
 }
 
 #[derive(Resource, Default)]
@@ -281,8 +284,7 @@ fn init_tree_draw_pipeline(
         }],
     };
     let shader = asset_server.load(PIXEL_WORLD_TREE_WGSL);
-    // PixelWorld camera is SDR, Msaa::Off. Target format is resolved at draw if this mismatches.
-    let pipeline = pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
+    let descriptor = |format, count| RenderPipelineDescriptor {
         label: Some(Cow::Borrowed("pixel_world_tree_draw")),
         layout: vec![
             globals_layout.clone(),
@@ -298,12 +300,12 @@ fn init_tree_draw_pipeline(
             buffers: vec![],
         },
         fragment: Some(FragmentState {
-            shader,
+            shader: shader.clone(),
             entry_point: Some(Cow::Borrowed("fs_main")),
             shader_defs: vec![],
             constants: vec![],
             targets: vec![Some(ColorTargetState {
-                format: TextureFormat::Rgba8UnormSrgb,
+                format,
                 blend: None,
                 write_mask: ColorWrites::ALL,
             })],
@@ -325,17 +327,19 @@ fn init_tree_draw_pipeline(
             bias: DepthBiasState::default(),
         }),
         multisample: MultisampleState {
-            count: 1,
+            count,
             mask: !0,
             alpha_to_coverage_enabled: false,
         },
         zero_initialize_workgroup_memory: true,
-    });
+    };
+    let pipelines = [CORE2D_OVERLAY_SDR_FORMAT, TextureFormat::Rgba16Float]
+        .map(|format| MSAA_SAMPLES.map(|count| pipeline_cache.queue_render_pipeline(descriptor(format, count))));
     commands.insert_resource(TreeDrawPipeline {
         globals_layout,
         trees_layout,
         species_layout,
-        pipeline,
+        pipelines,
     });
 }
 
@@ -626,10 +630,10 @@ fn ensure_tree_gpu_ready(
         )
     });
     let draw_ok = draw.as_ref().is_some_and(|p| {
-        matches!(
-            cache.get_render_pipeline_state(p.pipeline),
-            CachedPipelineState::Ok(_)
-        )
+        // The world camera draws without multisampling, to either format.
+        p.pipelines
+            .iter()
+            .all(|by_samples| matches!(cache.get_render_pipeline_state(by_samples[0]), CachedPipelineState::Ok(_)))
     });
     ready.ready = cull_ok && draw_ok && bind.bind_group.is_some() && draw_bind.trees_bg.is_some();
     ready_flag.set(ready.ready);
@@ -671,6 +675,7 @@ fn pixel_world_tree_draw_pass(
         &ExtractedView,
         &ViewTarget,
         &ViewDepthStencilTexture,
+        &Msaa,
         Has<PixelWorldCamera>,
     )>,
     ready: Res<TreeGpuPassReady>,
@@ -683,18 +688,20 @@ fn pixel_world_tree_draw_pass(
     queue: Res<RenderQueue>,
     mut ctx: RenderContext,
 ) {
-    let (extracted_view, view_target, depth, host) = view.into_inner();
+    let (extracted_view, view_target, depth, msaa, host) = view.into_inner();
     if !host || !ready.ready || !frame.active {
         return;
     }
-    if let CachedPipelineState::Err(e) = cache.get_render_pipeline_state(pipeline_res.pipeline) {
+    let hdr = core2d_overlay_pipeline_hdr_index(extracted_view.target_format);
+    let pipeline = pipeline_res.pipelines[hdr][msaa_index(msaa.samples())];
+    if let CachedPipelineState::Err(e) = cache.get_render_pipeline_state(pipeline) {
         let detail = format!("{e:?}");
         if !detail.contains("ShaderNotLoaded") && !detail.contains("ShaderImportNotYetAvailable") {
             bevy::log::error!("pixel_world_tree pipeline ({PIXEL_WORLD_TREE_WGSL}): {e}");
         }
         return;
     }
-    let Some(pl) = cache.get_render_pipeline(pipeline_res.pipeline) else {
+    let Some(pl) = cache.get_render_pipeline(pipeline) else {
         return;
     };
     let clip_from_world =

@@ -12,6 +12,7 @@ use bevy::core_pipeline::{
     schedule::Core3d,
     Core3dSystems,
 };
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::render::{
     extract_resource::ExtractResourcePlugin,
@@ -33,6 +34,8 @@ use crate::render::core::gpu_buffer_registry::{
     BufferVisibility, GPUBufferRegistry, RegisteredBufferDescriptor,
     PIXEL_WORLD_SITE_INSTANCES_BUFFER, SITE_DRAW_ARGS, SITE_LIGHTS, SITE_VISIBLE_INDICES,
 };
+use crate::render::pipelines::core2d_overlay_order::{core2d_overlay_pipeline_hdr_index, CORE2D_OVERLAY_SDR_FORMAT};
+use crate::render::pipelines::particle_raster::{msaa_index, MSAA_SAMPLES};
 use crate::render::pixel_world::site_gpu::{
     GpuSiteInstance, PixelWorldSiteGpuFrame, PixelWorldSiteGpuReady,
 };
@@ -48,10 +51,17 @@ struct SiteDrawGlobals {
 
 #[derive(Resource)]
 struct SiteDrawPipeline {
-    visibility: SiteVisibilityPipeline,
     globals_layout: BindGroupLayoutDescriptor,
     instances_layout: BindGroupLayoutDescriptor,
-    pipeline: CachedRenderPipelineId,
+    /// By target format (SDR, HDR), then sample count.
+    pipelines: [[CachedRenderPipelineId; 4]; 2],
+}
+
+/// The culling and the drawing pipeline of the site pass.
+#[derive(SystemParam)]
+struct SitePipelines<'w> {
+    draw: Option<Res<'w, SiteDrawPipeline>>,
+    visibility: Option<Res<'w, SiteVisibilityPipeline>>,
 }
 
 #[derive(Resource, Default)]
@@ -77,6 +87,7 @@ pub fn register_pixel_world_site_gpu(app: &mut App) {
         return;
     };
     use bevy::render::GpuResourceAppExt;
+    site_visibility::register(render_app);
     render_app
         .insert_resource(ready)
         .init_gpu_resource::<GPUBufferRegistry>()
@@ -103,7 +114,6 @@ pub fn register_pixel_world_site_gpu(app: &mut App) {
 fn init_site_draw_pipeline(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
-    device: Res<RenderDevice>,
     pipeline_cache: Res<PipelineCache>,
 ) {
     let globals_layout = BindGroupLayoutDescriptor::new(
@@ -132,7 +142,7 @@ fn init_site_draw_pipeline(
             .collect(),
     };
     let shader = asset_server.load(PIXEL_WORLD_SITE_WGSL);
-    let pipeline = pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
+    let descriptor = |format, count| RenderPipelineDescriptor {
         label: Some(Cow::Borrowed("pixel_world_site_draw")),
         layout: vec![globals_layout.clone(), instances_layout.clone()],
         immediate_size: 0,
@@ -144,12 +154,12 @@ fn init_site_draw_pipeline(
             buffers: vec![],
         },
         fragment: Some(FragmentState {
-            shader,
+            shader: shader.clone(),
             entry_point: Some(Cow::Borrowed("fs_main")),
             shader_defs: vec![],
             constants: vec![],
             targets: vec![Some(ColorTargetState {
-                format: TextureFormat::Rgba8UnormSrgb,
+                format,
                 blend: None,
                 write_mask: ColorWrites::ALL,
             })],
@@ -171,17 +181,18 @@ fn init_site_draw_pipeline(
             bias: DepthBiasState::default(),
         }),
         multisample: MultisampleState {
-            count: 1,
+            count,
             mask: !0,
             alpha_to_coverage_enabled: false,
         },
         zero_initialize_workgroup_memory: true,
-    });
+    };
+    let pipelines = [CORE2D_OVERLAY_SDR_FORMAT, TextureFormat::Rgba16Float]
+        .map(|format| MSAA_SAMPLES.map(|count| pipeline_cache.queue_render_pipeline(descriptor(format, count))));
     commands.insert_resource(SiteDrawPipeline {
-        visibility: SiteVisibilityPipeline::new(&device, &pipeline_cache, &asset_server),
         globals_layout,
         instances_layout,
-        pipeline,
+        pipelines,
     });
 }
 
@@ -292,14 +303,14 @@ fn upload_site_gpu_storage(
 }
 
 fn prepare_site_draw_bind_groups(
-    pipeline: Option<Res<SiteDrawPipeline>>,
+    pipelines: SitePipelines,
     registry: Res<GPUBufferRegistry>,
     mut bind: ResMut<SiteDrawBindGpu>,
     render_device: Res<RenderDevice>,
     pipeline_cache: Res<PipelineCache>,
     ready: Res<PixelWorldSiteGpuReady>,
 ) {
-    let Some(pipeline) = pipeline else {
+    let (Some(pipeline), Some(visibility)) = (pipelines.draw, pipelines.visibility) else {
         return;
     };
     if bind.buffers.is_some() && bind.instances_bg.is_none() {
@@ -325,11 +336,11 @@ fn prepare_site_draw_bind_groups(
     ready.set(
         bind.buffers.is_some()
             && bind.instances_bg.is_some()
-            && matches!(
-                pipeline_cache.get_render_pipeline_state(pipeline.pipeline),
-                CachedPipelineState::Ok(_)
-            )
-            && pipeline.visibility.ready(&pipeline_cache),
+            // The world camera draws without multisampling, to either format.
+            && pipeline.pipelines.iter().all(|by_samples| {
+                matches!(pipeline_cache.get_render_pipeline_state(by_samples[0]), CachedPipelineState::Ok(_))
+            })
+            && visibility.ready(&pipeline_cache),
     );
 }
 
@@ -338,24 +349,26 @@ fn pixel_world_site_draw_pass(
         &ExtractedView,
         &ViewTarget,
         &ViewDepthStencilTexture,
+        &Msaa,
         Has<PixelWorldCamera>,
     )>,
     frame: Res<PixelWorldSiteGpuFrame>,
-    pipeline_res: Option<Res<SiteDrawPipeline>>,
+    pipelines: SitePipelines,
     cache: Res<PipelineCache>,
     mut bind: ResMut<SiteDrawBindGpu>,
     render_device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     mut ctx: RenderContext,
 ) {
-    let Some(pipeline_res) = pipeline_res else {
+    let (Some(pipeline_res), Some(visibility)) = (pipelines.draw, pipelines.visibility) else {
         return;
     };
-    let (extracted_view, view_target, depth, host) = view.into_inner();
-    if !host || !frame.active || frame.rows.is_empty() || !pipeline_res.visibility.ready(&cache) {
+    let (extracted_view, view_target, depth, msaa, host) = view.into_inner();
+    if !host || !frame.active || frame.rows.is_empty() || !visibility.ready(&cache) {
         return;
     }
-    let Some(pl) = cache.get_render_pipeline(pipeline_res.pipeline) else {
+    let hdr = core2d_overlay_pipeline_hdr_index(extracted_view.target_format);
+    let Some(pl) = cache.get_render_pipeline(pipeline_res.pipelines[hdr][msaa_index(msaa.samples())]) else {
         return;
     };
     let clip_from_world =
@@ -364,7 +377,7 @@ fn pixel_world_site_draw_pass(
         let Some([instances, visible, args]) = &bind.buffers else {
             return;
         };
-        pipeline_res.visibility.encode(
+        visibility.encode(
             &render_device,
             &cache,
             ctx.command_encoder(),
