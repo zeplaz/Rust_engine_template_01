@@ -10,15 +10,19 @@ use crate::gui::style::widgets::{button_node, UiButton, UiButtonLabel, UiButtonV
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
 use bevy::ui_widgets::Button;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 
+use super::input_bindings::{load_user_ron, save_user_ron, user_options_root};
 use super::options_keybindings_ui::KeybindingsBevyRoot;
 use super::style::{CmdUiMonoFont, UiPalette};
 use crate::gui::DeprecatedInteraction;
 
 /// Street-light view option.
-#[derive(Resource, Debug, Clone, PartialEq)]
+#[derive(Resource, Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct StreetLightSettings {
-    /// Lamps along committed roads.
+    /// Master switch for both road and entrance lamps.
     pub enabled: bool,
     /// Distance between road lamps (m).
     pub spacing_m: f32,
@@ -30,6 +34,28 @@ impl StreetLightSettings {
     pub const SPACING_MIN_M: f32 = 10.0;
     pub const SPACING_MAX_M: f32 = 120.0;
     pub const SPACING_STEP_M: f32 = 5.0;
+
+    fn path() -> PathBuf {
+        user_options_root().join("street_lights.ron")
+    }
+
+    fn load(path: &Path) -> Self {
+        let mut settings: Self = load_user_ron(path);
+        if !settings.spacing_m.is_finite() {
+            settings.spacing_m = Self::default().spacing_m;
+        }
+        settings.nudge_spacing(0.0);
+        settings
+    }
+
+    fn spacing_label(&self) -> String {
+        // street_lamps::spacing_tiles currently reserves the default for style spacing.
+        if (self.spacing_m - 30.0).abs() <= 0.1 {
+            "Spacing by road style".into()
+        } else {
+            format!("Spacing {} m", self.spacing_m)
+        }
+    }
 
     /// Moves the spacing by `delta_m`, kept inside the allowed band.
     pub fn nudge_spacing(&mut self, delta_m: f32) {
@@ -59,7 +85,7 @@ pub(crate) struct StreetLightOptionsPlugin;
 
 impl Plugin for StreetLightOptionsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<StreetLightSettings>().add_systems(
+        app.insert_resource(StreetLightSettings::load(&StreetLightSettings::path())).add_systems(
             Update,
             (street_light_option_clicks, sync_street_light_options_section).chain(),
         );
@@ -119,26 +145,26 @@ fn sync_street_light_options_section(
         .with_children(|s| {
             s.spawn((Text::new("Street lights"), tf.clone(), TextColor(palette.bevy_primary_text())));
             s.spawn((
-                Text::new("Yellow = powered by the nearest grid, red = grid down, dark = no grid"),
+                Text::new("Without power, street and entrance lamps go dark. Red warnings appear on buildings."),
                 tf.clone(),
                 TextColor(palette.bevy_text_muted()),
             ));
             s.spawn(button(
-                format!("Along roads: {}", on_off(settings.enabled)),
+                format!("Street and entrance lamps: {}", on_off(settings.enabled)),
                 StreetLightOptionButton::ToggleRoads,
             ));
             s.spawn(Node { column_gap: Val::Px(6.0), align_items: AlignItems::Center, ..default() })
                 .with_children(|row| {
                     row.spawn(button("−".into(), StreetLightOptionButton::SpacingDown));
                     row.spawn((
-                        Text::new(format!("Spacing {:.0} m", settings.spacing_m)),
+                        Text::new(settings.spacing_label()),
                         tf.clone(),
                         TextColor(palette.bevy_primary_text()),
                     ));
                     row.spawn(button("+".into(), StreetLightOptionButton::SpacingUp));
                 });
             s.spawn(button(
-                format!("At building entrances: {}", on_off(settings.at_entrances)),
+                format!("Include entrances when enabled: {}", on_off(settings.at_entrances)),
                 StreetLightOptionButton::ToggleEntrances,
             ));
             s.spawn((
@@ -158,6 +184,7 @@ fn street_light_option_clicks(
     mut strokes: Option<ResMut<crate::render::pixel_world::street_lamps::StreetLampStrokeQueue>>,
     interactions: Query<(&DeprecatedInteraction, &StreetLightOptionButton), Changed<DeprecatedInteraction>>,
 ) {
+    let before = settings.clone();
     for (interaction, which) in &interactions {
         if *interaction != DeprecatedInteraction::Pressed {
             continue;
@@ -174,11 +201,36 @@ fn street_light_option_clicks(
             }
         }
     }
+    if *settings != before {
+        if let Err(error) = save_user_ron(&*settings, &StreetLightSettings::path()) {
+            warn!("Could not save street light options: {error}");
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn street_light_preferences_survive_restart_and_reject_bad_spacing() {
+        let dir = std::env::temp_dir().join(format!("street_lights_{}", std::process::id()));
+        let path = dir.join("street_lights.ron");
+        let mut saved = StreetLightSettings { enabled: false, spacing_m: 35.0, at_entrances: false };
+        save_user_ron(&saved, &path).unwrap();
+        assert_eq!(StreetLightSettings::load(&path), saved);
+        for (value, expected) in [(f32::NAN, 30.0), (-5.0, 10.0), (500.0, 120.0)] {
+            saved.spacing_m = value;
+            save_user_ron(&saved, &path).unwrap();
+            let loaded = StreetLightSettings::load(&path);
+            assert_eq!(loaded.spacing_m, expected);
+            assert!(!loaded.enabled && !loaded.at_entrances);
+        }
+        std::fs::write(&path, "broken").unwrap();
+        assert_eq!(StreetLightSettings::load(&path), StreetLightSettings::default());
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_dir(dir);
+    }
 
     #[test]
     fn spacing_defaults_to_30_m_and_stays_in_band() {
