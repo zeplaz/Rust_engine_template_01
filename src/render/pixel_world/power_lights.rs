@@ -491,7 +491,7 @@ pub(crate) fn publish_street_power_lights(
             ^ buildings.revision.rotate_left(7)
             ^ u64::from(settings.enabled) << 1
             ^ u64::from(settings.at_entrances) << 2
-            ^ (settings.spacing_m.to_bits() as u64) << 3
+            ^ u64::from(settings.own_spacing_m.map_or(0, f32::to_bits)) << 3
             ^ street_lamp_publish_key(
                 reads.corridors.revision,
                 reads.paint.revision,
@@ -524,7 +524,7 @@ pub(crate) fn publish_street_power_lights(
             let paint = reads.paint.by_edge.get(&corridor.edge);
             let style_id = paint.and_then(|p| p.style.as_deref()).unwrap_or("");
             let style = reads.styles.style(style_id, corridor.seg.tier);
-            let spacing = spacing_tiles(&style, paint, settings.spacing_m);
+            let spacing = spacing_tiles(&style, paint, settings.own_spacing_m);
             let on_from_night = paint.and_then(|p| p.on_from_night).unwrap_or(style.on_from_night);
             let hours = paint.and_then(|p| p.hours);
             let burnt = reads.residual.burnt.get(&corridor.edge).copied().unwrap_or(false)
@@ -2304,11 +2304,11 @@ mod tests {
     }
 
     #[test]
-    fn default_spacing_in_tiles_gives_one_lamp_per_30_m() {
+    fn spacing_in_tiles_gives_one_lamp_per_30_m() {
         // A 300 m straight road at 30 m spacing: 10 lamps.
         let len_tiles = 300.0 / TILE_METRES_GAMEPLAY;
         let pts = [Vec2::ZERO, Vec2::new(len_tiles, 0.0)];
-        let got = points_along_polyline(&pts, StreetLightSettings::default().spacing_m / TILE_METRES_GAMEPLAY);
+        let got = points_along_polyline(&pts, 30.0 / TILE_METRES_GAMEPLAY);
         assert_eq!(got.len(), 10);
     }
 

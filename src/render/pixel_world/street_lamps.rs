@@ -519,16 +519,9 @@ pub fn hour_from_clock(clock: Option<&crate::systems::sim_control::SimDayClock>)
     clock.map_or(20, |c| ((c.time_of_day() * 24.0).floor() as u8) % 24)
 }
 
-/// Paint spacing wins. A nudged Options spacing overrides every style. At the 30 m
-/// default the style pack spacing applies.
-pub fn spacing_tiles(style: &StreetLampStyle, paint: Option<&StreetLampRunPaint>, options_m: f32) -> f32 {
-    let used = paint.and_then(|p| p.spacing_m).unwrap_or_else(|| {
-        if (options_m - 30.0).abs() > 0.1 {
-            options_m
-        } else {
-            style.spacing_m
-        }
-    });
+/// Paint spacing wins, then the distance set in Options, then the style's own.
+pub fn spacing_tiles(style: &StreetLampStyle, paint: Option<&StreetLampRunPaint>, options_m: Option<f32>) -> f32 {
+    let used = paint.and_then(|p| p.spacing_m).or(options_m).unwrap_or(style.spacing_m);
     used.max(1.0) / TILE_METRES_GAMEPLAY
 }
 
@@ -536,6 +529,17 @@ pub fn spacing_tiles(style: &StreetLampStyle, paint: Option<&StreetLampRunPaint>
 mod tests {
     use super::*;
     use crate::render::pixel_world::roads::RoadSurfaceSeg;
+
+    #[test]
+    fn lamps_follow_the_style_until_a_distance_is_set() {
+        let book = StreetLampStyleBook::default();
+        let style = StreetLampStyle { spacing_m: 40.0, ..book.style("paved", RoadTier::Paved).clone() };
+        let metres = |paint: Option<&StreetLampRunPaint>, set| (spacing_tiles(&style, paint, set) * TILE_METRES_GAMEPLAY).round();
+        assert_eq!(metres(None, None), 40.0);
+        assert_eq!(metres(None, Some(30.0)), 30.0);
+        let paint = StreetLampRunPaint { spacing_m: Some(20.0), ..Default::default() };
+        assert_eq!(metres(Some(&paint), Some(30.0)), 20.0);
+    }
 
     fn corridor(damage: f32, washed_out: bool, flooded: bool, fallen: bool) -> StreetLampCorridor {
         StreetLampCorridor {

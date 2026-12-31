@@ -60,7 +60,7 @@ pub fn dump_power_lights_section(
     dump.put_value(
         "power_lights",
         json!({
-            "settings": {"enabled": s.enabled, "spacing_m": s.spacing_m, "at_entrances": s.at_entrances},
+            "settings": {"enabled": s.enabled, "spacing_m": s.own_spacing_m, "at_entrances": s.at_entrances},
             "counts": counts,
             "buildings_x_z_state_box_m": building_rows,
             "street_x_z_state_kind": street_rows,
