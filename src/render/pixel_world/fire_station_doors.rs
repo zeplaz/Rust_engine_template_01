@@ -7,9 +7,9 @@ use super::super::camera::PixelWorldCameraFrame;
 use super::super::field::PixelWorldTerrainField;
 use super::super::power_lights::broken_roof_tiles;
 use super::super::terrain::MeshBuf;
-use super::fire_station_look::{door_panel, door_tops, FLOORS};
+use super::fire_station_look::{door_panel, door_tops, floors};
 use super::{layer, p3, pixel_world_on, site_vertical_extent, LayerAssets};
-use crate::economy::logistics::orders::fire_station::{StationBays, StationHall};
+use crate::economy::logistics::orders::fire_station::{HallKind, StationBays, StationHall};
 use crate::economy::logistics::orders::LogisticsSiteRegistry;
 use crate::gui::WorldPresentationMode;
 use crate::presentation::truck_view::YardDrive;
@@ -107,7 +107,7 @@ pub(crate) fn sync_fire_station_doors(
             }
             let Some(broken) = broken_roof_tiles(&fp.tiles, columns, damage, None) else { continue };
             let Some((_, roof)) = site_vertical_extent(planned, site, 1.0, fp.tiles.iter(), field) else { continue };
-            let ground = roof - 3.0 * f32::from(FLOORS) * field.units_per_metre;
+            let ground = roof - 3.0 * f32::from(floors(HallKind::FireStation)) * field.units_per_metre;
             hung.push(Hung { station, hall: bays.hall, ground, broken });
         }
         hung.sort_by_key(|h| h.station);

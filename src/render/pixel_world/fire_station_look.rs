@@ -10,7 +10,7 @@ use super::super::site_submit::{SIGN_MARK_Y, WINDOW_MARK_Y};
 use super::super::terrain::MeshBuf;
 use super::studio_facade::textured_box;
 use super::{column, mix64, p3, shade};
-use crate::economy::logistics::orders::fire_station::StationHall;
+use crate::economy::logistics::orders::fire_station::{HallKind, StationHall};
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 /// Atlas finishes the building samples; the package book packs them for it.
@@ -18,8 +18,19 @@ pub(crate) const FINISHES: [&str; 2] = [CONCRETE, GRAVEL];
 const CONCRETE: &str = "concrete_shell_01";
 const GRAVEL: &str = "gravel_yard_01";
 
-/// Height of the main roof in 3 m storeys.
-pub(crate) const FLOORS: u8 = 5;
+#[path = "road_depot_look.rs"]
+mod road_depot_look;
+
+/// Height of a building's main roof in 3 m storeys.
+#[must_use]
+pub(crate) const fn floors(kind: HallKind) -> u8 {
+    match kind {
+        HallKind::FireStation => FLOORS,
+        HallKind::RoadDepot => road_depot_look::FLOORS,
+    }
+}
+
+const FLOORS: u8 = 5;
 const ROOF_M: f32 = 3.0 * FLOORS as f32;
 /// Shell colours behind the concrete: shaded wall and roof felt.
 pub(super) const SHELL_WALL: [f32; 3] = [0.20, 0.20, 0.19];
@@ -91,7 +102,7 @@ pub(super) struct Station<'a> {
 
 impl Station<'_> {
     fn z(&self, m: f32) -> f32 {
-        self.lo + (self.hi - self.lo) * m / ROOF_M
+        self.lo + (self.hi - self.lo) * m / (3.0 * f32::from(floors(self.hall.kind)))
     }
 
     fn owner(&self, p: Vec2) -> IVec2 {
@@ -165,6 +176,9 @@ impl Station<'_> {
     }
 
     pub fn draw(mut self) {
+        if self.hall.kind == HallKind::RoadDepot {
+            return self.draw_depot();
+        }
         let [front, back, side, other] = self.walls();
         self.door_side(front, true);
         self.door_side(back, false);
@@ -224,7 +238,7 @@ impl Station<'_> {
             let a = (step * k as f32).clamp(0.4, w.len_m - 0.4);
             self.on(w, [a - 0.4, a + 0.4], [0.0, 2.5], [7.4, 12.2], Skin::Concrete(0.98));
         }
-        self.flame(w, sign_at(w, bays), SIGN_OUT_M, SIGN_TOP_M, SIGN_PX_M);
+        self.symbol(w, sign_at(w, bays), SIGN_OUT_M, SIGN_TOP_M, SIGN_PX_M);
         if self.coarse {
             return;
         }
@@ -245,23 +259,27 @@ impl Station<'_> {
         }
     }
 
-    /// The flame, `px` metres to a square, centred at `mid` along the wall.
-    fn flame(&mut self, w: Wall, mid: f32, out: f32, top: f32, px: f32) {
+    /// The building's symbol, `px` metres to a square, centred at `mid` along the wall.
+    fn symbol(&mut self, w: Wall, mid: f32, out: f32, top: f32, px: f32) {
+        let (picture, colour) = match self.hall.kind {
+            HallKind::FireStation => (FLAME, RED),
+            HallKind::RoadDepot => (road_depot_look::ROAD, road_depot_look::AMBER),
+        };
         let mark = [self.supply.clamp(0.0, 1.0), SIGN_MARK_Y];
         if self.coarse {
             // One patch of light from far away.
             let half = 2.5 * px;
-            self.face(w, [mid - half, mid + half], out, [top - 9.0 * px, top - 2.0 * px], RED, Some(mark));
+            self.face(w, [mid - half, mid + half], out, [top - 9.0 * px, top - 2.0 * px], colour, Some(mark));
             return;
         }
-        for (r, bits) in FLAME.iter().enumerate() {
+        for (r, bits) in picture.iter().enumerate() {
             let z = top - px * (r + 1) as f32;
             let mut col = 0;
             while col < 9 {
                 let run = (col..9).take_while(|c| bits & (0b1_0000_0000 >> c) != 0).count();
                 if run > 0 {
                     let from = mid + px * (col as f32 - 4.5);
-                    self.face(w, [from, from + px * run as f32], out, [z, z + px], RED, Some(mark));
+                    self.face(w, [from, from + px * run as f32], out, [z, z + px], colour, Some(mark));
                 }
                 col += run.max(1);
             }
@@ -360,7 +378,7 @@ impl Station<'_> {
 
 /// The four walls: the front with the doors, the back, then the gables.
 fn walls(hall: StationHall) -> [Wall; 4] {
-    let StationHall { min, max, out } = hall;
+    let StationHall { min, max, out, .. } = hall;
     let size = (max - min) * TILE_METRES_GAMEPLAY;
     let south = Wall { origin: min, out: Vec2::NEG_Y, len_m: size.x };
     let north = Wall { origin: max, out: Vec2::Y, len_m: size.x };
@@ -427,11 +445,16 @@ fn sign_at(w: Wall, bays: usize) -> f32 {
     0.5 * w.len_m / bays as f32
 }
 
-/// Middle of each illuminated flame (tiles, metres up) and the way it faces, for the light it throws.
-pub(crate) fn sign_places(hall: StationHall) -> [(Vec2, f32, Vec2); 2] {
+/// Middle of each illuminated symbol (tiles, metres up) and the way it faces, for the light it throws.
+pub(crate) fn sign_places(hall: StationHall) -> Vec<(Vec2, f32, Vec2)> {
     let [front, back, ..] = walls(hall);
     let (_, bays) = hall.front();
-    [front, back].map(|w| (w.at(sign_at(w, bays), SIGN_OUT_M + 0.2), SIGN_TOP_M - 0.5 * SIGN_PX_M * FLAME.len() as f32, w.out))
+    if hall.kind == HallKind::RoadDepot {
+        use road_depot_look::{ROAD, SIGN_OUT_M, SIGN_PX_M, SIGN_TOP_M};
+        let up = SIGN_TOP_M - 0.5 * SIGN_PX_M * ROAD.len() as f32;
+        return vec![(front.at(sign_at(front, bays), SIGN_OUT_M + 0.2), up, front.out)];
+    }
+    [front, back].map(|w| (w.at(sign_at(w, bays), SIGN_OUT_M + 0.2), SIGN_TOP_M - 0.5 * SIGN_PX_M * FLAME.len() as f32, w.out)).to_vec()
 }
 
 /// `lo..hi` cut at the whole numbers inside `min..max`, which are the tile lines.
@@ -449,7 +472,7 @@ mod tests {
     fn station(max: Vec2, coarse: bool, stands: &dyn Fn(IVec2) -> bool) -> MeshBuf {
         let mut buf = MeshBuf::default();
         let (concrete, gravel) = (Some([Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y]), None);
-        let hall = StationHall { min: Vec2::ZERO, max, out: if max.x >= max.y { Vec2::NEG_Y } else { Vec2::X } };
+        let hall = StationHall { min: Vec2::ZERO, max, out: if max.x >= max.y { Vec2::NEG_Y } else { Vec2::X }, ..default() };
         Station { buf: &mut buf, hall, foot: -0.4, lo: 0.0, hi: 0.9375, dim: 1.0, supply: 1.0, concrete, gravel, coarse, stands }.draw();
         buf
     }
@@ -471,7 +494,7 @@ mod tests {
         let lit = |supply: f32| {
             let mut buf = MeshBuf::default();
             let stands = |_: IVec2| true;
-            let hall = StationHall { min: Vec2::ZERO, max: Vec2::new(3.0, 2.0), out: Vec2::NEG_Y };
+            let hall = StationHall { min: Vec2::ZERO, max: Vec2::new(3.0, 2.0), out: Vec2::NEG_Y, ..default() };
             Station { buf: &mut buf, hall, foot: -0.4, lo: 0.0, hi: 0.9375, dim: 1.0, supply, concrete: None, gravel: None, coarse: false, stands: &stands }.draw();
             let count = |mark: f32, on: bool| buf.tiles.iter().filter(|t| t[1] == mark && (t[0] > 0.0 || !on)).count();
             (count(WINDOW_MARK_Y, true), count(WINDOW_MARK_Y, false), count(SIGN_MARK_Y, true))
@@ -492,5 +515,19 @@ mod tests {
             }
             assert!(station(size, true, &|_| true).positions.len() * 2 < buf.positions.len(), "less from far away");
         }
+    }
+
+    #[test]
+    fn a_road_depot_stays_over_its_garage_and_shows_its_sign_only_with_power() {
+        let draw = |supply: f32| {
+            let mut buf = MeshBuf::default();
+            let hall = StationHall { kind: HallKind::RoadDepot, min: Vec2::ZERO, max: Vec2::new(5.0, 1.0), out: Vec2::NEG_Y, apron: 3.0 };
+            Station { buf: &mut buf, hall, foot: -0.4, lo: 0.0, hi: 0.5625, dim: 1.0, supply, concrete: None, gravel: None, coarse: false, stands: &|_| true }.draw();
+            buf
+        };
+        let (on, off) = (draw(1.0), draw(0.0));
+        assert!(on.positions.iter().all(|p| p[0] > -0.25 && p[0] < 5.25 && -p[2] > -0.25 && -p[2] < 1.25));
+        let sign = |b: &MeshBuf| b.tiles.iter().filter(|t| t[1] == SIGN_MARK_Y && t[0] > 0.0).count();
+        assert!(sign(&on) > 0 && sign(&off) == 0);
     }
 }

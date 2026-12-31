@@ -58,7 +58,7 @@ use crate::render::vegetation_species::{Maturity, VegSpeciesTable};
 use crate::render::world_map_vegetation_mesh::{
     sample_row_instances_thinned, Cover, DeadTreeLook, Variation, VegInstance,
 };
-use crate::economy::logistics::orders::fire_station::{StationBays, StationHall, FIRE_STATION_CATALOG_ID};
+use crate::economy::logistics::orders::fire_station::{HallKind, StationHall};
 use crate::strategic::{ConstructionSite, PlannedSite, SiteArchetype, SiteConstructionPhase, SiteFootprint, SitePackagePin};
 use crate::terrain::generation::ChunkCellMatrix;
 use crate::terrain::world_scale_contract::CHUNK_TILES_SIM;
@@ -633,11 +633,7 @@ fn tallest_package_floors(package: &StudioPackage) -> u8 {
 
 fn hall_key(hall: StationHall) -> u64 {
     let q = |v: f32| (v * 64.0).round() as i64 as u64;
-    mix64(q(hall.min.x) ^ q(hall.min.y) << 16 ^ q(hall.max.x) << 32 ^ q(hall.max.y) << 48 ^ q(hall.out.x) << 8 ^ q(hall.out.y) << 24)
-}
-
-pub(super) fn is_fire_station(planned: &PlannedSite) -> bool {
-    planned.catalog_id.as_deref() == Some(FIRE_STATION_CATALOG_ID)
+    mix64(q(hall.min.x) ^ q(hall.min.y) << 16 ^ q(hall.max.x) << 32 ^ q(hall.max.y) << 48 ^ q(hall.out.x) << 8 ^ q(hall.out.y) << 24 ^ (hall.kind as u64) << 63)
 }
 
 /// Tallest authored bay floors for a placed Studio building, or `None` when the site has no
@@ -650,8 +646,8 @@ fn site_package_floors(
     planned: &PlannedSite,
     fp: &SiteFootprint,
 ) -> Option<u8> {
-    if is_fire_station(planned) {
-        return Some(fire_station_look::FLOORS);
+    if let Some(kind) = HallKind::of(planned) {
+        return Some(fire_station_look::floors(kind));
     }
     let book = packages?;
     let min = fp.tiles.iter().copied().reduce(IVec2::min)?;
@@ -679,7 +675,7 @@ pub(crate) fn site_vertical_extent<'a>(
     tiles: impl Iterator<Item = &'a IVec2>,
     field: &PixelWorldTerrainField,
 ) -> Option<(f32, f32)> {
-    let floors = is_fire_station(planned).then_some(fire_station_look::FLOORS);
+    let floors = HallKind::of(planned).map(fire_station_look::floors);
     site_vertical_extent_with_floors(planned, site, progress, tiles, field, floors)
 }
 
@@ -815,7 +811,7 @@ pub(crate) fn publish_pixel_world_site_pick_boxes(
         &SiteFootprint,
         Option<&crate::construction::SiteStageProgress>,
         Option<&SitePackagePin>,
-        Option<&StationBays>,
+        Option<&StationHall>,
     )>,
     packages: Option<Res<StudioPackageBook>>,
     mut out: ResMut<PixelWorldSitePickBoxes>,
@@ -842,7 +838,7 @@ pub(crate) fn publish_pixel_world_site_pick_boxes(
                 ^ u64::from(planned.origin.x) << 40
                 ^ u64::from(planned.origin.z) << 48
                 ^ u64::from(planned.rotation_quarter_turns()) << 56
-                ^ station.map_or(0, |s| hall_key(s.hall)),
+                ^ station.map_or(0, |h| hall_key(*h)),
         );
     }
     if *previous == Some(key) {
@@ -879,7 +875,7 @@ pub(crate) fn publish_pixel_world_site_pick_boxes(
             mx = mx.max(t.as_vec2() + Vec2::ONE);
         }
         if let Some(station) = station {
-            (mn, mx) = (station.hall.min, station.hall.max);
+            (mn, mx) = (station.min, station.max);
         }
         boxes.push(SitePickBox { min: mn, max: mx, lo, hi });
     }
@@ -1576,7 +1572,7 @@ fn build_site(
         .iter()
         .copied()
         .filter(|t| {
-            mask.is_none_or(|m| m.cell(t.x, t.y) < super::MASK_DESTROYED)
+            hall.is_none_or(|h| h.stands_on(*t)) && mask.is_none_or(|m| m.cell(t.x, t.y) < super::MASK_DESTROYED)
         })
         .collect();
     if tiles.is_empty() {
@@ -1587,7 +1583,7 @@ fn build_site(
         return;
     };
     let (wall, roof, _) = archetype_look(planned.archetype);
-    let station = is_fire_station(planned);
+    let station = HallKind::of(planned).is_some();
     let (wall, roof) = if station { (fire_station_look::SHELL_WALL, fire_station_look::SHELL_ROOF) } else { (wall, roof) };
     let (frac, tint, dim) = phase_look(site.phase, progress);
     let powered = supply.window_output() > 0.0;
@@ -1732,7 +1728,7 @@ fn build_site(
             buf,
             hall,
             foot: lo,
-            lo: hi - 3.0 * field.units_per_metre * f32::from(fire_station_look::FLOORS) * frac,
+            lo: hi - 3.0 * field.units_per_metre * f32::from(fire_station_look::floors(hall.kind)) * frac,
             hi,
             dim,
             supply: supply.window_output(),
@@ -2087,7 +2083,7 @@ pub(crate) fn sync_pixel_world_sites(
         Option<&crate::construction::SiteStageProgress>,
         Option<&SitePackagePin>,
         Option<&crate::construction::SiteEquipmentAdditions>,
-        Option<&StationBays>,
+        Option<&StationHall>,
     )>,
     mut cache: SiteMeshCache,
 ) {
@@ -2149,7 +2145,7 @@ pub(crate) fn sync_pixel_world_sites(
                 ^ (fp.tiles.len() as u64) << 32
                 ^ fp.tiles.first().map_or(0, |t| (t.x as u32 as u64) ^ (t.y as u32 as u64) << 16)
                 ^ additions.map_or(0, |added| added.instances.len() as u64).rotate_left(5)
-                ^ station.map_or(0, |s| hall_key(s.hall)),
+                ^ station.map_or(0, |h| hall_key(*h)),
         );
     }
     if **previous == Some(key) {
@@ -2215,7 +2211,7 @@ pub(crate) fn sync_pixel_world_sites(
                 ^ fp.tiles.first().map_or(0, |t| (t.x as u32 as u64) ^ (t.y as u32 as u64) << 16)
                 ^ additions.map_or(0, |added| added.instances.len() as u64).rotate_left(7)
                 ^ supply as u64
-                ^ station.map_or(0, |s| hall_key(s.hall)),
+                ^ station.map_or(0, |h| hall_key(*h)),
         );
         let looks = equipment
             .as_ref()
@@ -2314,7 +2310,7 @@ pub(crate) fn sync_pixel_world_sites(
                         additions,
                         Some(chunk_emit(*chunk)),
                         None,
-                        station.map(|s| s.hall),
+                        station.copied(),
                     );
                     let mesh_rev = cached.chunks.get(chunk).map_or(1, |seen| seen.mesh_rev.wrapping_add(1));
                     cached.chunks.insert(*chunk, CachedSiteChunk { key: *key, mesh_rev, fresh: true, mesh: site_buf, rows: Default::default() });

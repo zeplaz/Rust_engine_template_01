@@ -52,7 +52,7 @@ use super::studio_package::{StudioPackage, StudioPackageBook};
 use super::terrain::MeshBuf;
 use crate::economy::logistics::orders::model::MachineKind;
 use crate::economy::logistics::orders::snapshot::{MachineRow, MachineState};
-use crate::economy::logistics::orders::fire_station::{StationBays, StationHall};
+use crate::economy::logistics::orders::fire_station::{HallKind, StationHall};
 use crate::economy::logistics::orders::{LogisticsOrderSiteId, LogisticsOrdersSnapshotRes};
 use crate::construction::SiteStageProgress;
 use crate::economy::facility_inputs::{FacilityInputs, PowerState};
@@ -388,7 +388,7 @@ pub(crate) fn publish_building_power_lights(
         Option<&crate::construction::DestructibleDamage>,
         Option<&SitePackagePin>,
         Option<&LogisticsOrderSiteId>,
-        Option<&StationBays>,
+        Option<&StationHall>,
     )>,
     orders: Option<Res<LogisticsOrdersSnapshotRes>>,
     mask: Option<Res<super::DestructionMaskBook>>,
@@ -433,10 +433,10 @@ pub(crate) fn publish_building_power_lights(
         let built = stage.map_or(0, |s| (s.progress.clamp(0.0, 1.0) * 20.0) as u64);
         lights.push(BuildingPowerLight {
             on_call: home.is_some_and(engine_out),
-            hall: station.map(|s| s.hall),
+            hall: station.copied(),
             broken_roof,
             entity,
-            centre: acc / fp.tiles.len() as f32,
+            centre: station.map_or(acc / fp.tiles.len() as f32, |h| h.min.midpoint(h.max)),
             lo,
             hi,
             state,
@@ -961,10 +961,14 @@ fn push_fixture(bufs: &mut LampBufs, lamp: &LampAnchor, bulb: [f32; 4], units_pe
     }
 }
 
-/// Red halo and wall light of a fire station's flame signs while it has power.
+/// Halo and wall light of a building's lit symbols while it has power: red flames, an amber road.
 fn push_station_signs(bufs: &mut LampBufs, lit: &mut Vec<LampAnchor>, l: &BuildingPowerLight, ground: f32, units_per_metre: f32) {
     let share = l.state.window_output();
     let Some(hall) = l.hall.filter(|_| share > 0.0) else { return };
+    let [r, g, b] = match hall.kind {
+        HallKind::FireStation => [1.0, 0.07, 0.035],
+        HallKind::RoadDepot => [1.0, 0.45, 0.06],
+    };
     for (at, height_m, out) in super::layers::fire_station_look::sign_places(hall) {
         let tile = at.clamp(l.lo, l.hi - Vec2::splat(0.01)).floor().as_ivec2();
         if l.broken_roof.contains(&tile) {
@@ -973,9 +977,9 @@ fn push_station_signs(bufs: &mut LampBufs, lit: &mut Vec<LampAnchor>, l: &Buildi
         let pos = p3(at.x, at.y, ground + height_m * units_per_metre);
         let along = p3(-out.y, out.x, 0.0);
         // Upright, clear of the wall. Taller than wide, as the view looks down on it.
-        push_glow_disc(&mut bufs.glow, pos + p3(out.x, out.y, 0.0) * 0.05, along, Vec3::Y * 1.5, 0.5, [1.0, 0.07, 0.035, 0.42 * share]);
+        push_glow_disc(&mut bufs.glow, pos + p3(out.x, out.y, 0.0) * 0.05, along, Vec3::Y * 1.5, 0.5, [r, g, b, 0.42 * share]);
         let light = AuthoredLight {
-            colour: Color::srgb(1.0, 0.16, 0.08),
+            colour: Color::srgb(r, g + 0.09, b + 0.045),
             yard_beacon: false,
             state: l.state,
             active_when: LightWhen::Powered,
@@ -1007,7 +1011,7 @@ const BEAM_HALF: f32 = 0.34;
 /// Corner lights and halo on the tower, with the beacon's place and the light it throws when it turns.
 fn push_tower_lights(bufs: &mut LampBufs, l: &BuildingPowerLight, ground: f32, units_per_metre: f32) -> Option<(Vec3, LampAnchor)> {
     let share = l.state.window_output();
-    let (middle, corners, top_m) = super::layers::fire_station_look::tower_lights(l.hall?);
+    let (middle, corners, top_m) = super::layers::fire_station_look::tower_lights(l.hall.filter(|h| h.kind == HallKind::FireStation)?);
     let tile = middle.clamp(l.lo, l.hi - Vec2::splat(0.01)).floor().as_ivec2();
     if share <= 0.0 || l.broken_roof.contains(&tile) {
         return None;
@@ -1364,8 +1368,8 @@ pub(crate) fn sync_pixel_world_power_lights(
                 continue;
             }
         }
-        if super::layers::is_fire_station(planned) && site.phase == SiteConstructionPhase::Operational {
-            let storeys = 3.0 * f32::from(super::layers::fire_station_look::FLOORS) * field.units_per_metre;
+        if let Some(kind) = HallKind::of(planned).filter(|_| site.phase == SiteConstructionPhase::Operational) {
+            let storeys = 3.0 * f32::from(super::layers::fire_station_look::floors(kind)) * field.units_per_metre;
             push_station_signs(&mut bufs, &mut lit, l, roof - storeys, field.units_per_metre);
             if let Some((at, light)) = push_tower_lights(&mut bufs, l, roof - storeys, field.units_per_metre) {
                 let mut spawn = |mesh: MeshBuf, material: &Handle<StandardMaterial>| {

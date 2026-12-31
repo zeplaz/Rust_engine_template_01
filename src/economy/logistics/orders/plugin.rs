@@ -697,6 +697,7 @@ impl Plugin for LogisticsOrdersPlugin {
                         super::fire_station::tag_fire_stations_as_order_sites,
                         super::fire_station::lay_out_fire_stations_system,
                         super::fire_station::place_station_exits_system,
+                        (super::road_depot::lay_out_road_depots_system, super::road_depot::tag_road_depots_as_order_sites).chain(),
                         grant_yard_handover_trains,
                         super::fire_station::staff_fire_stations_system,
                         tag_mfg_facilities_as_order_sites,

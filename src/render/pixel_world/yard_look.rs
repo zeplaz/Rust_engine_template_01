@@ -114,34 +114,6 @@ impl Kit<'_> {
         }
     }
 
-    /// Road roller, 5 m long, a steel drum at either end.
-    fn roller(&mut self, x: f32, y: f32) {
-        for d in [0.0, 3.6] {
-            // An eight-sided drum is three boxes at this size.
-            self.boxed([x + d, x + d + 1.4], [y + 0.15, y + 2.05], [0.35, 1.05], STEEL);
-            self.boxed([x + d + 0.3, x + d + 1.1], [y + 0.15, y + 2.05], [0.0, 1.4], STEEL);
-        }
-        self.boxed([x + 0.5, x + 4.5], [y + 0.3, y + 1.9], [1.1, 1.9], PLANT_YELLOW);
-        for (px, py) in [(1.7, 0.4), (3.1, 0.4), (1.7, 1.7), (3.1, 1.7)] {
-            self.boxed([x + px, x + px + 0.1], [y + py, y + py + 0.1], [1.9, 3.0], DARK);
-        }
-        self.boxed([x + 1.4, x + 3.5], [y + 0.2, y + 2.0], [3.0, 3.15], PLANT_YELLOW);
-    }
-
-    /// Motor grader, 8 m long: cab and engine behind, a long beam over the blade.
-    fn grader(&mut self, x: f32, y: f32) {
-        for wx in [0.2, 5.0, 6.5] {
-            for wy in [0.0, 1.9] {
-                self.boxed([x + wx, x + wx + 1.2], [y + wy, y + wy + 0.5], [0.0, 1.2], DARK);
-            }
-        }
-        self.boxed([x + 0.2, x + 5.0], [y + 0.95, y + 1.45], [1.3, 1.8], PLANT_YELLOW);
-        self.boxed([x + 2.4, x + 2.7], [y - 0.4, y + 2.8], [0.1, 0.8], STEEL);
-        self.boxed([x + 5.8, x + 8.0], [y + 0.5, y + 1.9], [1.1, 2.1], PLANT_YELLOW);
-        self.boxed([x + 4.4, x + 5.8], [y + 0.5, y + 1.9], [1.3, 2.9], GLASS);
-        self.boxed([x + 4.3, x + 5.9], [y + 0.4, y + 2.0], [2.9, 3.1], PLANT_YELLOW);
-    }
-
     /// Road works sign to the front: a figure with a shovel at a heap, no words.
     fn works_sign(&mut self, x: f32, y: f32) {
         self.boxed([x + 1.4, x + 1.6], [y, y + 0.2], [0.0, 1.6], STEEL);
@@ -206,14 +178,12 @@ pub(crate) fn push_bins(buf: &mut MeshBuf, lot: &DepotYard, strip: &StripLayout,
     }
 }
 
-/// The crew's hut in its corner of the strip; with `road_crew`, their roller, grader and sign too.
+/// The crew's hut in its corner of the strip; with `road_crew`, their road works sign too.
 pub(crate) fn push_crew(buf: &mut MeshBuf, lot: &DepotYard, strip: &StripLayout, road_crew: bool, base: f32, upm: f32) {
     let Some([x, _]) = strip.crew else { return };
     let mut kit = Kit { buf, at: Vec2::new(x, lot.store_lo.y), base, upm };
     kit.hut(HUT_AT[0], HUT_AT[1]);
     if road_crew {
-        kit.roller(3.4, 7.6);
-        kit.grader(1.4, 2.4);
         kit.works_sign(-0.8, 14.6);
     }
 }

@@ -13,6 +13,7 @@ pub mod cargo_registry;
 pub mod construction_demand;
 pub mod fleet_arrival;
 pub mod fire_station;
+pub mod road_depot;
 pub mod fleet_growth;
 pub mod front_roads;
 pub mod model;

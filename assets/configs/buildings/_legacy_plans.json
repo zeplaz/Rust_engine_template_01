@@ -221,6 +221,12 @@
     "building_height": 8,
     "construction_cost": 18000
   },
+  "road_depot_v1": {
+    "building_size_x": 5,
+    "building_size_y": 4,
+    "building_height": 1,
+    "construction_cost": 1600
+  },
   "sam_site_medium_v1": {
     "building_size_x": 5,
     "building_size_y": 5,

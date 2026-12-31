@@ -1,0 +1,17 @@
+{
+    "library_subcategory": "logistics.yards",
+    "asset_name": "Road depot",
+    "asset_type": "Building",
+    "segment": "Industrial",
+    "description": "Garage and paved yard for road works. Lines you build within 1.5 km unload here instead of using up one of your small yards, faster and with more trucks at once. Gives one more small yard, and room for graders and rollers. Build it beside a road",
+    "supply_chain": "logistics_storage",
+    "is_building": true,
+    "is_productive": false,
+    "role_only": true,
+    "construction_cost_per_tile_floor": 80,
+    "power_generation": 0,
+    "power_consumption": 5,
+    "produces_resources": [],
+    "consumes_resources": ["Labour"],
+    "version": "1.0.0"
+}

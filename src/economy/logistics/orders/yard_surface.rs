@@ -14,6 +14,8 @@ use bevy::prelude::*;
 use super::model::{MachineKind, SiteId, VehicleMode, VehiclePhase};
 use super::plugin::{LogisticsOrderSimRes, LogisticsOrderSiteId};
 use super::sim::{LogisticsOrderCommand, LogisticsOrderSim};
+use super::road_depot::DEPOT_LOADERS;
+use crate::construction::corridor_works::yard_slots::RoadDepot;
 use crate::construction::corridor_works::CorridorWorksSite;
 use crate::construction::site_staging::{DepotYard, SiteStagingArea, TruckLot, YardTier};
 
@@ -28,6 +30,8 @@ pub struct WorksYardRow {
     /// Its ground, tiles `[lo, hi)`.
     pub lo: [i32; 2],
     pub hi: [i32; 2],
+    /// Loaders that belong to the yard itself.
+    pub loaders: usize,
 }
 
 impl WorksYardRow {
@@ -64,7 +68,7 @@ impl LogisticsOrderSim {
             .filter(|v| v.at == site && matches!(v.phase, VehiclePhase::Unloading(_)))
             .count();
         let turns = (busy + 1).div_ceil(yard.bays.max(1)) as f32;
-        turns / (1 + self.loaders_in(site).min(MAX_YARD_LOADERS)) as f32
+        turns / (1 + (yard.loaders + self.loaders_in(site)).min(MAX_YARD_LOADERS)) as f32
     }
 
     /// Ticks to load or unload at `site`, from the gravel time `base_ticks`. Trains do not use
@@ -98,15 +102,20 @@ pub fn sync_paved_yards_system(
 /// Sole writer of [`LogisticsOrderSim::works_yards`]. When a yard moves, the machines the player
 /// sent there drive after it; when it is cleared away, they drive home. Runs before the order step.
 pub fn sync_works_yards_system(
-    yards: Query<(&LogisticsOrderSiteId, &SiteStagingArea), With<CorridorWorksSite>>,
+    yards: Query<(&LogisticsOrderSiteId, &CorridorWorksSite, Option<&SiteStagingArea>)>,
+    depots: Query<(&RoadDepot, &DepotYard)>,
     mut res: ResMut<LogisticsOrderSimRes>,
 ) {
     let now: BTreeMap<SiteId, WorksYardRow> = yards
         .iter()
-        .filter_map(|(id, area)| {
-            let yard = DepotYard::over(&area.tiles)?;
+        .filter_map(|(id, site, area)| {
+            // Without ground of its own it unloads in a road depot's yard.
+            let (yard, loaders) = match area {
+                Some(area) => (DepotYard::over(&area.tiles)?, 0),
+                None => (depots.iter().find(|(d, _)| d.at == site.anchor)?.1.clone(), DEPOT_LOADERS),
+            };
             let tiles = |v: Vec2| v.as_ivec2().to_array();
-            Some((id.0, WorksYardRow { bays: yard.capacity(), lo: tiles(yard.lo), hi: tiles(yard.hi) }))
+            Some((id.0, WorksYardRow { bays: yard.capacity(), lo: tiles(yard.lo), hi: tiles(yard.hi), loaders }))
         })
         .collect();
     if res.sim.works_yards == now {
@@ -207,7 +216,7 @@ mod tests {
         for cargo in ["Steel", "Machinery"] {
             sim.apply(LogisticsOrderCommand::SetStock { site: DEPOT, cargo: CargoKind::new(cargo), on_hand: 100 });
         }
-        sim.works_yards.insert(SITE, WorksYardRow { bays: 1, lo: [10, 0], hi: [12, 2] });
+        sim.works_yards.insert(SITE, WorksYardRow { bays: 1, lo: [10, 0], hi: [12, 2], loaders: 0 });
         assert_eq!(sim.handling_ticks(SITE, VehicleMode::Road, 20), 20);
         let mut travel = SiteDistanceTravel::default();
         travel.positions.insert(DEPOT, [0.0, 0.0]);

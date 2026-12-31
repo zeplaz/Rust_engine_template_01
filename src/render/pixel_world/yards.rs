@@ -134,7 +134,7 @@ const STATION_SKIRT: f32 = 0.22;
 /// A fire station's paving: a strip round the plot, asphalt from the doors to the edge of the road
 /// (`road_half` from its middle, tile units) and a painted lane for every door.
 pub(crate) fn forecourt_tris(station: &StationBays, road_half: f32, flat: &mut FlatTris) {
-    let StationHall { min, max, out } = station.hall;
+    let StationHall { min, max, out, .. } = station.hall;
     let right = station.hall.right();
     let front = station.hall.front_left();
     let wide = (max - min).dot(right.abs());

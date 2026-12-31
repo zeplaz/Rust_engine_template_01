@@ -28,18 +28,49 @@ const DOOR_BAY_M: f32 = 6.0;
 /// How far behind the hall's front an engine's middle stands, first and second row (tiles).
 const BAY_ROWS: [f32; 2] = [0.42, 1.04];
 
+/// Depth of a road depot's garage; the rest of its plot is yard (tiles).
+const GARAGE_TILES: f32 = 1.0;
+
+/// Buildings the engine draws itself, on part of their plot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HallKind {
+    #[default]
+    FireStation,
+    RoadDepot,
+}
+
+impl HallKind {
+    #[must_use]
+    pub fn of(planned: &PlannedSite) -> Option<Self> {
+        match planned.catalog_id.as_deref()? {
+            FIRE_STATION_CATALOG_ID => Some(Self::FireStation),
+            super::road_depot::ROAD_DEPOT_CATALOG_ID => Some(Self::RoadDepot),
+            _ => None,
+        }
+    }
+}
+
 /// The building on its plot (tile units) and the way its doors face.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
 pub struct StationHall {
+    pub kind: HallKind,
     pub min: Vec2,
     pub max: Vec2,
     pub out: Vec2,
+    /// Open ground of the plot in front of the doors (tiles).
+    pub apron: f32,
 }
 
 impl StationHall {
-    /// On the plot `lo..hi`: the doors face `road`, or a long side where there is none.
+    /// A fire station on the plot `lo..hi`.
     #[must_use]
     pub fn on_plot(lo: Vec2, hi: Vec2, road: Option<Vec2>) -> Self {
+        Self::laid_out(lo, hi, road, HallKind::FireStation)
+    }
+
+    /// On the plot `lo..hi`: the doors face `road`, or a long side where there is none.
+    #[must_use]
+    pub fn laid_out(lo: Vec2, hi: Vec2, road: Option<Vec2>, kind: HallKind) -> Self {
         let size = hi - lo;
         let to_road = road.map_or(Vec2::ZERO, |r| r - r.clamp(lo, hi));
         let out = if to_road == Vec2::ZERO {
@@ -49,7 +80,11 @@ impl StationHall {
         } else {
             Vec2::new(0.0, to_road.y.signum())
         };
-        Self { min: lo - out.min(Vec2::ZERO) * APRON, max: hi - out.max(Vec2::ZERO) * APRON, out }
+        let apron = match kind {
+            HallKind::FireStation => APRON,
+            HallKind::RoadDepot => (size.dot(out.abs()) - GARAGE_TILES).max(1.0),
+        };
+        Self { kind, min: lo - out.min(Vec2::ZERO) * apron, max: hi - out.max(Vec2::ZERO) * apron, out, apron }
     }
 
     /// Along the front, to the right as seen from outside.
@@ -85,7 +120,14 @@ impl StationHall {
     pub fn in_drive(&self, p: Vec2) -> bool {
         let to = p - self.front_left();
         let wide = (self.max - self.min).dot(self.right().abs());
-        (0.0..=wide).contains(&to.dot(self.right())) && (0.0..=APRON + DOOR_REACH_TILES).contains(&to.dot(self.out))
+        (0.0..=wide).contains(&to.dot(self.right())) && (0.0..=self.apron + DOOR_REACH_TILES).contains(&to.dot(self.out))
+    }
+
+    /// Whether part of the building stands on this tile.
+    #[must_use]
+    pub fn stands_on(&self, tile: IVec2) -> bool {
+        let lo = tile.as_vec2();
+        lo.cmplt(self.max).all() && (lo + 1.0).cmpgt(self.min).all()
     }
 
     #[must_use]
@@ -144,12 +186,12 @@ pub fn lay_out_fire_stations_system(
         let road = network.as_deref().and_then(|n| station_exit_m(footprint, n));
         let bays = StationBays::on_plot(lo, hi, road.map(|r| Vec2::from(r) / METRES_PER_TILE));
         if old != Some(&bays) {
-            commands.entity(entity).try_insert(bays);
+            commands.entity(entity).try_insert((bays.hall, bays));
         }
     }
 }
 
-fn plot(footprint: &SiteFootprint) -> Option<(Vec2, Vec2)> {
+pub(super) fn plot(footprint: &SiteFootprint) -> Option<(Vec2, Vec2)> {
     let lo = footprint.tiles.iter().copied().reduce(IVec2::min)?.as_vec2();
     Some((lo, footprint.tiles.iter().copied().reduce(IVec2::max)?.as_vec2() + Vec2::ONE))
 }
