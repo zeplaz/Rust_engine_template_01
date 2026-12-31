@@ -16,6 +16,7 @@ pub mod scenario_runner;
 pub mod scenario_steps;
 pub mod scenario_types;
 pub mod script_host;
+pub mod buy_machine;
 pub mod standing_haul;
 pub mod trigger_registry;
 pub mod trigger_spec;

@@ -38,7 +38,7 @@ pub struct StandingHaulRecord {
 pub struct StandingHaulLog(pub Vec<StandingHaulRecord>);
 
 /// Nearest site of `owner` to a world tile (metres).
-fn nearest_site(
+pub(super) fn nearest_site(
     snap: &crate::economy::logistics::orders::snapshot::LogisticsOrdersSnapshot,
     owner: OwnerId,
     tile: &ScenarioWorldTile,

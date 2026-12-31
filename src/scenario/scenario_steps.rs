@@ -183,6 +183,11 @@ pub enum ScenarioStep {
         #[serde(default)]
         demand_target: Option<u32>,
     },
+    /// Buy a construction machine for the player at the depot nearest to `at`, at its usual price.
+    BuyMachine {
+        at: ScenarioWorldTile,
+        kind: crate::economy::logistics::orders::model::MachineKind,
+    },
     /// DF-1 / D4 — coarse-step time skip for slow domains.
     SetTimeSkip {
         enabled: bool,
