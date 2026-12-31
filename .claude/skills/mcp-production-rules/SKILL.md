@@ -55,6 +55,14 @@ node .claude/skills/agent-lang/driver.mjs validate-report mcp_job <path/to/job.j
 node .claude/skills/agent-lang/driver.mjs variant-set-validate <path/to/variant_set.json>
 ```
 
+## Detail and light pass (buildings and kits)
+
+A building or kit draft is not ready for sign-off until it has had a detail pass and a light pass, designed for what that building does. Creative choices are expected, and they stay seeded and repeatable. Full rule and checklist: [process kits README](../../../assets/configs/buildings/process_kits/README.md#detail-and-light-pass).
+
+- 🔴 block sign-off: only the required units on one flat surface, no lamps, machines with nothing linking them, or two plants that look the same with labels hidden.
+- 🔴 block sign-off: no night sheet, or a door in `entrance_review.blocked`.
+- Detail never changes power, workers, output or the footprint.
+
 ## Gotchas
 
 ```text

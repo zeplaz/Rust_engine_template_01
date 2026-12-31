@@ -61,6 +61,8 @@ Use `powershell -NoProfile -File tools/heavy.ps1 <command>` for every Cargo buil
 
 Prefer a current structured validation report when available. Report the commands run, failures and missing evidence. Inspect only the relevant log excerpt if the report is insufficient. Keep dumps, saves and charts out of routine context. Open a specific artifact only when the task needs it.
 
+**Buildings and kits need a detail and light pass.** Before sign-off, every kit or building draft gets its own creative detail and lighting, tailored to what the plant does. Checklist: [process kits README](assets/configs/buildings/process_kits/README.md#detail-and-light-pass).
+
 ## Engine rules and forbidden patterns
 
 - **Sim → View → Render → UI.** Sim never reads UI. One ViewManager writer projects simulation state. Downstream systems read immutable frame snapshots. UI never commits camera authority.

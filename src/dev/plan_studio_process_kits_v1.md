@@ -121,6 +121,10 @@ Verification: open the modifier for an asymmetric piece, click/step width and de
 - **Design generator.** *Generate a design* (Plan → Shape) turns one seed into a whole variant for the linked building type: shape, storeys, wings, setback, façade, entrance, surface material; process plants keep a built back block and lay out their required kit units on the open yard. Same seed, same design; undo steps back.
 - **Starter layouts.** Per family, one seeded starter (for example *Small refinery*: column, heater, tank pen, flare, cooling cells, rack) the artist edits rather than a blank grid.
 
+### Detail and light pass
+
+Every kit and building draft gets a tailored detail and light pass before sign-off (operator, 2026-12-31). The checklist and evidence are in the [process kits README](../../assets/configs/buildings/process_kits/README.md#detail-and-light-pass).
+
 ## Design review
 
 - **Player agency.** The library lets players compare variants (size, cost, outputs) side by side before placing. Optional units (hydrocracker, cracker, reformer, coker) are a choice the player can inspect and compare before building: what each adds to outputs, power and workers. Starter layouts are editable, never locked. Trade-off: more choice means more catalog rows to balance, so unit effects stay inert until the economy owner signs them (PK-7).
