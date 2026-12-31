@@ -1,12 +1,12 @@
 //! `ScenarioStep::PlaceCorridor` (PLAN-ROADS-v1 RD-6): a scripted player draws a path with the
 //! corridor tool. Same checks ([`check_corridor_path`]) and the same commit
-//! ([`commit_corridor_path`]) as a click-drawn path, so captures test what players get. Each run is
+//! ([`commit_corridor_path_for`]) as a click-drawn path, so captures test what players get. Each run is
 //! logged in [`CorridorPlacementLog`] for the `roads` dump section.
 
 use bevy::prelude::*;
 
 use crate::construction::corridor_tool::{
-    check_corridor_path, commit_corridor_path, summarize_path, CorridorToolKind, StretchVerdict,
+    check_corridor_path, commit_corridor_path_for, summarize_path, CorridorToolKind, StretchVerdict,
 };
 use crate::construction::terrain_conform::{live_height_grid_ready, sample_height_norm};
 use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
@@ -57,7 +57,7 @@ pub fn run_place_corridor_step_system(
     mut links: MessageWriter<crate::construction::CorridorLinkCommand>,
     mut log: ResMut<CorridorPlacementLog>,
 ) {
-    let Some(ScenarioStep::PlaceCorridor { kind, points, assist }) = host.pending_steps.front() else {
+    let Some(ScenarioStep::PlaceCorridor { kind, points, assist, owner }) = host.pending_steps.front() else {
         return;
     };
     // Wait until terrain, water, the network and the plan queue can answer.
@@ -67,7 +67,7 @@ pub fn run_place_corridor_step_system(
     if !live_height_grid_ready(heights.as_deref()) || !water.ready() {
         return;
     }
-    let (name, pts, assist) = (kind.clone(), points.clone(), *assist);
+    let (name, pts, assist, owner_slot) = (kind.clone(), points.clone(), *assist, *owner);
     host.pending_steps.pop_front();
     host.current_step_index = host.current_step_index.saturating_add(1);
     let Some(kind) = corridor_kind_from_name(&name) else {
@@ -100,7 +100,7 @@ pub fn run_place_corridor_step_system(
     let started = std::time::Instant::now();
     let checks = check_corridor_path(&path, kind, &ground, &wet, roads.as_ref(), UVec2::new(params.width, params.height));
     let check_us = started.elapsed().as_micros();
-    let queued = commit_corridor_path(&checks, kind, &mut queue);
+    let queued = commit_corridor_path_for(&checks, kind, &mut queue, owner_slot);
     if let (Some(first), Some(last)) = (path.first(), path.last()) {
         let link_kind = match kind {
             CorridorToolKind::Road(t) => Some(LinkKind::Road(t)),
@@ -109,7 +109,7 @@ pub fn run_place_corridor_step_system(
         };
         if let Some(lk) = link_kind {
             links.write(crate::construction::CorridorLinkCommand::NotePlacementGaps {
-                owner_slot: 0,
+                owner_slot,
                 kind: lk,
                 from: *first,
                 to: *last,

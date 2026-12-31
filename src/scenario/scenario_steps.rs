@@ -153,6 +153,9 @@ pub enum ScenarioStep {
         /// holds the mode's grade and cut limits instead of straight lines.
         #[serde(default)]
         assist: bool,
+        /// Faction slot that orders and pays (`0` = player).
+        #[serde(default)]
+        owner: u8,
     },
     /// PLAN-CORRIDOR-LINK-INTENT — continuous link between two tiles (assist + retry book).
     /// Prefer this over multi-`PlaceCorridor` bends for HQ↔site / yard↔yard proof.
@@ -187,6 +190,18 @@ pub enum ScenarioStep {
     BuyMachine {
         at: ScenarioWorldTile,
         kind: crate::economy::logistics::orders::model::MachineKind,
+    },
+    /// Opens the card of the player's works yard or road depot near `at` and sets how it finds its
+    /// work: automatic or manual, search radius, a road under construction given to it by hand.
+    /// Run by `run_yard_search_step_system`.
+    YardSearch {
+        at: ScenarioWorldTile,
+        #[serde(default)]
+        auto: Option<bool>,
+        #[serde(default)]
+        km: Option<f32>,
+        #[serde(default)]
+        add_line: Option<ScenarioWorldTile>,
     },
     /// DF-1 / D4 — coarse-step time skip for slow domains.
     SetTimeSkip {
