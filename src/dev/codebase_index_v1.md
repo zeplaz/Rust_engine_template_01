@@ -117,6 +117,7 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Road works yard size, preview, resize and move | src/construction/works_yard.rs | YardSize, WorksYardPlan, WorksYardTool, WorksYardGhost (sole writer `preview_works_yard_system`), WorksYardCommand (applied by `apply_works_yard_commands_system`) |
 | Works yard controls | src/gui/hud/works_yard_controls.rs | YardControl, WorksYardSection, RoadSheetYardText |
 | Works yard unloading speed | src/economy/logistics/orders/yard_surface.rs | WorksYardRow, `works_yard_mul`; sole writer `sync_works_yards_system` |
+| Yard lighting mast and working beacon | src/render/pixel_world/yard_lights.rs | YardLightPlaces (writer `yards::sync_pixel_world_yard_stock`), YardLampAnchors (writer `sync_yard_lights`) read by the lamp light pool |
 | Bins, crew and barriers drawn in yards | src/render/pixel_world/yard_look.rs | StripLayout |
 | Parking slots of standing trucks | src/presentation/truck_view.rs `StandSlots` | Drawing only; keeps a parked truck in its slot when others come and go |
 | Trucks drawn between bay and road | src/presentation/truck_view.rs | YardDrive component, sole writer `park_trucks_in_yard_bays`: trucks idle, handling or queued to pull out stand in depot bays and drive to and from them |

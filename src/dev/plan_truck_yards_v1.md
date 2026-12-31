@@ -78,8 +78,28 @@ Asked for by the operator on 2026-12-30: a yard is as big as its use needs, show
 - **Before building:** the road sheet has Yard size (auto, small, medium, large) and Place yard (within 12 tiles of the line). The map shows the yard while the line is drawn.
 - **After building:** the yard's card makes it smaller or larger, moves it while no truck stands in it, and sends, buys or calls back front end loaders.
 - **Why it matters:** trucks beyond the bays share the unloading time. Up to three loaders each take a share of the work (2, 3 or 4 times as fast).
+- **Lights:** every works yard, building site and truck lot has a lighting mast with its own generator, lit without town power. The crew's hut carries a beacon: still and yellow while the yard waits, turning and pulsing from yellow to blue while a truck is handled there. Turning and blinking lamps keep real time at any game speed, so they never flash fast, and stop while the game is paused (`LampClock`). Beacons keep real time at any game speed, so they never flash fast, and stop when the game is paused. With reduced motion it holds blue instead (`yard_lights`).
 - **Drawn only:** the hut, the roller and the grader are not vehicles of the game.
 - **Limits:** a truck already on its way when the yard moves ends its trip at the old ground first. A shared yard serves lines within 48 tiles, unless the player chose a size or a place.
+
+### Options for yards and road machines
+
+Open: the operator asked for this comparison on 2026-12-30 and has not chosen yet. Today a yard jumps to its new ground at once with its material, and trucks on the way drive to the old ground first. Road work itself takes almost no time once the material is there.
+
+| Yard option | How it works | For | Against |
+|-------------|--------------|-----|---------|
+| Y1 Fixed | Placed before building, never moves | Simplest | A bad spot stays until the road is done |
+| Y2 Swap (recommended) | A new yard opens and new trips go there; the old one empties, then closes | No jumping, every truck has a real destination | Two yards take land for a while |
+| Y3 Follows the work | A small camp shifts along the road as it is built | Lively, no clicks | Little to decide; needs roads built from one end to the other |
+| Y4 Roadside | Trucks unload on the verge or a lane | Takes no land | Blocks traffic, no place for loaders |
+| Y5 Road depot | A permanent building serves all roads in reach | Long-term planning, home for crews | Long trips; a first road needs a depot first |
+
+| Machine option | How it works | For | Against |
+|----------------|--------------|-----|---------|
+| M1 Remove | No roller or grader in the yard | Honest at once | Yards look emptier |
+| M2 Bonus | Owning one makes roads quicker | Little work | Cause is hard to see |
+| M3 Real stages (recommended) | The grader levels, trucks bring material, the roller finishes; they go by themselves, and a hand crew does it slowly without them | Uses the grader depots already sell; the work is seen on the road | Largest change: needs a roller and road work that takes time |
+| M4 By order | The player sends each machine to each road | Most control | Much clicking |
 
 ## Still open
 
