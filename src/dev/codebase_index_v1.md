@@ -119,6 +119,8 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | How a road depot finds its work | src/construction/corridor_works/yard_reach.rs | YardSearch (automatic or manual, radius), YardSearchRow (saved), YardSearchCommand (applied by `apply_yard_search_commands_system`); card and tool: src/gui/hud/yard_search_card.rs (YardSearchTool, YardSearchRing); drawn by src/render/pixel_world/call_ring.rs |
 | Road building stages | src/construction/road_crews.rs | RoadJob in `GroundJobBook.roads` (sole writer `build_roads_system`), RoadStage, RoadLine, RoadCrewSpeeds |
 | Road depot building | src/economy/logistics/orders/road_depot.rs | ROAD_DEPOT_CATALOG_ID, `lay_out_road_depots_system`, `tag_road_depots_as_order_sites`; look in `src/render/pixel_world/road_depot_look.rs` |
+| Depot jobs | src/construction/corridor_works/yard_reach.rs, yard_slots.rs | `YardSearchCommand` (Raise, Pause, Stop, Help); `settle_stopped_jobs_system` keeps what is laid and sends the rest back |
+| Depot extension | src/construction/depot_grow.rs | `DepotGrowQueue`, `GrowOffer`; plan, execute, then `remap_grown_depots_system` moves jobs and radius with the yard |
 | Depot row of the road sheet | src/gui/hud/road_depot_row.rs | RoadDepotText, RoadDepotButton |
 | Road depot sizes | src/economy/logistics/orders/road_depot.rs | DepotSize (loaders, search radius, longest road), `tag_road_depots_as_order_sites`; looks in src/render/pixel_world/road_depot_look.rs |
 | Grading a works yard before it opens | src/construction/yard_grading.rs | YardGrading (sole writer `grade_works_yards_system`) |
@@ -166,6 +168,7 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Grid diagnostics | src/dev/sim_run_dump_power.rs, src/dev/sim_run_dump_chain.rs | power_flow islands feed chain_history.grid_islands per row. tools/sim_review/power_frequency_chart.py follows node anchors. ops_strip_chips.rs and power_line_card.rs share power_grid_copy::island_readout. |
 | Street light preferences | src/gui/options_street_lights_ui.rs | StreetLightOptionsPlugin loads StreetLightSettings. street_light_option_clicks writes user preferences to street_lights.ron. |
 | Machine lamps of a kit | tools/mcp/python/rust_engine_mcp/study_equipment.py | light_rows places the lamps of each installed piece. study_plan.export_lights adds them to the package lights within the 24-light pool. |
+| Moving kit parts | src/render/pixel_world/site_gpu.rs, equipment_kits.rs (PartMotion, Drive) | advance_kit_motion writes the working-seconds lane of PixelWorldSiteGpuFrame.lights after submit_site_visibility. pixel_world_site.wgsl moves the boxes. process_kits.motion_problem checks the data. |
 | Switching | src/entities/production/power/switches.rs | PowerSwitchBook, PowerSwitchRequest |
 | Faction power planning | src/ai/faction/power.rs | PowerStep, plan_power_step, ai_power_grid_system |
 | Trips | src/entities/production/power/trips.rs | PowerTripBook |

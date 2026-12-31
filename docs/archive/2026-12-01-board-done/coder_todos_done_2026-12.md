@@ -4036,3 +4036,47 @@ Focused lib run `site_magazine magazine studio_contents storage_hit five_refiner
 ### [GPU-ENV-FIELDS] Audit environmental GPU fields and buffer ownership
 - **Track:** C | **Wave:** 141 | **Status:** [DONE] | **Depends On:** None
 - **Evidence:** Traced dense heat, ID 2 mirror, ID 1 visual fire, atmosphere dirty rectangles and shimmer. No internal direct consumer for ID 2 found. Retain public API pending external consumer check. Evaluation only. See src/dev/gpu_site_review_v1.md.
+
+### [UI-DEV-SWEEP] Sort debug-named files in the play UI folder
+- **Track:** C | **Wave:** 99 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** Read-only trace, 2026-12-31: [nine verdicts](../../../src/dev/handoff/ui_dev_sweep_v1.md). Three are play features with old names, two are debug code to move out of `src/gui`, four are unused. Follow-up: UI-DEV-MOVE. A side finding on units is LOD-ZONE-UNITS.
+
+### [STU-PASS-RECON] Match the Studio authoring pass plan with the board
+- **Track:** C | **Wave:** 99 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** Read-only match, 2026-12-31: [plan against board](../../../src/dev/handoff/stu_pass_recon_v1.md). STU-WORKFLOW went to STU-FLOW, STU-FAST and STU-PERF are one open card, STU-GEN is partly done and has a card. The ten follow-up rows are done with a named test each.
+
+### [BLD-INVENTORY] List every building and what it needs to join the Studio model
+- **Track:** C | **Wave:** 116 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** Read-only inventory, 2026-12-31: [every building file](../../../src/dev/handoff/bld_inventory_v1.md). 25 plants, 22 structures, 2 to leave out; every plant has a recipe and a draft or package. Batches for BLD-BATCH are listed there, with three choices the operator has to make before promotion. Damage in play and frame time were not measured.
+
+### [AUDIT-HIDDEN] List what the simulation reads that is not game state
+- **Track:** C | **Wave:** 100 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** Read-only audit, 2026-12-31: [three tables](../../../src/dev/handoff/audit_hidden_v1.md). Checked by the integrator: map regions used an unseeded random source. Water stepping and combat relaxation follow measured frame time. Long lists are grouped, 161 `hash_iter` hits are counted and not judged, and the PARITY-DUMP rows were not traced.
+
+### [INV-SAVE] Write down what each saved section promises
+- **Track:** C | **Wave:** 100 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** Read-only table of saved sections, 2026-12-31: [inv_save_v1.md](../../../src/dev/handoff/inv_save_v1.md), with version, damaged-input behaviour, rebuild order and round-trip test. Some cells are "unknown" and name their smallest test. Feeds INV-FUZZ.
+
+### [INV-DOMAIN] Write down the state rules of orders, sites and transport
+- **Track:** C | **Wave:** 100 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** Read-only tables, 2026-12-31: [15 rules each](../../../src/dev/handoff/inv_domain_v1.md) for logistics orders, site staging and transport, with where each is enforced and its test, plus the rows of the construction page without a test. Untested rules: INV-TESTS.
+
+### [TRUST-LOAD] Trace outside files to their first unchecked use in the game
+- **Track:** C | **Wave:** 100 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** Read-only trace, 2026-12-31: [table](../../../src/dev/handoff/trust_load_v1.md) for save, Studio package, scenario and edited map, with the smallest damaged file for each row. Each kind is only partly covered; the gaps are listed. Fixes: LOAD-FIX.
+
+### [PROD-TRACE] Trace how a design, a plant line and a finished unit connect
+- **Track:** C | **Wave:** 103 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** Read-only trace, 2026-12-31: [seven rows graded, five more found](../../../src/dev/handoff/prod_trace_v1.md), and a table of what a faction can field. The integrator confirmed row 1 in the code: `tick_manufacturing_nodes` asks for faction 0's recipe. PROD-OWNER takes it.
+
+### [AUDIT-ORDER] List system order that bypasses named sets
+- **Track:** C | **Wave:** 100 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** Read-only audit, 2026-12-31: [28 edges and 12 writers ranked](../../../src/dev/handoff/audit_order_v1.md), traced and not run. Two to fix are on LOAD-FIX: street lamp paint is cleared without an order against the play load, and `gui/gpu_tile_debug.rs` orders across schedules, which does nothing.
+
+### [SPEC-PICK] Pick modules that can be commissioned from a contract
+- **Track:** C | **Wave:** 100 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** Read-only choice, 2026-12-31: [three modules](../../../src/dev/handoff/spec_pick_v1.md): `terrain/valley_axis.rs`, `systems/atmosphere/storm_class.rs`, `combat/flight_kinematics.rs`. None is ready to commission: fuzz and mutation results are missing.
+
+### [TRUST-TOOLS] Trace tool arguments to commands, paths and unsafe code
+- **Track:** C | **Wave:** 100 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** Read-only trace, 2026-12-31: [table](../../../src/dev/handoff/trust_tools_v1.md). No way to add a command was found and both unsafe blocks hold. Several tools could write outside their folders and three called themselves. Fixes: TOOL-PATHS.

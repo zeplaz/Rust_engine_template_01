@@ -157,17 +157,14 @@ Earlier [access work](plan_artist_parity_v2.md#multi-sided-access-and-truck-serv
 - [Wave 96](#wave-96) - Vehicle hulls: read chamfered parts (HULL-SLOPE adopted 2026-12-26): HULL-MESH
 - [Wave 97](#wave-97) - Vehicle hulls: reshape and working pose: HULL-DETAIL, HULL-POSE
 - [Wave 98](#wave-98) - Vehicle hulls: play check: CHECK-HULL-LOOK
-- [Wave 99](#wave-99) - Studio, plot installation and play UI checks: STU-ONE-LOOK, PLOT-INSTALL, PLAY-UI-FLOW, UI-DEV-SWEEP, STU-PASS-RECON
-- [Wave 100](#wave-100) - Deep review: map, state and trace before changing ([rule](rule_deep_review_v1.md)): AUDIT-ORDER, AUDIT-HIDDEN, INV-SAVE, INV-DOMAIN, TRUST-LOAD, TRUST-TOOLS, SPEC-PICK
+- [Wave 99](#wave-99) - Studio, plot installation and play UI checks: STU-ONE-LOOK, PLOT-INSTALL, PLAY-UI-FLOW
 - [Wave 101](#wave-101) - Deep review: ranked order, damaged saves and one save path: AUDIT-RANK, INV-FUZZ, SAVE-KERNEL
-- [Wave 103](#wave-103) - Production: trace, and doctrine figures into config: PROD-TRACE
 - [Wave 104](#wave-104) - Production (PROD-MODEL adopted 2026-12-26): recipe by owner, designs by model: PROD-OWNER, PROD-KEY
 - [Wave 105](#wave-105) - Production: lines and runs, and picking a run from the library: PROD-LINES, PROD-LIB-UX
 - [Wave 106](#wave-106) - Production: batch quality to units: PROD-BATCH
 - [Wave 107](#wave-107) - Production (PROD-VEH adopted 2026-12-26): armour hulls as stock: PROD-HULLS
 - [Wave 108](#wave-108) - Vehicle upgrades (VUP-KITS adopted 2026-12-26): retrofit mode and recall: VUP-RETROFIT
 - [Wave 111](#wave-111) - Equipment carved where and as hard as it was hit: DMG-LOOKS
-- [Wave 116](#wave-116) - All buildings: inventory: BLD-INVENTORY
 - [Wave 117](#wave-117) - All buildings: bring each family into the Studio model, batch by batch: BLD-BATCH
 - [Wave 118](#wave-118) - All buildings: generator street side, kits for plants without one, and whether units set every plant's numbers: KIT-FAMILIES, KIT-NUMBERS
 - [Wave 119](#wave-119) - Real building size (BLD-SCALE adopted 2026-12-26): one limit raised to 65 536 bays, equipment redrawn at about 0.7: SCALE-LIMIT, SCALE-KITS
@@ -199,6 +196,8 @@ Earlier [access work](plan_artist_parity_v2.md#multi-sided-access-and-truck-serv
 - [Wave 159](#wave-159) - Lighting: LIGHT-STREET-STUDIO, LIGHT-ROADS
 - [Wave 160](#wave-160) - Lighting and grid: LIGHT-TOOL, GRID-ACDC
 - [Wave 161](#wave-161) - Lighting: LIGHT-LOAD
+- [Wave 162](#wave-162) - Fixes from the 2026-12-31 audits: loading, debug code, Studio times: UI-DEV-MOVE, STU-PERF, LOAD-FIX, TOOL-PATHS
+- [Wave 163](#wave-163) - Follow-ups of the 2026-12-31 audits: LOD-ZONE-UNITS, STU-GEN, INV-TESTS, HULL-POSE-GAME
 
 ## Wave 1
 
@@ -3342,11 +3341,12 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [HULL-POSE] Give vehicle sheets a working pose
-- **Track:** C | **Wave:** 97 | **Status:** [OPEN] | **Depends On:** HULL-MESH
+- **Track:** C | **Wave:** 97 | **Status:** [PARTIAL] | **Depends On:** HULL-MESH
 - **Subsystem Scope:** `src/presentation/vehicle_voxel_mesher.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp/vehicle_sheets.py`, `assets/configs/vehicles/vehicle_atlas_catalog.ron`
 - **Contract / Entry Points:** `src/presentation/vehicle_voxel_mesher.rs`, `tools/mcp/python/rust_engine_mcp/vehicle_sheets.py`, `assets/configs/vehicles/vehicle_atlas_catalog.ron` → `pub fn mesh_vehicle_state(`
 - **Hard Constraints (Bevy 0.20):** Follows HULL-MESH because both edit the sheet baker. A sheet without a second pose loads as it does today. If the game's sheet reader needs a new field, stop and file an A card; do not edit it here. Baked sheets stay in staging until accepted.
 - **Acceptance & Verification Gate:** The sheet format carries an optional second pose per family: implement working for the four machines (the MACH-ART gap), gun at recoil for the military families. Tests: an old sheet bakes byte-identical; a two-pose sheet lists both in `atlas_meta.json`. Play check: a grader at work and a tank firing each show the second pose on the map.
+- **Progress (2026-12-31):** `vehicle_sheets.py --working` draws a second pose, listed under `working` in `atlas_meta.json`: dozer and grader cutting, excavator and loader raised, military guns 0.4 m back. Rest sheets of 11 families are byte-identical. 69 sheet tests passed. The grader differs little, as its file limits the blade. Left: the game has no field for the pose and nothing to choose it by, so HULL-POSE-GAME comes first, then the play check.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_grammar
@@ -3425,129 +3425,6 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib gu
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
 ```
 
-### [UI-DEV-SWEEP] Sort debug-named files in the play UI folder
-- **Track:** C | **Wave:** 99 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/gui/hud/debug_cursor_readout.rs` | **Edit Scope:** `Read only`
-- **Contract / Entry Points:** `src/gui/hud/debug_cursor_readout.rs`, `src/gui/hud/frame_budget_diagnostics.rs`, `src/gui/hud/context_tray_build_egui.rs`, `src/gui/hud/engineering_console.rs`, `src/gui/camera_focus_debug.rs`, `src/gui/gpu_tile_debug.rs`, `src/gui/map_presentation_diagnostics.rs`, `src/gui/vfx_fire_test_focus.rs`, `src/gui/lod_zone_authoring.rs` → `pub fn cursor_readout_text(xy: Option<Vec2>, ground_m: Option<f32>, water_m: Option<f32>) -> String`
-- **Request (review, 2026-12-26):** The rule is play UI only, and egui is gone, yet these nine files carry debug, diagnostics, test or egui in their names and all are still referenced. Names alone prove nothing; some may be play features with an old name.
-- **Hard Constraints (Bevy 0.20):** Review only. Classify before any removal ([cleanup plan](plan_cleanup_v1.md), item D3). Nothing is deleted or renamed here. File a card per verdict that needs work.
-- **Acceptance & Verification Gate:** For each file record: what a player can see or press because of it, who reads it, whether it runs in a normal game, and a verdict of play feature (rename), debug only (gate or move out of `src/gui`), or unused (remove). Smallest test per verdict is named on the follow-up card.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib gui::
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
-```
-
-### [STU-PASS-RECON] Match the Studio authoring pass plan with the board
-- **Track:** C | **Wave:** 99 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/render/pixel_world/equipment_kits.rs` | **Edit Scope:** `Read only`
-- **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs`, `src/dev/plan_studio_authoring_pass_v1.md`, `src/dev/keyword_index_v1.md` → `pub(crate) fn box_finish<`
-- **Request (review, 2026-12-26):** The board's pickup notes and the keyword index name STU-PERF, STU-GEN, STU-WORKFLOW and STU-FAST. None has a card on the board or in the done log; the plan lists them with follow-up rows that carry results.
-- **Hard Constraints (Bevy 0.20):** Review only. Reuse evidence already in the plan. The integrator makes the board and index edits from the result.
-- **Acceptance & Verification Gate:** For each of the four, and each follow-up row under it, record done with its evidence, taken over by a named card (STU-REVIEW, STU-FLOW, STU-EXPORT), or still open. Open work gets a card; the pickup notes and the index row then name only IDs that exist.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio
-```
-
-## Wave 100
-
-### [AUDIT-ORDER] List system order that bypasses named sets
-- **Track:** C | **Wave:** 100 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/engine/engine_with_worldgen.rs` | **Edit Scope:** `Read only`
-- **Contract / Entry Points:** `src/engine/engine_with_worldgen.rs`, `tools/validators/sole_writer_check.py`, `src/dev/rule_deep_review_v1.md` → `fn build(&self, app: &mut App)`
-- **Request (operator, 2026-12-26):** Method: [coupling audit](rule_deep_review_v1.md#1-coupling-audit), Order. A first count found `.after(` or `.before(` 987 times in 186 files; nobody knows how many name another domain's system instead of a set.
-- **Hard Constraints (Bevy 0.20):** Review only. No schedule edit. A row is a direct system-to-system edge across two top-level folders of `src`, or a writer in no named set. Edges to a `SystemSet` are correct and are only counted. Bound: all of `src`, one pass, no more than the 40 rows with the most dependants.
-- **Acceptance & Verification Gate:** Return, in the [finding format](rule_deep_review_v1.md#what-every-finding-must-carry): the command and totals (set edges, same-domain system edges, cross-domain system edges, per top-level folder); the row table; the writers `sole_writer_check.py` reports outside its baseline. Smallest test per row: the one ordering test that fails if the edge is removed. The integrator files the table under `src/dev/handoff/` and opens one A card per domain pair with more than five rows.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib engine::
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
-```
-
-### [AUDIT-HIDDEN] List what the simulation reads that is not game state
-- **Track:** C | **Wave:** 100 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/io/save/ron_file.rs` | **Edit Scope:** `Read only`
-- **Contract / Entry Points:** `src/io/save/ron_file.rs`, `tools/validators/determinism_lint.py`, `src/dev/rule_deep_review_v1.md` → `pub fn read_ron_file<T: DeserializeOwned>(path: impl AsRef<Path>) -> Result<T>`
-- **Request (operator, 2026-12-26):** Method: [coupling audit](rule_deep_review_v1.md#1-coupling-audit), Hidden inputs and Mixed layers. A first count found file reads in 144 files, among them construction 18, systems 11, terrain 9, economy 7 and combat 6, and `OnceLock`, `lazy_static` or `once_cell` in 13 files. The count of `static mut` (29) is mostly `&'static mut` in query types and must be redone.
-- **Hard Constraints (Bevy 0.20):** Review only. Folders in scope: `src/economy`, `src/construction`, `src/combat`, `src/systems`, `src/strategic`, `src/terrain`, `src/infrastructure`, `src/ai`. Tests and `#[cfg(test)]` blocks are counted apart. Start from what `determinism_lint.py` already reports.
-- **Acceptance & Verification Gate:** Return three tables in the [finding format](rule_deep_review_v1.md#what-every-finding-must-carry). 1. Process-wide state: each true `static`, `OnceLock`, `thread_local`, with writer, readers and whether a save and load keeps it. 2. Outside inputs: each file read, wall-clock read, environment variable and unseeded random call, with the verdict startup only, per tick, or test only. 3. Mixed layers: simulation code that names a `gui` or `render` type, and `gui` code that takes `ResMut` or `Commands` on a simulation type. Smallest test per per-tick row: same seed, two runs, equal dump.
-- **From PARITY-DUMP (2026-12-27):** Two DamFlood seed 77 dumps, compared with `python tools/sim_review/dump_diff.py`. These rows are Suspected: the dumps differed, and the source was not traced end to end. Command: the three diffs `debug_runs/rounds/parity_dam_77_t8_diff.txt`, `parity_dam_77_t824_diff.txt`, `parity_dam_77_t13818_diff.txt`.
-  - `asset_churn` (26 fields at tick 8): `count_asset_churn` in `src/dev/system_span_timing.rs` counts image and mesh asset events; `dump_asset_churn_section` in `src/dev/sim_run_dump_reporters.rs` publishes them. Claim: two same-seed runs can record different asset rewrite counts. Smallest test: same seed, two runs, compare only `asset_churn`. Owner: debug dump.
-  - Tick 824 also differed in `dam_flood_history` (122), `chain_history` (33), `ecology_flood` (28), and smaller groups including `day_clock` and `history[n].frame_ms`. Claim: those dump sections are not equal across the two runs. `history[n].frame_ms` is wall time and is not on the ignore list. Smallest test: same seed, two runs, compare each named section alone. Owner: the dump reporter for that section.
-  - Tick 13818 differed in 722100 fields, mostly `truck_track` (699096), `rail_track` (15156) and `truck_flicker` (4186). Claim: late-run track and flicker samples diverge even when the seed matches. Smallest test: same seed, two runs, compare those three sections at one shared tick. Owner: logistics and rail dump reporters.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib save::
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
-```
-
-### [INV-SAVE] Write down what each saved section promises
-- **Track:** C | **Wave:** 100 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/io/save/load.rs` | **Edit Scope:** `Read only`
-- **Contract / Entry Points:** `src/io/save/load.rs`, `src/io/save/manifest.rs`, `src/io/save/post_load_rebuild.rs`, `src/dev/rule_deep_review_v1.md` → `pub fn validate_manifest(manifest: &SaveWorldManifest) -> io::Result<()>`
-- **Request (operator, 2026-12-26):** Method: [invariants](rule_deep_review_v1.md#2-invariants-and-edge-cases). `src/io/save` holds 22 files named `*_overlay.rs`, and four more domains keep their own persistence file (`combat/fire_mission`, `economy/logistics/orders`, `systems/transport`, `substrate`). No single page says what each stores or what an old or damaged one does.
-- **Hard Constraints (Bevy 0.20):** Review only. One row per saved section. "Unknown" is allowed and becomes the smallest test. Do not run the game to find out; read the code and the existing tests. Reuse SAVE-8 evidence.
-- **Acceptance & Verification Gate:** Return one table: section, file, what it stores, owner that hydrates it, version field (or none), behaviour for missing, older, newer and damaged input (refused, default, repaired, panic, unknown), what must be rebuilt after load and in what order, the round-trip test that exists (or none). Then list the ten rows with the most "unknown" or "panic" cells. Feeds INV-FUZZ and SAVE-KERNEL.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib save::
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
-```
-
-### [INV-DOMAIN] Write down the state rules of orders, sites and transport
-- **Track:** C | **Wave:** 100 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/economy/logistics/orders/sim.rs` | **Edit Scope:** `Read only`
-- **Contract / Entry Points:** `src/economy/logistics/orders/sim.rs`, `src/construction/site_staging.rs`, `src/systems/transport/snapshot.rs`, `src/dev/construction_invariants.md`, `src/dev/rule_deep_review_v1.md` → `fn allocation_key(mixed: bool, recent: u64, now: u64, share: u64) -> u64`
-- **Request (operator, 2026-12-26):** Method: [invariants](rule_deep_review_v1.md#2-invariants-and-edge-cases). The two largest simulation files are `orders/sim.rs` (118 KB) and `site_staging.rs` (116 KB). Construction has a written invariant page; logistics orders and transport do not.
-- **Hard Constraints (Bevy 0.20):** Review only. At most 15 invariants per domain, the ones a rewrite could break without a compile error. Each is one sentence that can be proved wrong. Do not restate types.
-- **Acceptance & Verification Gate:** Return three tables (logistics orders, site staging, transport topology): the rule (for example: goods claimed equal goods in trucks plus goods reserved at sites), where it is enforced or "nowhere", the test that asserts it or "none", and what happens today when it is broken. For construction, mark which rows of `construction_invariants.md` have no test. The integrator opens one B card per domain for the untested rules.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib logistics::
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
-```
-
-### [TRUST-LOAD] Trace outside files to their first unchecked use in the game
-- **Track:** C | **Wave:** 100 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/io/save/load.rs` | **Edit Scope:** `Read only`
-- **Contract / Entry Points:** `src/io/save/load.rs`, `src/io/save/ron_file.rs`, `src/render/pixel_world/studio_package.rs`, `src/gui/editor/map_editor/play.rs`, `src/dev/rule_deep_review_v1.md` → `pub fn read_manifest_from_bundle(bundle_dir: &Path) -> io::Result<SaveWorldManifest>`
-- **Request (operator, 2026-12-26):** Method: [trust boundary tracing](rule_deep_review_v1.md#3-trust-boundary-tracing). The game has no network code; what reaches it from outside is a save, a Studio package, a scenario or an edited map. A first count found `ron` or `serde_json` reads in 127 files.
-- **Hard Constraints (Bevy 0.20):** Review only. Four entry kinds, in this order: save bundle, Studio package, scenario file, edited map. Follow a value only until its first use as a size, index, path, loop bound or allocation. Every row names how a player or artist supplies the file; a row nobody can reach is graded Suspected. No fix from the trace alone.
-- **Acceptance & Verification Gate:** Return one table in the [finding format](rule_deep_review_v1.md#what-every-finding-must-carry): the field read, the path to its first use, the fault (`unwrap`, `expect`, unchecked index, unbounded growth, path that can leave its folder), Reach, Grade, and the smallest test as a file content that triggers it. Say which entry kinds were not finished. Shown rows feed INV-FUZZ; Traced and Suspected rows wait for the operator.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib save::
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio
-```
-
-### [TRUST-TOOLS] Trace tool arguments to commands, paths and unsafe code
-- **Track:** C | **Wave:** 100 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/preview/assembly_worker.rs` | **Edit Scope:** `Read only`
-- **Contract / Entry Points:** `src/preview/assembly_worker.rs`, `src/economy/logistics/orders/road_lab/workloads.rs`, `tools/mcp/python/rust_engine_mcp/server.py`, `tools/mcp/python/rust_engine_mcp/promote.py`, `src/dev/rule_deep_review_v1.md` → `pub fn load_assembly_snapshot_json(path: &Path) -> Result<AssemblySnapshot, String>`
-- **Request (operator, 2026-12-26):** Method: [trust boundary tracing](rule_deep_review_v1.md#3-trust-boundary-tracing). The tool side takes paths and names from an agent or an artist. A first count found process or socket use in 42 Python tool files and two `unsafe` blocks in the game (`assembly_worker.rs` line 434, `road_lab/workloads.rs` line 261).
-- **Hard Constraints (Bevy 0.20):** Review only. Three questions, nothing else: can a tool argument become part of a command line; can a path argument read or write outside the repository's staging and asset folders; does each `unsafe` block state and keep its safety condition. Tests are out of scope.
-- **Acceptance & Verification Gate:** Return one table in the [finding format](rule_deep_review_v1.md#what-every-finding-must-carry). For each MCP tool that takes a path or name: the argument, where it is checked, and the first use in a process call or file write. For promotion: the check that keeps the target inside `assets`. For each `unsafe` block: the condition, who guarantees it, and whether it is compiled on every platform. Smallest test per row: the argument value that should be refused.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib preview::
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio
-```
-
-### [SPEC-PICK] Pick modules that can be commissioned from a contract
-- **Track:** C | **Wave:** 100 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/combat/flight_kinematics.rs` | **Edit Scope:** `Read only`
-- **Contract / Entry Points:** `src/combat/flight_kinematics.rs`, `src/gui/viewport_layout_solver.rs`, `src/economy/logistics/routes.rs`, `tools/quality/targets.json`, `src/dev/rule_deep_review_v1.md` → `pub fn path_fraction(origin: Vec2, target: Vec2, pos: Vec2) -> f32`
-- **Request (operator, 2026-12-26):** Method: [commissioned subsystem](rule_deep_review_v1.md#5-commissioned-subsystem). Work is handed out as tickets against large files. Some modules are plain functions over plain data and could be given to a worker as contract plus harness.
-- **Hard Constraints (Bevy 0.20):** Review only. A candidate takes no `World`, `Commands`, `Res` or `Query` in its entry point. Judge at most twelve modules; start with the three named in the entry points, then use `node tools/quality/clones.mjs find` and the [module map](codebase_index_v1.md) for the rest.
-- **Acceptance & Verification Gate:** Return one row per module against the four tests of the rule: narrow surface, written contract (link or "missing"), harness (test count, fuzz target in `targets.json` or none, mutation result if one exists) and single entry point. Mark each ready, needs contract, needs harness or not suitable. For the three best, write the commission as it would stand on a card: contract in units and ranges, harness command, file, and what done means. The integrator opens those three as B cards.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib flight_kinematics
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
-```
-
 ## Wave 101
 
 ### [AUDIT-RANK] Rank what to change first from the audit results
@@ -3589,22 +3466,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib save::
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
-```
-
-## Wave 103
-
-### [PROD-TRACE] Trace how a design, a plant line and a finished unit connect
-- **Track:** C | **Wave:** 103 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/research/engineering.rs` | **Edit Scope:** `Read only`
-- **Contract / Entry Points:** `src/research/engineering.rs`, `src/entities/production/core/manufacturing_plugin.rs`, `src/entities/production/core/manufacturing.rs`, `src/combat/formation.rs`, `src/gui/hud/engineering_console.rs`, `assets/configs/combat/capability_toe_v1.ron`, `src/dev/rule_deep_review_v1.md` → `pub fn recipe_from_design(d: &DesignEngineeringState) -> DesignRecipe`
-- **Request (operator, 2026-12-26):** Review how kits and production lines work before adding several lines per plant and a library of runs. A first reading (grade Traced, nothing run) found the rows below. Confirm or dismiss each in the [finding format](rule_deep_review_v1.md#what-every-finding-must-carry).
-- **Rows to settle:** 1. `tick_manufacturing_nodes` asks for the recipe of faction 0 for every plant, so another faction's plant would use the player's doctrine and aspects. 2. A design is keyed by the plant's blueprint id, not by a product model; one plant carries one blueprint, and only the drone line can retool. 3. `EngineeringCmd::FieldFeedback` and `NoteScaleLine` have no sender, so `scale_lines` stays 1 and nothing comes back from the field. 4. Of a recipe's seven values, throughput, time and failure rate reach production (failure rate cuts the output kept, `manufacturing_plugin.rs` line 326); quality, variance and spares are shown in the Engineering window but nothing else reads them, so a poor batch makes fewer units, not worse ones. 5. The stream of a design is guessed from words in the blueprint id. 6. Doctrine figures are written in `recipe_from_design`, not in a config. 7. No plant builds a named vehicle model: formations are refilled as strength and supplies, and the Studio's models, the `_refit` families and `vehicle.refit` do not meet the engineering designs anywhere.
-- **Hard Constraints (Bevy 0.20):** Review only. Scope lock: `src/research`, `src/entities/production`, `src/combat/formation.rs`, `src/combat/capability_toe.rs`, the two config files; everything else is out. Bound: the seven rows plus at most five the trace turns up.
-- **Acceptance & Verification Gate:** Each row is graded Shown, Traced or dismissed, with file and line, reach in a normal game, and the smallest test. Add one table: for each thing a faction can field (truck, each vehicle kind, drone roles, missiles, infantry), where it comes from, what it consumes, and whether a design, a doctrine or a quality figure touches it. Rows graded Shown may become fix cards; row 1 first.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib engineering
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
 ```
 
@@ -3733,22 +3594,6 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib pi
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
 ```
 
-## Wave 116
-
-### [BLD-INVENTORY] List every building and what it needs to join the Studio model
-- **Track:** C | **Wave:** 116 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/construction/building_definitions.rs` | **Edit Scope:** `Read only`
-- **Contract / Entry Points:** `src/construction/building_definitions.rs`, `src/render/pixel_world/studio_package.rs`, `src/render/pixel_world/equipment_kits.rs`, `assets/configs/buildings/library_taxonomy.ron`, `src/dev/plan_studio_process_kits_v1.md`, `src/dev/rule_deep_review_v1.md` → `fn infer_family(archetype: SiteArchetype, raw: &BuildingDefinitionFile) -> BuildingFamily`
-- **Request (operator, 2026-12-26):** "We need a run to update all other buildings too and run the pipeline for them." A first count: about 39 buildings in `assets/configs/buildings`, one Studio package (`industrial_fuel_refinery.pk7_twin_hc`), and kit families for cement, chemical, common, logistics, metals, oil well, power, refinery and residential. So one building has equipment pieces with their own health; every other is a plain catalogue building.
-- **Hard Constraints (Bevy 0.20):** Review only. One row per building file; nothing is authored here. Scope lock: `assets/configs/buildings`, `assets/buildings/studio`, the kit book and the readers named in the entry points.
-- **Acceptance & Verification Gate:** One table: building, family, what it makes or does, its footprint, the kit family that fits it and which of its pieces exist, whether it has a Studio package, how it is damaged today (columns, dam body, whole building), who reads its numbers, and a verdict: **plant** (gets a package with equipment and components), **structure** (dams, warehouses, yards, military sites: no process equipment, keeps column damage, gets a package only for looks), or **leave** (pilots, examples, copies: say which to retire). For each plant, list the equipment pieces it needs and which are missing from the kits. End with the batches for BLD-BATCH, five or more buildings each, ordered by how much play depends on them, and the list of missing pieces as cards for the integrator.
-- **First findings (2026-12-26):** Recipes with every piece present: the eleven buildings of batch 1 and the refinery. A chemical recipe exists with no catalogue building (PK-CHEM). No recipe at all, so no equipment until a kit is written (KIT-FAMILIES): aggregate mine, bauxite mine, metal mine, basic concrete plant and its copy, both mixers, aluminium fabrication plant, machinery works, import terminal, three missile plants, three drone plants. Not plants: six dams, freight yard, two grid sites, solar field, wind turbine, four air defence and radar sites. Every catalogue row is role only and holds no footprint.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib building_definitions
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
-```
-
 ## Wave 117
 
 ### [BLD-BATCH] Bring the other buildings into the Studio model, batch by batch
@@ -3784,6 +3629,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Review (2026-12-26, BLD-SCALE adopted):** Draw new pieces at about 0.7 of real size from the start, with the real size and its source on each.
 - **Review 2026-12-31:** Reconciled the four staged report.json files against current JSON recipes and piece IDs. All required stages represented, both recorded checks passed, and role power matches published power. Mining 3 drafts / 13 units, batching 4 / 18, assembly 8 / 25, logistics 1 / 3. Existing reports and all four review sheets inspected. Wrapped process_kits found 12 families, 135 pieces, 32 recipes and zero problems. Combined vehicle and kit pytest with a dedicated basetemp passed 127, one Tk test skipped. Await named promotion approval.
 - **Evidence 2026-12-31, detail and light pass (operator request):** All 16 drafts redone with working parts, conveyors between machines and lamps on the machines, per the [detail and light pass](../../assets/configs/buildings/process_kits/README.md#detail-and-light-pass). Power, workers and capacity are unchanged and no door is blocked. Sheets: `assets/staging/building_batch/kit_detail_{day,night}.png`. No conveyor in the battery plant (no room) or from press to cell in the machinery works. Left: the operator approves the sheets, then promotion. In play, check that machine lamps go out when their machine is destroyed.
+- **Evidence 2026-12-31, moving parts:** Belts and the terminal crane move while their plant works ([moving parts](../../assets/configs/buildings/process_kits/README.md#moving-parts)). Filmed on the studio plot at 1x: the mine belt and the conveyor slats slide during production and stand still once the stores are full. The crane shifted its container, very slowly at the low load of a full terminal. Pipes, racks, cables and rail spurs were 16 times too wide in the game and now match the Studio. Left: watch the crane through a whole cycle with trucks collecting goods.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
@@ -3866,12 +3712,13 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [SCALE-BATCH] Make the batch tool use each plant's lot size
-- **Track:** B | **Wave:** 120 | **Status:** [OPEN] | **Depends On:** SCALE-LIMIT
+- **Track:** B | **Wave:** 120 | **Status:** [PARTIAL] | **Depends On:** SCALE-LIMIT
 - **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp/studio_batch.py`, `tools/mcp/python/tests/test_studio_batch.py`
 - **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `tools/mcp/python/rust_engine_mcp/studio_batch.py`, `tools/mcp/python/rust_engine_mcp/study_variants.py`, `tools/mcp/python/tests/test_studio_batch.py` → `pub fn from_hint(hint: &str) -> Self`
 - **Request (operator, 2026-12-26):** BLD-SCALE adopted ([done log](../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md)): heavy industry at about 0.7 of real size, and a much bigger limit. `studio_batch` tries lots from 32 m to 64 m a side and takes the smallest that fits, and writes every map at 512 pixels whatever the lot.
 - **Hard Constraints (Bevy 0.20):** The lot comes from the plant's catalogue row; the built-in list is used only when the row names none, and the report says which. The generator must fill a large lot sensibly (unit rows, internal roads, counts from the recipe) or the tool reports that it cannot and stops; no stretching a small design. Write only the files publish reads into the draft folder. Same inputs, same files.
 - **Acceptance & Verification Gate:** Tests: a row with a lot uses it; a row without one falls back and says so; a lot over the limit is refused with the limit named; rerun changes no file. The draft folder for eleven buildings is recorded in megabytes before and after. Time for the smelter at its lot is recorded.
+- **Progress (2026-12-31):** The lot comes from `lot_m` ([width, depth] in metres) in the catalogue row, otherwise from the site plan or the built-in list, and the report says which. A lot over the limit, or one the generator would have to stretch a design over, is refused. Drafts hold only what publish reads: eleven buildings 37.4 MB before, 11.7 MB after. Smelter at 852 x 452 m: 6.9 s. 73 tests passed. Left: no catalogue row names a lot yet (SCALE-PLANTS), so the row path is tested with made-up rows; Rust package tests and the play check.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
@@ -4724,4 +4571,113 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- production::power street_lamps
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
+```
+
+## Wave 162
+
+### [UI-DEV-MOVE] Clear debug code out of the play UI folder
+- **Track:** B | **Wave:** 162 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/gui/camera_focus_debug.rs` | **Edit Scope:** `src/gui/camera_focus_debug.rs`, `src/gui/gpu_tile_debug.rs`, `src/gui/map_presentation_diagnostics.rs`, `src/gui/hud/frame_budget_diagnostics.rs`
+- **Contract / Entry Points:** `src/gui/camera_focus_debug.rs` → `pub fn lod_paint_active(`
+- **Found (UI-DEV-SWEEP, 2026-12-31):** [Verdicts and rows UID-1 to UID-8](handoff/ui_dev_sweep_v1.md#follow-up-cards-for-the-integrator).
+- **Hard Constraints (Bevy 0.20):** One row at a time, each builds alone. Move the constant that simulation code reads before removing its file. Keep `TileDebugRenderHost` for fire, water and vegetation. The camera raster bucket stays: it holds back redraws.
+- **Acceptance & Verification Gate:** No file in `src/gui` is debug only or unused. The test named per row passes, and a DamFlood run shows fire and water as before.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib gui::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+### [STU-PERF] Time the Studio and set budgets
+- **Track:** B | **Wave:** 162 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/render/pixel_world/equipment_kits.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/studio_timing.py`
+- **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs` → `pub(crate) fn box_finish<`
+- **Found (STU-PASS-RECON, 2026-12-31):** [What is timed today and what is not](handoff/stu_pass_recon_v1.md#the-four-ids). Includes the rest of STU-FAST.
+- **Hard Constraints (Bevy 0.20):** Measure first, then fix only what misses a budget, with a before and after pair. Nothing is published by a timing run.
+- **Acceptance & Verification Gate:** `studio_timing.measure` also times generate, texture, switch and reopen, export and game start at 8 x 8, 12 x 12 and 24 x 24 bays, with animation on and off and peak memory. One report is saved and budgets are set from it.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
+```
+
+### [LOAD-FIX] Damaged files are refused, not crashed on
+- **Track:** B | **Wave:** 162 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/io/save/load.rs` | **Edit Scope:** `src/io/save/load.rs`, `src/terrain/editor/map_snapshot.rs`, `src/terrain/voronoi_enhanced.rs`, `src/systems/ecology/cell_stand.rs`
+- **Contract / Entry Points:** `src/io/save/load.rs` → `pub fn read_manifest_from_bundle(bundle_dir: &Path) -> io::Result<SaveWorldManifest>`
+- **Found (TRUST-LOAD, INV-SAVE and AUDIT-HIDDEN, 2026-12-31):** [Trace](handoff/trust_load_v1.md), [saved sections](handoff/inv_save_v1.md). A Studio footprint of width 0, a version 1 map, short plant lists and an empty strike target can stop the game. A relative save folder is joined twice and the error is hidden. A refused road load clears the roads first. Map regions do not follow the seed.
+- **Hard Constraints (Bevy 0.20):** A bad file is refused with its name and reason, or falls back to a stated default. The world that stands is kept until the new one is checked.
+- **Acceptance & Verification Gate:** One test per fault, failing before the fix. The same map seed gives equal regions twice.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib save::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+### [TOOL-PATHS] Art tools write only inside their folders
+- **Track:** B | **Wave:** 162 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/preview/job.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp/server.py`, `tools/mcp/python/rust_engine_mcp/tile_pipeline.py`, `src/preview/job.rs`
+- **Contract / Entry Points:** `src/preview/job.rs` → `pub fn png_path<'a>(&self, repo_root: &'a Path) -> PathBuf`
+- **Found (TRUST-TOOLS, 2026-12-31):** [Rows W1 to W10, N1 to N7 and B1](handoff/trust_tools_v1.md).
+- **Hard Constraints (Bevy 0.20):** One shared check where outside values enter. The Studio and the tests may go on writing to temporary folders.
+- **Acceptance & Verification Gate:** A test per row refuses the value the table names. The preview worker deletes and writes a picture only inside the repository. The three tools that called themselves work.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib preview::
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
+```
+
+## Wave 163
+
+### [LOD-ZONE-UNITS] Detail zones act where they stand
+- **Track:** B | **Wave:** 163 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/gui/representation_policy.rs` | **Edit Scope:** `src/gui/representation_policy.rs`
+- **Contract / Entry Points:** `src/gui/representation_policy.rs` → `fn apply_zone_policy(`
+- **Found (UI-DEV-SWEEP, 2026-12-31):** The distance is taken from a zone centre in tiles to the camera focus as a chunk index, so a zone would act near the map corner and not under the camera. Traced, not seen in play.
+- **Hard Constraints (Bevy 0.20):** One unit for both sides of the comparison. No change to zone sizes.
+- **Acceptance & Verification Gate:** A test puts one zone at chunk (10, 10) with the camera on it: the zone changes the result there and not at the origin. Frame time of a DamFlood run before and after is recorded, since zones start to work.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib lod_zone
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+### [STU-GEN] Choose between generated designs, and keep their seed
+- **Track:** B | **Wave:** 163 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/render/pixel_world/equipment_kits.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/design_lab.py`
+- **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs` → `pub(crate) fn box_finish<`
+- **Found (STU-PASS-RECON, 2026-12-31):** The generator offers one design for a seed, and the seed is not saved with the draft.
+- **Hard Constraints (Bevy 0.20):** Accepting a design is one undo step. An old draft without a seed opens as today.
+- **Acceptance & Verification Gate:** At least three designs stand side by side with what differs. Accept one, save, reopen: the seed is the same and generating again gives the same design. A house and a shop are reviewed.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
+```
+
+### [INV-TESTS] Test the untested rules of orders, sites and transport
+- **Track:** B | **Wave:** 163 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/economy/logistics/orders/sim.rs` | **Edit Scope:** `src/economy/logistics/orders/tests.rs`, `src/systems/transport`
+- **Contract / Entry Points:** `src/economy/logistics/orders/sim.rs` → `fn allocation_key(mixed: bool, recent: u64, now: u64, share: u64) -> u64`
+- **Found (INV-DOMAIN, 2026-12-31):** [Rules with "none" in the test column](handoff/inv_domain_v1.md). Nothing compares the claims of orders with the loads on trucks, and most releases saturate, so a broken balance stays silent.
+- **Hard Constraints (Bevy 0.20):** Tests only; a rule that fails gets its own fix card. No check in production code.
+- **Acceptance & Verification Gate:** One ledger test drives random commands and compares rules O1 to O6 with the fleet after every step. One test each for S5, S6, S9, T1 to T5 and T10 to T12.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib logistics::orders
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads
+```
+
+### [HULL-POSE-GAME] Vehicles on the map take their working pose
+- **Track:** A | **Wave:** 163 | **Status:** [PROPOSED] | **Depends On:** HULL-POSE
+- **Subsystem Scope:** `src/presentation/vehicle_atlas.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/presentation/vehicle_atlas.rs` → `pub fn sprite_size_for_family(`
+- **Worker prep:** Trace read-only and return at most 120 words: who picks a vehicle's sheet cell each frame, where a machine's working state and a gun's shot time are published today, a recommended optional catalogue field and pose choice, the risk for sheets without a second pose, and the smallest test.
+- **Hard Constraints (Bevy 0.20):** Presentation reads machine and gun state and writes none. A sheet without a second pose loads as today.
+- **Acceptance & Verification Gate:** A grader at work and a tank firing each show the second pose on the map.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_atlas
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --view voxel
 ```
