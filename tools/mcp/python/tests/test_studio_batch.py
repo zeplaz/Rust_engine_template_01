@@ -152,3 +152,66 @@ def test_tank_farm_refinery_has_a_tank_for_each_product():
     pieces = [piece for _, _, piece, _ in farm.equipment]
     assert pieces.count("product_tank_pen") == 4 and pieces.count("crude_tank_floating") == 1
     assert not studio_batch.study_equipment.review(farm)
+
+
+def _name_lot(monkeypatch, catalog_id, lot_m):
+    """Give one catalogue row a lot without touching the file."""
+    read = studio_batch._role
+    monkeypatch.setattr(studio_batch, "_role",
+                        lambda i: {**read(i), "lot_m": lot_m} if i == catalog_id else read(i))
+
+
+GENERATED = "industrial_oil_well"  # has a recipe and no authored site plan
+
+
+def test_row_with_a_lot_uses_it(tmp_path, monkeypatch):
+    _name_lot(monkeypatch, GENERATED, [48, 48])
+    row = studio_batch.draft([GENERATED], 1, tmp_path, "t1")["rows"][0]
+    assert row["ok"] and row["lot_m"] == [48, 48] and row["lot_source"] == "catalogue row"
+
+
+def test_row_without_a_lot_falls_back_and_says_so(tmp_path):
+    studio_batch.draft([GENERATED, GOOD], 1, tmp_path, "t1")
+    rows = json.loads((tmp_path/studio_batch.REPORT).read_text(encoding="utf-8"))["rows"]
+    assert all(row["ok"] for row in rows)
+    assert [row["lot_source"] for row in rows] == ["built-in list", "site plan"]
+    assert tuple(rows[0]["lot_bays"]) in studio_batch.LOTS
+
+
+def test_lot_over_the_limit_is_refused_with_the_limit_named(tmp_path, monkeypatch):
+    limit = studio_batch.study_export_extent.game_limits()["max_total_bays"]
+    _name_lot(monkeypatch, GENERATED, [1024, 1028])
+    row = studio_batch.draft([GENERATED], 1, tmp_path, "t1")["rows"][0]
+    assert not row["ok"] and f"the limit is {limit} bays" in row["failure"]
+    assert not (tmp_path/f"study_{GENERATED}").exists()
+    assert studio_batch.row_lot({"lot_m": [1024, 1024]}) == (256, 256), "a lot at the limit is allowed"
+
+
+@pytest.mark.parametrize("lot_m", [[50, 48], [4, 48], [48], "48x48", [48, None], [True, 48], [float("nan"), 48]])
+def test_malformed_lot_is_refused(lot_m):
+    with pytest.raises(ValueError, match="lot_m must be"):
+        studio_batch.row_lot({"lot_m": lot_m})
+
+
+def test_lot_too_large_for_the_generator_stops_and_asks_for_a_site_plan(tmp_path, monkeypatch):
+    _name_lot(monkeypatch, GENERATED, [400, 240])
+    row = studio_batch.draft([GENERATED], 1, tmp_path, "t1")["rows"][0]
+    assert not row["ok"] and "cannot fill" in row["failure"] and "site plan" in row["failure"]
+    assert row["lot_source"] == "catalogue row"
+    assert not (tmp_path/f"study_{GENERATED}").exists()
+
+
+def test_catalogue_lot_and_site_plan_must_agree(monkeypatch, tmp_path):
+    _name_lot(monkeypatch, GOOD, [360, 240])
+    row = studio_batch.draft([GOOD], 1, tmp_path, "t1")["rows"][0]
+    assert row["ok"] and row["lot_source"] == "catalogue row" and row["layout"] == "site plan"
+    _name_lot(monkeypatch, GOOD, [400, 240])
+    row = studio_batch.draft([GOOD], 1, tmp_path, "t1")["rows"][0]
+    assert not row["ok"] and "site plan is drawn for 360 m by 240 m" in row["failure"]
+
+
+def test_draft_folder_holds_only_files_publish_reads(tmp_path):
+    studio_batch.draft([GOOD], 1, tmp_path, "t1")
+    names = {p.name for p in (tmp_path/f"study_{GOOD}").iterdir()}
+    assert names <= set(studio_promote.REVISION_FILES)
+    assert {"building_bays.json", "albedo.png"} <= names

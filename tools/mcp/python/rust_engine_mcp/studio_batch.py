@@ -6,8 +6,12 @@ game's package check, and records one report row per building. Nothing under
 ``assets/buildings`` is touched. ``promote`` publishes the drafts a report passed, through the
 Studio's own ``publish``, and needs a named sign-off.
 
-Same list, seed and lot sizes give the same files. A building that fails is skipped whole and
-reported; the others continue.
+A plant's lot comes from ``lot_m`` ([width, depth] in metres) in its catalogue row. A row without
+one uses the lot of its authored site plan, or failing that the built-in list ``LOTS``; each report
+row says which in ``lot_source``. A lot larger than the generator can fill needs a site plan.
+
+A draft folder holds only the files publish reads. Same list, seed and lot sizes give the same
+files. A building that fails is skipped whole and reported; the others continue.
 
     python -m rust_engine_mcp.studio_batch draft --seed 1 --out assets/staging/building_batch/b1 ID [ID ...]
     python -m rust_engine_mcp.studio_batch promote assets/staging/building_batch/b1 --variant b1 --sign-off NAME
@@ -26,13 +30,17 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from . import plant_plans, studio_promote, study_equipment
+from . import plant_plans, studio_promote, study_equipment, study_export_extent
 from .design_study import Study, write_study
 from .paths import repo_root
 from .study_variants import generate_design
 
-# Lot sizes tried in order, in bays (4 m). The first one that fits every required unit is used.
+# Lot sizes tried in order, in bays (4 m), when nothing names a lot. The first one that fits every
+# required unit is used.
 LOTS = ((8, 8), (12, 8), (12, 12), (16, 12), (16, 16))
+# The generator places one of each required unit and draws no unit rows or internal roads, so past
+# the largest built-in lot it would only spread a small design over empty ground.
+GENERATOR_MAX_BAYS = max(max(lot) for lot in LOTS)
 SEED_TRIES = 8
 MAP_SIZE = 512
 REPORT = "report.json"
@@ -87,11 +95,47 @@ def _role(catalog_id: str) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def design(catalog_id: str, seed: int, lots=LOTS):
+def _metres(width: int, depth: int) -> str:
+    return f"{width * study_export_extent.BAY_M} m by {depth * study_export_extent.BAY_M} m"
+
+
+def row_lot(role: dict) -> tuple[int, int] | None:
+    """The lot a catalogue row names in ``lot_m``, in bays; None when it names none."""
+    lot = role.get("lot_m")
+    if lot is None:
+        return None
+    limits = study_export_extent.game_limits()
+    bay, least = limits["bay_m"], limits["min_bays_per_axis"]
+    if not (isinstance(lot, list) and len(lot) == 2
+            and all(type(side) in (int, float) and side % bay == 0 and side >= least * bay for side in lot)):
+        raise ValueError(f"lot_m must be [width, depth] in metres, each a multiple of {bay} and "
+                         f"at least {least * bay}; the catalogue row has {lot!r}")
+    width, depth = (int(side // bay) for side in lot)
+    # The game counts whole tiles, so a part tile at the edge uses all of its bays.
+    per_tile = limits["bays_per_tile"]
+    bays = (-(-width // per_tile) * per_tile) * (-(-depth // per_tile) * per_tile)
+    if bays > limits["max_total_bays"]:
+        raise ValueError(f"catalogue lot {_metres(width, depth)} takes {bays} bays; "
+                         f"the limit is {limits['max_total_bays']} bays (max_total_bays)")
+    return width, depth
+
+
+def lot_source(catalog_id: str, lot) -> str:
+    return ("catalogue row" if lot is not None else
+            "site plan" if plant_plans.has_plan(catalog_id) else "built-in list")
+
+
+def design(catalog_id: str, seed: int, lots=LOTS, lot=None):
     """An authored site plan when the plant has one (SCALE-PLANTS); otherwise the first complete
-    generated layout: smallest lot, then lowest seed offset. None when nothing fits."""
+    generated layout: smallest lot, then lowest seed offset. None when nothing fits.
+
+    ``lot`` is the catalogue row's lot in bays. It replaces ``lots``, and a site plan must match it.
+    """
     if plant_plans.has_plan(catalog_id):
         study = plant_plans.study(catalog_id)
+        if lot is not None and (study.width, study.depth) != tuple(lot):
+            raise ValueError(f"catalogue lot is {_metres(*lot)} but the site plan is drawn for "
+                             f"{_metres(study.width, study.depth)}; make the two agree")
         problems = study_equipment.review(study)
         if problems:
             raise ValueError(f"site plan: {problems[0]['piece_id']} at bay {problems[0]['x']},{problems[0]['y']}: "
@@ -102,6 +146,12 @@ def design(catalog_id: str, seed: int, lots=LOTS):
         return study, seed
     if study_equipment.recipe_for(catalog_id, study_equipment.family_for(catalog_id)) is None:
         raise ValueError("no equipment recipe for this building; it needs a kit first")
+    if lot is not None:
+        if max(lot) > GENERATOR_MAX_BAYS:
+            raise ValueError(f"the generator cannot fill the catalogue lot of {_metres(*lot)}: it places one of "
+                             f"each unit, with no unit rows or internal roads, on lots up to "
+                             f"{_metres(GENERATOR_MAX_BAYS, GENERATOR_MAX_BAYS)}; the plant needs a site plan")
+        lots = (lot,)
     for width, depth in lots:
         for offset in range(SEED_TRIES):
             study = generate_design(Study(catalog_id=catalog_id, width=width, depth=depth),
@@ -140,7 +190,19 @@ def _checked_game(data) -> dict:
     return check
 
 
-def draft_one(catalog_id: str, seed: int, out: Path, variant: str, lots=LOTS) -> dict:
+def _write_draft(study, folder: Path, picture: Path) -> None:
+    """Export as the Studio does, but keep only what publish reads; the preview goes to ``picture``."""
+    with tempfile.TemporaryDirectory() as tmp:
+        export = Path(tmp)
+        write_study(study, MAP_SIZE, export, "Building")
+        folder.mkdir(parents=True)
+        for name in studio_promote.REVISION_FILES:
+            if (export / name).is_file():
+                shutil.copyfile(export / name, folder / name)
+        shutil.copyfile(export / "building.png", picture)
+
+
+def draft_one(catalog_id: str, seed: int, out: Path, variant: str, pictures: Path, lots=LOTS) -> dict:
     started = time.perf_counter()
     row = dict(building=catalog_id, ok=False, seed=seed)
     folder = None
@@ -153,22 +215,27 @@ def draft_one(catalog_id: str, seed: int, out: Path, variant: str, lots=LOTS) ->
             if problems or study_equipment.summary(farm)["missing"]:
                 raise ValueError(f"Tank farm refinery does not fit current kit: {problems}")
             found = farm, seed
+            row["lot_source"] = "tank farm design"
         elif variant == HISTORIC_VARIANT and catalog_id == "industrial_fuel_refinery":
             historic, provenance = historical_refinery_design()
             problems = study_equipment.review(historic)
             if problems or study_equipment.summary(historic)["missing"]:
                 raise ValueError(f"Historical successor does not fit current kit: {problems}")
             found = historic, seed
+            row["lot_source"] = "historical design"
             row["historical_reference"] = provenance
         else:
-            found = design(catalog_id, seed, lots)
-        if found is None:
-            raise ValueError("no lot size up to 64 m by 64 m fits every required unit")
+            lot = row_lot(role)
+            row["lot_source"] = lot_source(catalog_id, lot)
+            found = design(catalog_id, seed, lots, lot)
+            if found is None:
+                raise ValueError(f"the catalogue lot of {_metres(*lot)} does not fit every required unit"
+                                 if lot is not None else
+                                 f"no lot size up to {_metres(*lots[-1])} fits every required unit")
         study, used = found
         if folder.exists():
             shutil.rmtree(folder)
-        folder.mkdir(parents=True)
-        write_study(study, MAP_SIZE, folder, "Building")
+        _write_draft(study, folder, pictures / f"{catalog_id}.png")
         data = studio_promote._prepare_export(folder, catalog_id, variant)
         check = _checked_game(data)
         numbers = studio_promote.equipment_numbers(data["layout"], catalog_id)
@@ -205,7 +272,7 @@ def draft_one(catalog_id: str, seed: int, out: Path, variant: str, lots=LOTS) ->
     return row
 
 
-def review_sheet(out: Path, rows) -> Path | None:
+def review_sheet(out: Path, rows, pictures: Path) -> Path | None:
     """One picture of every passed draft, labelled, for the sign-off."""
     good = [r for r in rows if r["ok"]]
     if not good:
@@ -216,7 +283,7 @@ def review_sheet(out: Path, rows) -> Path | None:
     pen = ImageDraw.Draw(sheet)
     for index, row in enumerate(good):
         x, y = (index % cols) * cell, (index // cols) * (cell + label)
-        picture = Image.open(out / f"study_{row['building']}" / "building.png").convert("RGB")
+        picture = Image.open(pictures / f"{row['building']}.png").convert("RGB")
         picture.thumbnail((cell, cell))
         sheet.paste(picture, (x + (cell - picture.width) // 2, y + (cell - picture.height) // 2))
         pen.text((x + 8, y + cell + 4), row["building"], fill=(235, 235, 235))
@@ -230,13 +297,15 @@ def review_sheet(out: Path, rows) -> Path | None:
 
 def draft(ids, seed: int, out: Path, variant: str, lots=LOTS) -> dict:
     out.mkdir(parents=True, exist_ok=True)
-    rows = [draft_one(catalog_id, seed, out, variant, lots) for catalog_id in dict.fromkeys(ids)]
+    with tempfile.TemporaryDirectory() as tmp:
+        pictures = Path(tmp)
+        rows = [draft_one(catalog_id, seed, out, variant, pictures, lots) for catalog_id in dict.fromkeys(ids)]
+        review_sheet(out, rows, pictures)
     report = dict(schema="studio_batch_v1", seed=seed, variant=variant, rows=rows)
     stable = json.loads(json.dumps(report))
     for row in stable["rows"]:
         row.pop("seconds", None)
     (out / REPORT).write_text(json.dumps(stable, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    review_sheet(out, rows)
     return report
 
 
@@ -273,8 +342,8 @@ def promote(out: Path, variant: str, sign_off: str) -> list[dict]:
 def _print(rows) -> None:
     for row in rows:
         if row["ok"] and "pieces" in row:
-            print(f"ok    {row['building']}: {row['lot_m'][0]} m x {row['lot_m'][1]} m, "
-                  f"{len(row['pieces'])} units, power {row['role_power']} -> {row['published_power']}, "
+            print(f"ok    {row['building']}: {row['lot_m'][0]} m x {row['lot_m'][1]} m "
+                  f"(lot from {row['lot_source']}), {len(row['pieces'])} units, power {row['role_power']} -> {row['published_power']}, "
                   f"game check {row['game_check']}, {row['seconds']} s")
         elif row["ok"]:
             print(f"ok    {row['building']}: {row['package']} revision {row['revision']} "

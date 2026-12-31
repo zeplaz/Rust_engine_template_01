@@ -9,6 +9,9 @@ Then run ``tools/mcp/scripts/gen_vehicle_atlas_meta.py``.
 
 ``bake(family, variant)`` draws a trial shape file kept in staging, ``<family>_<variant>/<family>.ron``,
 next to it. It is for review only: ``install`` never reads that folder.
+
+``--working`` also draws the family's second pose: a machine at work, a gun at full recoil. ``atlas_meta.json`` then
+lists those sheets under ``working``. The game cannot show them yet, so ``install`` leaves them in staging.
 """
 
 from __future__ import annotations
@@ -36,6 +39,14 @@ NIGHT = .42  # Body brightness after dark. Lamps keep theirs.
 KINDS = dict(mbt_01="armor", ifv_01="mechanized", spg_01="artillery", aa_01="air_defense", recon_01="recon",
              ural_01="truck", bus_01="bus")
 MILITARY = ("mbt_01", "ifv_01", "spg_01", "aa_01", "recon_01")  # drawn when no family is named
+# The second pose of each machine, in degrees. Implements not named stay at rest.
+WORKING = dict(
+    dozer_01=dict(blade_arms=-4, blade=12, ripper=-30),
+    excavator_01=dict(boom=50, stick=-130, bucket=0),
+    loader_01=dict(lift_arms=40, bucket=-25),
+    grader_01=dict(drawbar=4, moldboard=10),
+)
+RECOIL_M = .4  # military.rs RECOIL_M: how far back a gun sits at full recoil.
 SPEC = "assets/configs/vehicles/vehicle_family_spec_v1.json"
 CATALOG = "assets/configs/vehicles/vehicle_atlas_catalog.ron"
 SPEC_SCHEMA = "tools/mcp/schemas/vehicle_family_spec_v1.schema.json"
@@ -71,8 +82,19 @@ def forward(data: dict) -> float:
     return data["turret"]["pivot_m"][0] / (max(size["length_m"], size["width_m"]) * PAD) * fit(data)
 
 
-def shaded(data: dict, state: str, *, angles: dict | None = None) -> list[tuple]:
+def second_pose(data: dict) -> dict | None:
+    """The working pose of this family: implement ``angles`` or gun ``recoil_m``. None when it has only one pose."""
+    family = data["family_id"]
+    if family in WORKING:
+        return dict(angles=WORKING[family])
+    return dict(recoil_m=RECOIL_M) if family in MILITARY else None
+
+
+def shaded(data: dict, state: str, *, angles: dict | None = None, recoil_m: float = 0.0) -> list[tuple]:
     quads = vd.mesh(data, state, angles)
+    if recoil_m:
+        back = np.array([recoil_m, 0, 0])
+        quads = [(p - back, n, c, part) if part == "barrel" else (p, n, c, part) for p, n, c, part in quads]
     if not state.startswith("night"):
         return quads
     # Small dark fittings otherwise obscure the faction wash on split night sheets.
@@ -80,12 +102,13 @@ def shaded(data: dict, state: str, *, angles: dict | None = None) -> list[tuple]
     return [(p, n, c if part == "lights" else [v * level for v in c[:3]], part) for p, n, c, part in quads]
 
 
-def sheet(data: dict, state: str, layer: str = "whole") -> Image.Image:
+def sheet(data: dict, state: str, layer: str = "whole", pose: dict | None = None) -> Image.Image:
     """One picture per direction: the whole vehicle, its ``hull``, or its ``turret`` with the gun.
 
     A turret cell has the turret's pivot in its middle, so the game can lay any aim over any hull.
+    ``pose`` is a ``second_pose``. It keeps the scale of the rest pose, so a vehicle does not change size between them.
     """
-    size, quads, grid = data["proportions"], shaded(data, state), dict(columns=COLUMNS, rows=ROWS, tile_px=TILE, facings=FACINGS)
+    size, quads, grid = data["proportions"], shaded(data, state, **(pose or {})), dict(columns=COLUMNS, rows=ROWS, tile_px=TILE, facings=FACINGS)
     if layer == "hull":
         quads = [q for q in quads if not _aims(data, q[3])]
     elif layer == "turret":
@@ -108,16 +131,19 @@ def sheet(data: dict, state: str, layer: str = "whole") -> Image.Image:
     return out
 
 
-def bake(family: str, variant: str | None = None) -> dict:
+def bake(family: str, variant: str | None = None, *, working: bool = False) -> dict:
     folder = staging() / (f"{family}_{variant}" if variant else family)
     text = ((folder if variant else vd.grammar_dir()) / f"{family}.ron").read_bytes()
     data = vd.parse(text.decode("utf-8"))
     folder.mkdir(parents=True, exist_ok=True)
     split = bool(data.get("turret"))
+    second = second_pose(data) if working else None
+    if working and second is None:
+        raise ValueError(f"{family} has no working pose.")
 
-    def save(name: str, state: str, layer: str) -> dict:
+    def save(name: str, state: str, layer: str, pose: dict | None = None) -> dict:
         path = folder / f"tile_map_{family}_{name}.png"
-        sheet(data, state, layer).save(path, optimize=True)
+        sheet(data, state, layer, pose).save(path, optimize=True)
         return dict(file=path.name, sha256=hashlib.sha256(path.read_bytes()).hexdigest())
 
     lights = (("empty", "midday"), ("night", "night"))
@@ -132,6 +158,12 @@ def bake(family: str, variant: str | None = None) -> dict:
     if split:
         meta["turret"] = dict(grid=AIMS, forward=round(forward(data), 5),
                               sheets=[dict(lighting=light, **save(f"turret_{light}", state, "turret")) for state, light in lights])
+    if second:
+        # Only what the turret carries moves on a split vehicle, so its hull sheet serves both poses.
+        layer = "turret" if split else "whole"
+        name = "turret_working" if split else "working"
+        meta["working"] = dict(pose=second, layer=layer, sheets=[
+            dict(lighting=light, **save(f"{name}_{light}", state, layer, second)) for state, light in lights])
     (folder / "atlas_meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8", newline="\n")
     return meta
 
@@ -229,7 +261,7 @@ def plan_install(family: str, root: Path | None = None) -> tuple[dict, dict[Path
 
 
 if __name__ == "__main__":
-    names = [a for a in sys.argv[1:] if a != "--install"] or MILITARY
+    names = [a for a in sys.argv[1:] if not a.startswith("--")] or MILITARY
     for name in names:
-        rows = (install if "--install" in sys.argv else bake)(name)["sheets"]
+        rows = (install(name) if "--install" in sys.argv else bake(name, working="--working" in sys.argv))["sheets"]
         print(name, [row["sha256"][:12] for row in rows])

@@ -8,6 +8,7 @@ from pathlib import Path
 import jsonschema
 import numpy as np
 import pytest
+from PIL import Image
 
 from rust_engine_mcp import vehicle_document as vd
 from rust_engine_mcp import vehicle_sheets as vs
@@ -257,3 +258,69 @@ def test_a_refused_install_writes_nothing(fault, message, tmp_path, monkeypatch)
         vs.install(family, root)
     assert _files(root) == before
     assert not (root / "assets/textures").exists()
+
+
+@pytest.mark.parametrize("family", MACHINES + vs.MILITARY)
+def test_a_second_pose_is_listed_beside_an_unchanged_rest_pose(family, tmp_path, monkeypatch):
+    import hashlib
+    import json
+    monkeypatch.setattr(vs, "staging", lambda: tmp_path)
+    folder = tmp_path / family
+    one = vs.bake(family)
+    before = {path.name: path.read_bytes() for path in folder.iterdir() if path.suffix == ".png"}
+    two = vs.bake(family, working=True)
+    assert json.loads((folder / "atlas_meta.json").read_text(encoding="utf-8")) == two
+    assert "working" not in one and {k: v for k, v in two.items() if k != "working"} == one
+    assert before == {name: (folder / name).read_bytes() for name in before}
+
+    working = two["working"]
+    rest = two["turret"]["sheets"] if working["layer"] == "turret" else two["sheets"]
+    assert [row["lighting"] for row in working["sheets"]] == ["midday", "night"] == [row["lighting"] for row in rest]
+    grid = vs.AIMS if working["layer"] == "turret" else two["grid"]
+    size, columns = grid["tile_px"], grid["columns"]
+    for row, still in zip(working["sheets"], rest):
+        assert hashlib.sha256((folder / row["file"]).read_bytes()).hexdigest() == row["sha256"]
+        moved, at_rest = (np.asarray(Image.open(folder / r["file"]).convert("RGBA"), int) for r in (row, still))
+        assert moved.shape == at_rest.shape
+        changed = np.abs(moved - at_rest).max(-1) > 16
+        for f in range(grid["facings"]):
+            y, x = f // columns * size, f % columns * size
+            assert changed[y:y + size, x:x + size].any(), f"{family} {row['lighting']}: direction {f + 1} looks the same"
+
+
+@pytest.mark.parametrize("family", MACHINES + vs.MILITARY)
+def test_a_second_pose_moves_only_what_the_split_sheet_redraws(family):
+    data = vd.VehicleDocument.open(family).value
+    pose = vs.second_pose(data)
+    rest, work = vs.shaded(data, "empty"), vs.shaded(data, "empty", **pose)
+    moved = {a[3] for a, b in zip(rest, work, strict=True) if not np.allclose(a[0], b[0])}
+    assert moved
+    if data.get("turret"):
+        assert all(vs._aims(data, part) for part in moved), "the shared hull sheet would be wrong"
+
+
+def test_machines_at_work_dig_or_lift_and_guns_recoil():
+    def low(family, name, pose=True):
+        data = vd.VehicleDocument.open(family).value
+        quads = vs.shaded(data, "empty", **(vs.second_pose(data) if pose else {}))
+        return min(q[0][:, 1].min() for q in quads if q[3] == name)
+    for family, name in (("dozer_01", "blade"), ("grader_01", "moldboard")):
+        assert -.3 < low(family, vd.IMPLEMENT + name) < 0
+    for family in ("excavator_01", "loader_01"):
+        assert low(family, vd.IMPLEMENT + "bucket") > low(family, vd.IMPLEMENT + "bucket", False) + 1
+    source = (vs.repo_root() / "src/render/pixel_world/military.rs").read_text(encoding="utf-8")
+    assert float(re.search(r"const RECOIL_M: f32 = ([\d.]+);", source)[1]) == vs.RECOIL_M
+
+
+def test_a_vehicle_without_a_second_pose_is_refused_before_anything_is_written(tmp_path, monkeypatch):
+    monkeypatch.setattr(vs, "staging", lambda: tmp_path)
+    with pytest.raises(ValueError, match="no working pose"):
+        vs.bake("ural_01", working=True)
+    assert not list(tmp_path.rglob("*.png"))
+
+
+def test_install_leaves_the_second_pose_in_staging(tmp_path, monkeypatch):
+    root = _game_copy(tmp_path, "mbt_01", monkeypatch)
+    entry, writes = vs.plan_install("mbt_01", root)
+    vs.bake("mbt_01", working=True)
+    assert vs.plan_install("mbt_01", root) == (entry, writes)
