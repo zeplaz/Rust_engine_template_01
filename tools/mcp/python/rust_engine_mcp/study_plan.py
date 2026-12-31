@@ -13,7 +13,7 @@ from .study_geometry import (bays, entrance_sides, resolved_features, emission_s
                              PIN_KEYS, pinned_connector_problem, run_bays)
 from .study_wall_finish import SIGN_ATLAS_NAME, sign_atlas, wall_section_rows
 from .design_study import ZONES, YARD_FILLS, Study, StudyAccess
-from .study_preview import AIMED, LIGHT_KINDS, LIGHT_TYPES, default_light
+from .study_preview import AIMED, LIGHT_KINDS, LIGHT_TYPES, TUNING_DEFAULT, default_light, light_tuning
 from .paths import repo_root
 from . import study_equipment
 
@@ -1116,7 +1116,8 @@ def export_lights(study):
     """Authored lights in local metres (bay centre, roof or face height) with their behaviour."""
     heights = study.heights()
     out = []
-    for x,y,kind,colour,behaviour,chz,irregular,when,aim,swivel,arc,rpm in study.lights:
+    for light in study.lights:
+        x,y,kind,colour,behaviour,chz,irregular,when,aim,swivel,arc,rpm = light[:12]
         if (x,y) not in heights:
             continue
         roof = kind in ("Roof lamp","Beacon","Floodlight","Lighthouse")
@@ -1128,6 +1129,10 @@ def export_lights(study):
             # Heading in degrees clockwise from the street side (+y), seen from above.
             row.update(aim_deg=aim,swivel=swivel,sweep_arc_deg=arc if swivel=="Sweep" else None,
                        turn_rpm=rpm if swivel!="Fixed" else None)
+        # Only what the artist changed; the game reads a missing field as the normal lamp.
+        for name,value,default in zip(("size","glow","brightness","reach"),light_tuning(light),TUNING_DEFAULT):
+            if value != default:
+                row[name] = value if name=="size" else value/100
         out.append(row)
     return out
 

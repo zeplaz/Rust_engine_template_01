@@ -12,8 +12,8 @@ from .study_geometry import (bays, resolved_features, entrance_sides, DOOR_STYLE
                              FEATURE_TYPES, emission_scale, connector_kind)
 from .study_shapes import SHAPES, base_heights
 from .study_preview import (PreviewState, check_lights, default_light, light_level, night_strength,
-                            upgrade_light, light_heading, heading_vector, AIMED, POWER_OPERATING, wall_light_slots,
-                            warning_on, broken_block_top, GONE_FRAC, LIGHT_TYPES)
+                            upgrade_light, light_heading, light_scales, light_tuning, heading_vector, AIMED,
+                            POWER_OPERATING, wall_light_slots, warning_on, broken_block_top, GONE_FRAC, LIGHT_TYPES)
 from .surface_rules import Surface, generate_maps, relight
 from .study_wall_finish import Finish, local_openings, read_finish, sign_patch, wall_texture
 
@@ -83,7 +83,8 @@ class Study:
     # Studio design id this draft was forked from (CAT-5 records it on *Save copy* / *Copy into a
     # new design*; "" = an original, unforked design). Persists through save/load like any rule.
     forked_from: str = ""
-    # Authored lights: (x, y, kind, colour, behaviour, pulse_chz, irregularity_pct, when).
+    # Authored lights: (x, y, kind, colour, behaviour, pulse_chz, irregularity_pct, when,
+    # aim_deg, swivel, arc_deg, rpm) and, once adjusted, (size, glow, brightness, reach).
     lights: tuple[tuple, ...] = ()
     # Fill for every open bay inside the grid, and per-bay overrides (x, y, fill).
     courtyard: str = "Ground"
@@ -938,12 +939,12 @@ def draw_trees(draw, s, x, y, point, unit):
         draw.ellipse((cx-rr*.6, cy-rr*.75, cx+rr*.35, cy+rr*.1), fill=_tone("Crown", s.sky))
 
 
-def _glow(pen, at, radius, colour, level):
+def _glow(pen, at, radius, colour, level, strength=1.0):
     """Soft additive-looking glow from stacked translucent discs."""
     x, y = at
     for k, share in ((3.2, .10), (2.2, .18), (1.4, .32)):
         r = radius*k*(.6+.4*level)
-        pen.ellipse((x-r, y-r, x+r, y+r), fill=colour+(round(255*share*level),))
+        pen.ellipse((x-r, y-r, x+r, y+r), fill=colour+(min(255, round(255*share*level*strength)),))
 
 
 def building_frame(base, anchors, s, view=None, t=0.0):
@@ -966,16 +967,20 @@ def building_frame(base, anchors, s, view=None, t=0.0):
             level = light_level(row, state, t, item["index"])
             dark = tuple(round(c*.3) for c in colour)
             bulb = tuple(round(d+(c-d)*level) for c, d in zip(colour, dark))
+            size, glow, bright, reach = light_scales(row)
+            beam = row[2] in AIMED and (row[2] != "Beacon" or row[9] != "Fixed")
+            # The halo stands in for thrown light where no pool is drawn. A Marker keeps its glow.
+            halo = glow if beam or light_tuning(row)[0] == "Marker" else glow*bright
             if kind == "sign":
                 (qx, qy) = item["to"]
-                if level > 0:
-                    pen.line((x, y, qx, qy), fill=colour+(round(70*level*night),), width=max(9, round(u*.6)))
-                    pen.line((x, y, qx, qy), fill=colour+(round(150*level*night),), width=max(6, round(u*.32)))
-                pen.line((x, y, qx, qy), fill=bulb+(255,), width=max(3, round(u*.14)))
+                if level*halo > 0:
+                    for share, least, wide in ((70, 9, .6), (150, 6, .32)):
+                        pen.line((x, y, qx, qy), fill=colour+(min(255, round(share*level*night*halo)),),
+                                 width=max(1, round(max(least, round(u*wide))*size*glow)))
+                pen.line((x, y, qx, qy), fill=bulb+(255,), width=max(1, round(max(3, round(u*.14))*size)))
                 continue
-            r = max(1.5, u*item.get("size", .06))
-            beam = row[2] in AIMED and (row[2] != "Beacon" or row[9] != "Fixed")
-            if beam and level > 0:
+            r = max(1.5, u*item.get("size", .06))*size
+            if beam and level*bright > 0:
                 # Light, not a wedge: a soft pool where the beam lands, and for long beams a faint
                 # haze shaft that fades out. Drawn on a blurred layer so nothing has a hard edge.
                 dx, dy = heading_vector(light_heading(row, t))
@@ -983,23 +988,24 @@ def building_frame(base, anchors, s, view=None, t=0.0):
                 fx, fy = dx*ex[0]+dy*ey[0], dx*ex[1]+dy*ey[1]
                 norm = max(1e-6, (fx*fx+fy*fy) ** .5)
                 fx, fy = fx/norm*u, fy/norm*u
-                strength = level*night
+                strength = level*night*bright
+                wide = size*glow
                 if row[2] == "Floodlight":
                     # Lands on the surface 1.5 bays out, as an iso ellipse (twice as wide as deep).
-                    px, py = x+fx*1.5, y+fy*1.5+u*.75
+                    px, py = x+fx*1.5*reach, y+fy*1.5*reach+u*.75
                     for k, share in ((1.0, .16), (.7, .22), (.42, .3)):
-                        rx, ry = u*.9*k, u*.45*k
-                        soft.ellipse((px-rx, py-ry, px+rx, py+ry), fill=colour+(round(255*share*strength),))
+                        rx, ry = u*.9*k*wide, u*.45*k*wide
+                        soft.ellipse((px-rx, py-ry, px+rx, py+ry), fill=colour+(min(255, round(255*share*strength)),))
                 else:
                     # Long beam: a chain of widening, fading puffs along the heading.
                     for j in range(1, 15):
                         f = j/14
-                        cx, cy = x+fx*4.2*f, y+fy*4.2*f
-                        rr = u*(.08+.32*f)
+                        cx, cy = x+fx*4.2*f*reach, y+fy*4.2*f*reach
+                        rr = u*(.08+.32*f)*wide
                         soft.ellipse((cx-rr, cy-rr*.6, cx+rr, cy+rr*.6),
-                                     fill=colour+(round(120*strength*(1-f)**1.4),))
-            if level > 0:
-                _glow(pen, (x, y), r*1.6, colour, level*night)
+                                     fill=colour+(min(255, round(120*strength*(1-f)**1.4)),))
+            if level*halo > 0:
+                _glow(pen, (x, y), r*1.6*glow, colour, level*night, halo)
             pen.ellipse((x-r, y-r, x+r, y+r), fill=bulb+(255,))
         elif kind == "warning":
             if state.warning and warning_on(t):

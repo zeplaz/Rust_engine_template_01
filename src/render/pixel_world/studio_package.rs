@@ -1103,8 +1103,8 @@ pub(super) fn refresh_packages(
         next.reports.insert(id.to_owned(), resolved.report);
     }
     // Finishes of buildings the engine draws itself.
-    use crate::economy::logistics::orders::{fire_station::FIRE_STATION_CATALOG_ID, road_depot::ROAD_DEPOT_CATALOG_ID};
-    if reg.by_id.keys().any(|id| id == FIRE_STATION_CATALOG_ID || id == ROAD_DEPOT_CATALOG_ID) {
+    use crate::economy::logistics::orders::{fire_station::FIRE_STATION_CATALOG_ID, road_depot::DepotSize};
+    if reg.by_id.keys().any(|id| id == FIRE_STATION_CATALOG_ID || DepotSize::of_catalog(id).is_some()) {
         for id in super::layers::fire_station_look::FINISHES {
             finish_textures.entry(id.to_owned()).or_insert_with(|| load_finish(id));
         }

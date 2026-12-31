@@ -109,6 +109,18 @@ MAX_LIGHTS = 64
 
 LIGHT_FIELDS = ("x", "y", "kind", "colour", "behaviour", "pulse_chz", "irregularity_pct", "when",
                 "aim_deg", "swivel", "arc_deg", "rpm")
+# Optional tail of a row, after LIGHT_FIELDS: size and three percentages (100 = factor 1.0).
+# A row carries the whole tail or none of it. None means every default, so designs saved before
+# these settings existed, and lights nobody adjusted, keep their exact old form.
+LIGHT_TUNING = ("size", "glow_pct", "brightness_pct", "reach_pct")
+TUNING_DEFAULT = ("Normal", 100, 100, 100)
+SIZE_SLOT, GLOW_SLOT, BRIGHTNESS_SLOT, REACH_SLOT = range(len(LIGHT_FIELDS), len(LIGHT_FIELDS) + 4)
+# Preview scale of each size. A Marker only glows: it throws no light on its surroundings.
+LIGHT_SIZES = {"Marker": .45, "Small": .65, "Normal": 1.0, "Large": 1.5, "Flood": 2.2}
+GLOW_PCT = (0, 300)
+BRIGHTNESS_PCT = (0, 300)
+REACH_PCT = (25, 300)
+TUNING_LIMITS = {GLOW_SLOT: GLOW_PCT, BRIGHTNESS_SLOT: BRIGHTNESS_PCT, REACH_SLOT: REACH_PCT}
 
 
 # The design's own power field (window emission key) to the matching operating state.
@@ -126,7 +138,30 @@ def default_light(x, y, kind):
 def upgrade_light(row):
     """Pad a light saved before aim and swivel existed (eight fields) to the current row."""
     row = tuple(row)
-    return row + default_light(0, 0, row[2])[8:] if len(row) == 8 and row[2] in LIGHT_TYPES else row
+    if len(row) == 8 and row[2] in LIGHT_TYPES:
+        return row + default_light(0, 0, row[2])[8:]
+    return row[:len(LIGHT_FIELDS)] if row[len(LIGHT_FIELDS):] == TUNING_DEFAULT else row
+
+
+def light_tuning(row):
+    """(size, glow %, brightness %, reach %) of a light, defaults when it has no tail."""
+    return tuple(row[len(LIGHT_FIELDS):]) or TUNING_DEFAULT
+
+
+def light_scales(row):
+    """(size, glow, brightness, reach) as preview factors. A Marker throws no light: brightness 0."""
+    size, glow, brightness, reach = light_tuning(row)
+    return LIGHT_SIZES[size], glow/100, 0.0 if size == "Marker" else brightness/100, reach/100
+
+
+def tune_light(row, slot, value):
+    """Row with one size, glow, brightness or reach setting changed; percentages are clamped."""
+    if slot in TUNING_LIMITS:
+        low, high = TUNING_LIMITS[slot]
+        value = min(high, max(low, round(value)))
+    full = list(row[:len(LIGHT_FIELDS)]) + list(light_tuning(row))
+    full[slot] = value
+    return upgrade_light(full)
 
 
 WALL_LIGHTS = ("Wall lamp", "Sign")
@@ -176,9 +211,15 @@ def check_lights(lights):
         raise ValueError(f"At most {MAX_LIGHTS} lights")
     seen = set()
     for row in lights:
-        if len(row) != len(LIGHT_FIELDS):
+        base = len(LIGHT_FIELDS)
+        if len(row) not in (base, base + len(LIGHT_TUNING)):
             raise ValueError("Invalid light")
-        x, y, kind, colour, behaviour, chz, irregular, when, aim, swivel, arc, rpm = row
+        x, y, kind, colour, behaviour, chz, irregular, when, aim, swivel, arc, rpm = row[:base]
+        size, *percents = light_tuning(row)
+        if size not in LIGHT_SIZES or any(
+                type(v) is not int or not low <= v <= high
+                for v, (low, high) in zip(percents, TUNING_LIMITS.values())):
+            raise ValueError("Invalid light")
         if (any(type(v) is not int for v in (x, y, chz, irregular, aim, arc, rpm))
                 or not (0 <= x < 24 and 0 <= y < 24)
                 or kind not in LIGHT_TYPES or not isinstance(colour, str) or not COLOUR.fullmatch(colour)

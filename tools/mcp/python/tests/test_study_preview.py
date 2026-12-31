@@ -278,3 +278,88 @@ def test_light_aim_sweep_and_rotate():
     from rust_engine_mcp.study_plan import export_lights
     out = export_lights(s)[0]
     assert out["swivel"] == "Rotate" and out["turn_rpm"] == row[11] and out["aim_deg"] == 0
+
+
+def _saved(tmp_path, study):
+    import json
+    from dataclasses import asdict
+    path = tmp_path/"project.json"
+    path.write_text(json.dumps(dict(schema="artist_study_v1", asset="Building", rules=asdict(study))),
+                    encoding="utf-8")
+    return path, json.loads(path.read_text(encoding="utf-8"))["rules"]
+
+
+def test_old_lights_round_trip_without_size_fields(tmp_path):
+    s = lab.Study(shape="Block", width=6, depth=6,
+                  lights=tuple(pv.default_light(i, 0, k) for i, k in enumerate(pv.LIGHT_KINDS)))
+    path, rules = _saved(tmp_path, s)
+    assert all(len(row) == 12 for row in rules["lights"])
+    again = lab.read_project(path)[0]
+    assert again == s and _saved(tmp_path, again)[1] == rules
+    for row in export_lights(s):
+        assert not {"size", "glow", "brightness", "reach"} & set(row)
+    # Setting a value and setting it back leaves the original row.
+    row = s.lights[0]
+    assert pv.tune_light(pv.tune_light(row, pv.GLOW_SLOT, 40), pv.GLOW_SLOT, 100) == row
+    assert pv.upgrade_light([*row, *pv.TUNING_DEFAULT]) == row
+
+
+@pytest.mark.parametrize("slot, value, field, exported, low, high", [
+    (pv.GLOW_SLOT, 50, "glow", .5, 0, 300),
+    (pv.BRIGHTNESS_SLOT, 220, "brightness", 2.2, 0, 300),
+    (pv.REACH_SLOT, 150, "reach", 1.5, 25, 300),
+])
+def test_light_factors_export_reload_and_clamp(tmp_path, slot, value, field, exported, low, high):
+    base = pv.default_light(1, 1, "Roof lamp")
+    s = lab.Study(shape="Block", width=6, depth=6, lights=(pv.tune_light(base, slot, value),))
+    again = lab.read_project(_saved(tmp_path, s)[0])[0]
+    assert again == s
+    row = export_lights(again)[0]
+    assert row[field] == exported
+    assert {"size", "glow", "brightness", "reach"} & set(row) == {field}
+    assert pv.tune_light(base, slot, -999)[slot] == low
+    assert pv.tune_light(base, slot, 9999)[slot] == high
+    for bad in (low-1, high+1, 50.5):
+        tail = list(pv.TUNING_DEFAULT)
+        tail[slot-12] = bad
+        with pytest.raises(ValueError):
+            pv.check_lights((base + tuple(tail),))
+
+
+@pytest.mark.parametrize("size", [k for k in pv.LIGHT_SIZES if k != "Normal"])
+def test_light_size_exports_and_reloads(tmp_path, size):
+    base = pv.default_light(1, 1, "Floodlight")
+    s = lab.Study(shape="Block", width=6, depth=6, lights=(pv.tune_light(base, pv.SIZE_SLOT, size),))
+    again = lab.read_project(_saved(tmp_path, s)[0])[0]
+    assert again == s and export_lights(again)[0]["size"] == size
+    with pytest.raises(ValueError):
+        pv.check_lights((pv.tune_light(base, pv.SIZE_SLOT, "Huge"),))
+    with pytest.raises(ValueError):
+        pv.check_lights((base + (size,),))
+
+
+@pytest.mark.parametrize("kind", pv.LIGHT_KINDS)
+def test_preview_shows_light_size_glow_and_brightness(kind):
+    base = pv.default_light(1, 1, kind)[:7] + ("Powered",) + pv.default_light(1, 1, kind)[8:]
+    s = lab.Study(shape="Block", width=6, depth=6, sky="Night", lights=(base,))
+    still, anchors = lab.building_scene(s, generate_maps(s.surface, 256))
+
+    def frame(*changes):
+        row = base
+        for slot, value in changes:
+            row = pv.tune_light(row, slot, value)
+        items = [dict(a, light=row) if "index" in a else a for a in anchors]
+        return lab.building_frame(still, items, replace(s, lights=(row,)))
+
+    def lit(image):
+        dark = lab.building_frame(still, [a for a in anchors if "index" not in a], s)
+        return int(np.abs(np.asarray(image, dtype=int)-np.asarray(dark, dtype=int)).sum())
+    if not any("index" in a for a in anchors):
+        pytest.skip("fixture hidden from this side")
+    normal = lit(frame())
+    assert lit(frame((pv.SIZE_SLOT, "Marker"))) < normal < lit(frame((pv.SIZE_SLOT, "Flood")))
+    for slot in (pv.GLOW_SLOT, pv.BRIGHTNESS_SLOT):
+        assert lit(frame((slot, 20))) < normal < lit(frame((slot, 250)))
+    # A Marker throws no light, so its brightness changes nothing.
+    marker = (pv.SIZE_SLOT, "Marker")
+    assert frame(marker).tobytes() == frame(marker, (pv.BRIGHTNESS_SLOT, 300)).tobytes()

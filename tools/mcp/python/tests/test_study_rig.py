@@ -2,6 +2,7 @@
 from dataclasses import asdict
 
 from rust_engine_mcp.design_study import Study
+from rust_engine_mcp import study_preview as pv
 from rust_engine_mcp.study_preview import LIGHT_KINDS, default_light
 from rust_engine_mcp.study_rig import FPS, LOOP_S, beam_direction, study_rig
 
@@ -74,3 +75,19 @@ def test_wall_lights_take_the_window_in_their_bay():
     # The 2D preview draws plain wall there too (different image, same footprint).
     maps = lab.generate_maps(base.surface, 256)
     assert lab.building_image(with_lights, maps).tobytes() != lab.building_image(base, maps).tobytes()
+
+
+def test_light_size_and_factors_reach_the_blender_lamp():
+    base = default_light(2, 1, "Floodlight")
+
+    def fixture(*changes):
+        row = base
+        for slot, value in changes:
+            row = pv.tune_light(row, slot, value)
+        return study_rig(*make([row]))["fixtures"][0]
+    normal = fixture()
+    marker = fixture((pv.SIZE_SLOT, "Marker"))
+    assert marker["lamp"]["energy"] == 0 and marker["bulb"] and marker["levels"] == [1.0]
+    assert fixture((pv.SIZE_SLOT, "Flood"))["lamp"]["energy"] > normal["lamp"]["energy"]
+    assert fixture((pv.BRIGHTNESS_SLOT, 50))["lamp"]["energy"] == normal["lamp"]["energy"]/2
+    assert fixture((pv.REACH_SLOT, 200))["beam"]["length"] == 2*normal["beam"]["length"]

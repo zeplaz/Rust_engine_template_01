@@ -24,6 +24,14 @@ impl GroundCullRect {
         }
     }
 
+    /// What the screen shows, out to whole squares of `step` tiles: the same rectangle until the camera
+    /// has moved on by a square, for meshes that are built only when it changes.
+    #[must_use]
+    pub fn from_camera_stepped(cam: &PixelWorldCameraFrame, margin_tiles: f32, step: f32) -> Self {
+        let r = Self::from_camera(cam, margin_tiles);
+        Self { min: (r.min / step).floor() * step, max: (r.max / step).ceil() * step }
+    }
+
     /// Every spot between ground heights `lo_h` and `hi_h` that the screen can show. The plain camera
     /// footprint is right only for ground level with the focus: hills and valleys reach past it.
     #[must_use]

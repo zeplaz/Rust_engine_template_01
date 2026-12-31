@@ -14,7 +14,8 @@ from rust_engine_mcp.design_study import (
     plan_image, repo_root, stage, vehicle_image,
 )
 from rust_engine_mcp.study_preview import (BEHAVIOURS, HZ_SCALE, LIGHT_IN_GAME, LIGHT_KINDS, LIGHT_TYPES, LIGHT_WHEN,
-                                           OPERATING, OPERATING_NAMES, PULSE_CHZ, PreviewState, AIMED, SWIVELS, ARC_DEG, RPM, heading_vector)
+                                           OPERATING, OPERATING_NAMES, PULSE_CHZ, PreviewState, AIMED, SWIVELS, ARC_DEG, RPM, heading_vector,
+                                           LIGHT_SIZES, SIZE_SLOT, TUNING_LIMITS, light_tuning, tune_light)
 from rust_engine_mcp.surface_rules import PALETTES, generate_maps, is_library, relight, source_stamp
 from rust_engine_mcp.studio_projects import (design_records, filter_designs, list_projects,
                                              new_project, placement_for, project_design_id,
@@ -1797,14 +1798,16 @@ class DesignLab(tk.Frame):
     # ---- Lighting step: authored lights -------------------------------------------------
 
     def light_label(self, row):
-        x,y,kind,colour,behaviour,chz,irregular,when,aim,swivel,arc,rpm = row
+        x,y,kind,colour,behaviour,chz,irregular,when,aim,swivel,arc,rpm = row[:12]
         rhythm = "" if behaviour=="Steady" else f" {chz/HZ_SCALE:g} Hz"
         jitter = f" ±{irregular}%" if irregular else ""
         beam = ""
         if kind in AIMED:
             beam = {"Fixed": f" · aim {aim}°", "Sweep": f" · sweep {arc}° at {aim}°",
                     "Rotate": f" · turns {rpm} rpm"}[swivel]
-        return f"{kind} · bay {x+1},{y+1} · {behaviour}{rhythm}{jitter} · {when}{beam}"
+        size = light_tuning(row)[0]
+        scale = "" if size=="Normal" else f" · {size}"
+        return f"{kind}{scale} · bay {x+1},{y+1} · {behaviour}{rhythm}{jitter} · {when}{beam}"
 
     def show_light_selection(self):
         """Select-brush click: highlight the light in the list and open its editor, nothing else."""
@@ -1872,7 +1875,7 @@ class DesignLab(tk.Frame):
             label(self.light_editor, "Select a light to set its colour and behaviour.", color=MUTED,
                   wraplength=250, justify="left").pack(fill="x", pady=4)
             return
-        x,y,kind,colour,behaviour,chz,irregular,when,aim,swivel,arc,rpm = self.draft.lights[self.light_sel]
+        x,y,kind,colour,behaviour,chz,irregular,when,aim,swivel,arc,rpm = self.draft.lights[self.light_sel][:12]
         host, self.host = self.host, self.light_editor
         label(self.light_editor, f"{kind} · bay {x+1},{y+1}", bold=True).pack(fill="x", pady=(6,0))
         label(self.light_editor, "In the game: " + LIGHT_IN_GAME.get(kind, "not drawn, Studio only"),
@@ -1913,10 +1916,32 @@ class DesignLab(tk.Frame):
             if slot == 5:
                 self.light_widgets["pulse"] = spin
             var.trace_add("write", lambda *_a, v=var, k=slot: self.queue_light_number(k, v))
+        self.size_editor()
         if kind in AIMED:
             self.aim_editor(aim, swivel, arc, rpm)
         self.action("Remove light", self.remove_light)
         self.host = host
+
+    def size_editor(self):
+        """Size, glow, brightness and reach: from a small marker to a big yard mast."""
+        size, *percents = light_tuning(self.draft.lights[self.light_sel])
+        label(self.light_editor, "SIZE AND STRENGTH", color=MUTED, size=9, bold=True).pack(fill="x", pady=(8,0))
+        var = tk.StringVar(self, size)
+        box = self.field("Size", f"light{SIZE_SLOT}", tuple(LIGHT_SIZES), var)
+        box.bind("<<ComboboxSelected>>", lambda _e, v=var: self.set_light(SIZE_SLOT, v.get()))
+        bind_aps_tooltip(box, "studio_light_size")
+        for (slot, limits), title, key, value in zip(
+                TUNING_LIMITS.items(), ("Glow %","Brightness %","Reach %"), ("glow","brightness","reach"), percents):
+            line = tk.Frame(self.light_editor, bg=CARD)
+            line.pack(fill="x", pady=4)
+            label(line, title).pack(side="left")
+            num = tk.StringVar(self, str(value))
+            spin = ttk.Spinbox(line, from_=limits[0], to=limits[1], increment=5, textvariable=num, width=12,
+                               state="disabled" if size=="Marker" and key!="glow" else "normal")
+            spin.pack(side="right")
+            bind_aps_tooltip(spin, f"studio_light_{key}")
+            self.light_widgets[key] = spin
+            num.trace_add("write", lambda *_a, v=num, k=slot: self.queue_light_number(k, v))
 
     def aim_editor(self, aim, swivel, arc, rpm):
         """Aim, swivel, sweep arc and turn speed for lights that throw a beam."""
@@ -1990,7 +2015,9 @@ class DesignLab(tk.Frame):
         except (ValueError, tk.TclError):
             self.status.set("Check your input · enter a number")
             return
-        if slot == 5:
+        if slot in TUNING_LIMITS:
+            pass  # tune_light clamps
+        elif slot == 5:
             value = min(PULSE_CHZ[1], max(PULSE_CHZ[0], round(value*HZ_SCALE)))
         elif slot == 8:
             value = round(value) % 360
@@ -2006,11 +2033,14 @@ class DesignLab(tk.Frame):
         if self.light_sel is None:
             return
         lights = list(self.draft.lights)
-        row = list(lights[self.light_sel])
-        if row[slot] == value:
+        old = lights[self.light_sel]
+        if slot >= SIZE_SLOT:
+            row = tune_light(old, slot, value)
+        else:
+            row = old[:slot] + (value,) + old[slot+1:]
+        if row == old:
             return
-        row[slot] = value
-        lights[self.light_sel] = tuple(row)
+        lights[self.light_sel] = row
         before = self.draft
         study = replace(before, lights=tuple(lights))
         if reason := self.locked_edit(study):
@@ -2063,6 +2093,9 @@ class DesignLab(tk.Frame):
                                 activeforeground=ink_on(row[3]))
         if slot == 4:
             w["pulse"].configure(state="disabled" if row[4] == "Steady" else "normal")
+        if slot == SIZE_SLOT:
+            for key in ("brightness", "reach"):
+                w[key].configure(state="disabled" if light_tuning(row)[0] == "Marker" else "normal")
         if slot == 9 and "arc" in w:
             w["arc"].configure(state="normal" if row[9] == "Sweep" else "disabled")
             w["rpm"].configure(state="disabled" if row[9] == "Fixed" else "normal")

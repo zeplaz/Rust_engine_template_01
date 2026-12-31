@@ -158,13 +158,15 @@ pub fn check_bays(bays: &Value, limits: &Limits) -> CheckReport {
 
     // Lights: total pool, then aimed (spot) budget.
     if let Some(rows) = bays.get("lights").and_then(Value::as_array) {
-        if rows.len() as u32 > limits.light_pool {
+        // A Marker only glows: it takes no real light.
+        let real: Vec<&Value> = rows.iter().filter(|r| r.get("size").and_then(Value::as_str) != Some("Marker")).collect();
+        if real.len() as u32 > limits.light_pool {
             verdicts.push(verdict(
                 ids::LIGHT_POOL,
-                format!("{} lights exceed the {}-light pool", rows.len(), limits.light_pool),
+                format!("{} lights exceed the {}-light pool", real.len(), limits.light_pool),
             ));
         }
-        let aimed = rows.iter().filter(|r| r.get("aim_deg").is_some()).count();
+        let aimed = real.iter().filter(|r| r.get("aim_deg").is_some()).count();
         if aimed as u32 > limits.spot_slots {
             verdicts.push(verdict(
                 ids::SPOT_SLOTS,

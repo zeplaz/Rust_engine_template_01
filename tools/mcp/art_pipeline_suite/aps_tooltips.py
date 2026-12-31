@@ -205,6 +205,18 @@ TOOLTIPS: dict[str, str] = {
     "studio_gb_produces_resources": "Resources this building makes, comma-separated.",
     "studio_gb_consumes_resources": "Resources this building uses, comma-separated.",
     "studio_gb_concrete_type": "For concrete plants: the mix it makes.",
+    "studio_light_size": (
+        "How big the light is. Marker only glows and lights nothing around it. Use Marker for many small "
+        "lights: the game shows at most 24 real lights at once near the camera. Flood suits a big yard mast."
+    ),
+    "studio_light_glow": "Size and strength of the glow around the lamp. 100% is normal, 0% removes it (0–300).",
+    "studio_light_brightness": (
+        "How strongly the light shines on what is around it. 100% is normal (0–300). A Marker throws no light."
+    ),
+    "studio_light_reach": (
+        "How far the light carries. 100% is normal (25–300). The preview shows it on beams only. "
+        "A Marker throws no light."
+    ),
     "studio_light_swivel": (
         "Fixed points the beam at the aim. Sweep swings it across the arc, centred on the aim, and back. "
         "Rotate turns it a full circle, like a lighthouse."

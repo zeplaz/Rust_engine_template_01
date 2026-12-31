@@ -630,9 +630,69 @@ fn warning_lit(t: f32, still: bool) -> bool {
 /// Glow / point-light strength from the night factor: faint by day, full after dusk.
 #[must_use]
 pub fn lamp_night_strength(night_factor: f32) -> f32 {
-    let t = ((night_factor - 0.25) / 0.45).clamp(0.0, 1.0);
-    0.18 + 0.82 * t * t * (3.0 - 2.0 * t)
+    0.18 + 0.82 * lamp_dusk(night_factor)
 }
+
+/// 0 by day, 1 after dusk: for lamps that are off by day.
+#[must_use]
+pub(super) fn lamp_dusk(night_factor: f32) -> f32 {
+    let t = ((night_factor - 0.25) / 0.45).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// How big a lamp is and how much light it throws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+pub enum LampSize {
+    /// Glows only: it takes none of the [`LAMP_LIGHT_POOL`] lights.
+    Marker,
+    /// Signs, wall lamps and other fittings.
+    Small,
+    /// Street and entrance lamps.
+    Normal,
+    /// Roof lamps, windows and turning beams.
+    Large,
+    /// Lights a whole yard.
+    Flood,
+}
+
+/// Measures of one [`LampSize`]: lengths in tiles, `range` in display units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LampMeasures {
+    pub bulb_half: f32,
+    pub halo_r: f32,
+    /// Light pool on the ground.
+    pub pool_r: f32,
+    pub lumens: f32,
+    pub range: f32,
+}
+
+impl LampSize {
+    #[must_use]
+    pub const fn measures(self) -> LampMeasures {
+        let (bulb_half, halo_r, pool_r, lumens, range) = match self {
+            Self::Marker => (0.015, 0.09, 0.2, 0.0, 0.0),
+            Self::Small => (0.04, 0.24, 0.55, 1_800.0, 1.6),
+            Self::Normal => (0.06, 0.36, 1.0, 3_000.0, 2.2),
+            Self::Large => (0.12, 0.72, 1.4, 3_500.0, 2.6),
+            Self::Flood => (0.18, 1.08, 2.2, 6_000.0, 3.6),
+        };
+        LampMeasures { bulb_half, halo_r, pool_r, lumens, range }
+    }
+
+    /// Whether it gets one of the lights that shine on their surroundings.
+    #[must_use]
+    pub fn throws_light(self) -> bool {
+        self.measures().lumens > 0.0
+    }
+
+    /// Size of a Studio light that does not say: an aimed one throws a beam.
+    fn authored_default(aimed: bool) -> Self {
+        if aimed { Self::Large } else { Self::Small }
+    }
+}
+
+/// Light pool of a roof lamp: it stays on the roof.
+const ROOF_POOL_R: f32 = 0.55;
 
 /// One lit lamp's light anchor (world 3D), published by the mesh pass for the point-light pool.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -640,6 +700,7 @@ pub struct LampAnchor {
     pub pos: Vec3,
     pub building: bool,
     pub warning: bool,
+    pub size: LampSize,
     /// Share of full output (a brownout window is dim, so it throws less light too).
     pub level: f32,
     /// Way out of the wall for a window or wall lamp: it lights that side only, never the room.
@@ -669,6 +730,19 @@ struct AuthoredLight {
     irregularity: f32,
     seed: u64,
     aim: Option<LightAim>,
+    trim: LightTrim,
+}
+
+/// What the artist sets on top of a light's [`LampSize`]: factors on its halo, lumens and range.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LightTrim {
+    glow: f32,
+    brightness: f32,
+    reach: f32,
+}
+
+impl LightTrim {
+    const PLAIN: Self = Self { glow: 1.0, brightness: 1.0, reach: 1.0 };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
@@ -717,6 +791,18 @@ pub(super) struct AuthoredLightRow {
     swivel: Option<LightSwivel>,
     sweep_arc_deg: Option<f32>,
     turn_rpm: Option<f32>,
+    #[serde(default)]
+    size: Option<LampSize>,
+    #[serde(default = "plain_factor")]
+    glow: f32,
+    #[serde(default = "plain_factor")]
+    brightness: f32,
+    #[serde(default = "plain_factor")]
+    reach: f32,
+}
+
+fn plain_factor() -> f32 {
+    1.0
 }
 
 impl AuthoredLightRow {
@@ -726,6 +812,10 @@ impl AuthoredLightRow {
             && (0.0..=40.0).contains(&self.height_m)
             && (0.0..=5.0).contains(&self.pulse_hz)
             && (0.0..=1.0).contains(&self.irregularity)
+            // A range holds no NaN.
+            && (0.0..=3.0).contains(&self.glow)
+            && (0.0..=3.0).contains(&self.brightness)
+            && (0.25..=3.0).contains(&self.reach)
             && Srgba::hex(&self.colour).is_ok()
     }
 }
@@ -799,7 +889,7 @@ struct AuthoredLightGlow {
 impl LampAnchor {
     /// The lamps on a yard's lighting mast: their own generator, so no town power needed.
     pub(super) fn yard_mast(pos: Vec3) -> Self {
-        Self { pos, building: false, warning: false, level: 1.0, facing: None, authored: None }
+        Self { pos, building: false, warning: false, size: LampSize::Flood, level: 1.0, facing: None, authored: None }
     }
 
     /// The light a working yard's beacon throws as it turns.
@@ -814,8 +904,22 @@ impl LampAnchor {
             irregularity: 0.0,
             seed: 0,
             aim: Some(BEACON_AIM),
+            trim: LightTrim::PLAIN,
         };
-        Self { authored: Some(light), ..Self::yard_mast(pos) }
+        Self { size: LampSize::Large, authored: Some(light), ..Self::yard_mast(pos) }
+    }
+
+    /// Lumens and range at full output.
+    fn thrown(&self) -> (f32, f32) {
+        let m = self.size.measures();
+        let trim = self.authored.map_or(LightTrim::PLAIN, |light| light.trim);
+        (m.lumens * trim.brightness, m.range * trim.reach)
+    }
+
+    /// Body of a Studio light against the one it has when its row gives no size.
+    fn body_scale(&self) -> f32 {
+        let aimed = self.authored.is_some_and(|light| light.aim.is_some());
+        self.size.measures().bulb_half / LampSize::authored_default(aimed).measures().bulb_half
     }
 }
 
@@ -863,6 +967,9 @@ impl FromWorld for PowerLampMaterials {
 }
 
 /// Voxel-view gate (one domain: the PixelWorld view itself).
+/// Street lamps are built again when the view has moved on by this many tiles.
+const LAMP_VIEW_STEP: f32 = 8.0;
+
 #[derive(SystemParam)]
 pub(crate) struct PowerLightView<'w> {
     mode: Option<Res<'w, WorldPresentationMode>>,
@@ -908,6 +1015,21 @@ fn push_pool(buf: &mut MeshBuf, at: Vec2, ground: f32, radius: f32, col: [f32; 4
     push_glow_disc(buf, p3(at.x, at.y, ground + 0.03), Vec3::X, Vec3::Z, radius, col);
 }
 
+/// Halo level with the bulb and light pool under it (a standing disc would show as a bright line
+/// edge-on).
+fn push_shine(buf: &mut MeshBuf, centre: Vec3, ground: f32, halo_r: f32, pool_r: f32, [r, g, b]: [f32; 3]) {
+    push_glow_disc(buf, centre, Vec3::X, Vec3::Z, halo_r, [r, g, b, 0.8]);
+    push_pool(buf, Vec2::new(centre.x, -centre.z), ground, pool_r, [r, g, b, 0.30]);
+}
+
+/// A [`LampSize::Marker`] at `centre` over `ground`.
+pub(super) fn push_marker(bulbs: &mut MeshBuf, glow: &mut MeshBuf, centre: Vec3, ground: f32) {
+    let m = LampSize::Marker.measures();
+    let [r, g, b, _] = LAMP_WARM;
+    bulbs.open_box(centre - Vec3::splat(m.bulb_half), centre + Vec3::splat(m.bulb_half), LAMP_WARM, LAMP_WARM);
+    push_shine(glow, centre, ground, m.halo_r, m.pool_r, [r, g, b]);
+}
+
 struct LampBufs {
     posts: MeshBuf,
     bulbs: MeshBuf,
@@ -925,6 +1047,7 @@ fn push_lamp(
     stalk: f32,
     half: f32,
     look: LampLook,
+    size: LampSize,
     building: bool,
     pole: [f32; 4],
 ) {
@@ -943,16 +1066,18 @@ fn push_lamp(
     };
     let centre = p3(at.x, at.y, top + half);
     let out = if look.blink { &mut bufs.warning } else { &mut bufs.glow };
-    // Level with the bulb: a standing disc would show as a bright line edge-on.
-    push_glow_disc(out, centre, Vec3::X, Vec3::Z, half * 6.0, [g[0], g[1], g[2], 0.8]);
-    let pool_r = if building { 0.55 } else { 1.0 };
-    push_pool(out, at, base, pool_r, [g[0], g[1], g[2], 0.30]);
-    anchors.push(LampAnchor { pos: centre, building, warning: look.blink, level: 1.0, facing: None, authored: None });
+    let m = size.measures();
+    let pool_r = if building { ROOF_POOL_R } else { m.pool_r };
+    // Street styles set the bulb, and the halo goes with it.
+    push_shine(out, centre, base, half * (m.halo_r / m.bulb_half), pool_r, [g[0], g[1], g[2]]);
+    if size.throws_light() {
+        anchors.push(LampAnchor { pos: centre, building, warning: look.blink, size, level: 1.0, facing: None, authored: None });
+    }
 }
 
 /// The body of a Studio-placed lamp: a small bulb, on a short stalk unless it hangs on a wall.
 fn push_fixture(bufs: &mut LampBufs, lamp: &LampAnchor, bulb: [f32; 4], units_per_metre: f32) {
-    let half = Vec3::new(0.022, 0.2 * units_per_metre, 0.022);
+    let half = Vec3::new(0.022, 0.2 * units_per_metre, 0.022) * lamp.body_scale();
     bufs.bulbs.open_box(lamp.pos - half, lamp.pos + half, bulb, bulb);
     if lamp.facing.is_none() {
         let foot = lamp.pos - Vec3::Y * 0.55 * units_per_metre;
@@ -988,8 +1113,9 @@ fn push_station_signs(bufs: &mut LampBufs, lit: &mut Vec<LampAnchor>, l: &Buildi
             irregularity: 0.0,
             seed: 0,
             aim: None,
+            trim: LightTrim::PLAIN,
         };
-        lit.push(LampAnchor { pos: pos + p3(out.x, out.y, 0.0) * 0.25, building: true, warning: false, level: share, facing: None, authored: Some(light) });
+        lit.push(LampAnchor { pos: pos + p3(out.x, out.y, 0.0) * 0.25, building: true, warning: false, size: LampSize::Small, level: share, facing: None, authored: Some(light) });
     }
 }
 
@@ -1037,8 +1163,9 @@ fn push_tower_lights(bufs: &mut LampBufs, l: &BuildingPowerLight, ground: f32, u
         irregularity: 0.0,
         seed: 0,
         aim: Some(BEACON_AIM),
+        trim: LightTrim::PLAIN,
     };
-    Some((at, LampAnchor { pos: at, building: true, warning: false, level: share, facing: None, authored: Some(light) }))
+    Some((at, LampAnchor { pos: at, building: true, warning: false, size: LampSize::Large, level: share, facing: None, authored: Some(light) }))
 }
 
 /// The lamp itself: two bright faces and two dark ones, so its turning shows by day as well.
@@ -1159,6 +1286,7 @@ fn package_lamps(
                 pos: p3(at.x, at.y, ground + height_m * units_per_metre),
                 building: true,
                 warning: row.active_when == LightWhen::Warning,
+                size: row.size.unwrap_or(LampSize::authored_default(aim.is_some())),
                 level: authored_lamp_on(building.state, row.active_when, LightBehaviour::Steady, 0.0),
                 facing: wall.map(|(out, _)| off_wall(out)),
                 authored: Some(AuthoredLight {
@@ -1171,6 +1299,7 @@ fn package_lamps(
                     irregularity: row.irregularity,
                     seed: mix64(building.entity.to_bits() ^ index as u64),
                     aim,
+                    trim: LightTrim { glow: row.glow, brightness: row.brightness, reach: row.reach },
                 }),
             })
         }).collect()
@@ -1245,6 +1374,7 @@ fn package_window_lights(
                     facing: Some(off_wall(outward)),
                     building: true,
                     warning: false,
+                    size: LampSize::Large,
                     level: state.window_output(),
                     authored: None,
                 });
@@ -1287,7 +1417,14 @@ pub(crate) fn sync_pixel_world_power_lights(
         state.ground_rev = field.ground_revision;
         state.frames_since_drape = 0;
     }
-    let key = mix64(state.ground_rev ^ books.buildings.revision.rotate_left(21) ^ books.street.revision.rotate_left(42));
+    // Street lamps are built for the part of the map in view.
+    let cull = GroundCullRect::from_camera_stepped(&view.cam, 4.0, LAMP_VIEW_STEP);
+    let seen = if books.street.lights.is_empty() || !view.cam.active {
+        0
+    } else {
+        [cull.min, cull.max].into_iter().flat_map(|p| p.to_array()).fold(0, |k, v| mix64(k ^ v as i64 as u64))
+    };
+    let key = mix64(seen ^ state.ground_rev ^ books.buildings.revision.rotate_left(21) ^ books.street.revision.rotate_left(42));
     if state.key == Some(key) && !books.packages.as_ref().is_some_and(|p| p.is_changed()) {
         return;
     }
@@ -1339,7 +1476,7 @@ pub(crate) fn sync_pixel_world_power_lights(
                 let lit_now = authored_lamp_on(authored.state, authored.active_when, LightBehaviour::Steady, 0.0) > 0.0;
                 push_fixture(&mut bufs, &fixture, if lit_now { [rgb.red, rgb.green, rgb.blue, 1.0] } else { LAMP_OFF }, field.units_per_metre);
                 let mut glow = MeshBuf::default();
-                push_glow_disc(&mut glow, Vec3::ZERO, Vec3::X, Vec3::Y, 0.24, [rgb.red, rgb.green, rgb.blue, 0.9]);
+                push_glow_disc(&mut glow, Vec3::ZERO, Vec3::X, Vec3::Y, LampSize::Small.measures().halo_r * fixture.body_scale() * authored.trim.glow, [rgb.red, rgb.green, rgb.blue, 0.9]);
                 state.authored_glow.push(commands.spawn((
                     AuthoredLightGlow { light: authored, at: fixture.pos },
                     Mesh3d(meshes.add(glow.into_mesh())),
@@ -1350,7 +1487,7 @@ pub(crate) fn sync_pixel_world_power_lights(
                     layer(),
                     Pickable::IGNORE,
                 )).id());
-                if lit_now {
+                if lit_now && fixture.size.throws_light() {
                     lit.push(fixture);
                 }
             }
@@ -1397,9 +1534,8 @@ pub(crate) fn sync_pixel_world_power_lights(
         if l.broken_roof.contains(&l.centre.floor().as_ivec2()) {
             continue;
         }
-        push_lamp(&mut bufs, &mut lit, l.centre, roof, 0.18, 0.12, lamp_look(true, l.state), true, [0.30, 0.30, 0.32, 1.0]);
+        push_lamp(&mut bufs, &mut lit, l.centre, roof, 0.18, LampSize::Large.measures().bulb_half, lamp_look(true, l.state), LampSize::Large, true, [0.30, 0.30, 0.32, 1.0]);
     }
-    let cull = GroundCullRect::from_camera(&view.cam, 4.0);
     for l in &books.street.lights {
         if !l.fixture.drawn() {
             continue;
@@ -1434,10 +1570,10 @@ pub(crate) fn sync_pixel_world_power_lights(
             }
             (StreetLightKind::Road, StreetLampFixture::Stub) => (pole_h, l.bulb_half, [0.22, 0.20, 0.18, 1.0]),
             (StreetLightKind::Road, _) => (pole_h, l.bulb_half, [0.30, 0.30, 0.32, 1.0]),
-            (StreetLightKind::Entrance, _) => (pole_h * 0.6, 0.06, [0.30, 0.30, 0.32, 1.0]),
+            (StreetLightKind::Entrance, _) => (pole_h * 0.6, LampSize::Normal.measures().bulb_half, [0.30, 0.30, 0.32, 1.0]),
         };
         let look = if l.fixture.can_light() { lamp_look(false, l.state) } else { lamp_look(false, PowerLightState::Dark) };
-        push_lamp(&mut bufs, &mut lit, at, base, h, half, look, false, pole);
+        push_lamp(&mut bufs, &mut lit, at, base, h, half, look, LampSize::Normal, false, pole);
     }
     anchors.lit = lit;
 
@@ -1587,16 +1723,16 @@ pub(crate) fn sync_power_lamp_point_lights(
             }
             continue;
         };
-        let (colour, lumens, range) = match (a.warning, a.building) {
-            (true, _) => (Color::srgb(1.0, 0.12, 0.06), if blink { 2_500.0 } else { 0.0 }, 2.0),
-            (false, true) => (Color::srgb(1.0, 0.80, 0.50), 3_500.0, 2.6),
-            (false, false) => (Color::srgb(1.0, 0.82, 0.55), 3_000.0, 2.2),
+        let (lumens, range) = a.thrown();
+        let (colour, lumens, range) = match (a.authored, a.warning, a.building) {
+            (Some(light), ..) => {
+                let colour = if light.yard_beacon { beacon_tint(turned, still).into() } else { light.colour };
+                (colour, lumens * light.level(seconds, still), range)
+            }
+            (None, true, _) => (Color::srgb(1.0, 0.12, 0.06), if blink { 2_500.0 } else { 0.0 }, 2.0),
+            (None, false, true) => (Color::srgb(1.0, 0.80, 0.50), lumens, range),
+            (None, false, false) => (Color::srgb(1.0, 0.82, 0.55), lumens, range),
         };
-        let (colour, lumens, range) = a.authored.map_or((colour, lumens, range), |light| {
-            let (lumens, range) = if light.aim.is_some() { (3_500.0, 2.6) } else { (1_800.0, 1.6) };
-            let colour = if light.yard_beacon { beacon_tint(turned, still).into() } else { light.colour };
-            (colour, lumens * light.level(seconds, still), range)
-        });
         // Many windows light one yard together, so each throws little.
         let lumens = if a.facing.is_some() && a.authored.is_none() { lumens * 0.35 } else { lumens };
         let lumens = if a.authored.is_some() { lumens } else { lumens * a.level };
@@ -1770,7 +1906,7 @@ mod tests {
         assert_eq!(authored_lamp_on(Powered, Running, Pulse, 0.5), 0.0);
         let flicker = AuthoredLight {
             colour: Color::WHITE, yard_beacon: false, state: Powered, active_when: Running,
-            behaviour: Flicker, hz: 1.0, irregularity: 1.0, seed: 5, aim: None,
+            behaviour: Flicker, hz: 1.0, irregularity: 1.0, seed: 5, aim: None, trim: LightTrim::PLAIN,
         };
         assert!((0..120).any(|step| flicker.level(step as f32 / 12.0, false) < 1.0));
     }
@@ -1800,7 +1936,7 @@ mod tests {
         for behaviour in [Blink, Pulse, Flicker] {
             let lamp = |state| AuthoredLight {
                 colour: Color::WHITE, yard_beacon: false, state, active_when: LightWhen::Running,
-                behaviour, hz: 1.0, irregularity: 1.0, seed: 5, aim: None,
+                behaviour, hz: 1.0, irregularity: 1.0, seed: 5, aim: None, trim: LightTrim::PLAIN,
             };
             for step in 0..120 {
                 let t = step as f32 / 12.0;
@@ -2265,7 +2401,7 @@ mod tests {
 
     #[test]
     fn point_lights_go_to_nearest_lamps_nearest_first() {
-        let a = |x: f32| LampAnchor { pos: Vec3::new(x, 0.0, 0.0), building: false, warning: false, level: 1.0, facing: None, authored: None };
+        let a = |x: f32| LampAnchor { pos: Vec3::new(x, 0.0, 0.0), building: false, warning: false, size: LampSize::Normal, level: 1.0, facing: None, authored: None };
         let lit: Vec<_> = [9.0, 1.0, 5.0, 3.0, 7.0].map(a).to_vec();
         let got = nearest_lit_lamps(&lit, Vec3::ZERO, 3);
         let xs: Vec<f32> = got.iter().map(|l| l.pos.x).collect();
@@ -2278,5 +2414,90 @@ mod tests {
         assert_eq!(picked.last(), overflow.get(LAMP_LIGHT_POOL - 1));
         let dim = LampAnchor { level: 0.35, ..a(1.0) };
         assert_eq!(nearest_lit_lamps(&[dim, a(1.2)], Vec3::ZERO, 1), vec![a(1.2)], "the brighter lamp keeps the light");
+    }
+
+    #[test]
+    fn lamp_sizes_grow_and_normal_is_the_street_lamp() {
+        use LampSize::*;
+        let all = [Marker, Small, Normal, Large, Flood].map(LampSize::measures);
+        for w in all.windows(2) {
+            let grows = |of: fn(&LampMeasures) -> f32| of(&w[0]) < of(&w[1]);
+            assert!(grows(|m| m.bulb_half) && grows(|m| m.halo_r) && grows(|m| m.pool_r), "{w:?}");
+            assert!(grows(|m| m.lumens) && grows(|m| m.range), "{w:?}");
+        }
+        assert_eq!(Normal.measures(), LampMeasures { bulb_half: 0.06, halo_r: 0.36, pool_r: 1.0, lumens: 3_000.0, range: 2.2 });
+        assert_eq!((Large.measures().lumens, Large.measures().range), (3_500.0, 2.6));
+        assert_eq!((Small.measures().lumens, Small.measures().range), (1_800.0, 1.6));
+    }
+
+    #[test]
+    fn a_marker_glows_without_taking_a_light() {
+        let lamp = |size: LampSize| {
+            let mut bufs = LampBufs { posts: MeshBuf::default(), bulbs: MeshBuf::default(), glow: MeshBuf::default(), warning: MeshBuf::default() };
+            let mut lit = Vec::new();
+            let half = size.measures().bulb_half;
+            push_lamp(&mut bufs, &mut lit, Vec2::ONE, 0.0, 0.1, half, lamp_look(false, PowerLightState::Powered), size, false, LAMP_OFF);
+            assert!(!bufs.glow.is_empty());
+            lit
+        };
+        assert!(lamp(LampSize::Marker).is_empty());
+        assert_eq!(lamp(LampSize::Normal).first().map(|a| a.size), Some(LampSize::Normal));
+    }
+
+    fn light_json() -> serde_json::Value {
+        serde_json::json!({
+            "local_m": [2.0, 2.0], "height_m": 3.0, "colour": "#ffc878", "active_when": "Powered",
+            "behaviour": "Steady", "pulse_hz": 1.0, "irregularity": 0.0
+        })
+    }
+
+    fn lamp_of(extra: serde_json::Value) -> LampAnchor {
+        let mut row = light_json();
+        row.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let package = StudioPackage {
+            bays: serde_json::json!({ "lights": [row] }),
+            cells: Vec::new(),
+            yard: Vec::new(),
+            yard_seed: 0,
+            doors: crate::construction::studio_entrance::DoorLayout::new(UVec2::splat(4), vec![]),
+            size: UVec2::splat(4),
+            masks: std::array::from_fn(|_| image::RgbImage::new(1, 1)),
+            uv: [Vec2::ZERO; 4],
+            outlets: None,
+            equipment_rows: Vec::new(),
+            equipment: Vec::new(),
+            wall_sections: Default::default(),
+        };
+        let building = BuildingPowerLight {
+            broken_roof: vec![],
+            entity: Entity::PLACEHOLDER, centre: Vec2::ZERO, lo: Vec2::ZERO, hi: Vec2::ONE,
+            state: PowerLightState::Powered, shell_key: 0, package_revision: None, on_call: false, hall: None,
+        };
+        package_lamps(&package, &building, Vec2::ZERO, 0, false, 0.0, 1.0)[0]
+    }
+
+    #[test]
+    fn a_studio_light_without_a_size_keeps_its_look() {
+        let lamp = lamp_of(serde_json::json!({}));
+        assert_eq!((lamp.size, lamp.thrown(), lamp.body_scale()), (LampSize::Small, (1_800.0, 1.6), 1.0));
+        assert_eq!(lamp.authored.unwrap().trim, LightTrim::PLAIN);
+        // Turning and aimed lights threw more all along.
+        let aimed = lamp_of(serde_json::json!({"aim_deg": 0.0}));
+        assert_eq!((aimed.size, aimed.thrown(), aimed.body_scale()), (LampSize::Large, (3_500.0, 2.6), 1.0));
+    }
+
+    #[test]
+    fn a_studio_light_takes_its_size_and_factors() {
+        let lamp = lamp_of(serde_json::json!({"size": "Normal", "glow": 0.5, "brightness": 2.0, "reach": 0.5}));
+        assert_eq!((lamp.size, lamp.thrown()), (LampSize::Normal, (6_000.0, 1.1)));
+        assert!((lamp.body_scale() - 1.5).abs() < 1e-5);
+        assert_eq!(lamp.authored.unwrap().trim.glow, 0.5);
+        let row = || serde_json::from_value::<AuthoredLightRow>(light_json()).unwrap();
+        let ok = |row: AuthoredLightRow| row.valid(UVec2::ONE);
+        assert!(ok(row()));
+        assert!(!ok(AuthoredLightRow { glow: 3.1, ..row() }));
+        assert!(!ok(AuthoredLightRow { brightness: -0.1, ..row() }));
+        assert!(!ok(AuthoredLightRow { reach: 0.2, ..row() }));
+        assert!(!ok(AuthoredLightRow { glow: f32::NAN, ..row() }));
     }
 }

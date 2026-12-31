@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 
 from .study_geometry import _box, _round_body, resolved_features
-from .study_preview import (AIMED, OPERATING, heading_vector, light_heading, light_level, upgrade_light,
+from .study_preview import (AIMED, OPERATING, heading_vector, light_heading, light_level, light_scales, upgrade_light,
                             warning_on, night_strength)
 
 BAY_M, STOREY_M = 4.0, 3.0
@@ -128,6 +128,13 @@ def study_rig(columns, rules, operating="Powered · running", animated=False, t0
         levels = [round(light_level(row, state, t, index), 4) for t in times]
         lamp = dict(type="SPOT" if beam else "POINT",
                     energy=dict(Floodlight=2500.0, Lighthouse=40000.0, Beacon=12000.0, Sign=150.0).get(row[2], 120.0))
+        size, _glow, bright, reach = light_scales(row)
+        # Blender lamps have no range, so a longer reach is the energy that lights that far as well.
+        lamp["energy"] *= bright*size**2*reach**2
+        if size != 1:
+            bulb = [[tuple(o + (v-o)*size for v, o in zip(p, origin)) for p in quad] for quad in bulb]
+        if beam:
+            beam["length"] *= reach
         entry = dict(name=f"{row[2]} {row[0]+1},{row[1]+1}", kind=row[2], colour=_rgb(row[3]), origin=origin,
                      body=body, bulb=bulb, lamp=lamp, levels=levels, night=night)
         if beam and (row[2] != "Beacon" or row[9] != "Fixed"):
