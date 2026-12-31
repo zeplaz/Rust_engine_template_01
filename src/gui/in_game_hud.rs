@@ -182,6 +182,8 @@ impl Plugin for InGameHudPlugin {
         app.init_resource::<HudLogisticsFocus>()
             .init_resource::<crate::gui::hud::road_info_card::HudRoadRebuildReport>()
             .init_resource::<HudAggregateSettings>()
+            .init_resource::<crate::gui::hud::yard_search_card::YardSearchTool>()
+            .init_resource::<crate::gui::hud::yard_search_card::YardSearchRing>()
             .init_resource::<crate::gui::map_tile_raster::PlayMapPixelMode>()
             .init_resource::<CommandLeftStackState>()
             .init_resource::<SimulationMapViewportTrace>()
@@ -235,6 +237,7 @@ impl Plugin for InGameHudPlugin {
                     crate::gui::hud::repair_window::repair_window_escape_system,
                     crate::gui::hud::yard_card_section::machine_send_pick_system,
                     crate::gui::hud::works_yard_controls::pick_yard_ground_system,
+                    crate::gui::hud::yard_search_card::pick_yard_line_system,
                     crate::gui::hud::yard_card_section::machine_pick_keys_system,
                     crate::gui::hud::yard_card_section::machine_card_keyboard_system,
                 )
@@ -251,6 +254,9 @@ impl Plugin for InGameHudPlugin {
                         .after(crate::gui::hud::yard_card_section::sync_yard_card_section_system),
                     crate::gui::hud::yard_card_section::paint_machine_focus_system,
                     crate::gui::hud::works_yard_controls::sync_works_yard_section_system,
+                    crate::gui::hud::yard_search_card::press_yard_search_system,
+                    crate::gui::hud::yard_search_card::sync_yard_search_section_system,
+                    crate::gui::hud::yard_search_card::refresh_yard_search_radius_system,
                     crate::gui::hud::works_yard_controls::sync_road_sheet_yard_system,
                 )
                     .chain()

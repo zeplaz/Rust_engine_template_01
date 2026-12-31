@@ -282,7 +282,7 @@ impl Plugin for PixelWorldViewPlugin {
                         .after(roads::publish_pixel_world_road_surface),
                     selection_halo::sync_pixel_world_selection_halo,
                     rain::sync_pixel_world_precip,
-                    (fire::sync_pixel_world_fire, spill_pool::sync_spill_pools, call_ring::sync_fire_call_rings, plant_motion::sync_plant_fans, plant_motion::sync_flare_lights),
+                    (fire::sync_pixel_world_fire, spill_pool::sync_spill_pools, call_ring::sync_area_rings, plant_motion::sync_plant_fans, plant_motion::sync_flare_lights),
                     clouds::sync_pixel_world_clouds,
                     (
                         measure::publish_pixel_world_measure_system,
