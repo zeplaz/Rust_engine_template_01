@@ -189,6 +189,14 @@ Earlier [access work](plan_artist_parity_v2.md#multi-sided-access-and-truck-serv
 - [Wave 149](#wave-149) - Sending fire engines: FIRE-ORDER
 - [Wave 150](#wave-150) - Vehicle wrecks on roads: TRUCK-WRECK
 - [Wave 151](#wave-151) - Work yards sized, dressed and managed: WORKS-YARD
+- [Wave 152](#wave-152) - Work train: DEPOT-RAIL
+- [Wave 155](#wave-155) - Lighting: LIGHT-FIX, LIGHT-OPTIONS
+- [Wave 156](#wave-156) - Lighting: LIGHT-POOL
+- [Wave 157](#wave-157) - Lighting: LIGHT-KINDS
+- [Wave 158](#wave-158) - Lighting: LIGHT-BEAM
+- [Wave 159](#wave-159) - Lighting: LIGHT-STREET-STUDIO, LIGHT-ROADS
+- [Wave 160](#wave-160) - Lighting: LIGHT-TOOL
+- [Wave 161](#wave-161) - Lighting: LIGHT-LOAD
 
 ## Wave 1
 
@@ -4383,5 +4391,181 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- works_yard corridor_works yard_surface yard_look
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
+```
+
+## Wave 152
+
+### [DEPOT-RAIL] A work train builds railways from the end of the track
+- **Track:** A | **Wave:** 152 | **Status:** [OPEN] | **Depends On:** RL-1
+- **Subsystem Scope:** `src/construction/corridor_works/road_tip.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/construction/corridor_works/road_tip.rs` → `pub fn move_road_tips_system(`
+- **Request (operator, 2026-12-31):** Rail may need a special system that helps to build it.
+- **Proposal:** [Work train](plan_truck_yards_v1.md#work-train-proposal).
+- **Hard Constraints (Bevy 0.20):** The rail plan owns trains and track occupancy. Construction owns the tipping place. No train moves over track that is not laid.
+- **Today:** Trucks bring everything for a railway to one place beside it, for a bridge to its near bank.
+- **Decision needed:** How are railways built? Recommended: B, a work train from the nearest rail yard, trucks for bootstrap and unreserved crossing demand. Options: [railways](plan_truck_yards_v1.md#work-train-proposal).
+- **Design trade-off:** Yard choice and pause spare frontage but share blocks with freight. Show the waiting cause. Test opposing traffic, interrupted access and cargo conservation on resume.
+- **Acceptance & Verification Gate:** A line drawn from a rail yard grows from the yard: the train loads, drives to the laid end, unloads and returns. The first line of a map is laid by trucks from a road that touches it. Bridges are built from the near bank with material from the same train.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- corridor_works road_crews
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
+```
+
+## Wave 155
+
+### [LIGHT-FIX] Street lamps keep their colour, dim when power is short, and stand at even gaps
+- **Track:** B | **Wave:** 155 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/render/pixel_world/power_lights.rs` | **Edit Scope:** `src/render/pixel_world`
+- **Contract / Entry Points:** `src/render/pixel_world/power_lights.rs` → `pub(crate) fn sync_pixel_world_power_lights(`
+- **Request (operator, 2026-12-31):** A total review of lighting in buildings and along roads, with more options, many more kinds and better quality. This part: F2, F3 and F7 of the review. F1 (lamps missing after moving the map) is fixed on 2026-12-31.
+- **Adopted contract:** [Lighting plan](plan_lighting_v1.md).
+- **Hard Constraints (Bevy 0.20):** Lamps read power and never write it. One writer per resource, systems with at most 8 parameters, settings in RON. Lights without real light stay unlimited.
+- **Acceptance & Verification Gate:** Styles differ in colour in the game. A short supply dims a street and does not blacken it. Spacing runs on over road pieces.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- pixel_world::power_lights street_lamps
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
+```
+
+### [LIGHT-OPTIONS] Street light options say what they do and are remembered
+- **Track:** B | **Wave:** 155 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/gui/options_street_lights_ui.rs` | **Edit Scope:** `src/gui`
+- **Contract / Entry Points:** `src/gui/options_street_lights_ui.rs` → `pub fn nudge_spacing(`
+- **Request (operator, 2026-12-31):** A total review of lighting in buildings and along roads, with more options, many more kinds and better quality. This part: F4, F5 and F6 of the review.
+- **Adopted contract:** [Lighting plan](plan_lighting_v1.md).
+- **Hard Constraints (Bevy 0.20):** Lamps read power and never write it. One writer per resource, systems with at most 8 parameters, settings in RON. Lights without real light stay unlimited.
+- **Review check:** Check Reduced motion persists after restart. With LIGHT-LOAD, verify steady dimming and identical power totals.
+- **Acceptance & Verification Gate:** The legend is true, 30 m means 30 m, and the choice survives a restart.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- pixel_world::power_lights street_lamps
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
+```
+
+
+## Wave 156
+
+### [LIGHT-POOL] Better choice of the 24 real lights, without popping
+- **Track:** B | **Wave:** 156 | **Status:** [OPEN] | **Depends On:** LIGHT-FIX
+- **Subsystem Scope:** `src/render/pixel_world/power_lights.rs` | **Edit Scope:** `src/render/pixel_world`
+- **Contract / Entry Points:** `src/render/pixel_world/power_lights.rs` → `pub(crate) fn sync_pixel_world_power_lights(`
+- **Request (operator, 2026-12-31):** A total review of lighting in buildings and along roads, with more options, many more kinds and better quality. This part: Section 5, Q2. Move the pool to a file of its own and split the system with 9 parameters.
+- **Adopted contract:** [Lighting plan](plan_lighting_v1.md).
+- **Hard Constraints (Bevy 0.20):** Lamps read power and never write it. One writer per resource, systems with at most 8 parameters, settings in RON. Lights without real light stay unlimited.
+- **Acceptance & Verification Gate:** On a fixed camera path at least 8 of 24 real lights are street lamps in a town, and none changes by more than 10% in one frame.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- pixel_world::power_lights street_lamps
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
+```
+
+
+## Wave 157
+
+### [LIGHT-KINDS] More kinds of lamp, with real shapes, from a RON table
+- **Track:** B | **Wave:** 157 | **Status:** [OPEN] | **Depends On:** LIGHT-POOL
+- **Subsystem Scope:** `src/render/pixel_world/power_lights.rs` | **Edit Scope:** `src/render/pixel_world`, `assets/configs`
+- **Contract / Entry Points:** `src/render/pixel_world/power_lights.rs` → `pub(crate) fn sync_pixel_world_power_lights(`
+- **Request (operator, 2026-12-31):** A total review of lighting in buildings and along roads, with more options, many more kinds and better quality. This part: Sections 3 and 5, Q3: door buttons, step strips, bulkheads, wall washers, soffits, path, town, main road and motorway lamps, bridge lamps.
+- **Adopted contract:** [Lighting plan](plan_lighting_v1.md).
+- **Hard Constraints (Bevy 0.20):** Lamps read power and never write it. One writer per resource, systems with at most 8 parameters, settings in RON. Lights without real light stay unlimited.
+- **Review check:** Use the [fixture presets](plan_lighting_v1.md#first-fixture-presets). Verify a RON-only addition, independent geometry and reach, and technology-specific recovery settings.
+- **Acceptance & Verification Gate:** A new kind needs no Rust. Close and far captures of each kind by day and night.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- pixel_world::power_lights street_lamps
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
+```
+
+
+## Wave 158
+
+### [LIGHT-BEAM] Beam angle, tilt and height for each light
+- **Track:** B | **Wave:** 158 | **Status:** [OPEN] | **Depends On:** LIGHT-KINDS
+- **Subsystem Scope:** `src/render/pixel_world/power_lights.rs` | **Edit Scope:** `src/render/pixel_world`, `tools/mcp`
+- **Contract / Entry Points:** `src/render/pixel_world/power_lights.rs` → `pub(crate) fn sync_pixel_world_power_lights(`
+- **Request (operator, 2026-12-31):** A total review of lighting in buildings and along roads, with more options, many more kinds and better quality. This part: Section 4: direction and beam angle for artists, also for wall lamps.
+- **Adopted contract:** [Lighting plan](plan_lighting_v1.md).
+- **Hard Constraints (Bevy 0.20):** Lamps read power and never write it. One writer per resource, systems with at most 8 parameters, settings in RON. Lights without real light stay unlimited.
+- **Acceptance & Verification Gate:** The Studio and the game show the same beam. Older buildings look as before.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- pixel_world::power_lights street_lamps
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
+```
+
+## Wave 159
+
+### [LIGHT-STREET-STUDIO] The street lamp page of the artist tool shows and shapes real lamps
+- **Track:** B | **Wave:** 159 | **Status:** [OPEN] | **Depends On:** LIGHT-KINDS
+- **Subsystem Scope:** `src/render/pixel_world/street_lamps.rs` | **Edit Scope:** `tools/mcp`
+- **Contract / Entry Points:** `src/render/pixel_world/street_lamps.rs`, `tools/mcp/art_pipeline_suite/lamp_panel.py`, `tools/mcp/python/rust_engine_mcp/street_lamp_preview.py` → `pub fn label(`
+- **Request (operator, 2026-12-31):** The street light tool in the artist studio is lame, not very good or dynamic. Fix it.
+- **Found:** The picture is a flat strip of 640 x 180 px with sticks and dots. Artists can set only height, bulb, spacing, night level and colour, and the game ignores the colour (LIGHT-FIX). Every change of state draws the page again, nothing moves, and a publish shows only after the game starts again.
+- **Build:** 1. A street in the game's own view that can be turned and zoomed: road, kerb, junction, bridge, a building and a passing truck. 2. A slider from day to night, power on, short and off, rain and flood, all live. 3. Lamps can be clicked, dragged and knocked down in the picture. 4. Kind of lamp, arm, head, side of the road, tilt, beam angle, size, brightness, reach, glow and colour, for each kind of road, for junctions and for bridges. 5. Two looks side by side. 6. Publish into a running game.
+- **Adopted contract:** [Lighting plan](plan_lighting_v1.md#4-how-to-adjust).
+- **Hard Constraints (Bevy 0.20):** The style file stays the only source for tool and game, and every setting in the tool changes the game. Reuse the field page, undo and drafts of `lamp_panel.py`. The preview uses the numbers of the game's lamp table.
+- **Review check:** Preview full supply, brownout, instability and recovery without saving transient effects into the shared style.
+- **Acceptance & Verification Gate:** A style made in the tool looks the same in a game capture at the same hour. A slider moves the picture at 20 frames a second or better. An artist makes a junction lamp and a bridge lamp without help.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- street_lamps
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
+```
+
+### [LIGHT-ROADS] Lamps in towns, at junctions, bridges and drives
+- **Track:** B | **Wave:** 159 | **Status:** [OPEN] | **Depends On:** LIGHT-FIX
+- **Subsystem Scope:** `src/render/pixel_world/street_lamps.rs` | **Edit Scope:** `src/infrastructure`
+- **Contract / Entry Points:** `src/render/pixel_world/street_lamps.rs` → `pub fn label(`
+- **Request (operator, 2026-12-31):** It depends on the road. A country road maybe gets lamps at junctions or where a house or building connects to it, and lamps can be added.
+- **Build:** 1. A rule chooses the starting lamps: town streets in full; junctions, bridges, crossings and the drives of buildings on every better road; the rest dark. 2. The simulation owns the lamps of each road, with a list of lamps the player added, removed or moved, and saves them. The renderer reads it. 3. The rule leaves the player's own lamps alone. 4. The road card says why a road is dark.
+- **Adopted contract:** [Which roads get lamps](plan_lighting_v1.md#6-which-roads-get-lamps).
+- **Hard Constraints (Bevy 0.20):** Same rule for player and computer sides. Lamps read power and never write it; the power domain adds their load in LIGHT-LOAD. One writer per resource, systems with at most 8 parameters, settings in RON.
+- **Design trade-off:** Agency: a good start that can be changed lamp by lamp. Room: lit streets show where the town ends. Readability: a lone lamp in the country marks a junction or a drive.
+- **Acceptance & Verification Gate:** At night a new player sees a dark street in a lit town, finds the cause on the road card, runs a power line and sees the lamps come on. A house built on a country road gets one lamp at its drive.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- pixel_world::power_lights street_lamps
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
+```
+
+## Wave 160
+
+### [LIGHT-TOOL] Add, remove, move, space out and restyle lamps in the game
+- **Track:** B | **Wave:** 160 | **Status:** [OPEN] | **Depends On:** LIGHT-ROADS, LIGHT-KINDS
+- **Subsystem Scope:** `src/render/pixel_world/street_lamps.rs` | **Edit Scope:** `src/gui/hud`
+- **Contract / Entry Points:** `src/render/pixel_world/street_lamps.rs`, `src/gui/hud/road_info_card.rs` → `pub fn label(`
+- **Request (operator, 2026-12-31):** Players need ways to customize, remove and space out lamps. That is the point of the lamp artist page and the tool in the game: variety and choice in looks.
+- **Build:** 1. Add one lamp or a row, remove, move, change side, with undo. 2. A slider for the gap, 10 to 80 m, that moves the lamps live. 3. Style list with pictures; colour, brightness, height, arm and aim for one lamp, a stretch or all roads of a kind. 4. Copy a look onto other lamps; save a look under a name. 5. Show where light will fall, also by day, and mark lamps without a feed. 6. A button gives a stretch back to the rule.
+- **Adopted contract:** [Lamp tool in the game](plan_lighting_v1.md#lamp-tool-in-the-game).
+- **Hard Constraints (Bevy 0.20):** The tool sends requests; the owner of LIGHT-ROADS writes. Preview never changes the game. One style file for this tool and the artist tool. Reuse the strokes and road card that exist.
+- **Design trade-off:** Agency: every lamp can be changed, none has to be. Room: the player decides which land stays dark. Readability: the light is shown before it is built.
+- **Review check:** Run the bend check in section 6. Preserve pinned lamps and cleared gaps across spacing edits and reload. Test cancel, class-wide counts and one-step undo of reset. Show kW and protection when LIGHT-LOAD lands.
+- **Acceptance & Verification Gate:** A new player lights a dark country road, doubles the gap, moves one lamp and gives the row another look, without help. All of it is the same after saving and loading.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- street_lamps lamp_tool
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
+```
+
+## Wave 161
+
+### [LIGHT-LOAD] Street lamps draw a little power and show brownouts, islands and instability
+- **Track:** B | **Wave:** 161 | **Status:** [OPEN] | **Depends On:** LIGHT-ROADS
+- **Subsystem Scope:** `src/render/pixel_world/street_lamps.rs` | **Edit Scope:** `src/entities/production/power`
+- **Contract / Entry Points:** `src/render/pixel_world/street_lamps.rs` → `pub fn label(`
+- **Request (operator, 2026-12-31):** Yes, lamps draw a little power. This way they should be affected by brownouts, islanding and instability, with flicker.
+- **Found:** `PowerFlowBook` has served share per island, shed loads and line loading, and `PowerEventKind` has trips, recloses, splits and merges. Nothing models voltage or frequency. Street lamps are only on or off today; a flicker for studio lights exists in `power_lights.rs`.
+- **Build:** 1. The power domain adds one load per road from the lamps LIGHT-ROADS owns: 100 W a street lamp, 250 W a motorway or junction lamp, only while they burn. 2. In a shortage street lamps dim first, then go off, before homes and works are cut. 3. The player can protect a road. 4. The road card shows the kilowatts and names the cause of trouble. 5. The power domain publishes one supply state per island: level, steadiness and last event. 6. Street lamps, windows, yard lights and signs follow it: dim and warm in a brownout, a dip on a split or merge, a stutter on reclose, uneven flicker when unstable. Lamps on one feed waver together.
+- **Adopted contract:** [Do lamps draw power](plan_lighting_v1.md#do-lamps-draw-power), [Lamps show the state of the grid](plan_lighting_v1.md#lamps-show-the-state-of-the-grid).
+- **Hard Constraints (Bevy 0.20):** The power domain is the only writer of loads and reads the lamps from the simulation, never from the renderer. Same rule for player and computer sides. Watts and flicker in RON. Flicker is a look only, repeats for the same seed, stays under three flashes a second, and holds still under Reduced motion.
+- **Design trade-off:** Agency: the player picks which roads stay lit. Room: no change. Readability: dimming streets warn of a shortage before homes go dark, and the area that wavers together shows which feed has the trouble.
+- **Review check:** Run the fixed-seed supply check in section 6. Compare feeds, LED and discharge recovery, Reduced motion and off-camera totals. Verify shared timing across windows, yards, lamps and signs.
+- **Acceptance & Verification Gate:** A shortage dims streets before homes; a protected road stays lit; the card shows kW. Cutting a line splits a town, and at night a new player points at the half with the weak supply without opening a panel.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- production::power street_lamps
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
 ```

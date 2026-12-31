@@ -137,6 +137,17 @@ Chosen on 2026-12-30: M3. A road or railway is built from its first point to its
 
 Play check: watch a road without machines, then buy a roller. The rolled part visibly catches up with the loose gravel.
 
+### Work train proposal
+
+DEPOT-RAIL remains a decision after RL-1. Option B uses an existing rail yard. Truck-only supply needs a parallel road on long extensions. A dedicated construction depot consumes another site. A work train leaves that frontage free but competes with freight for track.
+
+1. Preview the starting end and nearest reachable yard by laid route length. Let the player change yard or pause. Bootstrap the first line by truck from a touching road.
+2. Load rails, sleepers and ballast against outstanding demand. Trucks at crossings may claim only the remainder after reservations. Count each delivery once.
+3. Rail dispatch owns movement and block reservations in both directions. Unload at the last open point and return for more. Construction advances the unloading point only after crews finish and the next track opens. Keep it on the near bank until both bridge deck and track open.
+4. On pause stop new dispatches. On lost access preserve cargo and reservations for reconciliation. Show the blocked segment, waiting freight or missing material on the job card.
+
+**Play check.** Start by truck, extend from a yard across a bridge and meet opposing freight on single track. Pause and interrupt access with cargo in transit. Verify waiting, no advance over unfinished track, no duplicate crossing deliveries and conserved material on resume.
+
 ### Do roads need yards of their own
 
 **Open: the operator chooses (asked 2026-12-31).** Nothing below is built. Recommended: R3.
