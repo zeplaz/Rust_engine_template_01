@@ -31,61 +31,392 @@
     "primary_door": null,
     "density": 10,
     "detail_seed": 240801,
-    "features": [],
+    "features": [
+      [
+        6,
+        6,
+        "Vent"
+      ],
+      [
+        7,
+        6,
+        "Vent"
+      ]
+    ],
     "zones": [],
     "edits": [
       [
-        7,
-        7,
-        1
-      ],
-      [
-        7,
-        6,
-        1
-      ],
-      [
-        7,
-        5,
-        1
-      ],
-      [
-        6,
-        7,
-        1
-      ],
-      [
-        6,
-        6,
-        1
-      ],
-      [
-        6,
-        5,
-        1
-      ],
-      [
-        5,
-        7,
-        1
-      ],
-      [
         4,
+        7,
+        1
+      ],
+      [
+        5,
+        7,
+        1
+      ],
+      [
+        6,
+        5,
+        1
+      ],
+      [
+        6,
+        6,
+        1
+      ],
+      [
+        6,
+        7,
+        1
+      ],
+      [
+        7,
+        5,
+        1
+      ],
+      [
+        7,
+        6,
+        1
+      ],
+      [
+        7,
         7,
         1
       ]
     ],
     "catalog_id": "concrete_mixer_geopolymer",
     "forked_from": "",
-    "lights": [],
-    "courtyard": "Paved",
-    "yard": [],
+    "lights": [
+      [
+        7,
+        7,
+        "Wall lamp",
+        "#9fe8ff",
+        "Steady",
+        100,
+        0,
+        "Powered",
+        0,
+        "Fixed",
+        90,
+        6,
+        "Small",
+        120,
+        100,
+        100
+      ],
+      [
+        7,
+        5,
+        "Roof lamp",
+        "#c8f0ff",
+        "Steady",
+        100,
+        0,
+        "Powered",
+        0,
+        "Fixed",
+        90,
+        6
+      ]
+    ],
+    "courtyard": "Ground",
+    "yard": [
+      [
+        0,
+        0,
+        "Grass"
+      ],
+      [
+        0,
+        1,
+        "Grass"
+      ],
+      [
+        0,
+        2,
+        "Grass"
+      ],
+      [
+        0,
+        3,
+        "Grass"
+      ],
+      [
+        0,
+        4,
+        "Grass"
+      ],
+      [
+        0,
+        5,
+        "Grass"
+      ],
+      [
+        0,
+        6,
+        "Grass"
+      ],
+      [
+        0,
+        7,
+        "Grass"
+      ],
+      [
+        1,
+        0,
+        "Paved"
+      ],
+      [
+        1,
+        1,
+        "Paved"
+      ],
+      [
+        1,
+        2,
+        "Paved"
+      ],
+      [
+        1,
+        3,
+        "Paved"
+      ],
+      [
+        1,
+        4,
+        "Paved"
+      ],
+      [
+        1,
+        5,
+        "Paved"
+      ],
+      [
+        1,
+        6,
+        "Paved"
+      ],
+      [
+        1,
+        7,
+        "Paved"
+      ],
+      [
+        2,
+        0,
+        "Paved"
+      ],
+      [
+        2,
+        1,
+        "Paved"
+      ],
+      [
+        2,
+        2,
+        "Paved"
+      ],
+      [
+        2,
+        3,
+        "Paved"
+      ],
+      [
+        2,
+        4,
+        "Paved"
+      ],
+      [
+        2,
+        5,
+        "Paved"
+      ],
+      [
+        2,
+        6,
+        "Paved"
+      ],
+      [
+        2,
+        7,
+        "Paved"
+      ],
+      [
+        3,
+        0,
+        "Paved"
+      ],
+      [
+        3,
+        1,
+        "Paved"
+      ],
+      [
+        3,
+        2,
+        "Paved"
+      ],
+      [
+        3,
+        3,
+        "Paved"
+      ],
+      [
+        3,
+        4,
+        "Paved"
+      ],
+      [
+        3,
+        5,
+        "Paved"
+      ],
+      [
+        3,
+        6,
+        "Paved"
+      ],
+      [
+        3,
+        7,
+        "Paved"
+      ],
+      [
+        4,
+        0,
+        "Paved"
+      ],
+      [
+        4,
+        1,
+        "Paved"
+      ],
+      [
+        4,
+        2,
+        "Paved"
+      ],
+      [
+        4,
+        3,
+        "Paved"
+      ],
+      [
+        4,
+        4,
+        "Paved"
+      ],
+      [
+        4,
+        5,
+        "Paved"
+      ],
+      [
+        4,
+        6,
+        "Paved"
+      ],
+      [
+        5,
+        0,
+        "Paved"
+      ],
+      [
+        5,
+        1,
+        "Paved"
+      ],
+      [
+        5,
+        2,
+        "Paved"
+      ],
+      [
+        5,
+        3,
+        "Paved"
+      ],
+      [
+        5,
+        4,
+        "Paved"
+      ],
+      [
+        5,
+        5,
+        "Paved"
+      ],
+      [
+        5,
+        6,
+        "Paved"
+      ],
+      [
+        6,
+        0,
+        "Paved"
+      ],
+      [
+        6,
+        1,
+        "Paved"
+      ],
+      [
+        6,
+        2,
+        "Paved"
+      ],
+      [
+        6,
+        3,
+        "Paved"
+      ],
+      [
+        6,
+        4,
+        "Paved"
+      ],
+      [
+        7,
+        0,
+        "Grass"
+      ],
+      [
+        7,
+        1,
+        "Paved"
+      ],
+      [
+        7,
+        2,
+        "Grass"
+      ],
+      [
+        7,
+        3,
+        "Paved"
+      ],
+      [
+        7,
+        4,
+        "Grass"
+      ]
+    ],
     "equipment": [
       [
         1,
         1,
         "binder_silo",
         0
+      ],
+      [
+        1,
+        3,
+        "bullet_tank",
+        1
       ],
       [
         1,
@@ -97,7 +428,7 @@
         3,
         2,
         "prop_tank",
-        0
+        2
       ],
       [
         3,
@@ -106,20 +437,197 @@
         1
       ],
       [
+        4,
+        2,
+        "prop_tank",
+        2
+      ],
+      [
         5,
         2,
         "aggregate_bins",
         1
+      ],
+      [
+        7,
+        1,
+        "scrubber_tower",
+        0
+      ],
+      [
+        7,
+        3,
+        "prop_transformer",
+        0
       ]
     ],
     "finishes": [],
     "wall_finishes": [],
     "locks": [],
-    "equipment_ids": [],
+    "equipment_ids": [
+      [
+        "eq001",
+        1,
+        1,
+        "binder_silo",
+        0
+      ],
+      [
+        "eq002",
+        1,
+        6,
+        "truck_scale",
+        1
+      ],
+      [
+        "eq003",
+        3,
+        2,
+        "prop_tank",
+        2
+      ],
+      [
+        "eq004",
+        3,
+        5,
+        "pan_mixer",
+        1
+      ],
+      [
+        "eq005",
+        5,
+        2,
+        "aggregate_bins",
+        1
+      ],
+      [
+        "eq006",
+        1,
+        3,
+        "bullet_tank",
+        1
+      ],
+      [
+        "eq007",
+        4,
+        2,
+        "prop_tank",
+        2
+      ],
+      [
+        "eq008",
+        7,
+        1,
+        "scrubber_tower",
+        0
+      ],
+      [
+        "eq009",
+        7,
+        3,
+        "prop_transformer",
+        0
+      ]
+    ],
     "instance_finishes": [],
     "doors": null,
     "access": null,
-    "connectors": [],
+    "connectors": [
+      [
+        "Conveyor",
+        0,
+        [
+          [
+            5.0,
+            3.5
+          ],
+          [
+            4.5,
+            4.5
+          ],
+          [
+            4.5,
+            5.5
+          ],
+          [
+            4.0,
+            5.5
+          ]
+        ],
+        [
+          [
+            "eq005",
+            "aggregate_bins",
+            "dispatch"
+          ],
+          [
+            "eq004",
+            "pan_mixer",
+            "feed"
+          ]
+        ]
+      ],
+      [
+        "PipeRun",
+        0,
+        [
+          [
+            4.0,
+            3.5
+          ],
+          [
+            4.5,
+            3.5
+          ],
+          [
+            3.5,
+            2.85
+          ]
+        ],
+        [
+          [
+            "eq006",
+            "bullet_tank",
+            "fill"
+          ],
+          [
+            "eq003",
+            "prop_tank",
+            "out"
+          ]
+        ]
+      ],
+      [
+        "PipeRun",
+        1,
+        [
+          [
+            4.5,
+            2.85
+          ],
+          [
+            4.5,
+            4.5
+          ],
+          [
+            3.5,
+            5.0
+          ]
+        ],
+        [
+          [
+            "eq007",
+            "prop_tank",
+            "out"
+          ],
+          [
+            "eq004",
+            "pan_mixer",
+            "water"
+          ]
+        ]
+      ]
+    ],
     "expansion": []
   },
   "size": 512,
@@ -144,33 +652,8 @@
   ],
   "columns": [
     {
-      "x": 7,
+      "x": 4,
       "y": 7,
-      "floors": 1
-    },
-    {
-      "x": 7,
-      "y": 6,
-      "floors": 1
-    },
-    {
-      "x": 7,
-      "y": 5,
-      "floors": 1
-    },
-    {
-      "x": 6,
-      "y": 7,
-      "floors": 1
-    },
-    {
-      "x": 6,
-      "y": 6,
-      "floors": 1
-    },
-    {
-      "x": 6,
-      "y": 5,
       "floors": 1
     },
     {
@@ -179,7 +662,32 @@
       "floors": 1
     },
     {
-      "x": 4,
+      "x": 6,
+      "y": 5,
+      "floors": 1
+    },
+    {
+      "x": 6,
+      "y": 6,
+      "floors": 1
+    },
+    {
+      "x": 6,
+      "y": 7,
+      "floors": 1
+    },
+    {
+      "x": 7,
+      "y": 5,
+      "floors": 1
+    },
+    {
+      "x": 7,
+      "y": 6,
+      "floors": 1
+    },
+    {
+      "x": 7,
       "y": 7,
       "floors": 1
     }

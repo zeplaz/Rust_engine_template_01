@@ -21,8 +21,8 @@
         1
       ],
       "zone": null,
-      "feature": null,
-      "prop_hint": null,
+      "feature": "AC",
+      "prop_hint": "prop_ac",
       "entrance_face": null,
       "door_hint": null
     },
@@ -65,10 +65,29 @@
       "door_hint": "door_factory"
     },
     {
+      "x": 1,
+      "y": 7,
+      "floors": 1,
+      "column": 3,
+      "local_tile": [
+        0,
+        1
+      ],
+      "bay_in_tile": [
+        1,
+        3
+      ],
+      "zone": null,
+      "feature": null,
+      "prop_hint": null,
+      "entrance_face": null,
+      "door_hint": null
+    },
+    {
       "x": 7,
       "y": 5,
       "floors": 1,
-      "column": 3,
+      "column": 4,
       "local_tile": [
         1,
         1
@@ -87,7 +106,7 @@
       "x": 7,
       "y": 6,
       "floors": 1,
-      "column": 4,
+      "column": 5,
       "local_tile": [
         1,
         1
@@ -97,8 +116,8 @@
         2
       ],
       "zone": null,
-      "feature": null,
-      "prop_hint": null,
+      "feature": "AC",
+      "prop_hint": "prop_ac",
       "entrance_face": null,
       "door_hint": null
     },
@@ -106,7 +125,7 @@
       "x": 7,
       "y": 7,
       "floors": 1,
-      "column": 5,
+      "column": 6,
       "local_tile": [
         1,
         1
@@ -127,12 +146,7 @@
     "module": "door_factory",
     "count": 1,
     "span": 2,
-    "blocked": [
-      [
-        0,
-        7
-      ]
-    ],
+    "blocked": [],
     "available": true,
     "primary": null,
     "street": [
@@ -142,7 +156,24 @@
       ]
     ],
     "job": "door_factory_production_run001",
-    "spans": []
+    "spans": [
+      {
+        "anchor": [
+          0,
+          7
+        ],
+        "cells": [
+          [
+            1,
+            7
+          ],
+          [
+            0,
+            7
+          ]
+        ]
+      }
+    ]
   },
   "power_review": {
     "catalog_id": "materials_import_terminal",
@@ -152,9 +183,283 @@
     "warnings": [],
     "generation_mw": 0.0
   },
-  "lights": [],
-  "outlets": [],
+  "lights": [
+    {
+      "x": 1,
+      "y": 7,
+      "kind": "Wall lamp",
+      "local_m": [
+        6,
+        30
+      ],
+      "height_m": 2.2,
+      "colour": "#ffc878",
+      "behaviour": "Steady",
+      "pulse_hz": 1.0,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "entrance lamp (StreetLightKind::Entrance)"
+    },
+    {
+      "x": 7,
+      "y": 7,
+      "kind": "Wall lamp",
+      "local_m": [
+        30,
+        30
+      ],
+      "height_m": 2.2,
+      "colour": "#ffc878",
+      "behaviour": "Steady",
+      "pulse_hz": 1.0,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "entrance lamp (StreetLightKind::Entrance)"
+    },
+    {
+      "x": 7,
+      "y": 5,
+      "kind": "Roof lamp",
+      "local_m": [
+        30,
+        22
+      ],
+      "height_m": 3.55,
+      "colour": "#ffe0a0",
+      "behaviour": "Steady",
+      "pulse_hz": 1.0,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "building lamp (LAMP_WARM)",
+      "size": "Large",
+      "reach": 1.4
+    },
+    {
+      "x": 0,
+      "y": 6,
+      "kind": "Roof lamp",
+      "local_m": [
+        2,
+        26
+      ],
+      "height_m": 3.55,
+      "colour": "#ffe0a0",
+      "behaviour": "Steady",
+      "pulse_hz": 1.0,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "building lamp (LAMP_WARM)",
+      "size": "Large",
+      "reach": 1.4
+    },
+    {
+      "x": 2,
+      "y": 3,
+      "kind": "Roof lamp",
+      "local_m": [
+        9.0,
+        12.0
+      ],
+      "height_m": 4.3,
+      "colour": "#ffe2ae",
+      "behaviour": "Steady",
+      "pulse_hz": 0.83,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp"
+    },
+    {
+      "x": 0,
+      "y": 3,
+      "kind": "Roof lamp",
+      "local_m": [
+        3.0,
+        12.0
+      ],
+      "height_m": 4.3,
+      "colour": "#ffe2ae",
+      "behaviour": "Steady",
+      "pulse_hz": 0.83,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp"
+    },
+    {
+      "x": 6,
+      "y": 5,
+      "kind": "Beacon",
+      "local_m": [
+        26.8,
+        20.7
+      ],
+      "height_m": 14.0,
+      "colour": "#ff3a24",
+      "behaviour": "Pulse",
+      "pulse_hz": 0.5,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp",
+      "size": "Marker"
+    },
+    {
+      "x": 1,
+      "y": 6,
+      "kind": "Beacon",
+      "local_m": [
+        5.2,
+        27.3
+      ],
+      "height_m": 14.0,
+      "colour": "#ff3a24",
+      "behaviour": "Pulse",
+      "pulse_hz": 0.5,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp",
+      "size": "Marker"
+    },
+    {
+      "x": 5,
+      "y": 5,
+      "kind": "Roof lamp",
+      "local_m": [
+        22.0,
+        21.2
+      ],
+      "height_m": 12.3,
+      "colour": "#ffe2ae",
+      "behaviour": "Steady",
+      "pulse_hz": 0.83,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp"
+    },
+    {
+      "x": 3,
+      "y": 6,
+      "kind": "Roof lamp",
+      "local_m": [
+        13.0,
+        26.8
+      ],
+      "height_m": 12.3,
+      "colour": "#ffe2ae",
+      "behaviour": "Steady",
+      "pulse_hz": 0.83,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp"
+    },
+    {
+      "x": 5,
+      "y": 5,
+      "kind": "Roof lamp",
+      "local_m": [
+        20.0,
+        22.2
+      ],
+      "height_m": 11.2,
+      "colour": "#ffc878",
+      "behaviour": "Steady",
+      "pulse_hz": 0.83,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp",
+      "size": "Marker"
+    },
+    {
+      "x": 5,
+      "y": 4,
+      "kind": "Roof lamp",
+      "local_m": [
+        20.0,
+        19.7
+      ],
+      "height_m": 2.8,
+      "colour": "#ffe2ae",
+      "behaviour": "Steady",
+      "pulse_hz": 0.83,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp"
+    },
+    {
+      "x": 7,
+      "y": 3,
+      "kind": "Roof lamp",
+      "local_m": [
+        29.0,
+        12.0
+      ],
+      "height_m": 4.3,
+      "colour": "#ffe2ae",
+      "behaviour": "Steady",
+      "pulse_hz": 0.83,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp"
+    },
+    {
+      "x": 5,
+      "y": 3,
+      "kind": "Roof lamp",
+      "local_m": [
+        23.0,
+        12.0
+      ],
+      "height_m": 4.3,
+      "colour": "#ffe2ae",
+      "behaviour": "Steady",
+      "pulse_hz": 0.83,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp"
+    }
+  ],
+  "outlets": [
+    {
+      "outlet_id": "vent_heat_00_05",
+      "kind": "vent_heat",
+      "local_m": [
+        2,
+        3,
+        22
+      ],
+      "particles_per_s": 3.0,
+      "color_srgba": [
+        0.82,
+        0.68,
+        0.42,
+        1.0
+      ]
+    },
+    {
+      "outlet_id": "vent_heat_07_06",
+      "kind": "vent_heat",
+      "local_m": [
+        30,
+        3,
+        26
+      ],
+      "particles_per_s": 3.0,
+      "color_srgba": [
+        0.82,
+        0.68,
+        0.42,
+        1.0
+      ]
+    }
+  ],
   "equipment": [
+    {
+      "instance_id": "eq005",
+      "piece_id": "canopy",
+      "x": 0,
+      "y": 2,
+      "turn": 1,
+      "variant": null,
+      "material": null
+    },
     {
       "instance_id": "eq003",
       "piece_id": "canopy",
@@ -174,11 +479,38 @@
       "material": null
     },
     {
+      "instance_id": "eq004",
+      "piece_id": "prop_transformer",
+      "x": 7,
+      "y": 4,
+      "turn": 0,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "paint_00_05",
+      "piece_id": "prop_ac",
+      "x": 0,
+      "y": 5,
+      "turn": 0,
+      "variant": null,
+      "material": null
+    },
+    {
       "instance_id": "eq001",
       "piece_id": "gantry_crane",
       "x": 1,
       "y": 5,
       "turn": 1,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "paint_07_06",
+      "piece_id": "prop_ac",
+      "x": 7,
+      "y": 6,
+      "turn": 0,
       "variant": null,
       "material": null
     }
@@ -219,5 +551,295 @@
     "lamp_row": 4,
     "column": "cells[].column",
     "color_space": "linear"
+  },
+  "yard": {
+    "seed": 410299,
+    "cells": [
+      [
+        0,
+        0,
+        "trees"
+      ],
+      [
+        1,
+        0,
+        "grass"
+      ],
+      [
+        2,
+        0,
+        "grass"
+      ],
+      [
+        3,
+        0,
+        "trees"
+      ],
+      [
+        4,
+        0,
+        "grass"
+      ],
+      [
+        5,
+        0,
+        "grass"
+      ],
+      [
+        6,
+        0,
+        "trees"
+      ],
+      [
+        7,
+        0,
+        "grass"
+      ],
+      [
+        0,
+        1,
+        "paved"
+      ],
+      [
+        1,
+        1,
+        "paved"
+      ],
+      [
+        2,
+        1,
+        "paved"
+      ],
+      [
+        3,
+        1,
+        "paved"
+      ],
+      [
+        4,
+        1,
+        "paved"
+      ],
+      [
+        5,
+        1,
+        "paved"
+      ],
+      [
+        6,
+        1,
+        "paved"
+      ],
+      [
+        7,
+        1,
+        "paved"
+      ],
+      [
+        0,
+        2,
+        "paved"
+      ],
+      [
+        1,
+        2,
+        "paved"
+      ],
+      [
+        2,
+        2,
+        "paved"
+      ],
+      [
+        3,
+        2,
+        "paved"
+      ],
+      [
+        4,
+        2,
+        "paved"
+      ],
+      [
+        5,
+        2,
+        "paved"
+      ],
+      [
+        6,
+        2,
+        "paved"
+      ],
+      [
+        7,
+        2,
+        "paved"
+      ],
+      [
+        0,
+        3,
+        "paved"
+      ],
+      [
+        1,
+        3,
+        "paved"
+      ],
+      [
+        2,
+        3,
+        "paved"
+      ],
+      [
+        3,
+        3,
+        "paved"
+      ],
+      [
+        4,
+        3,
+        "paved"
+      ],
+      [
+        5,
+        3,
+        "paved"
+      ],
+      [
+        6,
+        3,
+        "paved"
+      ],
+      [
+        7,
+        3,
+        "paved"
+      ],
+      [
+        0,
+        4,
+        "paved"
+      ],
+      [
+        1,
+        4,
+        "paved"
+      ],
+      [
+        2,
+        4,
+        "paved"
+      ],
+      [
+        3,
+        4,
+        "paved"
+      ],
+      [
+        4,
+        4,
+        "paved"
+      ],
+      [
+        5,
+        4,
+        "paved"
+      ],
+      [
+        6,
+        4,
+        "paved"
+      ],
+      [
+        7,
+        4,
+        "paved"
+      ],
+      [
+        1,
+        5,
+        "paved"
+      ],
+      [
+        2,
+        5,
+        "paved"
+      ],
+      [
+        3,
+        5,
+        "paved"
+      ],
+      [
+        4,
+        5,
+        "paved"
+      ],
+      [
+        5,
+        5,
+        "paved"
+      ],
+      [
+        6,
+        5,
+        "paved"
+      ],
+      [
+        1,
+        6,
+        "paved"
+      ],
+      [
+        2,
+        6,
+        "paved"
+      ],
+      [
+        3,
+        6,
+        "paved"
+      ],
+      [
+        4,
+        6,
+        "paved"
+      ],
+      [
+        5,
+        6,
+        "paved"
+      ],
+      [
+        6,
+        6,
+        "paved"
+      ],
+      [
+        2,
+        7,
+        "paved"
+      ],
+      [
+        3,
+        7,
+        "paved"
+      ],
+      [
+        4,
+        7,
+        "paved"
+      ],
+      [
+        5,
+        7,
+        "paved"
+      ],
+      [
+        6,
+        7,
+        "paved"
+      ]
+    ]
   }
 }

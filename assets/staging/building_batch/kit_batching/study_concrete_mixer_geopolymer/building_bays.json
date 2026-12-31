@@ -78,8 +78,8 @@
         2
       ],
       "zone": null,
-      "feature": null,
-      "prop_hint": null,
+      "feature": "Vent",
+      "prop_hint": "prop_vent",
       "entrance_face": null,
       "door_hint": null
     },
@@ -135,8 +135,8 @@
         2
       ],
       "zone": null,
-      "feature": null,
-      "prop_hint": null,
+      "feature": "Vent",
+      "prop_hint": "prop_vent",
       "entrance_face": null,
       "door_hint": null
     },
@@ -210,8 +210,173 @@
     "warnings": [],
     "generation_mw": 0.0
   },
-  "lights": [],
-  "outlets": [],
+  "lights": [
+    {
+      "x": 7,
+      "y": 7,
+      "kind": "Wall lamp",
+      "local_m": [
+        30,
+        30
+      ],
+      "height_m": 2.2,
+      "colour": "#9fe8ff",
+      "behaviour": "Steady",
+      "pulse_hz": 1.0,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "entrance lamp (StreetLightKind::Entrance)",
+      "size": "Small",
+      "glow": 1.2
+    },
+    {
+      "x": 7,
+      "y": 5,
+      "kind": "Roof lamp",
+      "local_m": [
+        30,
+        22
+      ],
+      "height_m": 3.55,
+      "colour": "#c8f0ff",
+      "behaviour": "Steady",
+      "pulse_hz": 1.0,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "building lamp (LAMP_WARM)"
+    },
+    {
+      "x": 1,
+      "y": 1,
+      "kind": "Beacon",
+      "local_m": [
+        6.0,
+        6.0
+      ],
+      "height_m": 11.0,
+      "colour": "#ff3a24",
+      "behaviour": "Pulse",
+      "pulse_hz": 0.5,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp",
+      "size": "Marker"
+    },
+    {
+      "x": 1,
+      "y": 1,
+      "kind": "Roof lamp",
+      "local_m": [
+        6.0,
+        7.3
+      ],
+      "height_m": 3.2,
+      "colour": "#ffe2ae",
+      "behaviour": "Steady",
+      "pulse_hz": 0.83,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp"
+    },
+    {
+      "x": 2,
+      "y": 6,
+      "kind": "Roof lamp",
+      "local_m": [
+        8.0,
+        27.7
+      ],
+      "height_m": 2.8,
+      "colour": "#ffe2ae",
+      "behaviour": "Steady",
+      "pulse_hz": 0.83,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp"
+    },
+    {
+      "x": 3,
+      "y": 5,
+      "kind": "Roof lamp",
+      "local_m": [
+        12.3,
+        20.35
+      ],
+      "height_m": 3.3,
+      "colour": "#ffe2ae",
+      "behaviour": "Steady",
+      "pulse_hz": 0.83,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp"
+    },
+    {
+      "x": 5,
+      "y": 2,
+      "kind": "Roof lamp",
+      "local_m": [
+        20.3,
+        8.3
+      ],
+      "height_m": 3.8,
+      "colour": "#ffe2ae",
+      "behaviour": "Steady",
+      "pulse_hz": 0.83,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp"
+    }
+  ],
+  "outlets": [
+    {
+      "outlet_id": "pipe_steam_06_06",
+      "kind": "pipe_steam",
+      "local_m": [
+        26,
+        3,
+        26
+      ],
+      "particles_per_s": 6.0,
+      "color_srgba": [
+        0.86,
+        0.9,
+        0.94,
+        1.0
+      ]
+    },
+    {
+      "outlet_id": "pipe_steam_07_06",
+      "kind": "pipe_steam",
+      "local_m": [
+        30,
+        3,
+        26
+      ],
+      "particles_per_s": 6.0,
+      "color_srgba": [
+        0.86,
+        0.9,
+        0.94,
+        1.0
+      ]
+    },
+    {
+      "outlet_id": "scrubber_tower_07_01_scrubber",
+      "kind": "pipe_steam",
+      "local_m": [
+        30.0,
+        16.0,
+        6.0
+      ],
+      "particles_per_s": 4.0,
+      "color_srgba": [
+        0.86,
+        0.9,
+        0.94,
+        1.0
+      ]
+    }
+  ],
   "equipment": [
     {
       "instance_id": "eq001",
@@ -223,11 +388,29 @@
       "material": null
     },
     {
+      "instance_id": "eq008",
+      "piece_id": "scrubber_tower",
+      "x": 7,
+      "y": 1,
+      "turn": 0,
+      "variant": null,
+      "material": null
+    },
+    {
       "instance_id": "eq003",
       "piece_id": "prop_tank",
       "x": 3,
       "y": 2,
-      "turn": 0,
+      "turn": 2,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "eq007",
+      "piece_id": "prop_tank",
+      "x": 4,
+      "y": 2,
+      "turn": 2,
       "variant": null,
       "material": null
     },
@@ -237,6 +420,24 @@
       "x": 5,
       "y": 2,
       "turn": 1,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "eq006",
+      "piece_id": "bullet_tank",
+      "x": 1,
+      "y": 3,
+      "turn": 1,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "eq009",
+      "piece_id": "prop_transformer",
+      "x": 7,
+      "y": 3,
+      "turn": 0,
       "variant": null,
       "material": null
     },
@@ -257,9 +458,122 @@
       "turn": 1,
       "variant": null,
       "material": null
+    },
+    {
+      "instance_id": "paint_06_06",
+      "piece_id": "prop_vent",
+      "x": 6,
+      "y": 6,
+      "turn": 0,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "paint_07_06",
+      "piece_id": "prop_vent",
+      "x": 7,
+      "y": 6,
+      "turn": 0,
+      "variant": null,
+      "material": null
     }
   ],
-  "connectors": [],
+  "connectors": [
+    {
+      "kind": "Conveyor",
+      "tier": 0,
+      "points": [
+        [
+          5.0,
+          3.5
+        ],
+        [
+          4.5,
+          4.5
+        ],
+        [
+          4.5,
+          5.5
+        ],
+        [
+          4.0,
+          5.5
+        ]
+      ],
+      "pins": [
+        {
+          "instance_id": "eq005",
+          "piece_id": "aggregate_bins",
+          "port_id": "dispatch"
+        },
+        {
+          "instance_id": "eq004",
+          "piece_id": "pan_mixer",
+          "port_id": "feed"
+        }
+      ]
+    },
+    {
+      "kind": "PipeRun",
+      "tier": 0,
+      "points": [
+        [
+          4.0,
+          3.5
+        ],
+        [
+          4.5,
+          3.5
+        ],
+        [
+          3.5,
+          2.85
+        ]
+      ],
+      "pins": [
+        {
+          "instance_id": "eq006",
+          "piece_id": "bullet_tank",
+          "port_id": "fill"
+        },
+        {
+          "instance_id": "eq003",
+          "piece_id": "prop_tank",
+          "port_id": "out"
+        }
+      ]
+    },
+    {
+      "kind": "PipeRun",
+      "tier": 1,
+      "points": [
+        [
+          4.5,
+          2.85
+        ],
+        [
+          4.5,
+          4.5
+        ],
+        [
+          3.5,
+          5.0
+        ]
+      ],
+      "pins": [
+        {
+          "instance_id": "eq007",
+          "piece_id": "prop_tank",
+          "port_id": "out"
+        },
+        {
+          "instance_id": "eq004",
+          "piece_id": "pan_mixer",
+          "port_id": "water"
+        }
+      ]
+    }
+  ],
   "equipment_review": [],
   "kit_summary": {
     "recipe": {
@@ -305,7 +619,7 @@
       [
         0,
         0,
-        "paved"
+        "grass"
       ],
       [
         1,
@@ -340,12 +654,12 @@
       [
         7,
         0,
-        "paved"
+        "grass"
       ],
       [
         0,
         1,
-        "paved"
+        "grass"
       ],
       [
         1,
@@ -385,7 +699,7 @@
       [
         0,
         2,
-        "paved"
+        "grass"
       ],
       [
         1,
@@ -420,12 +734,12 @@
       [
         7,
         2,
-        "paved"
+        "grass"
       ],
       [
         0,
         3,
-        "paved"
+        "grass"
       ],
       [
         1,
@@ -465,7 +779,7 @@
       [
         0,
         4,
-        "paved"
+        "grass"
       ],
       [
         1,
@@ -500,12 +814,12 @@
       [
         7,
         4,
-        "paved"
+        "grass"
       ],
       [
         0,
         5,
-        "paved"
+        "grass"
       ],
       [
         1,
@@ -535,7 +849,7 @@
       [
         0,
         6,
-        "paved"
+        "grass"
       ],
       [
         1,
@@ -565,7 +879,7 @@
       [
         0,
         7,
-        "paved"
+        "grass"
       ],
       [
         1,

@@ -2,12 +2,12 @@
   "rows": [
     {
       "building": "concrete_basic_production_plant",
-      "bytes": 1425860,
+      "bytes": 1461611,
       "display_name": "Concrete basic  Production Plant",
       "equipment_workers": 0,
       "game_check": "passed",
       "installed_capacity_per_tick": null,
-      "layout": "generated",
+      "layout": "detail pass",
       "lot_bays": [
         8,
         8
@@ -20,8 +20,11 @@
       "pieces": [
         "binder_silo",
         "aggregate_bins",
+        "prop_tank",
         "batch_tower",
+        "prop_transformer",
         "pan_mixer",
+        "prop_ac",
         "truck_scale"
       ],
       "published_power": 50.0,
@@ -37,12 +40,12 @@
     },
     {
       "building": "concrete_production_plant_copy",
-      "bytes": 1415358,
+      "bytes": 1450037,
       "display_name": "Concrete Production Plant (Copy)",
       "equipment_workers": 0,
       "game_check": "passed",
       "installed_capacity_per_tick": null,
-      "layout": "generated",
+      "layout": "detail pass",
       "lot_bays": [
         8,
         8
@@ -56,6 +59,9 @@
         "aggregate_bins",
         "binder_silo",
         "batch_tower",
+        "prop_transformer",
+        "prop_tank",
+        "prop_ac",
         "pan_mixer",
         "truck_scale"
       ],
@@ -72,12 +78,12 @@
     },
     {
       "building": "concrete_mixer_plant",
-      "bytes": 1407515,
+      "bytes": 1437262,
       "display_name": "Concrete batching plant",
       "equipment_workers": 0,
       "game_check": "passed",
       "installed_capacity_per_tick": null,
-      "layout": "generated",
+      "layout": "detail pass",
       "lot_bays": [
         8,
         8
@@ -90,7 +96,11 @@
       "pieces": [
         "binder_silo",
         "aggregate_bins",
-        "pan_mixer"
+        "prop_transformer",
+        "prop_tank",
+        "pan_mixer",
+        "prop_ac",
+        "truck_scale"
       ],
       "published_power": 28.0,
       "role_power": 28,
@@ -105,12 +115,12 @@
     },
     {
       "building": "concrete_mixer_geopolymer",
-      "bytes": 1774564,
+      "bytes": 1813406,
       "display_name": "Geopolymer batching plant",
       "equipment_workers": 0,
       "game_check": "passed",
       "installed_capacity_per_tick": null,
-      "layout": "generated",
+      "layout": "detail pass",
       "lot_bays": [
         8,
         8
@@ -122,10 +132,16 @@
       "ok": true,
       "pieces": [
         "binder_silo",
+        "scrubber_tower",
+        "prop_tank",
         "prop_tank",
         "aggregate_bins",
+        "bullet_tank",
+        "prop_transformer",
         "pan_mixer",
-        "truck_scale"
+        "truck_scale",
+        "prop_vent",
+        "prop_vent"
       ],
       "published_power": 32.0,
       "role_power": 32,

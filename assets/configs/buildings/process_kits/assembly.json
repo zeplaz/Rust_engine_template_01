@@ -228,6 +228,330 @@
               3.3
             ],
             "material": "paint_oxide_red_01"
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 0.9,
+                "h": 0.35
+              }
+            },
+            "offset_m": [
+              3.0,
+              2.5,
+              5.6
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 0.9,
+                "h": 0.35
+              }
+            },
+            "offset_m": [
+              5.0,
+              2.5,
+              5.6
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 0.9,
+                "h": 0.35
+              }
+            },
+            "offset_m": [
+              3.0,
+              6.0,
+              5.6
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 0.9,
+                "h": 0.35
+              }
+            },
+            "offset_m": [
+              5.0,
+              6.0,
+              5.6
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 0.9,
+                "h": 0.35
+              }
+            },
+            "offset_m": [
+              3.0,
+              9.5,
+              5.6
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 0.9,
+                "h": 0.35
+              }
+            },
+            "offset_m": [
+              5.0,
+              9.5,
+              5.6
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 2.2,
+                "d": 1.0,
+                "h": 0.18
+              }
+            },
+            "offset_m": [
+              4.0,
+              4.25,
+              1.35
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 2.2,
+                "d": 1.0,
+                "h": 0.3
+              }
+            },
+            "offset_m": [
+              4.0,
+              7.75,
+              1.35
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 2.2,
+                "d": 0.8,
+                "h": 0.4
+              }
+            },
+            "offset_m": [
+              4.0,
+              11.4,
+              1.35
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.7,
+                "d": 1.1,
+                "h": 1.7
+              }
+            },
+            "offset_m": [
+              7.4,
+              4.25,
+              0.0
+            ],
+            "material": "paint_grey_vessel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.05,
+                "d": 0.8,
+                "h": 0.5
+              }
+            },
+            "offset_m": [
+              7.03,
+              4.25,
+              0.9
+            ],
+            "material": "glass_panel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.6,
+                "d": 0.8,
+                "h": 1.3
+              }
+            },
+            "offset_m": [
+              7.4,
+              7.75,
+              0.0
+            ],
+            "material": "paint_oxide_red_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.07,
+                "d": 0.07,
+                "h": 5.3
+              }
+            },
+            "offset_m": [
+              0.55,
+              3.95,
+              0.0
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.07,
+                "d": 0.07,
+                "h": 5.3
+              }
+            },
+            "offset_m": [
+              0.95,
+              3.95,
+              0.0
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.4,
+                "d": 0.06,
+                "h": 0.06
+              }
+            },
+            "offset_m": [
+              0.75,
+              3.95,
+              0.5
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.4,
+                "d": 0.06,
+                "h": 0.06
+              }
+            },
+            "offset_m": [
+              0.75,
+              3.95,
+              1.4
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.4,
+                "d": 0.06,
+                "h": 0.06
+              }
+            },
+            "offset_m": [
+              0.75,
+              3.95,
+              2.3
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.4,
+                "d": 0.06,
+                "h": 0.06
+              }
+            },
+            "offset_m": [
+              0.75,
+              3.95,
+              3.2
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.4,
+                "d": 0.06,
+                "h": 0.06
+              }
+            },
+            "offset_m": [
+              0.75,
+              3.95,
+              4.1
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 3.6,
+                "d": 0.05,
+                "h": 0.5
+              }
+            },
+            "offset_m": [
+              4.0,
+              3.73,
+              4.65
+            ],
+            "material": "paint_oxide_red_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 3.6,
+                "d": 0.05,
+                "h": 0.5
+              }
+            },
+            "offset_m": [
+              4.0,
+              7.23,
+              4.65
+            ],
+            "material": "paint_oxide_red_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 3.6,
+                "d": 0.05,
+                "h": 0.5
+              }
+            },
+            "offset_m": [
+              4.0,
+              10.73,
+              4.65
+            ],
+            "material": "paint_oxide_red_01"
           }
         ]
       },
@@ -255,7 +579,32 @@
         }
       ],
       "outlets": [],
-      "lights": [],
+      "lights": [
+        {
+          "kind": "Flood",
+          "local_m": [
+            4.0,
+            4.25,
+            5.2
+          ]
+        },
+        {
+          "kind": "Flood",
+          "local_m": [
+            4.0,
+            7.75,
+            5.2
+          ]
+        },
+        {
+          "kind": "Window",
+          "local_m": [
+            7.0,
+            4.25,
+            1.3
+          ]
+        }
+      ],
       "damage": "OpenFrame",
       "mount": "Ground",
       "material": "paint_machinery_green_01",
@@ -483,6 +832,291 @@
               3.15
             ],
             "material": "paint_oxide_red_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 1.5,
+                "d": 1.9,
+                "h": 0.55
+              }
+            },
+            "offset_m": [
+              4.0,
+              2.0,
+              1.25
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 1.5,
+                "d": 1.9,
+                "h": 0.8
+              }
+            },
+            "offset_m": [
+              4.0,
+              6.0,
+              1.25
+            ],
+            "material": "paint_grey_vessel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.8,
+                "d": 1.0,
+                "h": 0.3
+              }
+            },
+            "offset_m": [
+              4.0,
+              6.0,
+              2.05
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.08,
+                "d": 0.08,
+                "h": 0.9
+              }
+            },
+            "offset_m": [
+              0.4,
+              0.4,
+              0.25
+            ],
+            "material": "paint_oxide_red_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.08,
+                "d": 0.08,
+                "h": 0.9
+              }
+            },
+            "offset_m": [
+              0.4,
+              2.2,
+              0.25
+            ],
+            "material": "paint_oxide_red_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.08,
+                "d": 0.08,
+                "h": 0.9
+              }
+            },
+            "offset_m": [
+              0.4,
+              4.0,
+              0.25
+            ],
+            "material": "paint_oxide_red_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.08,
+                "d": 0.08,
+                "h": 0.9
+              }
+            },
+            "offset_m": [
+              0.4,
+              5.8,
+              0.25
+            ],
+            "material": "paint_oxide_red_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.08,
+                "d": 0.08,
+                "h": 0.9
+              }
+            },
+            "offset_m": [
+              0.4,
+              7.6,
+              0.25
+            ],
+            "material": "paint_oxide_red_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.08,
+                "d": 7.28,
+                "h": 0.08
+              }
+            },
+            "offset_m": [
+              0.4,
+              4.0,
+              1.1
+            ],
+            "material": "paint_oxide_red_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.08,
+                "d": 0.08,
+                "h": 0.9
+              }
+            },
+            "offset_m": [
+              7.6,
+              0.4,
+              0.25
+            ],
+            "material": "paint_oxide_red_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.08,
+                "d": 0.08,
+                "h": 0.9
+              }
+            },
+            "offset_m": [
+              7.6,
+              2.2,
+              0.25
+            ],
+            "material": "paint_oxide_red_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.08,
+                "d": 0.08,
+                "h": 0.9
+              }
+            },
+            "offset_m": [
+              7.6,
+              4.0,
+              0.25
+            ],
+            "material": "paint_oxide_red_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.08,
+                "d": 0.08,
+                "h": 0.9
+              }
+            },
+            "offset_m": [
+              7.6,
+              5.8,
+              0.25
+            ],
+            "material": "paint_oxide_red_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.08,
+                "d": 0.08,
+                "h": 0.9
+              }
+            },
+            "offset_m": [
+              7.6,
+              7.6,
+              0.25
+            ],
+            "material": "paint_oxide_red_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.08,
+                "d": 7.28,
+                "h": 0.08
+              }
+            },
+            "offset_m": [
+              7.6,
+              4.0,
+              1.1
+            ],
+            "material": "paint_oxide_red_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.7,
+                "d": 1.0,
+                "h": 1.4
+              }
+            },
+            "offset_m": [
+              0.95,
+              4.0,
+              0.25
+            ],
+            "material": "paint_grey_vessel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.05,
+                "d": 0.7,
+                "h": 0.4
+              }
+            },
+            "offset_m": [
+              1.32,
+              4.0,
+              1.0
+            ],
+            "material": "glass_panel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.14,
+                "d": 0.14,
+                "h": 3.8
+              }
+            },
+            "offset_m": [
+              7.6,
+              4.0,
+              0.0
+            ],
+            "material": "steel_panel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.45,
+                "d": 0.3,
+                "h": 0.16
+              }
+            },
+            "offset_m": [
+              7.6,
+              4.0,
+              3.68
+            ],
+            "material": "galvanized_steel_01"
           }
         ]
       },
@@ -510,7 +1144,24 @@
         }
       ],
       "outlets": [],
-      "lights": [],
+      "lights": [
+        {
+          "kind": "Flood",
+          "local_m": [
+            7.6,
+            4.0,
+            3.7
+          ]
+        },
+        {
+          "kind": "Window",
+          "local_m": [
+            1.35,
+            4.0,
+            1.3
+          ]
+        }
+      ],
       "damage": "OpenFrame",
       "mount": "Ground",
       "material": "paint_machinery_green_01",
@@ -652,6 +1303,82 @@
               3.55
             ],
             "material": "paint_oxide_red_01"
+          },
+          {
+            "shape": {
+              "Drum": {
+                "d": 1.0,
+                "l": 4.8,
+                "axis": "Y",
+                "lift_m": 0.0
+              }
+            },
+            "offset_m": [
+              2.0,
+              4.0,
+              1.25
+            ],
+            "material": "paint_white_vessel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 1.2,
+                "d": 0.3,
+                "h": 0.35
+              }
+            },
+            "offset_m": [
+              2.0,
+              2.2,
+              1.25
+            ],
+            "material": "paint_oxide_red_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 1.2,
+                "d": 0.3,
+                "h": 0.35
+              }
+            },
+            "offset_m": [
+              2.0,
+              5.8,
+              1.25
+            ],
+            "material": "paint_oxide_red_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.5,
+                "d": 1.0,
+                "h": 1.1
+              }
+            },
+            "offset_m": [
+              3.5,
+              4.0,
+              0.45
+            ],
+            "material": "paint_grey_vessel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.05,
+                "d": 0.8,
+                "h": 0.4
+              }
+            },
+            "offset_m": [
+              3.23,
+              4.0,
+              1.1
+            ],
+            "material": "glass_panel_01"
           }
         ]
       },
@@ -679,7 +1406,24 @@
         }
       ],
       "outlets": [],
-      "lights": [],
+      "lights": [
+        {
+          "kind": "Flood",
+          "local_m": [
+            2.0,
+            2.0,
+            3.5
+          ]
+        },
+        {
+          "kind": "Flood",
+          "local_m": [
+            2.0,
+            6.0,
+            3.5
+          ]
+        }
+      ],
       "damage": "OpenFrame",
       "mount": "Ground",
       "material": "steel_panel_01",
@@ -819,6 +1563,241 @@
               5.0
             ],
             "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 1.0,
+                "h": 0.4
+              }
+            },
+            "offset_m": [
+              2.0,
+              8.0,
+              5.0
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 1.0,
+                "h": 0.4
+              }
+            },
+            "offset_m": [
+              6.0,
+              8.0,
+              5.0
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.8,
+                "d": 1.2,
+                "h": 0.3
+              }
+            },
+            "offset_m": [
+              2.0,
+              3.0,
+              5.0
+            ],
+            "material": "paint_grey_vessel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.8,
+                "d": 1.2,
+                "h": 0.3
+              }
+            },
+            "offset_m": [
+              6.0,
+              3.0,
+              5.0
+            ],
+            "material": "paint_grey_vessel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 4.4,
+                "d": 0.1,
+                "h": 0.35
+              }
+            },
+            "offset_m": [
+              4.0,
+              0.36,
+              2.75
+            ],
+            "material": "paint_oxide_red_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.12,
+                "d": 0.12,
+                "h": 1.1
+              }
+            },
+            "offset_m": [
+              1.5,
+              0.25,
+              0.0
+            ],
+            "material": "paint_oxide_red_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.12,
+                "d": 0.12,
+                "h": 1.1
+              }
+            },
+            "offset_m": [
+              6.5,
+              0.25,
+              0.0
+            ],
+            "material": "paint_oxide_red_01"
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 0.55,
+                "h": 1.0
+              }
+            },
+            "offset_m": [
+              7.65,
+              9.6,
+              0.0
+            ],
+            "material": "paint_machinery_green_01"
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 0.55,
+                "h": 1.0
+              }
+            },
+            "offset_m": [
+              7.65,
+              10.3,
+              0.0
+            ],
+            "material": "paint_oxide_red_01"
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 0.55,
+                "h": 1.0
+              }
+            },
+            "offset_m": [
+              7.65,
+              8.9,
+              0.0
+            ],
+            "material": "paint_white_vessel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.07,
+                "d": 0.07,
+                "h": 4.4
+              }
+            },
+            "offset_m": [
+              0.15,
+              10.6,
+              0.0
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.07,
+                "d": 0.07,
+                "h": 4.4
+              }
+            },
+            "offset_m": [
+              0.55,
+              10.6,
+              0.0
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.4,
+                "d": 0.06,
+                "h": 0.06
+              }
+            },
+            "offset_m": [
+              0.35,
+              10.6,
+              0.5
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.4,
+                "d": 0.06,
+                "h": 0.06
+              }
+            },
+            "offset_m": [
+              0.35,
+              10.6,
+              1.4
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.4,
+                "d": 0.06,
+                "h": 0.06
+              }
+            },
+            "offset_m": [
+              0.35,
+              10.6,
+              2.3
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.4,
+                "d": 0.06,
+                "h": 0.06
+              }
+            },
+            "offset_m": [
+              0.35,
+              10.6,
+              3.2
+            ],
+            "material": "galvanized_steel_01"
           }
         ]
       },
@@ -846,7 +1825,24 @@
         }
       ],
       "outlets": [],
-      "lights": [],
+      "lights": [
+        {
+          "kind": "Flood",
+          "local_m": [
+            4.0,
+            0.2,
+            3.4
+          ]
+        },
+        {
+          "kind": "Window",
+          "local_m": [
+            7.7,
+            5.0,
+            3.4
+          ]
+        }
+      ],
       "damage": "Building",
       "mount": "Ground",
       "material": "paint_white_vessel_01",
@@ -1102,6 +2098,171 @@
               5.2
             ],
             "material": "steel_grating_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 2.6,
+                "d": 0.36,
+                "h": 2.5
+              }
+            },
+            "offset_m": [
+              4.0,
+              0.2,
+              0.0
+            ],
+            "material": "paint_white_vessel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 1.4,
+                "d": 0.04,
+                "h": 2.1
+              }
+            },
+            "offset_m": [
+              4.0,
+              0.02,
+              0.1
+            ],
+            "material": "glass_panel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.35,
+                "d": 8.0,
+                "h": 0.35
+              }
+            },
+            "offset_m": [
+              0.3,
+              6.0,
+              3.6
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.5,
+                "d": 9.4,
+                "h": 0.35
+              }
+            },
+            "offset_m": [
+              4.0,
+              6.0,
+              4.4
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.07,
+                "d": 0.07,
+                "h": 4.4
+              }
+            },
+            "offset_m": [
+              7.5,
+              10.6,
+              0.0
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.07,
+                "d": 0.07,
+                "h": 4.4
+              }
+            },
+            "offset_m": [
+              7.9,
+              10.6,
+              0.0
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.4,
+                "d": 0.06,
+                "h": 0.06
+              }
+            },
+            "offset_m": [
+              7.7,
+              10.6,
+              0.5
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.4,
+                "d": 0.06,
+                "h": 0.06
+              }
+            },
+            "offset_m": [
+              7.7,
+              10.6,
+              1.4
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.4,
+                "d": 0.06,
+                "h": 0.06
+              }
+            },
+            "offset_m": [
+              7.7,
+              10.6,
+              2.3
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.4,
+                "d": 0.06,
+                "h": 0.06
+              }
+            },
+            "offset_m": [
+              7.7,
+              10.6,
+              3.2
+            ],
+            "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.5,
+                "d": 1.0,
+                "h": 1.9
+              }
+            },
+            "offset_m": [
+              0.3,
+              10.6,
+              0.0
+            ],
+            "material": "paint_grey_vessel_01"
           }
         ]
       },
@@ -1129,7 +2290,32 @@
         }
       ],
       "outlets": [],
-      "lights": [],
+      "lights": [
+        {
+          "kind": "Window",
+          "local_m": [
+            7.7,
+            3.0,
+            3.4
+          ]
+        },
+        {
+          "kind": "Window",
+          "local_m": [
+            7.7,
+            9.0,
+            3.4
+          ]
+        },
+        {
+          "kind": "Flood",
+          "local_m": [
+            4.0,
+            0.15,
+            2.8
+          ]
+        }
+      ],
       "damage": "Building",
       "mount": "Ground",
       "material": "paint_white_vessel_01",

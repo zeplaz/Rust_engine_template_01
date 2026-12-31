@@ -78,8 +78,8 @@
         1
       ],
       "zone": null,
-      "feature": null,
-      "prop_hint": null,
+      "feature": "AC",
+      "prop_hint": "prop_ac",
       "entrance_face": null,
       "door_hint": null
     },
@@ -210,15 +210,216 @@
     "warnings": [],
     "generation_mw": 0.0
   },
-  "lights": [],
-  "outlets": [],
+  "lights": [
+    {
+      "x": 3,
+      "y": 7,
+      "kind": "Wall lamp",
+      "local_m": [
+        14,
+        30
+      ],
+      "height_m": 2.2,
+      "colour": "#ffc878",
+      "behaviour": "Steady",
+      "pulse_hz": 1.0,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "entrance lamp (StreetLightKind::Entrance)",
+      "size": "Small",
+      "glow": 1.2
+    },
+    {
+      "x": 0,
+      "y": 5,
+      "kind": "Roof lamp",
+      "local_m": [
+        2,
+        22
+      ],
+      "height_m": 3.55,
+      "colour": "#e8f1ff",
+      "behaviour": "Steady",
+      "pulse_hz": 1.0,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "building lamp (LAMP_WARM)",
+      "size": "Large",
+      "reach": 1.4
+    },
+    {
+      "x": 0,
+      "y": 3,
+      "kind": "Roof lamp",
+      "local_m": [
+        3.7,
+        15.7
+      ],
+      "height_m": 3.8,
+      "colour": "#ffe2ae",
+      "behaviour": "Steady",
+      "pulse_hz": 0.83,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp"
+    },
+    {
+      "x": 3,
+      "y": 4,
+      "kind": "Roof lamp",
+      "local_m": [
+        14.6,
+        16.0
+      ],
+      "height_m": 4.8,
+      "colour": "#ffe2ae",
+      "behaviour": "Steady",
+      "pulse_hz": 0.83,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp"
+    },
+    {
+      "x": 4,
+      "y": 4,
+      "kind": "Roof lamp",
+      "local_m": [
+        17.6,
+        16.0
+      ],
+      "height_m": 4.8,
+      "colour": "#ffe2ae",
+      "behaviour": "Steady",
+      "pulse_hz": 0.83,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp"
+    },
+    {
+      "x": 4,
+      "y": 4,
+      "kind": "Roof lamp",
+      "local_m": [
+        16.0,
+        19.2
+      ],
+      "height_m": 7.4,
+      "colour": "#ffc878",
+      "behaviour": "Steady",
+      "pulse_hz": 0.83,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp",
+      "size": "Marker"
+    },
+    {
+      "x": 3,
+      "y": 4,
+      "kind": "Beacon",
+      "local_m": [
+        13.6,
+        16.0
+      ],
+      "height_m": 9.9,
+      "colour": "#ff3a24",
+      "behaviour": "Pulse",
+      "pulse_hz": 0.5,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp",
+      "size": "Marker"
+    },
+    {
+      "x": 4,
+      "y": 5,
+      "kind": "Roof lamp",
+      "local_m": [
+        16.35,
+        23.7
+      ],
+      "height_m": 3.3,
+      "colour": "#ffe2ae",
+      "behaviour": "Steady",
+      "pulse_hz": 0.83,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp"
+    },
+    {
+      "x": 6,
+      "y": 1,
+      "kind": "Beacon",
+      "local_m": [
+        26.0,
+        6.0
+      ],
+      "height_m": 11.0,
+      "colour": "#ff3a24",
+      "behaviour": "Pulse",
+      "pulse_hz": 0.5,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp",
+      "size": "Marker"
+    },
+    {
+      "x": 6,
+      "y": 1,
+      "kind": "Roof lamp",
+      "local_m": [
+        24.7,
+        6.0
+      ],
+      "height_m": 3.2,
+      "colour": "#ffe2ae",
+      "behaviour": "Steady",
+      "pulse_hz": 0.83,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp"
+    },
+    {
+      "x": 6,
+      "y": 7,
+      "kind": "Roof lamp",
+      "local_m": [
+        27.7,
+        28.0
+      ],
+      "height_m": 2.8,
+      "colour": "#ffe2ae",
+      "behaviour": "Steady",
+      "pulse_hz": 0.83,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp"
+    }
+  ],
+  "outlets": [
+    {
+      "outlet_id": "vent_heat_01_05",
+      "kind": "vent_heat",
+      "local_m": [
+        6,
+        3,
+        22
+      ],
+      "particles_per_s": 3.0,
+      "color_srgba": [
+        0.82,
+        0.68,
+        0.42,
+        1.0
+      ]
+    }
+  ],
   "equipment": [
     {
       "instance_id": "eq001",
       "piece_id": "aggregate_bins",
       "x": 0,
       "y": 1,
-      "turn": 1,
+      "turn": 3,
       "variant": null,
       "material": null
     },
@@ -236,6 +437,33 @@
       "piece_id": "batch_tower",
       "x": 3,
       "y": 3,
+      "turn": 0,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "eq007",
+      "piece_id": "prop_transformer",
+      "x": 7,
+      "y": 3,
+      "turn": 0,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "eq006",
+      "piece_id": "prop_tank",
+      "x": 2,
+      "y": 4,
+      "turn": 2,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "paint_01_05",
+      "piece_id": "prop_ac",
+      "x": 1,
+      "y": 5,
       "turn": 0,
       "variant": null,
       "material": null
@@ -259,7 +487,110 @@
       "material": null
     }
   ],
-  "connectors": [],
+  "connectors": [
+    {
+      "kind": "Conveyor",
+      "tier": 0,
+      "points": [
+        [
+          1.0,
+          2.5
+        ],
+        [
+          3.5,
+          2.5
+        ],
+        [
+          4.0,
+          3.0
+        ]
+      ],
+      "pins": [
+        {
+          "instance_id": "eq001",
+          "piece_id": "aggregate_bins",
+          "port_id": "dispatch"
+        },
+        {
+          "instance_id": "eq002",
+          "piece_id": "batch_tower",
+          "port_id": "feed"
+        }
+      ]
+    },
+    {
+      "kind": "Conveyor",
+      "tier": 0,
+      "points": [
+        [
+          4.0,
+          5.0
+        ],
+        [
+          3.5,
+          5.5
+        ],
+        [
+          3.5,
+          6.5
+        ],
+        [
+          5.5,
+          6.5
+        ],
+        [
+          5.5,
+          5.5
+        ],
+        [
+          4.5,
+          5.0
+        ]
+      ],
+      "pins": [
+        {
+          "instance_id": "eq002",
+          "piece_id": "batch_tower",
+          "port_id": "dispatch"
+        },
+        {
+          "instance_id": "eq003",
+          "piece_id": "pan_mixer",
+          "port_id": "feed"
+        }
+      ]
+    },
+    {
+      "kind": "PipeRun",
+      "tier": 0,
+      "points": [
+        [
+          2.5,
+          4.85
+        ],
+        [
+          3.5,
+          5.5
+        ],
+        [
+          4.0,
+          5.5
+        ]
+      ],
+      "pins": [
+        {
+          "instance_id": "eq006",
+          "piece_id": "prop_tank",
+          "port_id": "out"
+        },
+        {
+          "instance_id": "eq003",
+          "piece_id": "pan_mixer",
+          "port_id": "water"
+        }
+      ]
+    }
+  ],
   "equipment_review": [],
   "kit_summary": {
     "recipe": {
@@ -305,42 +636,42 @@
       [
         0,
         0,
-        "paved"
+        "grass"
       ],
       [
         1,
         0,
-        "paved"
+        "grass"
       ],
       [
         2,
         0,
-        "paved"
+        "grass"
       ],
       [
         3,
         0,
-        "paved"
+        "grass"
       ],
       [
         4,
         0,
-        "paved"
+        "grass"
       ],
       [
         5,
         0,
-        "paved"
+        "grass"
       ],
       [
         6,
         0,
-        "paved"
+        "grass"
       ],
       [
         7,
         0,
-        "paved"
+        "grass"
       ],
       [
         0,
@@ -380,7 +711,7 @@
       [
         7,
         1,
-        "paved"
+        "grass"
       ],
       [
         0,
@@ -420,7 +751,7 @@
       [
         7,
         2,
-        "paved"
+        "grass"
       ],
       [
         0,

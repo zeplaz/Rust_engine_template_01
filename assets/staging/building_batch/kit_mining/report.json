@@ -2,12 +2,12 @@
   "rows": [
     {
       "building": "concrete_aggregate_mine",
-      "bytes": 1379624,
+      "bytes": 1406644,
       "display_name": "Aggregate quarry / mine",
       "equipment_workers": 0,
       "game_check": "passed",
       "installed_capacity_per_tick": null,
-      "layout": "generated",
+      "layout": "detail pass",
       "lot_bays": [
         8,
         8
@@ -21,6 +21,8 @@
         "ore_stockpile",
         "jaw_crusher",
         "grading_screen",
+        "prop_transformer",
+        "prop_ac",
         "truck_scale"
       ],
       "published_power": 18.0,
@@ -36,12 +38,12 @@
     },
     {
       "building": "aluminum_bauxite_mine",
-      "bytes": 1769846,
+      "bytes": 1803264,
       "display_name": "Bauxite mine",
       "equipment_workers": 0,
       "game_check": "passed",
       "installed_capacity_per_tick": null,
-      "layout": "generated",
+      "layout": "detail pass",
       "lot_bays": [
         8,
         8
@@ -53,8 +55,11 @@
       "ok": true,
       "pieces": [
         "ore_stockpile",
+        "prop_tank",
         "jaw_crusher",
         "mine_belt",
+        "prop_ac",
+        "prop_transformer",
         "truck_scale"
       ],
       "published_power": 22.0,
@@ -70,12 +75,12 @@
     },
     {
       "building": "industrial_metal_mine",
-      "bytes": 1389051,
+      "bytes": 1428243,
       "display_name": "Metal ore mine",
       "equipment_workers": 0,
       "game_check": "passed",
       "installed_capacity_per_tick": null,
-      "layout": "generated",
+      "layout": "detail pass",
       "lot_bays": [
         8,
         8
@@ -90,7 +95,10 @@
         "jaw_crusher",
         "ore_stockpile",
         "grading_screen",
-        "truck_scale"
+        "prop_transformer",
+        "truck_scale",
+        "prop_vent",
+        "prop_vent"
       ],
       "published_power": 20.0,
       "role_power": 20,

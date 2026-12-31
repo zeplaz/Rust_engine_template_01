@@ -59,8 +59,8 @@
         2
       ],
       "zone": null,
-      "feature": null,
-      "prop_hint": null,
+      "feature": "Vent",
+      "prop_hint": "prop_vent",
       "entrance_face": null,
       "door_hint": null
     },
@@ -97,8 +97,8 @@
         2
       ],
       "zone": null,
-      "feature": null,
-      "prop_hint": null,
+      "feature": "Vent",
+      "prop_hint": "prop_vent",
       "entrance_face": null,
       "door_hint": null
     },
@@ -164,8 +164,192 @@
     "warnings": [],
     "generation_mw": 0.0
   },
-  "lights": [],
-  "outlets": [],
+  "lights": [
+    {
+      "x": 7,
+      "y": 7,
+      "kind": "Roof lamp",
+      "local_m": [
+        30,
+        30
+      ],
+      "height_m": 3.55,
+      "colour": "#ffe0a0",
+      "behaviour": "Steady",
+      "pulse_hz": 1.0,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "building lamp (LAMP_WARM)",
+      "size": "Large",
+      "reach": 1.4
+    },
+    {
+      "x": 6,
+      "y": 7,
+      "kind": "Wall lamp",
+      "local_m": [
+        26,
+        30
+      ],
+      "height_m": 2.2,
+      "colour": "#ffc878",
+      "behaviour": "Steady",
+      "pulse_hz": 1.0,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "entrance lamp (StreetLightKind::Entrance)",
+      "size": "Small",
+      "glow": 1.2
+    },
+    {
+      "x": 1,
+      "y": 2,
+      "kind": "Roof lamp",
+      "local_m": [
+        4.35,
+        8.6
+      ],
+      "height_m": 3.3,
+      "colour": "#ffe2ae",
+      "behaviour": "Steady",
+      "pulse_hz": 0.83,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp"
+    },
+    {
+      "x": 1,
+      "y": 7,
+      "kind": "Roof lamp",
+      "local_m": [
+        7.7,
+        28.0
+      ],
+      "height_m": 2.8,
+      "colour": "#ffe2ae",
+      "behaviour": "Steady",
+      "pulse_hz": 0.83,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp"
+    },
+    {
+      "x": 4,
+      "y": 1,
+      "kind": "Beacon",
+      "local_m": [
+        16.0,
+        4.0
+      ],
+      "height_m": 15.9,
+      "colour": "#ff3a24",
+      "behaviour": "Pulse",
+      "pulse_hz": 0.5,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp",
+      "size": "Marker"
+    },
+    {
+      "x": 3,
+      "y": 0,
+      "kind": "Roof lamp",
+      "local_m": [
+        12.8,
+        0.8
+      ],
+      "height_m": 12.4,
+      "colour": "#ffe2ae",
+      "behaviour": "Steady",
+      "pulse_hz": 0.83,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp"
+    },
+    {
+      "x": 4,
+      "y": 1,
+      "kind": "Roof lamp",
+      "local_m": [
+        19.2,
+        7.2
+      ],
+      "height_m": 12.4,
+      "colour": "#ffe2ae",
+      "behaviour": "Steady",
+      "pulse_hz": 0.83,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp"
+    },
+    {
+      "x": 4,
+      "y": 0,
+      "kind": "Roof lamp",
+      "local_m": [
+        18.9,
+        2.3
+      ],
+      "height_m": 1.7,
+      "colour": "#ffc878",
+      "behaviour": "Steady",
+      "pulse_hz": 0.83,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp",
+      "size": "Marker"
+    },
+    {
+      "x": 4,
+      "y": 4,
+      "kind": "Roof lamp",
+      "local_m": [
+        19.5,
+        16.4
+      ],
+      "height_m": 3.5,
+      "colour": "#ffe2ae",
+      "behaviour": "Steady",
+      "pulse_hz": 0.83,
+      "irregularity": 0.0,
+      "active_when": "Powered",
+      "engine": "machine lamp"
+    }
+  ],
+  "outlets": [
+    {
+      "outlet_id": "pipe_steam_06_06",
+      "kind": "pipe_steam",
+      "local_m": [
+        26,
+        3,
+        26
+      ],
+      "particles_per_s": 6.0,
+      "color_srgba": [
+        0.86,
+        0.9,
+        0.94,
+        1.0
+      ]
+    },
+    {
+      "outlet_id": "pipe_steam_07_06",
+      "kind": "pipe_steam",
+      "local_m": [
+        30,
+        3,
+        26
+      ],
+      "particles_per_s": 6.0,
+      "color_srgba": [
+        0.86,
+        0.9,
+        0.94,
+        1.0
+      ]
+    }
+  ],
   "equipment": [
     {
       "instance_id": "eq003",
@@ -190,7 +374,7 @@
       "piece_id": "ore_stockpile",
       "x": 6,
       "y": 1,
-      "turn": 1,
+      "turn": 3,
       "variant": null,
       "material": null
     },
@@ -199,7 +383,16 @@
       "piece_id": "grading_screen",
       "x": 3,
       "y": 4,
-      "turn": 1,
+      "turn": 3,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "eq006",
+      "piece_id": "prop_transformer",
+      "x": 0,
+      "y": 5,
+      "turn": 0,
       "variant": null,
       "material": null
     },
@@ -211,9 +404,130 @@
       "turn": 0,
       "variant": null,
       "material": null
+    },
+    {
+      "instance_id": "paint_06_06",
+      "piece_id": "prop_vent",
+      "x": 6,
+      "y": 6,
+      "turn": 0,
+      "variant": null,
+      "material": null
+    },
+    {
+      "instance_id": "paint_07_06",
+      "piece_id": "prop_vent",
+      "x": 7,
+      "y": 6,
+      "turn": 0,
+      "variant": null,
+      "material": null
     }
   ],
-  "connectors": [],
+  "connectors": [
+    {
+      "kind": "Conveyor",
+      "tier": 0,
+      "points": [
+        [
+          4.0,
+          2.0
+        ],
+        [
+          3.5,
+          2.5
+        ],
+        [
+          2.5,
+          2.5
+        ],
+        [
+          2.5,
+          4.5
+        ],
+        [
+          3.0,
+          5.0
+        ]
+      ],
+      "pins": [
+        {
+          "instance_id": "eq003",
+          "piece_id": "shaft_headframe",
+          "port_id": "dispatch"
+        },
+        {
+          "instance_id": "eq004",
+          "piece_id": "grading_screen",
+          "port_id": "feed"
+        }
+      ]
+    },
+    {
+      "kind": "Conveyor",
+      "tier": 0,
+      "points": [
+        [
+          1.5,
+          4.0
+        ],
+        [
+          2.5,
+          4.5
+        ],
+        [
+          3.0,
+          5.0
+        ]
+      ],
+      "pins": [
+        {
+          "instance_id": "eq001",
+          "piece_id": "jaw_crusher",
+          "port_id": "dispatch"
+        },
+        {
+          "instance_id": "eq004",
+          "piece_id": "grading_screen",
+          "port_id": "feed"
+        }
+      ]
+    },
+    {
+      "kind": "Conveyor",
+      "tier": 0,
+      "points": [
+        [
+          5.0,
+          5.0
+        ],
+        [
+          5.5,
+          4.5
+        ],
+        [
+          5.5,
+          2.5
+        ],
+        [
+          6.0,
+          2.0
+        ]
+      ],
+      "pins": [
+        {
+          "instance_id": "eq004",
+          "piece_id": "grading_screen",
+          "port_id": "dispatch"
+        },
+        {
+          "instance_id": "eq005",
+          "piece_id": "ore_stockpile",
+          "port_id": "feed"
+        }
+      ]
+    }
+  ],
   "equipment_review": [],
   "kit_summary": {
     "recipe": {
@@ -259,242 +573,242 @@
       [
         0,
         0,
-        "paved"
+        "grass"
       ],
       [
         1,
         0,
-        "paved"
+        "trees"
       ],
       [
         2,
         0,
-        "paved"
+        "trees"
       ],
       [
         3,
         0,
-        "paved"
+        "ground"
       ],
       [
         4,
         0,
-        "paved"
+        "ground"
       ],
       [
         5,
         0,
-        "paved"
+        "trees"
       ],
       [
         6,
         0,
-        "paved"
+        "grass"
       ],
       [
         7,
         0,
-        "paved"
+        "trees"
       ],
       [
         0,
         1,
-        "paved"
+        "ground"
       ],
       [
         1,
         1,
-        "paved"
+        "ground"
       ],
       [
         2,
         1,
-        "paved"
+        "ground"
       ],
       [
         3,
         1,
-        "paved"
+        "ground"
       ],
       [
         4,
         1,
-        "paved"
+        "ground"
       ],
       [
         5,
         1,
-        "paved"
+        "ground"
       ],
       [
         6,
         1,
-        "paved"
+        "ground"
       ],
       [
         7,
         1,
-        "paved"
+        "ground"
       ],
       [
         0,
         2,
-        "paved"
+        "ground"
       ],
       [
         1,
         2,
-        "paved"
+        "ground"
       ],
       [
         2,
         2,
-        "paved"
+        "ground"
       ],
       [
         3,
         2,
-        "paved"
+        "ground"
       ],
       [
         4,
         2,
-        "paved"
+        "ground"
       ],
       [
         5,
         2,
-        "paved"
+        "ground"
       ],
       [
         6,
         2,
-        "paved"
+        "ground"
       ],
       [
         7,
         2,
-        "paved"
+        "ground"
       ],
       [
         0,
         3,
-        "paved"
+        "ground"
       ],
       [
         1,
         3,
-        "paved"
+        "ground"
       ],
       [
         2,
         3,
-        "paved"
+        "ground"
       ],
       [
         3,
         3,
-        "paved"
+        "ground"
       ],
       [
         4,
         3,
-        "paved"
+        "ground"
       ],
       [
         5,
         3,
-        "paved"
+        "ground"
       ],
       [
         6,
         3,
-        "paved"
+        "ground"
       ],
       [
         7,
         3,
-        "paved"
+        "ground"
       ],
       [
         0,
         4,
-        "paved"
+        "ground"
       ],
       [
         1,
         4,
-        "paved"
+        "ground"
       ],
       [
         2,
         4,
-        "paved"
+        "ground"
       ],
       [
         3,
         4,
-        "paved"
+        "ground"
       ],
       [
         4,
         4,
-        "paved"
+        "ground"
       ],
       [
         5,
         4,
-        "paved"
+        "ground"
       ],
       [
         6,
         4,
-        "paved"
+        "ground"
       ],
       [
         7,
         4,
-        "paved"
+        "ground"
       ],
       [
         0,
         5,
-        "paved"
+        "ground"
       ],
       [
         1,
         5,
-        "paved"
+        "ground"
       ],
       [
         2,
         5,
-        "paved"
+        "ground"
       ],
       [
         3,
         5,
-        "paved"
+        "ground"
       ],
       [
         4,
         5,
-        "paved"
+        "ground"
       ],
       [
         5,
         5,
-        "paved"
+        "ground"
       ],
       [
         6,
         5,
-        "paved"
+        "ground"
       ],
       [
         7,
         5,
-        "paved"
+        "ground"
       ],
       [
         0,
