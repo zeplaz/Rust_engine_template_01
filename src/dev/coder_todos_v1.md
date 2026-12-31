@@ -189,13 +189,15 @@ Earlier [access work](plan_artist_parity_v2.md#multi-sided-access-and-truck-serv
 - [Wave 149](#wave-149) - Sending fire engines: FIRE-ORDER
 - [Wave 150](#wave-150) - Vehicle wrecks on roads: TRUCK-WRECK
 - [Wave 151](#wave-151) - Work yards sized, dressed and managed: WORKS-YARD
-- [Wave 152](#wave-152) - Work train: DEPOT-RAIL
-- [Wave 155](#wave-155) - Lighting: LIGHT-FIX, LIGHT-OPTIONS
-- [Wave 156](#wave-156) - Lighting: LIGHT-POOL
-- [Wave 157](#wave-157) - Lighting: LIGHT-KINDS
-- [Wave 158](#wave-158) - Lighting: LIGHT-BEAM
+- [Wave 152](#wave-152) - Depots order and extend, rail: DEPOT-JOBS, DEPOT-GROW, DEPOT-RAIL
+- [Wave 153](#wave-153) - Depots share a road: DEPOT-SHARE
+- [Wave 154](#wave-154) - Repairs close one lane: DEPOT-LANE
+- [Wave 155](#wave-155) - Lighting and grid: LIGHT-FIX, LIGHT-OPTIONS, GRID-FREQ
+- [Wave 156](#wave-156) - Lighting and grid: LIGHT-POOL, GRID-SHED
+- [Wave 157](#wave-157) - Lighting and grid: LIGHT-KINDS, GRID-VOLT
+- [Wave 158](#wave-158) - Lighting and grid: LIGHT-BEAM, GRID-START
 - [Wave 159](#wave-159) - Lighting: LIGHT-STREET-STUDIO, LIGHT-ROADS
-- [Wave 160](#wave-160) - Lighting: LIGHT-TOOL
+- [Wave 160](#wave-160) - Lighting and grid: LIGHT-TOOL, GRID-ACDC
 - [Wave 161](#wave-161) - Lighting: LIGHT-LOAD
 
 ## Wave 1
@@ -4371,30 +4373,59 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ### [WORKS-YARD] Work yards fit their job and the player runs them
 - **Track:** A | **Wave:** 151 | **Status:** [PARTIAL] | **Depends On:** TY-5
-- **Subsystem Scope:** `src/construction/works_yard.rs` | **Edit Scope:** `Architecture review`
-- **Contract / Entry Points:** `src/construction/works_yard.rs`, `src/gui/hud/works_yard_controls.rs`, `src/render/pixel_world/yard_look.rs`, `src/economy/logistics/orders/yard_surface.rs` → `pub fn preview_works_yard_system(`
+- **Subsystem Scope:** `src/construction/corridor_works/yard_slots.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/construction/corridor_works/yard_slots.rs`, `src/construction/corridor_works/road_tip.rs`, `src/gui/hud/yard_search_card.rs`, `src/economy/logistics/orders/yard_surface.rs` → `pub fn assign_works_yards_system(`
 - **Request (operator, 2026-12-30):** The 80 x 48 m gravel square beside every new road was too big and said nothing. Yards need the right size, markings, material and the road crew's vehicles, in every game. Players set a yard before or after building and add vehicles to it.
-- **Built:** Rules and controls as in [Work yards](plan_truck_yards_v1.md#work-yards).
+- **Built:** Roads are built from depots: rules in [Roads are built from depots](plan_truck_yards_v1.md#roads-are-built-from-depots). The older evidence below is about yards beside a road, which are gone since 2026-12-31.
 - **Evidence 2026-12-30:** On `--scene roads` the lines got small, medium and large yards beside their roads, and bins filled as trucks unloaded. The refinery scene got a medium one. Size, place, resize, move and loaders are covered by unit tests only.
 - **Evidence 2026-12-30, lights:** The same yard at 09:00 and 22:00 (`--scene roads`): the mast lights the bays, the beacon rests yellow, and it turns and pulses yellow to blue from the moment a truck pulls in. All lamps that turn or blink now keep real time at any game speed (`LampClock`).
 - **Decided (operator, 2026-12-30):** Few small yards that swap, plus a road depot, and roads built in stages by real graders and rollers. Rules: [yard slots](plan_truck_yards_v1.md#yard-slots-and-road-depots), [road stages](plan_truck_yards_v1.md#road-stages).
 - **Evidence 2026-12-31:** Played on the road lab map with 12 trucks. Of four far roads three got yards and the fourth waited. The grader went ahead along the road, trucks unloaded, the roller followed, and both drove home. A road depot was built, opened with 26 bays and served the roads drawn after it.
 - **Decided (operator, 2026-12-31):** Each yard and depot finds its work automatically within a radius of 250 m to 50 km, or manually, and roads can be given to it by hand. Rules, trade-off and play check: [how a yard finds its work](plan_truck_yards_v1.md#how-a-yard-finds-its-work).
 - **Evidence 2026-12-31, search:** By script on the road lab map, a depot set to 500 m showed its circle and card and served a road given to it from 913 m away. A computer side with two waiting roads built one road depot and both moved to it. Trucks drive a depot's lanes and stand in its bays, also those of roads it serves.
-- **Remaining:** Use the road sheet, the yard card (swap, close, search radius, adding and dropping roads) and the road card's stage line by hand in play. See the depot with power at night. Loads still on the way to a closing yard are ordered again after a load. Trucks on the road itself do not wait for one that is pulling in or out.
+- **Remaining:** Use the road sheet's depot row, the depot card (search radius, giving and dropping roads) and the road card's stage line by hand in play. Trucks on the road itself do not wait for one that is pulling in or out.
 - **Evidence 2026-12-31, lanes:** Trucks go one way round every yard and wait for each other, also at the pad of a building under construction. By script, eight trucks took the bays of a building site in turn and left by the lane in front of the storage row, and a depot's trucks queued nose to tail. A test runs 13 trucks in and out of six layouts of yard and road without one touching another.
 - **Evidence 2026-12-31, driveways (operator request):** Wherever trucks cross ground between a road and a yard, depot, truck lot or building site, a driveway is drawn in the yard's own surface, wider at the road, and the barriers are open there. It comes from the way the trucks drive, so the two cannot differ. Seen on the road lab map at a building site, a road yard and a depot. The placing preview does not show driveways yet.
-- **Decision needed:** Do roads keep yards of their own? Recommended: R3, trucks tip at the end of the road and depots are the only yards. Options, numbers and trade-off: [do roads need yards of their own](plan_truck_yards_v1.md#do-roads-need-yards-of-their-own).
+- **Decided (operator, 2026-12-31):** R3. Trucks tip where the road ends and depots are the only yards, in several sizes. Bridges and rail are planned with it. Follow-up cards: DEPOT-JOBS, DEPOT-SHARE, DEPOT-GROW, DEPOT-LANE, DEPOT-RAIL.
 - **Hard Constraints (Bevy 0.20):** Construction owns the yard's ground, the order simulation owns unloading time and machines, the interface only asks. The preview changes nothing in the game.
-- **Design trade-off:** Agency: with few yards the player picks which road comes first, or invests in a depot. Auto works without a click, and size, place and loaders are there for a player who wants a road sooner. Room: a small yard leaves frontage free, a large one buys speed with land. Readability: full and empty bins show what has come and what is awaited.
-- **Acceptance & Verification Gate:** A short road gets a small yard and a long one a large yard, for the player and for the AI. A line beyond the limit waits and starts when a yard closes. Resize, swap and add a loader, and unloading time changes as the card says. A saved game keeps the yard's ground. Play check: a new player looks at a yard for five seconds and says what is being built with it and which material is missing.
+- **Design trade-off:** Agency: fewer settings, each of which changes how long a road takes. Room: road fronts stay free. Readability: the road grows from where trucks tip, and the card says what is missing instead of bins.
+- **Acceptance & Verification Gate:** A road without a depot is built from the nearest stock, and one near a depot from that depot. The tipping place moves with the laid end and never past a missing bridge. A road moved to another depot keeps what it got. An old save with yards finishes. Play check: a new player draws a short and a long road and says where the material comes from and what would make the long one faster.
 
 ```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- works_yard corridor_works yard_surface yard_look
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- corridor_works yard_surface yard_look road_crews
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
 ```
 
 ## Wave 152
+
+### [DEPOT-JOBS] A depot shows its jobs in order, and the player reorders, pauses and stops them
+- **Track:** B | **Wave:** 152 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/construction/corridor_works/yard_reach.rs` | **Edit Scope:** `src/construction/corridor_works`
+- **Contract / Entry Points:** `src/construction/corridor_works/yard_reach.rs` → `pub fn apply_yard_search_commands_system(`
+- **Request (operator, 2026-12-31):** Queued work can be removed or moved, and a mistake can be corrected.
+- **Adopted contract:** [Roads are built from depots](plan_truck_yards_v1.md#roads-are-built-from-depots).
+- **Hard Constraints (Bevy 0.20):** Construction owns the job list; the card only sends `YardSearchCommand`. Reuse `built_by` and `recall`. Computer sides use the same commands.
+- **Notes:** Moving a road to another depot is built (`AddLine`). Today only the road drawn first decides what is built first.
+- **Acceptance & Verification Gate:** A test each for order, pause and stop. A paused road gets no new order, its loaded trucks finish, and its crew takes the next road. A stopped road keeps what is laid and the rest goes back to the nearest depot. Play check: a player stops a wrong road and starts another without losing material.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- corridor_works road_crews
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
+```
+
+### [DEPOT-GROW] Extend a depot in place to the next size
+- **Track:** B | **Wave:** 152 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/economy/logistics/orders/road_depot.rs` | **Edit Scope:** `src/economy/logistics/orders`
+- **Contract / Entry Points:** `src/economy/logistics/orders/road_depot.rs` → `pub fn lay_out_road_depots_system(`
+- **Request (operator, 2026-12-31):** A variety of depots, from cheap and rough to large.
+- **Adopted contract:** [Roads are built from depots](plan_truck_yards_v1.md#roads-are-built-from-depots).
+- **Hard Constraints (Bevy 0.20):** Execute through the construction funnel, as `lots.rs` does for a truck yard. The preview changes nothing.
+- **Acceptance & Verification Gate:** A roadside depot with free ground beside it becomes a road depot and keeps its stock, trucks, jobs and radius set by the player. Without ground the button says why. A demolished depot sends its stock to the nearest one.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- corridor_works road_crews
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
+```
 
 ### [DEPOT-RAIL] A work train builds railways from the end of the track
 - **Track:** A | **Wave:** 152 | **Status:** [OPEN] | **Depends On:** RL-1
@@ -4407,6 +4438,38 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Decision needed:** How are railways built? Recommended: B, a work train from the nearest rail yard, trucks for bootstrap and unreserved crossing demand. Options: [railways](plan_truck_yards_v1.md#work-train-proposal).
 - **Design trade-off:** Yard choice and pause spare frontage but share blocks with freight. Show the waiting cause. Test opposing traffic, interrupted access and cargo conservation on resume.
 - **Acceptance & Verification Gate:** A line drawn from a rail yard grows from the yard: the train loads, drives to the laid end, unloads and returns. The first line of a map is laid by trucks from a road that touches it. Bridges are built from the near bank with material from the same train.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- corridor_works road_crews
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
+```
+
+## Wave 153
+
+### [DEPOT-SHARE] Up to three depots work on one road
+- **Track:** B | **Wave:** 153 | **Status:** [OPEN] | **Depends On:** DEPOT-JOBS
+- **Subsystem Scope:** `src/construction/corridor_works/yard_reach.rs` | **Edit Scope:** `src/construction/corridor_works`
+- **Contract / Entry Points:** `src/construction/corridor_works/yard_reach.rs` → `pub fn apply_yard_search_commands_system(`
+- **Request (operator, 2026-12-31):** Depots share work to speed it up.
+- **Adopted contract:** [Roads are built from depots](plan_truck_yards_v1.md#roads-are-built-from-depots).
+- **Hard Constraints (Bevy 0.20):** One bill per road: a load is asked for once, whichever depot sends it. Helpers are listed in the slot beside its depot and saved.
+- **Acceptance & Verification Gate:** With a helper of equal stock and trucks a long road is done sooner than with one depot. The card names every helper and gives each back with one click. If the helper can reach the other end, it builds from there and the two parts meet: `road_stages` then holds two laid ends.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- corridor_works road_crews
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
+```
+
+## Wave 154
+
+### [DEPOT-LANE] Repairs and widening close only the lane being worked on
+- **Track:** B | **Wave:** 154 | **Status:** [OPEN] | **Depends On:** DEPOT-SHARE
+- **Subsystem Scope:** `src/construction/corridor_works/road_repair.rs` | **Edit Scope:** `src/construction/corridor_works`
+- **Contract / Entry Points:** `src/construction/corridor_works/road_repair.rs` → `pub fn is_road_repair_works(`
+- **Request (operator, 2026-12-31):** Trucks take turns past work on a road, as they do at a wreck.
+- **Adopted contract:** [Roads are built from depots](plan_truck_yards_v1.md#roads-are-built-from-depots).
+- **Hard Constraints (Bevy 0.20):** Reuse the turn taking of a wreck in `road_queue.rs`. Construction names the lane; the order simulation queues.
+- **Acceptance & Verification Gate:** Two trucks from opposite sides pass a repair one after the other. A road being paved stays open one lane at a time. Trucks for the repair stand on the closed lane.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- corridor_works road_crews
@@ -4444,6 +4507,22 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib --
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
 ```
 
+### [GRID-FREQ] Each island of the grid has a frequency
+- **Track:** B | **Wave:** 155 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/entities/production/power/flow.rs` | **Edit Scope:** `src/entities/production/power`
+- **Contract / Entry Points:** `src/entities/production/power/flow.rs` → `pub fn island(`
+- **Request (operator, 2026-12-31):** The game does not track voltage or frequency. Add them, as in the original concepts.
+- **Found:** `plant_definitions.json` gives every plant an inertia, a ramp speed and a least stable output, and nothing reads them. Solar has an inertia of 2.0 s, which is wrong.
+- **Build:** 1. A frequency per island from generation, demand and turning mass. 2. Plants change output at their own ramp speed. 3. Correct solar to no inertia; check wind. 4. Save it; an old save starts at 50 Hz. 5. Island frequency and reserve in the power view, dump and charts.
+- **Adopted contract:** [Grid dynamics](plan_grid_dynamics_v1.md#frequency).
+- **Hard Constraints (Bevy 0.20):** The power domain is the only writer. Fixed simulation steps, same result at every game speed and for the same seed. Same rules for player and computer sides. Numbers in RON. Systems with at most 8 parameters.
+- **Design trade-off:** Agency: the mix of plants matters, not only the sum. Room: reserves need land. Readability: one number per island, with a plain word beside it.
+- **Acceptance & Verification Gate:** Losing one plant dips a large grid and recovers; the same loss drops a small island. Steps at 1x and 8x give the same curve.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- production::power dispatch
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
+```
 
 ## Wave 156
 
@@ -4461,6 +4540,22 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib --
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
 ```
 
+### [GRID-SHED] The grid protects itself by frequency
+- **Track:** B | **Wave:** 156 | **Status:** [OPEN] | **Depends On:** GRID-FREQ
+- **Subsystem Scope:** `src/entities/production/power/trips.rs` | **Edit Scope:** `src/entities/production/power`
+- **Contract / Entry Points:** `src/entities/production/power/trips.rs` → `pub fn step(`
+- **Request (operator, 2026-12-31):** The game does not track voltage or frequency. Add them, as in the original concepts.
+- **Found:** Shedding by rank and overload trips work today, from supply and line loading only.
+- **Build:** 1. Cut loads by rank in steps below 49.0 Hz and bring them back slowly. 2. Plants disconnect below 47.5 and above 51.5 Hz. 3. Islands join only within 0.2 Hz; a waiting switch says why. 4. Events for each.
+- **Adopted contract:** [Grid dynamics](plan_grid_dynamics_v1.md#frequency).
+- **Hard Constraints (Bevy 0.20):** The power domain is the only writer. Fixed simulation steps, same result at every game speed and for the same seed. Same rules for player and computer sides. Numbers in RON. Systems with at most 8 parameters.
+- **Design trade-off:** Agency: the player ranks what stays lit. Room: no change. Readability: a few dark blocks tell of a saved grid, a black town of a lost one.
+- **Acceptance & Verification Gate:** After a line is cut, an island short by 20% saves itself by cutting a few loads. An island short by 80% goes black.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- production::power trips
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
+```
 
 ## Wave 157
 
@@ -4479,6 +4574,22 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib --
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
 ```
 
+### [GRID-VOLT] Voltage drops along lines and can be cured
+- **Track:** B | **Wave:** 157 | **Status:** [OPEN] | **Depends On:** GRID-FREQ
+- **Subsystem Scope:** `src/entities/production/power/ratings.rs` | **Edit Scope:** `src/entities/production/power`
+- **Contract / Entry Points:** `src/entities/production/power/ratings.rs` → `pub fn line_mw(`
+- **Request (operator, 2026-12-31):** The game does not track voltage or frequency. Add them, as in the original concepts.
+- **Found:** Voltage classes limit MW and decide what may join. A line of any length delivers in full.
+- **Build:** 1. A voltage share at each node from load, length and class. 2. Brownout below 0.90: dim lamps, slower work. Motors stop below 0.80. 3. Tools: higher class, second line, nearer substation, self-adjusting transformer, capacitor yard. 4. The line tool shows the voltage at the far end before building. 5. The card names the cause.
+- **Adopted contract:** [Grid dynamics](plan_grid_dynamics_v1.md#voltage).
+- **Hard Constraints (Bevy 0.20):** The power domain is the only writer. Fixed simulation steps, same result at every game speed and for the same seed. Same rules for player and computer sides. Numbers in RON. Systems with at most 8 parameters.
+- **Design trade-off:** Agency: several cures with different costs. Room: substations and yards take land near the load. Readability: lines are coloured by voltage and the end of the line dims first.
+- **Acceptance & Verification Gate:** A long low voltage line browns out its end, the card says why, and a new player cures it. The power town scenario does not brown out without a cause.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- production::power ratings
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
+```
 
 ## Wave 158
 
@@ -4493,6 +4604,23 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- pixel_world::power_lights street_lamps
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
+```
+
+### [GRID-START] Bringing a dark grid back, and stores of power
+- **Track:** B | **Wave:** 158 | **Status:** [OPEN] | **Depends On:** GRID-SHED
+- **Subsystem Scope:** `src/entities/production/power/flow.rs` | **Edit Scope:** `src/entities/production/power`
+- **Contract / Entry Points:** `src/entities/production/power/flow.rs` → `pub fn island(`
+- **Request (operator, 2026-12-31):** The game does not track voltage or frequency. Add them, as in the original concepts.
+- **Found:** `allow_black_start` is set for plants and never read. The game has no battery, flywheel or pumped water store.
+- **Build:** 1. A dark island needs a plant that can start alone, or a store. 2. Load comes back in steps by rank. 3. Battery, flywheel and pumped water as buildings, each with its own role. 4. The card says what the island waits for.
+- **Adopted contract:** [Grid dynamics](plan_grid_dynamics_v1.md#starting-again-and-stores).
+- **Hard Constraints (Bevy 0.20):** The power domain is the only writer. Fixed simulation steps, same result at every game speed and for the same seed. Same rules for player and computer sides. Numbers in RON. Systems with at most 8 parameters.
+- **Design trade-off:** Agency: the player picks where the restart begins. Room: stores need a site. Readability: blocks light up one after another.
+- **Acceptance & Verification Gate:** A black island with a hydro plant comes back in steps. One with only steam plants waits, and says for what.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- production::power dispatch
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
 ```
 
@@ -4550,16 +4678,33 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib --
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
 ```
 
+### [GRID-ACDC] One and three phases, and DC links
+- **Track:** B | **Wave:** 160 | **Status:** [OPEN] | **Depends On:** GRID-VOLT
+- **Subsystem Scope:** `src/entities/production/power/flow.rs` | **Edit Scope:** `src/entities/production/power`, `src/infrastructure`
+- **Contract / Entry Points:** `src/entities/production/power/flow.rs` → `pub fn island(`
+- **Request (operator, 2026-12-31):** The game does not track voltage or frequency. Add them, as in the original concepts.
+- **Found:** The original design ties phases and DC to technology and cost. An unused `PowerDistributionType` exists in `components.rs`.
+- **Build:** 1. A cheap one-phase line for farms, houses and country lamps. 2. Three phases stay the ordinary line, also for old saves. 3. A DC link with a converter yard at each end for long distance, sea crossings and islands that do not run in step. 4. Technology order and cost. 5. Line shapes that tell them apart: two, three or two thick wires.
+- **Adopted contract:** [Grid dynamics](plan_grid_dynamics_v1.md#phases-and-dc).
+- **Hard Constraints (Bevy 0.20):** The power domain is the only writer. Fixed simulation steps, same result at every game speed and for the same seed. Same rules for player and computer sides. Numbers in RON. Systems with at most 8 parameters.
+- **Design trade-off:** Agency: cheap and limited, ordinary, or far and costly. Room: converter yards take land. Readability: wires show the kind.
+- **Acceptance & Verification Gate:** A DC link joins two islands that keep their own frequency. A factory on a one-phase line is refused with the reason.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- production::power switches
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
+```
+
 ## Wave 161
 
 ### [LIGHT-LOAD] Street lamps draw a little power and show brownouts, islands and instability
-- **Track:** B | **Wave:** 161 | **Status:** [OPEN] | **Depends On:** LIGHT-ROADS
+- **Track:** B | **Wave:** 161 | **Status:** [OPEN] | **Depends On:** LIGHT-ROADS, GRID-VOLT
 - **Subsystem Scope:** `src/render/pixel_world/street_lamps.rs` | **Edit Scope:** `src/entities/production/power`
 - **Contract / Entry Points:** `src/render/pixel_world/street_lamps.rs` → `pub fn label(`
 - **Request (operator, 2026-12-31):** Yes, lamps draw a little power. This way they should be affected by brownouts, islanding and instability, with flicker.
-- **Found:** `PowerFlowBook` has served share per island, shed loads and line loading, and `PowerEventKind` has trips, recloses, splits and merges. Nothing models voltage or frequency. Street lamps are only on or off today; a flicker for studio lights exists in `power_lights.rs`.
+- **Found:** `PowerFlowBook` has served share per island, shed loads and line loading, and `PowerEventKind` has trips, recloses, splits and merges. GRID-FREQ and GRID-VOLT add frequency and voltage. Street lamps are only on or off today; a flicker for studio lights exists in `power_lights.rs`.
 - **Build:** 1. The power domain adds one load per road from the lamps LIGHT-ROADS owns: 100 W a street lamp, 250 W a motorway or junction lamp, only while they burn. 2. In a shortage street lamps dim first, then go off, before homes and works are cut. 3. The player can protect a road. 4. The road card shows the kilowatts and names the cause of trouble. 5. The power domain publishes one supply state per island: level, steadiness and last event. 6. Street lamps, windows, yard lights and signs follow it: dim and warm in a brownout, a dip on a split or merge, a stutter on reclose, uneven flicker when unstable. Lamps on one feed waver together.
-- **Adopted contract:** [Do lamps draw power](plan_lighting_v1.md#do-lamps-draw-power), [Lamps show the state of the grid](plan_lighting_v1.md#lamps-show-the-state-of-the-grid).
+- **Adopted contract:** [Do lamps draw power](plan_lighting_v1.md#do-lamps-draw-power), [Lamps show the state of the grid](plan_lighting_v1.md#lamps-show-the-state-of-the-grid), [Grid dynamics](plan_grid_dynamics_v1.md).
 - **Hard Constraints (Bevy 0.20):** The power domain is the only writer of loads and reads the lamps from the simulation, never from the renderer. Same rule for player and computer sides. Watts and flicker in RON. Flicker is a look only, repeats for the same seed, stays under three flashes a second, and holds still under Reduced motion.
 - **Design trade-off:** Agency: the player picks which roads stay lit. Room: no change. Readability: dimming streets warn of a shortage before homes go dark, and the area that wavers together shows which feed has the trouble.
 - **Review check:** Run the fixed-seed supply check in section 6. Compare feeds, LED and discharge recovery, Reduced motion and off-camera totals. Verify shared timing across windows, yards, lamps and signs.

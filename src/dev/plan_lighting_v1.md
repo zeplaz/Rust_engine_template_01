@@ -244,7 +244,7 @@ Default to the selection. Show the affected count before a road-class edit. Copy
 
 ### Lamps show the state of the grid
 
-Operator, 2026-12-31: lamps should be affected by brownouts, islanding and instability, with flicker. The power simulation already gives the share of demand served in each island, shed loads, overloaded lines, trips, recloses, and island splits and merges (`PowerFlowBook`, `PowerEventKind`). It has no voltage or frequency, so "unstable" is worked out from those.
+Operator, 2026-12-31: lamps should be affected by brownouts, islanding and instability, with flicker. The power simulation already gives the share of demand served in each island, shed loads, overloaded lines, trips, recloses, and island splits and merges (`PowerFlowBook`, `PowerEventKind`). Voltage and frequency come with [grid dynamics](plan_grid_dynamics_v1.md): voltage sets how bright lamps are, frequency how steady.
 
 | State of the grid | What lamps do | Read from |
 |---|---|---|

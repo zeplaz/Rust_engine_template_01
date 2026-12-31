@@ -137,6 +137,77 @@ Chosen on 2026-12-30: M3. A road or railway is built from its first point to its
 
 Play check: watch a road without machines, then buy a roller. The rolled part visibly catches up with the loose gravel.
 
+### Roads are built from depots
+
+Chosen by the operator on 2026-12-31: R3 of the [comparison below](#do-roads-need-yards-of-their-own). *Workers & Resources* stays a baseline, not the model: here nothing is stuck without an office, and the road itself shows how the work goes. Tickets: WORKS-YARD for what is in the code, and DEPOT-JOBS, DEPOT-SHARE, DEPOT-GROW, DEPOT-LANE and DEPOT-RAIL for what is planned. The sections on work yards and yard slots above are history, except that a depot still finds its work as described there.
+
+**The loop**
+
+1. Draw a road. Material comes from the depot in reach that has it, otherwise from the nearest stock such as the headquarters. Nothing waits for a yard.
+2. Watch it grow. Trucks drive over the laid part and tip where it ends. Grader ahead, roller behind.
+3. See what holds it up. The road card names one thing: material, trucks, a machine, or the way there.
+4. Speed it up: a depot nearer by, more trucks or a machine, a second depot that helps, or another road put on hold.
+5. Change your mind at any time. Orders move, pause and stop, and material is never lost.
+
+**Rules**
+
+| Subject | Rule |
+|---------|------|
+| Where trucks tip | At the end of the laid part, two trucks side by side. More queue behind them |
+| Which end first | The end that joins a road already open. With both or neither joined, the first point drawn |
+| Which depot | The nearest whose search finds the road, or the one the player picks. Without one the nearest stock supplies it |
+| Depot without the material | What it lacks comes straight from the nearest stock that has it |
+| Stretches in a row | Each waits for the one that leads to it, so trucks always drive over finished road |
+| What a depot keeps in stock | Material for 400 m of road, gravel or paved, topped up at half with trucks that have nothing better to do |
+| Moving a road | Click it with the depot's "Give it a road". Loaded trucks finish, orders nobody has loaded are called off |
+| Distance | Costs real driving time. The rule that far material is laid more slowly goes |
+| Bridge on the way | Trucks tip on the near bank until the deck stands, or on the far bank if only that can be reached |
+| Repairs and widening | Trucks tip on the lane being worked on. Trucks of the other direction take turns, as at a wreck |
+| Building sites | Keep their pad, which the game lays out by itself |
+
+**Depots come in sizes**
+
+| | Works yard | Roadside depot | Road depot | Main road depot |
+|--|------------|----------------|------------|-----------------|
+| Look | Graded earth, marker posts, a sign | Gravel, container office, tarpaulin shelter, patched fence | Workshop with two doors, paved yard | Garage hall with silos, paved yard (the depot of today) |
+| Ground (tiles) | 2x2 | 3x2 | 4x3 | 5x4 |
+| Cost | Almost free, but a machine or a crew must grade the ground first | Cheap, about 250 | About 700 | 1,600 |
+| Trucks and machines | 2 or 3, no own loader | Few bays, no own loader | One own loader | 26 bays, two own loaders |
+| Takes | Roads up to 400 m without a bridge | Any road | Any road | Any road |
+| Radius to start with | 500 m | 750 m | 1.5 km | 3 km |
+| Good for | One short road, now | A far road, soon and cheap | A growing town | The centre of a region |
+
+A depot is extended in place to the next size where there is ground. A small one that is no longer needed is demolished, and its stock goes to the nearest depot.
+
+**Jobs can be moved and shared**
+
+- Each depot's card lists its jobs in order, with progress and what they wait for. Buttons: up, down, pause, move to another depot, stop.
+- **Move:** loaded trucks finish their trip, orders nobody has loaded go to the new depot.
+- **Share:** up to three depots work on one road. Each brings what it has. If the second can reach the other end, it builds from there and the two meet.
+- **Pause:** trucks and machines go to the next job. What has been laid stays.
+- **Stop or undo:** material not yet laid goes back to the nearest depot.
+- Computer sides use the same actions: they share the job that has waited longest and pause those out of reach.
+
+**Railways**
+
+| Option | For | Against |
+|--------|-----|---------|
+| A trucks bring everything, as for a road | One rule | Trucks cannot drive on track, so a long line needs a road beside it |
+| **B work train** (recommended) | It is how railways are built, and looks like it. A line grows from the network it joins | Needs a rail yard or an open line at one end |
+| C a depot for railways only | Clear | One more building that does what a rail yard can |
+
+For now trucks bring everything to one place beside the line. With B a rail yard is the depot of a railway. A work train loads rails, sleepers and ballast there, drives to the end of the laid track, unloads and returns for more. The first line has no network to start from, so trucks lay it from wherever a road touches it. Trucks also help where a road crosses the line. Bridges are built from the near bank, with the material brought by the same train.
+
+| Trade-off | |
+|-----------|--|
+| Agency | Fewer settings, each of which changes the time a road takes: where depots stand, who works on what, in which order |
+| Room | Road fronts stay free. A small depot takes 6 tiles for as long as it is wanted |
+| Readability | The road grows visibly from where trucks tip. The bins that showed missing material go, so the road card says it |
+
+Play check: a new player draws a short and a long road, and without help says where the material comes from and what would make the long one faster. Then they move the long one to another depot and it goes on without losing material.
+
+**Depot entrances and lights** (asked for by the operator on 2026-12-31). The driveway of a depot has a clean kerb, a stop line, a sign with a symbol and no words, and small lamps at the gate. Lights have a size: marker, small, normal, large and flood, which sets the lamp, its glow and pool, how bright it is and how far it reaches. Lights that throw real light are limited to 24, so a marker only glows. The artist tool sets size, glow, brightness and reach for each light of a building.
+
 ### Work train proposal
 
 DEPOT-RAIL remains a decision after RL-1. Option B uses an existing rail yard. Truck-only supply needs a parallel road on long extensions. A dedicated construction depot consumes another site. A work train leaves that frontage free but competes with freight for track.
@@ -150,7 +221,7 @@ DEPOT-RAIL remains a decision after RL-1. Option B uses an existing rail yard. T
 
 ### Do roads need yards of their own
 
-**Open: the operator chooses (asked 2026-12-31).** Nothing below is built. Recommended: R3.
+**Chosen by the operator on 2026-12-31: R3**, as in [Roads are built from depots](#roads-are-built-from-depots). The comparison is kept for the reasons.
 
 What a player meets today:
 

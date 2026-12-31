@@ -20,6 +20,7 @@ Bevy 0.20, Bevy UI only.
 | **Crate split** · [`plan_crate_split_v1.md`](plan_crate_split_v1.md) | **PROPOSED** 12-03 · CS-0 **OPEN** 12-17 | CS-0 measure → CS-1 core types → CS-2 terrain → CS-3 cut sim→render/gui back-edges → CS-4 `engine_sim` → CS-5 `engine_client` → CS-6 tests/tools → CS-7 re-measure |
 | **Network junctions** · [`plan_network_junctions_v1.md`](plan_network_junctions_v1.md) | **ADOPTED** 12-01 | J-0…J-2/J-4/J-5 shipped (#38); J-3 → #37 PG-1; J-6 later |
 | **Power grid v2** · [`plan_power_grid_v2.md`](plan_power_grid_v2.md) | **ADOPTED** | PG-0…7 shipped. PG-6 follow-up and PG-11/13/14/16–20 remain on the board. |
+| **Grid dynamics** · [`plan_grid_dynamics_v1.md`](plan_grid_dynamics_v1.md) | **PLANNED** 12-31 | Frequency, voltage, restart, phases and DC: GRID-FREQ first. |
 | **Military presentation** · [`plan_military_presentation_v1.md`](plan_military_presentation_v1.md) | **ADOPTED** | MP-0…7 shipped. MP-6 artwork continues in U-3 and U-5. |
 | **Voxel damage v2** · [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) | **DONE** | VD-1 operator review parked. D-7 repair needs a separate proposal. |
 | **#40** Destruction / render extras · [`plan_destruction_render_extras_v1.md`](plan_destruction_render_extras_v1.md) | **PARTIAL** | DX-1, DX-2 and DX-5 shipped. DX-3 trees and DX-4 debris remain. DX-6 follows #44. |
