@@ -2392,6 +2392,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Acceptance & Verification Gate:** Seed 77 graph p95 scales 4.23/38.48/252.24/700.75 ms for 2k/16k/100k/250k nodes (198/50/30/22 samples). Trace adjacency rebuild, edge-cost calls and search separately; compare representative DamFlood route sizes/request frequencies and hitch evidence before attributing frame stalls. Propose smallest bounded fix or explicit no-change result. Preserve closure correctness and deterministic outcomes.
 - **Review 2026-12-21:** Source trace routes.rs:90-99,337-346 rebuilds sorted adjacency and mode-filtered ends for each query; 25 truck candidate pairs (50 when free-flow comparison also needed), planner budget 4 legs/frame. Existing dump 1797718509-s77-t11138: 62 transport/truck edges, 66 cached legs (63 reachable), 858 hard + 178 soft plans, 12 unreachable; not 16k+ graph. No per-frame solve timings/request count, cannot attribute DamFlood hitch. Request-local reuse ROADLAB-ROUTE-REUSE, live profiling held by OPS-WATCH.
 - **Offline review 2026-12-21:** Existing graph reports confirm 4.2298/38.476/252.2369/700.7501 ms p95 at 2k/16k/100k/250k nodes (165.67x latency for 125x nodes; unequal sample counts). PreparedRouteGraph now builds incidence once per request (routes.rs:99), edge cost memoization is per Dijkstra search (routes.rs:152); truck/rail reuse already implemented and parity verified. Prior 1,104-edge benchmark 67.24 -> 50.27 ms for 64 queries + 0.205 ms prep. DamFlood 62 edges, 66 cached legs, 858 hard/178 soft plans are cumulative; no per-frame request/solve evidence. No additional cache change; resume matched probe/request timing after OPS-WATCH clearance.
+- **Review 2026-12-31:** Read-only trace. routes.rs reuses adjacency within a request but repeats searches for candidate pairs. Edge costs are cached per search. road_vehicles_motion/suffix.rs consumes budget before deferral. Count actual solves and skipped budget alongside adjacency time, edge calls and search time per frame. No live measurement or causal claim.
 
 - **Live evidence 2026-12-22 (`dam77_perf`, debug):** `plan_site_leg_routes_system` cost 6.24 ms per frame over 27,917 frames on 51 road edges, 43 cached legs. The graph is not the cost. Three triggers were: (1) any rubble or ruin change anywhere (3,177) re-planned every leg; (2) two trucks cut off by lost bridges lost their "no route" answer on every flood change (7,418), and a failed search covers the whole map; (3) the stuck-truck watchdog asked again every 60 steps for legs known to be cut (610 tries each). The share of each is not measured.
 - **Fix 2026-12-22 (in code, tests not run yet):** Rubble is checked per route like floods (`BlockFlipLog`, `stamp_without_blocks`). A failed search from a held truck stands for 60 steps unless the roads change (`suffix::NoWay`); backing off a broken bridge is still decided at once. A cut leg keeps its back-off. Trade-off: a truck cut off by water or rubble may wait up to 60 steps after the way opens, and a truck on a detour may take up to 600 steps to return to a cleared road. Play check: clear rubble from a blocked road and watch the held truck leave within a minute. The dump now counts `suffix_searches` and `suffix_searches_skipped`.
@@ -2577,6 +2578,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Acceptance & Verification Gate:** From [AI settlement plan](plan_ai_settlement_v1.md). Contract names the project, its ways, needs, commitment, refusal memory and save data. Proof: the plant waits for the road and is then built, and the same seed gives the same order.
 - **Evidence 2026-12-23:** Prep (read-only): planners do not coordinate, no AI plan is saved, refusals are invisible. Recommended: one saved `AiProjectBook` per slot with a single writer after the AI tick and before economy, infrastructure and power; sort factions for a fixed order. Risk: a project that waits forever.
 - **Direction 2026-12-25 (operator):** The game does not plan a missing road on its own. The player gets a notice and lays it; an AI faction decides for itself and lays it as the first need of its project. This includes dams: today no AI plans a dam (`plan_dam_site` in `src/construction/dam_site_plan.rs` can judge a spot for it).
+- **Review 2026-12-31:** Read-only schedule trace. faction/mod.rs runs economy inside the AI tick. A writer after that tick misses same-tick economy. Consider splitting goal selection before dispatch or using the previous completed snapshot consistently. Reuse PlantSpotMemory. Verify road-first ordering, refusal revision and deterministic reload per faction slot.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ai::faction::
@@ -3097,7 +3099,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [MACH-ART] Make a bulldozer, digger, loader and grader in the vehicle pipeline
-- **Track:** C | **Wave:** 85 | **Status:** [OPEN] | **Depends On:** None
+- **Track:** C | **Wave:** 85 | **Status:** [PARTIAL] | **Depends On:** None
 - **Subsystem Scope:** `src/presentation/vehicle_voxel_mesher.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp`, `assets/configs/vehicles/grammar`
 - **Contract / Entry Points:** `src/presentation/vehicle_voxel_mesher.rs` → `pub fn mesh_vehicle_state(`
 - **Hard Constraints (Bevy 0.20):** Same file and seed, same shape. No generated pictures. Published only after review.
@@ -3107,6 +3109,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Evidence (2026-12-25):** The operator accepted the look of all four machines on 2026-12-25. Files are in the repo (1c3395f2) and 214 tool tests pass. Left: grader blade hard to see when small, sprite sheets, the Blender model.
 - **Progress (2026-12-25, later):** At-rest sheets for the four machines and a grader trial with a light blade are in `assets/staging/vehicle_sheets`, not installed. The sheet format has no working pose. Left: the operator picks the blade and accepts the sheets; the Blender model.
 - **Upgrade pass (2026-12-26):** The missing working pose is HULL-POSE. For the grader blade that is hard to see when small, try a chamfered blade edge and a contrasting colour slot once HULL-MESH is in, before choosing between the two trial sheets. The Blender model waits for U-6.
+- **Review 2026-12-31:** python -m rust_engine_mcp.machine_review compares the four grammar machines at rest and working with a Ural in eight directions at 5 and 14 px/m, day and night. Includes a pale chamfered grader trial in memory only. All four review sheets rendered to debug_runs/studio_agents/machines_{empty,night}_{5,14}.png. The pale blade is more distinct at 5 px/m. No install, atlas changes or acceptance. HULL-POSE owns runtime poses and U-6 owns Blender.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_grammar
@@ -3779,6 +3782,8 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Design review:** Agency: these plants gain units the player can strike, isolate and repair one by one. Room: each recipe must fit a 32 m by 32 m lot with a street-row building, or say what lot it needs. Readability: a mine, a batching plant and an assembly hall are told apart by outline at play zoom. Trade-off: about fifteen new pieces to draw and keep.
 - **Acceptance & Verification Gate:** Every plant above has a recipe whose pieces all exist; the kit checks pass; `studio_batch draft` passes each one with both checks; a review sheet per family is signed off before promotion. Record the pieces added and reused per family.
 - **Review (2026-12-26, BLD-SCALE adopted):** Draw new pieces at about 0.7 of real size from the start, with the real size and its source on each.
+- **Review 2026-12-31:** Reconciled the four staged report.json files against current JSON recipes and piece IDs. All required stages represented, both recorded checks passed, and role power matches published power. Mining 3 drafts / 13 units, batching 4 / 18, assembly 8 / 25, logistics 1 / 3. Existing reports and all four review sheets inspected. Wrapped process_kits found 12 families, 135 pieces, 32 recipes and zero problems. Combined vehicle and kit pytest with a dedicated basetemp passed 127, one Tk test skipped. Await named promotion approval.
+- **Evidence 2026-12-31, detail and light pass (operator request):** All 16 drafts redone with working parts, conveyors between machines and lamps on the machines, per the [detail and light pass](../../assets/configs/buildings/process_kits/README.md#detail-and-light-pass). Power, workers and capacity are unchanged and no door is blocked. Sheets: `assets/staging/building_batch/kit_detail_{day,night}.png`. No conveyor in the battery plant (no room) or from press to cell in the machinery works. Left: the operator approves the sheets, then promotion. In play, check that machine lamps go out when their machine is destroyed.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
@@ -4105,6 +4110,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** One stock owner. Keep the `Fuel` to Diesel alias for old saves only, and reject it in new configs. Present tank stock keeps its product after loading.
 - **Design trade-off:** Assigned tanks make layout and losses matter: a hit on gasoline is a different event from a hit on diesel. They also add one setting to understand.
 - **Acceptance & Verification Gate:** The same strike on a gasoline tank and a diesel tank gives the matching spill colour and fire. Totals per product match before and after. Play check: tell what each tank holds without opening a debug view.
+- **Review 2026-12-31:** Read-only trace. Check resource_flow.rs and orders/model.rs for generic Fuel accepted outside legacy save decoding. Verify rejection in new configs, vehicle and town consumers, and tank switching. Confirm whether existing electricity supplies geopolymer kiln heat before assigning another fuel.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- resource_flow contents_spill logistics::orders
@@ -4123,6 +4129,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** One stock owner, no second fuel balance, no damage from particle effects. The cloud is simulation state that fire owns; rendering reads it. Keep Diesel saves loading.
 - **Design trade-off:** Gas gives power without smoke, but its tanks need open ground downwind. The player chooses tank spacing and siting, sees the cloud before it lights and has time to respond.
 - **Acceptance & Verification Gate:** Record the adopted stock tag, storage slot, owner, save migration and failure behaviour once, then release LNG-STOCK and LNG-KITS. A synthetic 100-unit LNG balance survives release and reload without a second debit.
+- **Review 2026-12-31:** Read-only trace supersedes the Gas premise above. gas_turbine_cc.json, common.ron and resource_flow.rs already reference LNG. Check cargo registration, finite backup draw, cryogenic storage and release handling. Proposed migration preserves incompatible Diesel as unassigned Diesel under its original owner. Test mixed old stock alongside the 100-unit release and reload before adoption.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- contents_spill resource_flow cargo_registry
@@ -4390,6 +4397,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** Construction owns the yard's ground, the order simulation owns unloading time and machines, the interface only asks. The preview changes nothing in the game.
 - **Design trade-off:** Agency: fewer settings, each of which changes how long a road takes. Room: road fronts stay free. Readability: the road grows from where trucks tip, and the card says what is missing instead of bins.
 - **Acceptance & Verification Gate:** A road without a depot is built from the nearest stock, and one near a depot from that depot. The tipping place moves with the laid end and never past a missing bridge. A road moved to another depot keeps what it got. An old save with yards finishes. Play check: a new player draws a short and a long road and says where the material comes from and what would make the long one faster.
+- **Evidence 2026-12-31, four sizes:** On the road lab map by day and night, all four depots were built, the smallest without any material. Tinted ground no longer glows at night. A gravel stub in front of the smallest depot came from the check that every yard has a way in, which missed a straight road running past. `yard_is_reached` now counts it, covered by a test and not yet seen in play.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- corridor_works yard_surface yard_look road_crews
@@ -4493,7 +4501,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [LIGHT-OPTIONS] Street light options say what they do and are remembered
-- **Track:** B | **Wave:** 155 | **Status:** [OPEN] | **Depends On:** None
+- **Track:** B | **Wave:** 155 | **Status:** [PARTIAL] | **Depends On:** None
 - **Subsystem Scope:** `src/gui/options_street_lights_ui.rs` | **Edit Scope:** `src/gui`
 - **Contract / Entry Points:** `src/gui/options_street_lights_ui.rs` → `pub fn nudge_spacing(`
 - **Request (operator, 2026-12-31):** A total review of lighting in buildings and along roads, with more options, many more kinds and better quality. This part: F4, F5 and F6 of the review.
@@ -4501,6 +4509,8 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** Lamps read power and never write it. One writer per resource, systems with at most 8 parameters, settings in RON. Lights without real light stay unlimited.
 - **Review check:** Check Reduced motion persists after restart. With LIGHT-LOAD, verify steady dimming and identical power totals.
 - **Acceptance & Verification Gate:** The legend is true, 30 m means 30 m, and the choice survives a restart.
+- **Review 2026-12-31:** Options load and save street_lights.ron. The legend describes the master switch, entrances and dark lamps. Range, corrupt-file and round-trip tests added. F5 still waits on the picture hold.
+- **Evidence 2026-12-31, spacing:** `own_spacing_m` is empty while each road style keeps its own spacing, and any set distance, 30 m included, is used as it is. A button returns to the road style. Tests cover both. Left: see the options panel in play and check that reduced motion survives a restart.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- pixel_world::power_lights street_lamps
@@ -4508,7 +4518,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [GRID-FREQ] Each island of the grid has a frequency
-- **Track:** B | **Wave:** 155 | **Status:** [OPEN] | **Depends On:** None
+- **Track:** B | **Wave:** 155 | **Status:** [PARTIAL] | **Depends On:** None
 - **Subsystem Scope:** `src/entities/production/power/flow.rs` | **Edit Scope:** `src/entities/production/power`
 - **Contract / Entry Points:** `src/entities/production/power/flow.rs` → `pub fn island(`
 - **Request (operator, 2026-12-31):** The game does not track voltage or frequency. Add them, as in the original concepts.
@@ -4518,6 +4528,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** The power domain is the only writer. Fixed simulation steps, same result at every game speed and for the same seed. Same rules for player and computer sides. Numbers in RON. Systems with at most 8 parameters.
 - **Design trade-off:** Agency: the mix of plants matters, not only the sum. Room: reserves need land. Readability: one number per island, with a plain word beside it.
 - **Acceptance & Verification Gate:** Losing one plant dips a large grid and recovers; the same loss drops a small island. Steps at 1x and 8x give the same curve.
+- **Review 2026-12-31:** Fixed-step governor in frequency.rs uses plant ramps, running inertia and a frequency-sensitive demand curve. Solar and converter wind have zero inertia. A faster unit can take the shortfall left by a ramp-limited one. Added tests for 1x/8x, reserve, recovery, inverter-only balance and state decoding. The grid_frequency.ron overlay restores governor state by construction site ID. Unsited plants lack a persistent key. The power dropdown and selected line show frequency and reserve. power_flow feeds chain_history and power_frequency_chart.py. Verify a live split, ramp and reload before closure. Keep GRID-SHED and GRID-VOLT waiting.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- production::power dispatch

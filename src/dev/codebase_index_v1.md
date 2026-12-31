@@ -161,7 +161,11 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Power line requests | src/construction/power_lines/request.rs | PowerLineRequest, PowerGridBuildLog |
 | Building connections | src/infrastructure/utility/building_attach.rs | PowerAttachBook |
 | Power simulation | src/entities/production/power/systems.rs | PowerRuntimePlugin |
-| Network flow | src/entities/production/power/flow.rs | PowerFlowBook |
+| Network flow | src/entities/production/power/flow.rs | compute_power_flow_system owns PowerFlowBook, including GovernorState per plant and IslandFlow.frequency |
+| Grid frequency | src/entities/production/power/frequency.rs | prepare_governors publishes GovernorInputs after AdvanceSimTick. The flow pass advances IslandFrequency and reserve from plant limits and fixed steps. GovernorRestore accepts site-keyed requests from src/io/save/grid_frequency_overlay.rs. |
+| Grid diagnostics | src/dev/sim_run_dump_power.rs, src/dev/sim_run_dump_chain.rs | power_flow islands feed chain_history.grid_islands per row. tools/sim_review/power_frequency_chart.py follows node anchors. ops_strip_chips.rs and power_line_card.rs share power_grid_copy::island_readout. |
+| Street light preferences | src/gui/options_street_lights_ui.rs | StreetLightOptionsPlugin loads StreetLightSettings. street_light_option_clicks writes user preferences to street_lights.ron. |
+| Machine lamps of a kit | tools/mcp/python/rust_engine_mcp/study_equipment.py | light_rows places the lamps of each installed piece. study_plan.export_lights adds them to the package lights within the 24-light pool. |
 | Switching | src/entities/production/power/switches.rs | PowerSwitchBook, PowerSwitchRequest |
 | Faction power planning | src/ai/faction/power.rs | PowerStep, plan_power_step, ai_power_grid_system |
 | Trips | src/entities/production/power/trips.rs | PowerTripBook |
