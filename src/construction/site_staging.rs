@@ -732,10 +732,13 @@ pub fn yard_has_way_in(lo: Vec2, hi: Vec2, network: &CorridorNetwork) -> bool {
     road_nodes(network).any(|n| n.cmpge(lo).all() && n.cmple(hi).all())
 }
 
+/// A road at most this far (tiles) from a yard's edge is driven onto without a driveway.
+const ALONGSIDE_TILES: f32 = 1.5;
+
 /// The built way out of the yard box `[lo, hi]` (tile units): the point where it leaves the yard,
 /// then on over that ground to the road. A works yard's cleared `track` (road first, as a truck
-/// drives in), else a road that ends at the yard (its driveway). `None` where nothing is built
-/// between the two.
+/// drives in), else a road that ends at the yard (its driveway), else one that runs right along the
+/// yard, straight across to it. `None` where nothing is built between the two.
 #[must_use]
 pub fn yard_way_out(lo: Vec2, hi: Vec2, track: &[Vec2], network: Option<&CorridorNetwork>) -> Option<Vec<Vec2>> {
     let centre = |t: &crate::strategic::BuildSiteTile| Vec2::new(t.x as f32 + 0.5, t.z as f32 + 0.5);
@@ -749,7 +752,27 @@ pub fn yard_way_out(lo: Vec2, hi: Vec2, track: &[Vec2], network: Option<&Corrido
             (at_yard(*path.first()?) && !at_yard(*path.last()?)).then_some(path)
         })
     };
-    let path = if track.is_empty() { driveway()? } else { track.iter().rev().copied().collect() };
+    let alongside = || {
+        let mid = lo.midpoint(hi);
+        let roads = network?.segments.iter().filter(|s| !s.kind.is_rail() && !s.kind.limited_access());
+        roads
+            .flat_map(|s| s.spans())
+            .map(|(a, b)| {
+                let (a, d) = (centre(&a), centre(&b) - centre(&a));
+                a + d * ((mid - a).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0)
+            })
+            .filter(|p| p.distance(p.clamp(lo, hi)) <= ALONGSIDE_TILES)
+            .min_by(|a, b| a.distance(mid).total_cmp(&b.distance(mid)))
+            .map(|p| vec![p.clamp(lo, hi), p])
+    };
+    let path = if track.is_empty() {
+        match driveway() {
+            Some(path) => path,
+            None => return alongside(),
+        }
+    } else {
+        track.iter().rev().copied().collect()
+    };
     let inside = |p: Vec2| p.cmpge(lo).all() && p.cmple(hi).all();
     let out = path.iter().position(|p| !inside(*p))?;
     let edge = match out.checked_sub(1) {
@@ -763,6 +786,25 @@ pub fn yard_way_out(lo: Vec2, hi: Vec2, track: &[Vec2], network: Option<&Corrido
         None => path[0].clamp(lo, hi),
     };
     Some(std::iter::once(edge).chain(path[out..].iter().copied()).collect())
+}
+
+/// The way a truck drives from `bay` to `gate`, a point on the edge of the yard box `[lo, hi]` (tile
+/// units), without crossing another bay: back out of the bay onto the lane in front of its row,
+/// along that lane, and round the yard's edge. The bay and the gate are not part of it.
+#[must_use]
+pub fn way_inside_yard(lo: Vec2, hi: Vec2, bay: Vec2, gate: Vec2) -> Vec<Vec2> {
+    let lane = bay.y - 0.5;
+    let turn = Vec2::new(bay.x, lane);
+    if (gate.y - lane).abs() < 1e-3 {
+        return vec![turn];
+    }
+    let around = |x: f32| (gate.x - x).abs() + (bay.x - x).abs();
+    let side = if gate.x <= lo.x || (gate.x < hi.x && around(lo.x) <= around(hi.x)) { lo.x } else { hi.x };
+    let mut way = vec![turn, Vec2::new(side, lane)];
+    if gate.x != side {
+        way.push(Vec2::new(side, gate.y));
+    }
+    way
 }
 
 /// Sim steps between checks that every yard and lot has its way in.

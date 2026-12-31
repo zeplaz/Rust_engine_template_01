@@ -713,7 +713,7 @@ pub struct YardBays<'w, 's> {
 }
 
 /// Most points of a yard's way out a truck is drawn through.
-const WAY_POINTS: usize = 6;
+const WAY_POINTS: usize = 9;
 /// A truck this near a stretch of the way out is on it (m): the lane beside it, with room to spare.
 const WAY_SLACK_M: f32 = TRUCK_LANE_OFFSET_M * 2.0;
 
@@ -725,6 +725,8 @@ struct PadGate {
     hi: Vec2,
     way: [Vec2; WAY_POINTS],
     len: usize,
+    /// The point of `way` on the yard's edge; those before it lead there from the bay.
+    edge: usize,
     /// The way the building faces, when its bays are indoors: trucks stand nose to their door.
     doors: Option<Vec2>,
 }
@@ -735,18 +737,24 @@ impl PadGate {
         let mut points = [Vec2::ZERO; WAY_POINTS];
         let len = way.len().min(WAY_POINTS);
         points[..len].copy_from_slice(&way[..len]);
-        (len > 0).then_some(Self { lo, hi, way: points, len, doors: None })
+        (len > 0).then_some(Self { lo, hi, way: points, len, edge: 0, doors: None })
     }
 
-    /// The way out of the yard laid out as `pad` (tile units), if one is built.
+    /// The way from `bay` out of the yard laid out as `pad` (tile units), if one is built.
     fn of(
         pad: &crate::construction::site_staging::DepotYard,
         track: &[Vec2],
         network: Option<&crate::construction::CorridorNetwork>,
+        bay: Vec2,
     ) -> Option<Self> {
+        use crate::construction::site_staging::{way_inside_yard, yard_way_out};
         let tm = crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
-        let way = crate::construction::site_staging::yard_way_out(pad.lo, pad.hi, track, network)?;
-        Self::new(pad.lo * tm, pad.hi * tm, &way.iter().map(|p| *p * tm).collect::<Vec<_>>())
+        let out = yard_way_out(pad.lo, pad.hi, track, network)?;
+        let mut way = way_inside_yard(pad.lo, pad.hi, bay, *out.first()?);
+        let edge = way.len();
+        way.extend(out);
+        let gate = Self::new(pad.lo * tm, pad.hi * tm, &way.iter().map(|p| *p * tm).collect::<Vec<_>>())?;
+        Some(Self { edge, ..gate })
     }
 
     /// The way from a fire station's `bay` (tile units) through its door.
@@ -761,23 +769,35 @@ impl PadGate {
         p.cmpge(self.lo).all() && p.cmple(self.hi).all()
     }
 
-    /// Whether `p` is on the stretch from point `i` of the way to the next.
-    fn on_leg(&self, i: usize, p: Vec2) -> bool {
+    /// Distance (m) of `p` from the stretch from point `i` of the way to the next, if it is on it.
+    fn off_leg(&self, i: usize, p: Vec2) -> Option<f32> {
         if i + 1 >= self.len {
-            return false;
+            return None;
         }
         let (a, d) = (self.way[i], self.way[i + 1] - self.way[i]);
         let t = ((p - a).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0);
-        p.distance(a + d * t) <= WAY_SLACK_M
+        Some(p.distance(a + d * t)).filter(|off| *off <= WAY_SLACK_M)
     }
 
-    /// First point to drive to from `at`: the yard's edge going out; coming in, the end of the
-    /// stretch `at` is already on, else the road end.
-    fn first_point(&self, at: Vec2, leaving: bool) -> usize {
-        if leaving {
-            return 0;
+    fn on_leg(&self, i: usize, p: Vec2) -> bool {
+        self.off_leg(i, p).is_some()
+    }
+
+    /// First point to drive to from `at`, `None` for straight on: from its bay (`parked`) the first
+    /// one; for a truck already on the way, or turning back on it, the next in its direction; from
+    /// the road the road end.
+    fn first_point(&self, at: Vec2, leaving: bool, parked: bool) -> Option<usize> {
+        if leaving && parked {
+            return Some(0);
         }
-        (0..self.len).find(|i| self.on_leg(*i, at)).unwrap_or(self.len - 1)
+        // The nearest stretch: at a corner two of them are in reach.
+        let on = (0..self.len).filter_map(|i| Some((i, self.off_leg(i, at)?))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i);
+        match (on, leaving) {
+            (Some(i), true) => Some(i + 1),
+            (Some(i), false) => Some(i),
+            (None, true) => self.holds(at).then_some(0),
+            (None, false) => (!self.holds(at)).then_some(self.len - 1),
+        }
     }
 }
 
@@ -795,6 +815,9 @@ const YARD_PARK_MPS: f32 = 8.0;
 const INDOOR_MPS: f32 = 4.0;
 /// Farther than any yard reaches (m): a move this long is a loaded save, not a drive.
 const YARD_DRIVE_MAX_M: f32 = 500.0;
+
+/// A truck this near the yard it drives to (tiles) heads for its bay there: the road along it.
+const YARD_REACHED_TILES: f32 = 1.0;
 
 /// How long an idle truck without a free bay stays in sight before it waits in the shed (sim
 /// seconds). A job given, taken back and given again within this time does not make it blink.
@@ -851,24 +874,26 @@ impl YardDrive {
         // Only leaving, entering or changing a bay is driven; the road itself is the sim's.
         if bay != self.bay {
             self.driving = true;
-            // Leaving always goes by the way out; parking only from off the pad.
-            self.via = self.pad.filter(|p| leaving || !p.holds(self.at)).map(|p| p.first_point(self.at, leaving));
+            let parked = self.bay.is_some_and(|b| b.distance(self.at) < 0.1);
+            self.via = self.pad.and_then(|p| p.first_point(self.at, leaving, parked));
         }
         self.bay = bay;
         let far = self.at.distance(target) > YARD_DRIVE_MAX_M;
         if let (Some(pad), Some(i), false) = (self.pad, self.via, far) {
             let i = i.min(pad.len - 1);
             // Already on the way short of that point in the sim: no driving on and back.
-            if !(leaving && i > 0 && pad.on_leg(i - 1, target)) {
+            if !(leaving && i > pad.edge && pad.on_leg(i - 1, target)) {
                 let point = pad.way[i];
                 let to = point - self.at;
                 if to.length() > reach {
                     let dir = to.normalize();
                     self.at += dir * reach;
-                    return (self.at, Some(dir));
+                    // Out of its bay it backs up.
+                    let nose = if leaving && i < pad.edge && i == 0 { -dir } else { dir };
+                    return (self.at, Some(nose));
                 }
                 self.at = point;
-                if leaving && i == 0 && pad.holds(target) {
+                if leaving && i == pad.edge && pad.holds(target) {
                     return (point, Some((point - (pad.lo + pad.hi) * 0.5).normalize_or(Vec2::Y)));
                 }
                 self.via = if leaving { Some(i + 1).filter(|n| *n < pad.len) } else { i.checked_sub(1) };
@@ -925,8 +950,43 @@ pub fn park_trucks_in_yard_bays(
         return;
     };
     let tm = crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+    // Roads served by a road depot unload in its yard: their trucks share its bays.
+    let depot_at = |at: Vec2| {
+        let laid = registry.entity_of.iter().filter_map(|(s, e)| Some((*s, yards.yards.get(*e).ok()?)));
+        laid.filter(|(_, y)| y.contains(at, 0.0)).map(|(s, _)| s).min_by_key(|s| s.0)
+    };
+    let mut yard_site: HashMap<SiteId, SiteId> = HashMap::new();
+    let mut yard_site_of = |site: SiteId| {
+        *yard_site.entry(site).or_insert_with(|| {
+            let own = registry.entity_of.get(&site).is_some_and(|e| {
+                yards.yards.contains(*e) || yards.pads.contains(*e) || yards.stations.contains(*e)
+            });
+            let shared = (!own).then(|| site_xz(&registry, site)).flatten().and_then(|m| depot_at(m / tm));
+            shared.unwrap_or(site)
+        })
+    };
+    // At the yard it drives to: from here it takes the yard's lanes, not the sim's straight line.
+    let reaches_yard = |yard: SiteId, pose_m: Vec2| {
+        let entity = registry.entity_of.get(&yard);
+        let at = pose_m / tm;
+        entity.is_some_and(|e| {
+            yards.yards.get(*e).is_ok_and(|y| y.contains(at, YARD_REACHED_TILES))
+                || yards.pads.get(*e).is_ok_and(|(a, _)| {
+                    crate::construction::site_staging::DepotYard::over(&a.tiles)
+                        .is_some_and(|y| y.contains(at, YARD_REACHED_TILES))
+                })
+        })
+    };
     let mut standing: HashMap<SiteId, Vec<VehicleId>> = HashMap::new();
     for (id, v) in &sim.sim.vehicles {
+        if let Some(trip) = v.road_trip.as_ref().filter(|t| !t.waiting_to_pull_out() && !v.mode.is_rail()) {
+            let (from, to) = trip.pair();
+            let yard = yard_site_of(to);
+            if yard != yard_site_of(from) && reaches_yard(yard, Vec2::from_array(trip.confirmed_pose_m())) {
+                standing.entry(yard).or_default().push(*id);
+                continue;
+            }
+        }
         // Sent to load where it already stands: it is not on the road for that.
         let picks_up_here = v.road_trip.is_none()
             && matches!(v.phase, VehiclePhase::ToPickup(_))
@@ -936,7 +996,7 @@ pub fn park_trucks_in_yard_bays(
             || v.road_trip.as_ref().is_some_and(|t| t.waiting_to_pull_out());
         let away = site_xz(&registry, v.at).is_some_and(|m| v.stands_away_from(m.to_array()).is_some());
         if parked && !away && !v.mode.is_rail() {
-            standing.entry(v.at).or_default().push(*id);
+            standing.entry(yard_site_of(v.at)).or_default().push(*id);
         }
     }
     let parked: std::collections::HashSet<VehicleId> = standing.values().flatten().copied().collect();
@@ -967,10 +1027,10 @@ pub fn park_trucks_in_yard_bays(
                 return PadGate::of_station(station, bay);
             }
             if let Some((p, track)) = &pad {
-                return PadGate::of(p, track, network);
+                return PadGate::of(p, track, network, bay);
             }
             let on = own.into_iter().chain(yards.lots.iter()).find(|y| y.contains(bay, 0.0))?;
-            PadGate::of(on, &[], network)
+            PadGate::of(on, &[], network, bay)
         };
         let lot = lot.or_else(|| pad.as_ref().map(|(p, _)| p.bays.clone())).or_else(|| station.map(|s| s.bays.clone()));
         // A depot whose yard is not laid yet: nobody stands on its junction, busy or not.
@@ -1164,6 +1224,49 @@ mod parked_tests {
         }
     }
 
+    /// Road depot, 2026-12-31: trucks cut across the marked bays, through the ones parked there.
+    #[test]
+    fn a_truck_never_drives_over_another_bay() {
+        use crate::construction::corridor_network::{CorridorKind, CorridorNetwork};
+        use crate::construction::site_staging::{DepotYard, YARD_BAY_L, YARD_BAY_W};
+        use crate::strategic::BuildSiteTile;
+        let tm = crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+        let yard = DepotYard::over(&(0..5).flat_map(|x| (10..14).map(move |z| IVec2::new(x, z))).collect::<Vec<_>>());
+        let yard = yard.expect("a yard");
+        let kind = CorridorKind::Road { tier: crate::infrastructure::RoadTier::Gravel, lanes: 2 };
+        let road = |a: (u32, u32), b: (u32, u32)| {
+            let mut net = CorridorNetwork::default();
+            net.add_segment(kind.clone(), BuildSiteTile { x: a.0, z: a.1 }, BuildSiteTile { x: b.0, z: b.1 }).expect("road");
+            net
+        };
+        // Along the front, the back and the side of the yard.
+        for (net, far) in [
+            (road((0, 9), (20, 9)), Vec2::new(15.0, 9.5)),
+            (road((0, 14), (20, 14)), Vec2::new(15.0, 14.5)),
+            (road((5, 2), (5, 22)), Vec2::new(5.5, 20.0)),
+        ] {
+            for bay in &yard.bays {
+                let pad = PadGate::of(&yard, &[], Some(&net), *bay).expect("the road runs along the yard");
+                let home = *bay * tm;
+                let mut drive = YardDrive { pad: Some(pad), ..YardDrive::start(home, Some(home)) };
+                // Out and in, then turning back after a while on the way in or out.
+                let trips = [800, 800, 40, 800, 90, 800, 800, 60, 800, 110, 800, 800];
+                for (i, steps) in trips.into_iter().enumerate() {
+                    let (target, to_bay) = if i % 2 == 0 { (far * tm, None) } else { (home, Some(home)) };
+                    for _ in 0..steps {
+                        let at = drive.follow(target, to_bay, 0.5).0 / tm;
+                        let over = yard.bays.iter().filter(|b| *b != bay).find(|b| {
+                            let off = (at - **b).abs();
+                            off.x < YARD_BAY_W * 0.4 && off.y < YARD_BAY_L * 0.45
+                        });
+                        assert_eq!(over, None, "from {bay} at {at}");
+                    }
+                    assert!(steps < 800 || drive.at == target, "from {bay}, trip {i}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_way_out_of_a_yard_is_its_track_or_its_driveway_and_nothing_else() {
         use crate::construction::corridor_network::{CorridorKind, CorridorNetwork};
@@ -1222,6 +1325,20 @@ mod parked_tests {
         app.update();
         let place = app.world().get::<Transform>(truck).expect("truck").translation.truncate();
         assert!(bays.iter().any(|b| b.distance(place) < 0.1), "{place} is not in a bay");
+
+        // A road that a depot serves has a site in the depot's yard and no pad of its own.
+        let yard = DepotYard::over(&(0..5).flat_map(|x| (20..24).map(move |z| IVec2::new(x, z))).collect::<Vec<_>>());
+        let yard = yard.expect("a yard");
+        let (bays, middle): (Vec<Vec2>, _) = (yard.bays.iter().map(|b| *b * tm).collect(), yard.lo.midpoint(yard.hi) * tm);
+        let depot = app.world_mut().spawn(yard).id();
+        app.world_mut().entity_mut(site).remove::<SiteStagingArea>();
+        let mut registry = app.world_mut().resource_mut::<LogisticsSiteRegistry>();
+        registry.entity_of.insert(SiteId(2), depot);
+        registry.travel.positions.insert(works, middle.to_array());
+        app.world_mut().entity_mut(truck).remove::<YardDrive>().insert(Transform::from_translation(middle.extend(0.0)));
+        app.update();
+        let place = app.world().get::<Transform>(truck).expect("truck").translation.truncate();
+        assert!(bays.iter().any(|b| b.distance(place) < 0.1), "{place} is not in a bay of the depot");
     }
 
     #[test]
