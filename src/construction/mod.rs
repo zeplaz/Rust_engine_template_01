@@ -496,6 +496,7 @@ impl Plugin for BuildPlanningPlugin {
                     procedural::init_palette_catalog_registry,
                     procedural::init_variant_catalog,
                     building_definitions::init_building_definition_registry,
+                    corridor_works::yard_slots::load_yard_rules,
                     ensure_build_toolbox_shell_visible,
                     // One-shot env opt-in — debug / sim_dump only (CQ-09); never polls disk per frame.
                     #[cfg(any(debug_assertions, feature = "sim_dump"))]
@@ -552,6 +553,7 @@ impl Plugin for BuildPlanningPlugin {
                     bridges::bridge_fire_damage_system.after(bridges::register_bridges_system),
                     (
                         corridor_works::register_corridor_works_system,
+                        corridor_works::yard_slots::assign_works_yards_system,
                         corridor_works::sync_corridor_works_sites_system,
                         works_yard::apply_works_yard_commands_system,
                         corridor_works::supply_corridor_works_system,

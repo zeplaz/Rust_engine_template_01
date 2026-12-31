@@ -526,6 +526,7 @@ mod tests {
                 last_source: None,
                 site: None,
                 closed: false,
+                slot: Default::default(),
             },
         );
         let cat = catalog();

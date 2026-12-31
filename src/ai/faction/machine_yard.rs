@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 use bevy::prelude::*;
 
 use super::FactionAiController;
+use crate::construction::corridor_works::yard_slots::RoadWorksRules;
+use crate::construction::way_in::ground_jobs::road_crews::{RoadCrewSpeeds, RoadJob};
 use crate::construction::way_in::ground_jobs::{GroundJobState, GroundJobStatus, GroundJobsFrame, MachineWorkRates};
 use crate::construction::SiteRepairBook;
 use crate::economy::logistics::orders::model::{ConsumerKind, MachineKind, OwnerId, SiteId, VehicleId};
@@ -98,9 +100,40 @@ pub fn plan_machine(
         return None;
     }
     let work = job.next_work?;
-    let able = |kind| rates.rate(kind, work) > 0.0;
-    let covered = job.machines.iter().any(|m| able(m.kind))
-        || snap.machines.iter().any(|m| {
+    let rate = |kind| rates.rate(kind, work);
+    if job.machines.iter().any(|m| rate(m.kind) > 0.0) {
+        return None;
+    }
+    best_offer(owner, snap, awaited, job.stand, rate)
+}
+
+/// The same for a road stage a crew does by hand.
+#[must_use]
+pub fn plan_road_machine(
+    owner: OwnerId,
+    road: &RoadJob,
+    snap: &LogisticsOrdersSnapshot,
+    speeds: &RoadCrewSpeeds,
+    awaited: &Awaited,
+) -> Option<MachineAsk> {
+    if owner == OwnerId::PLAYER || road.owner != owner {
+        return None;
+    }
+    let stage = road.wants_machine()?;
+    best_offer(owner, snap, awaited, road.front[stage.slot()], |kind| speeds.machine(stage, kind))
+}
+
+/// The machine to buy for work at `at`, which each kind does at `rate`; `None` while one that can
+/// do it is free.
+fn best_offer(
+    owner: OwnerId,
+    snap: &LogisticsOrdersSnapshot,
+    awaited: &Awaited,
+    at: [i32; 2],
+    rate: impl Fn(MachineKind) -> f32,
+) -> Option<MachineAsk> {
+    let able = |kind| rate(kind) > 0.0;
+    let covered = snap.machines.iter().any(|m| {
             m.owner == owner
                 && able(m.kind)
                 && !m.held
@@ -111,7 +144,7 @@ pub fn plan_machine(
         return None;
     }
     let distance = |home: SiteId| {
-        snap.site(home).map_or(i32::MAX, |s| IVec2::from_array(s.tile).distance_squared(IVec2::from_array(job.stand)))
+        snap.site(home).map_or(i32::MAX, |s| IVec2::from_array(s.tile).distance_squared(IVec2::from_array(at)))
     };
     // Best rate first, then the nearest depot.
     let mut offers: Vec<_> = snap
@@ -128,9 +161,8 @@ pub fn plan_machine(
         })
         .collect();
     offers.sort_by(|(a_home, a), (b_home, b)| {
-        rates
-            .rate(b.kind, work)
-            .total_cmp(&rates.rate(a.kind, work))
+        rate(b.kind)
+            .total_cmp(&rate(a.kind))
             .then(distance(*a_home).cmp(&distance(*b_home)))
             .then(a_home.cmp(b_home))
             .then(a.kind.cmp(&b.kind))
@@ -169,7 +201,7 @@ fn still_coming(bought: Bought, snap: &LogisticsOrdersSnapshot, owner: OwnerId, 
 pub fn ai_buy_machines_system(
     jobs: Option<Res<GroundJobsFrame>>,
     snapshot: Option<Res<LogisticsOrdersSnapshotRes>>,
-    rates: Option<Res<MachineWorkRates>>,
+    (rates, rules): (Option<Res<MachineWorkRates>>, Option<Res<RoadWorksRules>>),
     repairs: Option<Res<SiteRepairBook>>,
     controllers: Query<&FactionAiController>,
     clock: Option<Res<SimStepClock>>,
@@ -198,7 +230,13 @@ pub fn ai_buy_machines_system(
             .filter(|r| r.owner == owner && !r.closing)
             .flat_map(|r| r.bill.iter().map(|m| (m.cargo.as_str(), m.needed, m.delivered)));
         let awaited = awaited_material(snap, owner, bill);
-        match jobs.jobs.iter().find_map(|job| plan_machine(owner, job, snap, &rates, &awaited)) {
+        let speeds = rules.as_ref().map_or(RoadCrewSpeeds::BUILT_IN, |r| r.crews);
+        let ask = jobs
+            .jobs
+            .iter()
+            .find_map(|job| plan_machine(owner, job, snap, &rates, &awaited))
+            .or_else(|| jobs.roads.values().find_map(|road| plan_road_machine(owner, road, snap, &speeds, &awaited)));
+        match ask {
             Some(MachineAsk::Buy { home, kind }) => {
                 requests.write(LogisticsOrderRequest(LogisticsOrderCommand::BuyMachine { owner, home, kind }));
                 let newest_before = newest_machine(snap, owner);
@@ -361,5 +399,18 @@ mod tests {
         app.world_mut().resource_mut::<SimStepClock>().steps += BOUGHT_WAIT_STEPS;
         app.update();
         assert_eq!(sent(&mut app), 0, "on the way");
+    }
+
+    #[test]
+    fn a_side_buys_a_roller_for_a_road_it_rolls_by_hand_and_the_player_decides_alone() {
+        let road = RoadJob { owner: ME, levelled: 1.0, laid: 0.6, rolled: 0.1, auto_send: true, by_hand: [false, true], ..Default::default() };
+        let ask = |owner, road: &RoadJob| {
+            plan_road_machine(owner, road, &snap(ME, 10, None), &RoadCrewSpeeds::BUILT_IN, &Awaited::new())
+        };
+        assert_eq!(ask(ME, &road), Some(MachineAsk::Buy { home: HOME, kind: MachineKind::Roller }));
+        let first = RoadJob { levelled: 0.1, by_hand: [true, true], ..road.clone() };
+        assert_eq!(ask(ME, &first), Some(MachineAsk::Buy { home: HOME, kind: MachineKind::Grader }));
+        assert_eq!(ask(ME, &RoadJob { rolled: 0.9, laid: 1.0, ..road.clone() }), None, "nearly done");
+        assert_eq!(ask(OwnerId::PLAYER, &RoadJob { owner: OwnerId::PLAYER, ..road }), None);
     }
 }

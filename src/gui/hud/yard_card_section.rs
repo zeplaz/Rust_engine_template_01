@@ -340,7 +340,7 @@ pub fn works_yard_lines(
         .map(|m| format!("  {:<12} {:>5.0} of {:.0}", m.cargo, m.delivered, m.needed))
         .collect();
     let is_lot = book.open_at(yard).any(|w| crate::construction::site_staging::is_lot_works(w.segment_id));
-    let ending = if is_lot { "Done when all of it is here" } else { "Cleared away when these lines are supplied" };
+    let ending = if is_lot { "Done when all of it is here" } else { "Its place is free again when these lines are supplied" };
     let coming = snap.vehicles.iter().filter(|v| v.to == id && v.at != id).count();
     format!(
         "Building ({}):\n{}\nStill short, delivered so far:\n{}\nTrucks on the way: {coming}\n{ending}{none_left}",
@@ -1045,6 +1045,7 @@ mod tests {
             last_source: None,
             site: None,
             closed: false,
+            slot: Default::default(),
         });
         let snap = LogisticsOrdersSnapshot {
             sites: vec![SiteRow {

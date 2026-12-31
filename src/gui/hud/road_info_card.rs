@@ -118,10 +118,9 @@ pub fn sync_road_report_system(
             roads
                 .road_spans()
                 .find(|(_, p, q)| as_iv(*p) == a && as_iv(*q) == b)
-                .and_then(|(seg, ..)| seg.kind.road_tier())
-                .map(|tier| (a, b, tier))
+                .and_then(|(seg, ..)| seg.kind.road_tier().map(|tier| (a, b, tier, state.progress(seg))))
         })
-        .map(|(a, b, tier)| {
+        .map(|(a, b, tier, building)| {
             let (ca, cb) = (a.as_vec2() + Vec2::splat(0.5), b.as_vec2() + Vec2::splat(0.5));
             let bridge = mode.as_deref().is_some_and(|m| m.is_pixel_world())
                 && surface.as_deref().is_some_and(|s| {
@@ -143,6 +142,7 @@ pub fn sync_road_report_system(
                 (false, true) => "BLOCKED: debris / crater",
                 _ => "open",
             };
+            let condition = building.as_ref().map_or_else(|| condition.to_owned(), |now| format!("being built, {now}\nRough going until it is rolled"));
             let (ma, mb) = (ca * TILE_METRES_GAMEPLAY, cb * TILE_METRES_GAMEPLAY);
             let traffic = trucks
                 .iter()

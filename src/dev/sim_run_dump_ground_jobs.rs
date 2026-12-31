@@ -135,6 +135,10 @@ pub fn dump_ground_jobs_section(
             "seen": log.jobs.len() + log.not_kept,
             "open": frame.jobs.len(),
             "rows": log.rows(),
+            "roads": frame.roads.values().map(|r| json!({
+                "line": r.line, "owner": r.owner.0, "levelled": r.levelled, "laid": r.laid, "rolled": r.rolled,
+                "by_hand": r.by_hand, "waits": r.waits, "sent": r.sent.iter().flatten().map(|m| m.sent.id.0).collect::<Vec<_>>(),
+            })).collect::<Vec<Value>>(),
             "machines": machines,
         }),
     );

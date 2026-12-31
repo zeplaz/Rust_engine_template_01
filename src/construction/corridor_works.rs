@@ -4,7 +4,8 @@
 //! Trucks haul the bill to a **works site** in the logistics order sim: a cleared drop-off yard
 //! beside the line, near its middle or before its bridge, clear of junctions. Lines of one owner
 //! within [`SHARED_YARD_TILES`] of an open yard use that yard instead of clearing another; it is
-//! gone when every line it serves is supplied. One-off runs bring each cargo from the owner's
+//! gone when every line it serves is supplied. A side may only have a few yards open at once, so a
+//! line may wait for one ([`yard_slots`]). One-off runs bring each cargo from the owner's
 //! nearest stocked site; what has unloaded at the yard is credited to its lines oldest first, and
 //! that is what is delivered. The line's construction progress
 //! never runs ahead of the share delivered (a starved line stops, like a starved building site).
@@ -18,7 +19,7 @@
 //!   at each works site (sole writer of `delivered` / `site` / `closed`) and sends one-off runs for
 //!   what is neither delivered nor already on the way ([`plan_works_runs`]).
 //! - [`publish_corridor_works_caps_system`]: per transport edge of an unfinished line, the progress
-//!   cap = scarcest delivered share ([`CorridorWorksCaps`], read by the corridor construction tick).
+//!   cap = share the crews have finished ([`CorridorWorksCaps`], read by the corridor construction tick).
 //!
 //! Repairs of damaged roads are billed in the same book ([`road_repair`]).
 //!
@@ -28,6 +29,7 @@
 //! Lines the world starts with (scenario fixtures, settlement skeletons) are not charged.
 
 pub mod road_repair;
+pub mod yard_slots;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -35,9 +37,11 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use self::road_repair::{is_road_repair_works, RoadRepairQueue};
+use self::yard_slots::{settle_closing_yards, stalled_yards, ClosingYard, DepotSpot, YardSlot};
 use super::bridges::{BridgeBook, BridgeRecord};
 use super::corridor_network::{CorridorKind, CorridorNetwork, CorridorSegment};
 use super::construction_pipeline::ConstructionPlanQueue;
+use super::way_in::ground_jobs::GroundJobBook;
 use super::works_yard::{hauled_units, trimmed, yard_beside_road, WorksYardPlan, YardSize};
 use super::site_staging::{
     choose_depot_yard, choose_staging_area, is_lot_works, road_and_verge_tiles, LotPlanQueue,
@@ -100,19 +104,32 @@ pub struct CorridorWorks {
     pub site: Option<SiteId>,
     /// Supplied and closed: open runs cancelled, works site released.
     pub closed: bool,
+    pub slot: YardSlot,
 }
 
 impl CorridorWorks {
     /// Whether this line is unfinished and supplied from `site`'s yard.
     #[must_use]
     pub fn uses(&self, site: CorridorWorksSite) -> bool {
-        !self.closed && self.owner == site.owner && self.yard == site.anchor
+        !self.closed && !self.slot.waits && self.owner == site.owner && self.yard == site.anchor
+    }
+
+    /// Whether this unfinished line is supplied from a yard that other lines may use as well.
+    #[must_use]
+    pub fn has_yard(&self) -> bool {
+        !self.closed && !self.slot.waits && self.shares_its_yard()
     }
 
     /// Whether other lines may unload at this one's yard. A lot's or a repair's is its own.
     #[must_use]
     pub fn shares_its_yard(&self) -> bool {
         !is_lot_works(self.segment_id) && !is_road_repair_works(self.segment_id)
+    }
+
+    /// Whether anything has to be brought for it.
+    #[must_use]
+    pub fn has_bill(&self) -> bool {
+        self.bill.iter().any(|m| m.needed > 0.0)
     }
 
     /// Scarcest delivered share (1 = fully supplied, or nothing to supply).
@@ -158,6 +175,14 @@ pub struct CorridorWorksBook {
     ordered_yards: Vec<WorksYardPlan>,
     /// Called-off truck lots whose material is back in their owner's stock.
     pub returned: BTreeSet<u32>,
+    /// Standing road depots.
+    pub depots: Vec<DepotSpot>,
+    /// Yards that stand only until the trucks loaded for them have been.
+    closing: Vec<ClosingYard>,
+    /// Yards swapped so far, to tell their names apart.
+    swaps: u32,
+    /// Seconds a computer side's yard has got nothing while other lines wait.
+    stalled: BTreeMap<SiteId, f32>,
 }
 
 /// The part of [`CorridorWorksBook`] a play save keeps: lines still waiting for material.
@@ -175,6 +200,8 @@ pub struct SavedLineWorks {
     pub yard: Vec2,
     pub other_bank: Option<Vec2>,
     pub bill: Vec<WorksMaterial>,
+    #[serde(default)]
+    pub slot: YardSlot,
 }
 
 /// One drop-off yard in use. The order sim finds a saved site's stock and runs again by its name
@@ -211,6 +238,7 @@ impl CorridorWorksBook {
                 yard: w.yard,
                 other_bank: w.other_bank,
                 bill: w.bill.clone(),
+                slot: w.slot.clone(),
             })
             .collect();
         let yards = yards
@@ -251,13 +279,22 @@ impl CorridorWorksBook {
                     last_source: None,
                     site: None,
                     closed: false,
+                    slot: l.slot,
                 };
                 w.closed = w.supplied();
                 Some((seg.id, w))
             })
-            .collect();
+            .collect::<BTreeMap<u32, CorridorWorks>>();
         let revision = self.revision.wrapping_add(1);
-        *self = Self { works, revision, restored_yards: saved.yards, ..Self::default() };
+        // Taken as standing until the buildings themselves are back.
+        let mut depots: Vec<DepotSpot> = Vec::new();
+        for w in works.values().filter(|w| w.has_yard() && w.slot.at_depot) {
+            let spot = DepotSpot { owner: w.owner, at: w.yard };
+            if !depots.contains(&spot) {
+                depots.push(spot);
+            }
+        }
+        *self = Self { works, revision, restored_yards: saved.yards, depots, ..Self::default() };
     }
 
     /// Unfinished lines supplied from `site`'s yard, oldest first.
@@ -281,20 +318,10 @@ impl CorridorWorksBook {
             .map(|m| (m.cargo, m.delivered as u32))
             .collect()
     }
-
-    /// Where a new line of `owner` unloads: the nearest open yard within reach, else its own `mid`.
-    fn yard_for(&self, owner: OwnerId, mid: Vec2) -> Vec2 {
-        self.works
-            .values()
-            .filter(|w| !w.closed && w.shares_its_yard())
-            .filter(|w| w.owner == owner && w.yard.distance(mid) <= SHARED_YARD_TILES)
-            .map(|w| w.yard)
-            .min_by(|a, b| a.distance(mid).total_cmp(&b.distance(mid)))
-            .unwrap_or(mid)
-    }
 }
 
-/// One bill for a yard: what its finished lines `used`, plus its open lines' needs and deliveries.
+/// One bill for a yard: what its finished lines `used`, plus its open lines' needs and deliveries,
+/// without what those got at other yards before.
 #[must_use]
 pub fn merged_bill<'a>(
     used: Option<&BTreeMap<String, f32>>,
@@ -302,10 +329,11 @@ pub fn merged_bill<'a>(
 ) -> Vec<WorksMaterial> {
     let mut sum: BTreeMap<String, (f32, f32)> =
         used.into_iter().flatten().map(|(cargo, n)| (cargo.clone(), (*n, *n))).collect();
-    for m in open.flat_map(|w| &w.bill) {
+    for (w, m) in open.flat_map(|w| w.bill.iter().map(move |m| (w, m))) {
         let row = sum.entry(m.cargo.clone()).or_default();
-        row.0 += m.needed;
-        row.1 += m.delivered;
+        let before = w.slot.got_before(&m.cargo);
+        row.0 += m.needed - before;
+        row.1 += m.delivered - before;
     }
     sum.into_iter().map(|(cargo, (needed, delivered))| WorksMaterial { cargo, needed, delivered }).collect()
 }
@@ -319,7 +347,9 @@ fn credit_lines(
     open: &mut [&mut CorridorWorks],
 ) {
     for t in total {
-        let held: f32 = open.iter().flat_map(|w| &w.bill).filter(|m| m.cargo == t.cargo).map(|m| m.delivered).sum();
+        let here = |w: &CorridorWorks, m: &WorksMaterial| m.delivered - w.slot.got_before(&m.cargo);
+        let held: f32 =
+            open.iter().flat_map(|w| w.bill.iter().filter(|m| m.cargo == t.cargo).map(|m| here(w, m))).sum();
         let mut free = (t.delivered - used.get(&t.cargo).copied().unwrap_or(0.0) - held).max(0.0);
         for m in open.iter_mut().flat_map(|w| &mut w.bill).filter(|m| m.cargo == t.cargo) {
             let give = free.min(m.needed - m.delivered).max(0.0);
@@ -330,7 +360,7 @@ fn credit_lines(
     for w in open.iter_mut().filter(|w| w.supplied()) {
         w.closed = true;
         for m in &w.bill {
-            *used.entry(m.cargo.clone()).or_default() += m.needed;
+            *used.entry(m.cargo.clone()).or_default() += m.needed - w.slot.got_before(&m.cargo);
         }
     }
 }
@@ -365,7 +395,7 @@ fn meet_restored_yard(
 /// Progress cap per transport edge of an unfinished line (missing ⇒ no cap).
 #[derive(Resource, Debug, Default, Clone)]
 pub struct CorridorWorksCaps {
-    pub by_edge: HashMap<TransportEdgeId, f32>,
+    pub by_edge: std::collections::BTreeMap<TransportEdgeId, f32>,
 }
 
 /// Materials per metre of line for a corridor kind (cargo, units).
@@ -635,6 +665,7 @@ fn lot_works(lot: &WaitingLot, before: &[(String, f32)]) -> CorridorWorks {
         last_source: None,
         site: None,
         closed: false,
+        slot: YardSlot::default(),
     }
 }
 
@@ -732,7 +763,8 @@ pub fn register_corridor_works_system(
         let ordered = line.filter(|_| owner == OwnerId::PLAYER).and_then(|(a, b)| {
             plans.as_deref()?.yard_plans.iter().find(|p| p.serves(a, b)).cloned()
         });
-        let yard = ordered.as_ref().map_or_else(|| book.yard_for(owner, mid), |p| p.anchor);
+        let yard = ordered.as_ref().map_or(mid, |p| p.anchor);
+        let turn = book.works.values().map(|w| w.slot.turn).max().unwrap_or(0);
         if let Some(plan) = ordered.filter(|p| !book.ordered_yards.contains(p)) {
             book.ordered_yards.push(plan);
         }
@@ -753,6 +785,8 @@ pub fn register_corridor_works_system(
                 last_source: None,
                 site: None,
                 closed: paid,
+                // `assign_works_yards_system` finds it a yard.
+                slot: YardSlot { waits: !paid, turn, ..default() },
             },
         );
         changed = true;
@@ -830,7 +864,10 @@ pub fn sync_corridor_works_sites_system(
     for (entity, site, order_site) in &sites {
         if let Some(lot) = waiting.iter().find(|l| stands(l, site, order_site)) {
             have_lots.push(lot.works_id);
-        } else if book.open_at(*site).any(|w| !is_lot_works(w.segment_id)) || book.repair_at(*site) {
+        } else if book.open_at(*site).any(|w| !is_lot_works(w.segment_id))
+            || book.repair_at(*site)
+            || book.is_closing(*site)
+        {
             have.push(*site);
         } else {
             commands.entity(entity).despawn();
@@ -854,15 +891,15 @@ pub fn sync_corridor_works_sites_system(
             site.insert((SiteStagingArea { tiles: lot.plan.tiles(), centre: anchor }, SiteAccessTrack::default()));
         }
     }
-    let mut fresh: Vec<(CorridorWorksSite, u32)> = Vec::new();
+    let mut fresh: Vec<(CorridorWorksSite, &CorridorWorks)> = Vec::new();
     let wants_yard = |w: &&CorridorWorks| {
-        !is_lot_works(w.segment_id) && (!w.closed || is_road_repair_works(w.segment_id))
+        !is_lot_works(w.segment_id) && !w.slot.waits && (!w.closed || is_road_repair_works(w.segment_id))
     };
     for w in book.works.values().filter(wants_yard) {
         let site = CorridorWorksSite { owner: w.owner, anchor: w.yard };
         if !have.contains(&site) {
             have.push(site);
-            fresh.push((site, w.segment_id));
+            fresh.push((site, w));
         }
     }
     if fresh.is_empty() {
@@ -878,10 +915,13 @@ pub fn sync_corridor_works_sites_system(
     used.extend(yards.iter().flat_map(|y| y.tiles.iter().copied()));
     used.extend(book.restored_yards.iter().flat_map(|y| y.tiles.iter().copied()));
     used.extend(lots.iter().flat_map(|l| l.waiting_tiles()));
-    for (works_site, first_line) in fresh {
+    for (works_site, first) in fresh {
+        let first_line = first.segment_id;
         let saved = book.restored_yards.iter().find(|y| y.site == works_site);
         let yard = match saved {
             Some(s) => (!s.tiles.is_empty()).then(|| SiteStagingArea { tiles: s.tiles.clone(), centre: s.centre }),
+            // Its trucks unload in the road depot's own yard.
+            None if first.slot.at_depot => None,
             None => {
                 let taken = |t: IVec2| {
                     t.cmplt(IVec2::ZERO).any() || used.contains(&t) || (water.ready() && water.is_water(t.x, t.y))
@@ -1222,7 +1262,10 @@ pub fn supply_corridor_works_system(
         .filter_map(|j| book.works.get(&j.works_id).filter(|w| w.closed))
         .map(|w| (w.segment_id, w.owner, w.yard))
         .collect();
-    let idle = called_off.is_empty() && repairs_off.is_empty() && book.works.values().all(|w| w.closed);
+    let idle = called_off.is_empty()
+        && repairs_off.is_empty()
+        && book.closing.is_empty()
+        && book.works.values().all(|w| w.closed);
     if clock.due == 0 || idle {
         return;
     }
@@ -1232,7 +1275,8 @@ pub fn supply_corridor_works_system(
     let mut ordered = 0.0;
     let mut changed = false;
     // Only a real change may mark the book (it re-lays yards and the caps).
-    let CorridorWorksBook { works, used, restored_yards, returned, .. } = book.bypass_change_detection();
+    let CorridorWorksBook { works, used, restored_yards, returned, closing, stalled, .. } =
+        book.bypass_change_detection();
     used.retain(|site, _| yards.contains_key(site));
     for lot in called_off.iter().filter(|l| !returned.contains(&l.works_id)).copied().collect::<Vec<_>>() {
         let site = yards.iter().find(|(_, y)| y.owner == lot.owner() && y.anchor == lot.anchor()).map(|(id, _)| *id);
@@ -1254,6 +1298,9 @@ pub fn supply_corridor_works_system(
             changed = true;
         }
     }
+    let (settled, coming) = settle_closing_yards(closing, works, used, &yards, &mut pass);
+    changed |= settled;
+    let mut no_runs = Vec::new();
     for (&site, &yard) in &yards {
         let mut open: Vec<&mut CorridorWorks> = works.values_mut().filter(|w| w.uses(yard)).collect();
         if open.is_empty() {
@@ -1297,7 +1344,21 @@ pub fn supply_corridor_works_system(
             last_source: &mut source,
             closed: &mut supplied,
         };
+        // Loads on their way to the yard this one replaced need not be sent again.
+        let elsewhere = || coming.iter().filter(|(to, ..)| *to == yard);
+        for (_, cargo, n) in elsewhere() {
+            *pass.asked.entry((site, cargo.clone())).or_insert(0) += n;
+        }
         let (c, o) = supply_works_bill(row, site, &mut pass);
+        for (_, cargo, n) in elsewhere() {
+            if let Some(asked) = pass.asked.get_mut(&(site, cargo.clone())) {
+                *asked = asked.saturating_sub(*n);
+            }
+        }
+        let runs = snapshot.0.orders.iter().any(|r| r.sink == site && !r.status.is_terminal());
+        if open[0].has_yard() && !open[0].slot.at_depot && !supplied && !runs && o <= 0.0 {
+            no_runs.push((site, yard));
+        }
         if source.is_some() {
             open.iter_mut().for_each(|w| w.last_source = source);
         }
@@ -1310,6 +1371,11 @@ pub fn supply_corridor_works_system(
         }
         changed |= c;
         ordered += o;
+    }
+    let waiting: BTreeSet<OwnerId> = works.values().filter(|w| w.slot.waits && !w.closed).map(|w| w.owner).collect();
+    let secs = clock.due as f32 * clock.step_micros as f32 * 1e-6;
+    for yard in stalled_yards(stalled, &no_runs, |owner| waiting.contains(&owner), secs) {
+        book.release_yard(yard);
     }
     if changed {
         book.ordered_total += ordered;
@@ -1344,15 +1410,17 @@ fn index_work_edges(
 }
 
 /// Progress caps for the transport edges of unfinished lines, and the word to the network once a
-/// line has its material. Sections where an older road still carries the traffic are not capped.
+/// line has its material and the crews have finished it. Sections where an older road still carries the traffic are not capped.
 pub fn publish_corridor_works_caps_system(
     book: Res<CorridorWorksBook>,
     mut network: ResMut<CorridorNetwork>,
     directory: Res<TransportEdgeDirectory>,
+    crews: Option<Res<GroundJobBook>>,
     mut caps: ResMut<CorridorWorksCaps>,
     mut index: Local<Option<HashMap<u32, Vec<TransportEdgeId>>>>,
 ) {
-    if !book.is_changed() && !directory.is_changed() && !network.is_changed() {
+    let worked = crews.as_ref().is_some_and(|c| c.is_changed() && !c.roads.is_empty());
+    if !worked && !book.is_changed() && !directory.is_changed() && !network.is_changed() {
         return;
     }
     let mut pending = Vec::new();
@@ -1362,8 +1430,13 @@ pub fn publish_corridor_works_caps_system(
         if is_lot_works(id) || is_road_repair_works(id) {
             continue;
         }
-        if !w.supplied() {
-            pending.push((id, w.delivered_ratio()));
+        let finished = match crews.as_deref() {
+            Some(c) if w.has_bill() && network.awaits_works(id) => c.road_finished(id),
+            _ => 1.0,
+        };
+        let share = w.delivered_ratio().min(finished);
+        if !w.supplied() || share < 1.0 {
+            pending.push((id, share));
         } else if network.awaits_works(id) {
             network.finish_works(id);
         }
@@ -1372,7 +1445,7 @@ pub fn publish_corridor_works_caps_system(
     if network.is_changed() || directory.is_changed() {
         *index = None;
     }
-    let mut by_edge = HashMap::new();
+    let mut by_edge = std::collections::BTreeMap::new();
     if !pending.is_empty() && !directory.by_edge.is_empty() {
         let leaders = index.get_or_insert_with(|| index_work_edges(&network, &directory));
         for (id, ratio) in pending {
@@ -1389,6 +1462,7 @@ pub fn publish_corridor_works_caps_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::yard_slots::assign_works_yards_system;
     use crate::economy::logistics::orders::{model::OrderId, snapshot::OrderRow};
     use crate::construction::site_staging::{LotPlan, YardTier};
     use crate::infrastructure::RoadTier;
@@ -1451,6 +1525,29 @@ mod tests {
                 assert!(caps(&app).is_empty());
                 assert!(!app.world().resource::<CorridorNetwork>().awaits_works(id));
             }
+        }
+    }
+
+    #[test]
+    fn a_supplied_road_opens_only_once_the_crews_have_rolled_it() {
+        use super::super::way_in::ground_jobs::road_crews::RoadJob;
+        let mut app = App::new();
+        app.init_resource::<CorridorNetwork>()
+            .init_resource::<BridgeBook>()
+            .init_resource::<CorridorWorksBook>()
+            .init_resource::<CorridorWorksCaps>()
+            .init_resource::<TransportEdgeDirectory>()
+            .init_resource::<GroundJobBook>()
+            .add_systems(Update, (register_corridor_works_system, publish_corridor_works_caps_system).chain());
+        let id = lay(&mut app);
+        app.update();
+        for m in &mut app.world_mut().resource_mut::<CorridorWorksBook>().works.get_mut(&id).unwrap().bill {
+            m.delivered = m.needed;
+        }
+        for (rolled, open) in [(0.0, false), (0.99, false), (1.0, true)] {
+            app.world_mut().resource_mut::<GroundJobBook>().roads = vec![RoadJob { line: id, rolled, ..Default::default() }];
+            app.update();
+            assert_eq!(!app.world().resource::<CorridorNetwork>().awaits_works(id), open, "rolled {rolled}");
         }
     }
 
@@ -1724,7 +1821,7 @@ mod tests {
             .init_resource::<BridgeBook>()
             .init_resource::<CorridorWorksBook>()
             .init_resource::<ConstructionPlanQueue>()
-            .add_systems(Update, (register_corridor_works_system, sync_corridor_works_sites_system).chain());
+            .add_systems(Update, (register_corridor_works_system, assign_works_yards_system, sync_corridor_works_sites_system).chain());
         let (a, b) = (Vec2::new(6.5, 2.5), Vec2::new(14.5, 2.5));
         let plan = WorksYardPlan {
             anchor: Vec2::new(12.5, 2.5),
@@ -1747,7 +1844,7 @@ mod tests {
         app.init_resource::<CorridorNetwork>()
             .init_resource::<BridgeBook>()
             .init_resource::<CorridorWorksBook>()
-            .add_systems(Update, (register_corridor_works_system, sync_corridor_works_sites_system).chain());
+            .add_systems(Update, (register_corridor_works_system, assign_works_yards_system, sync_corridor_works_sites_system).chain());
         lay(&mut app);
         app.update();
         app.update();
@@ -1773,6 +1870,7 @@ mod tests {
             last_source: None,
             site: None,
             closed: false,
+            slot: YardSlot::default(),
         };
         assert!((w.delivered_ratio() - 0.2).abs() < 1e-5);
         assert!(!w.supplied());
@@ -1807,6 +1905,7 @@ mod tests {
             last_source: None,
             site: None,
             closed: false,
+            slot: YardSlot::default(),
         }
     }
 
@@ -1914,15 +2013,16 @@ mod tests {
     #[test]
     fn nearby_lines_of_one_owner_share_an_open_yard() {
         let mut book = CorridorWorksBook::default();
+        let rules = yard_slots::RoadWorksRules::default();
         let at = Vec2::new(10.0, 0.0);
         book.works.insert(7, gravel_works(120.0));
-        assert_eq!(book.yard_for(OwnerId::PLAYER, at + Vec2::X * SHARED_YARD_TILES), at);
-        let beyond = at + Vec2::X * (SHARED_YARD_TILES + 1.0);
-        assert_eq!(book.yard_for(OwnerId::PLAYER, beyond), beyond, "too far to share");
+        let near = |book: &CorridorWorksBook, owner, mid| book.yard_in_reach(owner, mid, &rules).map(|(at, _)| at);
+        assert_eq!(near(&book, OwnerId::PLAYER, at + Vec2::X * SHARED_YARD_TILES), Some(at));
+        assert_eq!(near(&book, OwnerId::PLAYER, at + Vec2::X * (SHARED_YARD_TILES + 1.0)), None, "too far to share");
         let mid = Vec2::new(12.0, 0.0);
-        assert_eq!(book.yard_for(OwnerId(1), mid), mid, "never another faction's yard");
+        assert_eq!(near(&book, OwnerId(1), mid), None, "never another faction's yard");
         book.works.get_mut(&7).unwrap().closed = true;
-        assert_eq!(book.yard_for(OwnerId::PLAYER, mid), mid, "a finished yard is gone");
+        assert_eq!(near(&book, OwnerId::PLAYER, mid), None, "a finished yard is gone");
     }
 
     #[test]
@@ -2016,7 +2116,7 @@ mod tests {
             .init_resource::<CorridorWorksBook>()
             .add_systems(
                 Update,
-                (register_corridor_works_system, sync_corridor_works_sites_system, supply_corridor_works_system).chain(),
+                (register_corridor_works_system, assign_works_yards_system, sync_corridor_works_sites_system, supply_corridor_works_system).chain(),
             );
         let mut start = crate::ai::faction::FactionStartConfig::load_default().expect("shipped start config");
         start.factions.retain(|f| f.slot == 0);

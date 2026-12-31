@@ -143,6 +143,7 @@ impl RoadRepairJob {
             last_source: None,
             site: None,
             closed: false,
+            slot: Default::default(),
         };
         row.closed = row.supplied();
         Some(row)

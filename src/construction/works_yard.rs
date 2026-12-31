@@ -5,7 +5,7 @@
 //! - [`preview_works_yard_system`]: sole writer of [`WorksYardGhost`]. While a line is drawn it puts
 //!   the yard that line would get into [`ActiveRoadPlacement::yard`], which finishing the line orders
 //!   with it; while a standing yard is being moved it shows the new ground.
-//! - [`apply_works_yard_commands_system`]: resizes or moves a standing yard.
+//! - [`apply_works_yard_commands_system`]: resizes, swaps or closes a standing yard.
 //!
 //! The preview never changes the game; the yards themselves are spawned by `corridor_works`.
 
@@ -15,17 +15,17 @@ use bevy::prelude::*;
 
 use super::build_tool_authority::ActiveBuildTool;
 use super::corridor_tool::{CorridorToolKind, StretchCheck};
-use super::corridor_works::{is_local_works_cargo, CorridorWorksBook, CorridorWorksSite, SHARED_YARD_TILES};
+use super::corridor_works::yard_slots::RoadWorksRules;
+use super::corridor_works::{is_local_works_cargo, CorridorWorks, CorridorWorksBook, CorridorWorksSite};
 use super::roads::{corridor_tool_kind, ActiveRoadPlacement};
 use super::site_staging::{LotGround, LotPlanQueue, SiteAccessTrack, SiteStagingArea};
-use crate::economy::logistics::orders::plugin::LogisticsOrdersSnapshotRes;
-use crate::economy::logistics::orders::{LogisticsOrderSite, LogisticsOrderSiteId, OwnerId};
+use crate::economy::logistics::orders::{LogisticsOrderSite, OwnerId};
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 /// How far from its line (tiles, to the yard's nearest edge) a player may put a works yard.
 pub const YARD_REACH_TILES: f32 = 12.0;
 
-/// How big a works yard is.
+/// How big a works yard is. New ones are small or medium; more room is what a road depot is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum YardSize {
     Small,
@@ -35,6 +35,8 @@ pub enum YardSize {
 
 impl YardSize {
     pub const ALL: [Self; 3] = [Self::Small, Self::Medium, Self::Large];
+    /// Sizes a yard can be given.
+    pub const OFFERED: [Self; 2] = [Self::Small, Self::Medium];
 
     #[must_use]
     pub const fn label(self) -> &'static str {
@@ -58,11 +60,7 @@ impl YardSize {
     /// The size for `units` of hauled material: about 400 m of gravel road fits a small yard.
     #[must_use]
     pub fn for_units(units: f32) -> Self {
-        match units {
-            u if u <= 250.0 => Self::Small,
-            u if u <= 1000.0 => Self::Medium,
-            _ => Self::Large,
-        }
+        if units <= 250.0 { Self::Small } else { Self::Medium }
     }
 
     /// The size of a standing yard, by its ground.
@@ -74,12 +72,12 @@ impl YardSize {
 
     #[must_use]
     pub fn larger(self) -> Option<Self> {
-        Self::ALL.into_iter().find(|s| *s > self)
+        Self::OFFERED.into_iter().find(|s| *s > self)
     }
 
     #[must_use]
     pub fn smaller(self) -> Option<Self> {
-        Self::ALL.into_iter().rev().find(|s| *s < self)
+        Self::OFFERED.into_iter().rev().find(|s| *s < self)
     }
 }
 
@@ -301,7 +299,7 @@ pub fn preview_works_yard_system(
     book: Res<CorridorWorksBook>,
     ground: LotGround,
     lots: Res<LotPlanQueue>,
-    yards: Query<(&CorridorWorksSite, &SiteStagingArea)>,
+    (yards, rules): (Query<(&CorridorWorksSite, &SiteStagingArea)>, Res<RoadWorksRules>),
     mut placement: ResMut<ActiveRoadPlacement>,
     mut ghost: ResMut<WorksYardGhost>,
 ) {
@@ -333,21 +331,23 @@ pub fn preview_works_yard_system(
         }
     } else if line.is_some() {
         if !checks.is_empty() && units > 0.0 {
-            let open = book.works.values().any(|w| {
-                !w.closed
-                    && w.owner == OwnerId::PLAYER
-                    && w.shares_its_yard()
-                    && checks.iter().any(|c| w.yard.distance((c.a + c.b) * 0.5) <= SHARED_YARD_TILES)
-            });
+            let me = OwnerId::PLAYER;
+            let near = checks.iter().find_map(|c| book.yard_in_reach(me, (c.a + c.b) * 0.5, &rules));
             let own = tool.place.is_some() || tool.picking.is_some() || tool.size.is_some();
-            if open && !own {
-                next.note = "uses your open yard nearby".to_owned();
+            let (open, limit) = (book.yards_open(me), book.yard_limit(me, &rules));
+            if let Some((_, depot)) = near.filter(|_| !own) {
+                next.note = if depot { "unloads at your road depot" } else { "uses your open yard nearby" }.to_owned();
             } else {
                 let taken = blocked();
                 match line_yard(checks, units, &tool, &|t| is_taken(&taken, t)) {
                     Ok(p) => {
                         let bays = super::site_staging::DepotYard::over(&p.area.tiles).map_or(0, |y| y.capacity());
-                        next.note = format!("{}, unloads {bays} trucks at once", YardSize::of(&p.area).label());
+                        let size = YardSize::of(&p.area).label();
+                        next.note = if open < limit {
+                            format!("{size}, unloads {bays} trucks at once (yard {} of {limit})", open + 1)
+                        } else {
+                            format!("{size}, waits until one of your {limit} yards is free")
+                        };
                         next.area = Some(p.area.clone());
                         plan = Some(p);
                     }
@@ -376,22 +376,30 @@ pub struct WorksYardCommand {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum YardChange {
     Size(YardSize),
-    /// Middle tile of the new ground.
+    /// A new yard with its middle on this tile takes over; this one closes.
     MoveTo(IVec2),
+    /// Closes it: its lines wait for the next free yard, and a line that waited can go first.
+    Release,
 }
 
-/// Resizes and moves standing yards. One with a truck in it stays where it is; what lies in the
-/// yard goes with it.
+/// Resizes standing yards, swaps them for one elsewhere, or closes them. Trucks loaded for a yard
+/// that is swapped or closed still unload there, and it goes when the last has been.
 pub fn apply_works_yard_commands_system(
     mut asks: MessageReader<WorksYardCommand>,
-    mut yards: Query<(&CorridorWorksSite, &mut LogisticsOrderSite, &mut SiteAccessTrack, Option<&LogisticsOrderSiteId>)>,
+    mut yards: Query<(&CorridorWorksSite, &mut LogisticsOrderSite, &mut SiteAccessTrack)>,
     mut commands: Commands,
     ground: LotGround,
     lots: Res<LotPlanQueue>,
-    snapshot: Option<Res<LogisticsOrdersSnapshotRes>>,
+    mut book: ResMut<CorridorWorksBook>,
 ) {
     for ask in asks.read() {
-        let Ok((site, mut order, mut track, id)) = yards.get_mut(ask.yard) else { continue };
+        let Ok((site, mut order, mut track)) = yards.get_mut(ask.yard) else { continue };
+        if ask.change == YardChange::Release {
+            if book.open_at(*site).any(CorridorWorks::has_yard) {
+                book.release_yard(*site);
+            }
+            continue;
+        }
         let Some(area) = ground.pad(ask.yard).cloned() else { continue };
         let mut taken = ground.taken(&lots.waiting);
         taken.extend(lots.waiting_tiles());
@@ -400,10 +408,13 @@ pub fn apply_works_yard_commands_system(
         let next = match ask.change {
             YardChange::Size(size) => resized(&area, size, &is_taken),
             YardChange::MoveTo(place) => {
-                let busy = id.zip(snapshot.as_ref()).is_some_and(|(id, s)| s.0.truck_standing_at(id.0));
                 let new = yard_at(place, YardSize::of(&area), site.anchor);
-                (!busy && yard_problem(&new, site.anchor, &is_taken).is_none()).then_some(new)
+                if new != area && yard_problem(&new, site.anchor, &is_taken).is_none() {
+                    book.swap_yard(*site, &new);
+                }
+                continue;
             }
+            YardChange::Release => continue,
         };
         let Some(next) = next.filter(|n| *n != area) else { continue };
         let at = next.centre * TILE_METRES_GAMEPLAY;
@@ -451,7 +462,7 @@ pub(crate) mod tests {
     fn a_yard_is_as_big_as_its_job() {
         assert_eq!(YardSize::for_units(120.0), YardSize::Small);
         assert_eq!(YardSize::for_units(570.0), YardSize::Medium);
-        assert_eq!(YardSize::for_units(5000.0), YardSize::Large);
+        assert_eq!(YardSize::for_units(5000.0), YardSize::Medium, "more is a road depot's job");
         assert_eq!(hauled_units([("Gravel", 90.0), ("Labour", 400.0)].into_iter()), 90.0);
         for s in YardSize::ALL {
             let a = yard_beside_road(IVec2::new(20, 20), s, &|_| false).expect("open ground");
@@ -518,36 +529,49 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_standing_yard_is_resized_and_moved_but_not_from_under_a_truck() {
-        use crate::economy::logistics::orders::snapshot::LogisticsOrdersSnapshot;
-        use crate::economy::logistics::orders::{SiteId, SiteRole};
+    fn a_standing_yard_is_resized_on_its_ground_and_swapped_for_one_elsewhere() {
+        use crate::economy::logistics::orders::SiteRole;
         let mut app = App::new();
         app.add_message::<WorksYardCommand>()
             .init_resource::<LotPlanQueue>()
-            .init_resource::<LogisticsOrdersSnapshotRes>()
+            .init_resource::<CorridorWorksBook>()
             .add_systems(Update, apply_works_yard_commands_system);
         let anchor = Vec2::new(20.5, 20.5);
         let area = yard_beside_road(IVec2::new(20, 20), YardSize::Small, &|_| false).expect("ground");
         let order = LogisticsOrderSite { name: "Works".into(), owner: OwnerId::PLAYER, role: SiteRole::Construction, position_m: None };
         let site = CorridorWorksSite { owner: OwnerId::PLAYER, anchor };
-        let yard = app.world_mut().spawn((site, area, order, SiteAccessTrack::default(), LogisticsOrderSiteId(SiteId(7)))).id();
+        let yard = app.world_mut().spawn((site, area, order, SiteAccessTrack::default())).id();
         let ask = |app: &mut App, change| {
             app.world_mut().write_message(WorksYardCommand { yard, change });
             app.update();
             app.world().get::<SiteStagingArea>(yard).expect("still there").clone()
         };
-        let large = ask(&mut app, YardChange::Size(YardSize::Large));
-        assert_eq!(YardSize::of(&large), YardSize::Large);
-        let to = IVec2::new(28, 26);
-        let moved = ask(&mut app, YardChange::MoveTo(to));
-        assert!(moved.tiles.contains(&to) && moved.tiles.len() == large.tiles.len());
-        let at = app.world().get::<LogisticsOrderSite>(yard).and_then(|o| o.position_m).expect("placed");
-        assert_eq!(Vec2::from(at), moved.centre * TILE_METRES_GAMEPLAY, "trucks are sent to the new ground");
-        // Out of reach, and with a truck standing in it.
-        assert_eq!(ask(&mut app, YardChange::MoveTo(IVec2::new(80, 80))), moved);
-        let mut snap = LogisticsOrdersSnapshot::default();
-        snap.vehicles.push(truck_at(SiteId(7)));
-        app.world_mut().resource_mut::<LogisticsOrdersSnapshotRes>().0 = snap;
-        assert_eq!(ask(&mut app, YardChange::MoveTo(IVec2::new(20, 26))), moved);
+        let medium = ask(&mut app, YardChange::Size(YardSize::Medium));
+        assert_eq!(YardSize::of(&medium), YardSize::Medium);
+        app.world_mut().resource_mut::<CorridorWorksBook>().works.insert(
+            1,
+            CorridorWorks {
+                segment_id: 1,
+                owner: OwnerId::PLAYER,
+                what: "Gravel road".into(),
+                mid: anchor,
+                yard: anchor,
+                other_bank: None,
+                length_m: 100.0,
+                bill: Vec::new(),
+                last_source: None,
+                site: None,
+                closed: false,
+                slot: Default::default(),
+            },
+        );
+        let line = |app: &App| app.world().resource::<CorridorWorksBook>().works[&1].clone();
+        assert_eq!(ask(&mut app, YardChange::MoveTo(IVec2::new(80, 80))), medium, "out of reach");
+        assert_eq!(line(&app).yard, anchor);
+        assert_eq!(ask(&mut app, YardChange::MoveTo(IVec2::new(28, 26))), medium, "the old yard never moves");
+        assert!(line(&app).yard != anchor && line(&app).has_yard(), "its line has the new one");
+        app.world_mut().get_mut::<CorridorWorksSite>(yard).expect("site").anchor = line(&app).yard;
+        ask(&mut app, YardChange::Release);
+        assert!(line(&app).slot.waits);
     }
 }

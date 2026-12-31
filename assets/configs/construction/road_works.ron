@@ -1,0 +1,19 @@
+// Drop-off yards of roads and railways under construction. First pass, not confirmed
+// (plan_truck_yards_v1.md, Work yards).
+(
+    // Small yards one side may have open at once; they cost nothing.
+    yards: 3,
+    // Further ones for every road depot, and the most a side can have.
+    yards_per_depot: 1,
+    most_yards: 6,
+    // How far a road depot supplies lines from its own yard (tiles).
+    depot_reach_tiles: 96.0,
+    // Metres of line finished per sim second. A crew does each stage by hand where no machine is.
+    crews: (
+        level_by_hand: 2.0, level_dozer: 5.0, level_grader: 8.0,
+        lay: 8.0,
+        roll_by_hand: 1.5, roll_roller: 6.0,
+        // Lining up and tamping railway track.
+        track: 3.0,
+    ),
+)

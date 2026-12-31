@@ -14,6 +14,8 @@ use std::path::Path;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+#[path = "road_crews.rs"]
+pub mod road_crews;
 #[path = "wreck_clearing.rs"]
 pub mod wreck_clearing;
 
@@ -104,8 +106,15 @@ pub struct MachineWorkRates {
     pub excavator: MachineWork,
     pub loader: MachineWork,
     pub grader: MachineWork,
+    #[serde(default = "no_earthwork")]
+    pub roller: MachineWork,
     pub hand_share: f32,
     pub steep_cut_m: f32,
+}
+
+/// A roller only finishes roads ([`road_crews`]).
+const fn no_earthwork() -> MachineWork {
+    MachineWork { work: KindRates::new(0.0, 0.0, 0.0, 0.0, 0.0) }
 }
 
 impl Default for MachineWorkRates {
@@ -116,6 +125,7 @@ impl Default for MachineWorkRates {
             excavator: of(5.0, 6.0, 5.0, 3.0, 0.0),
             loader: of(5.0, 1.5, 0.0, 5.0, 0.0),
             grader: of(0.0, 0.0, 0.0, 0.0, 10.0),
+            roller: no_earthwork(),
             hand_share: 0.1,
             steep_cut_m: 2.0,
         }
@@ -130,6 +140,7 @@ impl MachineWorkRates {
             MachineKind::Excavator => &self.excavator,
             MachineKind::Loader => &self.loader,
             MachineKind::Grader => &self.grader,
+            MachineKind::Roller => &self.roller,
             MachineKind::FireEngine => return 0.0,
         };
         machine.work.get(work).max(0.0)
@@ -500,6 +511,9 @@ pub struct GroundJobBook {
     /// Burnt-out vehicles being cleared.
     #[serde(default)]
     pub wrecks: Vec<wreck_clearing::WreckJob>,
+    /// Roads and railways being built.
+    #[serde(default)]
+    pub roads: Vec<road_crews::RoadJob>,
     /// The last refused land order of each side.
     #[serde(skip)]
     refused: BTreeMap<OwnerId, LandRefusal>,
@@ -523,6 +537,14 @@ pub struct BlockedWay<'a> {
 }
 
 impl GroundJobBook {
+    /// Every machine sent to a job of any kind.
+    fn machines_in_use(&self) -> BTreeSet<VehicleId> {
+        let ground = self.jobs.iter().flat_map(|j| j.sent.iter());
+        let wrecks = self.wrecks.iter().filter_map(|j| j.sent.as_ref());
+        let roads = self.roads.iter().flat_map(|j| j.sent.iter().flatten()).map(|m| &m.sent);
+        ground.chain(wrecks).chain(roads).map(|s| s.id).collect()
+    }
+
     pub fn restore(&mut self, saved: Self) {
         *self = saved;
         for job in &mut self.jobs {
@@ -711,9 +733,8 @@ impl GroundJobBook {
     /// Follows the machines sent, sends the nearest free one that can do the work at the front,
     /// and calls them back when there is no work left.
     pub fn dispatch(&mut self, snap: &LogisticsOrdersSnapshot, rates: &MachineWorkRates, secs: f32) {
-        let Self { jobs, wrecks, outbox, manual_depots, .. } = self;
-        let mut taken: BTreeSet<VehicleId> =
-            jobs.iter().flat_map(|j| j.sent.iter()).chain(wrecks.iter().filter_map(|j| j.sent.as_ref())).map(|s| s.id).collect();
+        let mut taken = self.machines_in_use();
+        let Self { jobs, outbox, manual_depots, .. } = self;
         for job in jobs {
             let stand = job.stand;
             job.sent.retain_mut(|sent| follow_sent(sent, stand, snap, secs));
@@ -767,6 +788,11 @@ impl GroundJobBook {
         };
         for job in self.wrecks.iter_mut().filter(|j| j.sent.is_some_and(|s| s.id == *vehicle)) {
             (job.sent, job.auto_send) = (None, false);
+        }
+        for job in &mut self.roads {
+            for sent in job.sent.iter_mut().filter(|m| m.is_some_and(|m| m.sent.id == *vehicle)) {
+                (*sent, job.auto_send) = (None, false);
+            }
         }
         for job in &mut self.jobs {
             job.barred.insert(*vehicle);
@@ -998,6 +1024,8 @@ pub struct GroundJobsFrame {
     pub manual_depots: BTreeSet<u32>,
     /// The last refused land order of each side; gone once that side's next order is taken.
     pub refused: BTreeMap<OwnerId, LandRefusal>,
+    /// Roads and railways being built, by line.
+    pub roads: BTreeMap<u32, road_crews::RoadJob>,
 }
 
 fn job_state(job: &GroundJob, snap: &LogisticsOrdersSnapshot, paused: bool, ground_ready: bool) -> GroundJobState {
@@ -1199,6 +1227,10 @@ pub fn publish_ground_jobs_system(
     if frame.refused != book.refused {
         frame.refused.clone_from(&book.refused);
     }
+    let same = frame.roads.len() == book.roads.len() && book.roads.iter().all(|r| frame.roads.get(&r.line) == Some(r));
+    if !same {
+        frame.roads = book.roads.iter().map(|r| (r.line, r.clone())).collect();
+    }
 }
 
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -1234,7 +1266,7 @@ pub fn add_ground_jobs(app: &mut App) {
             Update,
             (
                 note_hand_machine_orders_system.in_set(GroundJobsSet::Orders),
-                (open_ground_jobs_system, close_ground_jobs_system, send_ground_job_machines_system)
+                (open_ground_jobs_system, close_ground_jobs_system, road_crews::build_roads_system, send_ground_job_machines_system)
                     .chain()
                     .in_set(GroundJobsSet::Manage)
                     .run_if(resource_exists::<LogisticsOrdersSnapshotRes>)

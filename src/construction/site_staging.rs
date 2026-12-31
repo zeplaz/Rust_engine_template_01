@@ -199,8 +199,27 @@ pub fn staging_candidates(footprint: &[IVec2]) -> Vec<(Vec<IVec2>, Vec2)> {
     ]
 }
 
+/// The pads beside a footprint pushed along it, so that they end level with it and leave a road in
+/// front of or behind it free: `(tiles, centre of the side they lie on)`.
+fn slid_candidates(footprint: &[IVec2]) -> Vec<(Vec<IVec2>, Vec2)> {
+    let Some(&first) = footprint.first() else { return Vec::new() };
+    let (lo, hi) = footprint.iter().fold((first, first), |(lo, hi), t| (lo.min(*t), hi.max(*t)));
+    let mut out = Vec::new();
+    for (k, (tiles, centre)) in staging_candidates(footprint).into_iter().enumerate() {
+        // The first two lie along x, the others along z.
+        let axis = if k < 2 { IVec2::X } else { IVec2::Y };
+        let (from, to) = (tiles[0], tiles[tiles.len() - 1]);
+        for by in [lo - from, hi - to] {
+            if by * axis != IVec2::ZERO {
+                out.push((tiles.iter().map(|t| *t + by * axis).collect(), centre));
+            }
+        }
+    }
+    out
+}
+
 /// Pick the pad: fewest unusable tiles (water / off-map), then nearest `toward` (a road node), then
-/// the first side. `None` when every candidate is mostly unusable.
+/// the first side; one pushed along its side only where that frees it. `None` when every candidate is mostly unusable.
 #[must_use]
 pub fn choose_staging_area(
     footprint: &[IVec2],
@@ -209,6 +228,7 @@ pub fn choose_staging_area(
 ) -> Option<SiteStagingArea> {
     staging_candidates(footprint)
         .into_iter()
+        .chain(slid_candidates(footprint))
         .map(|(tiles, centre)| {
             let bad = tiles.iter().filter(|t| unusable(**t)).count();
             (bad, tiles, centre)
@@ -220,7 +240,10 @@ pub fn choose_staging_area(
                 d(a.2).total_cmp(&d(b.2))
             })
         })
-        .map(|(_, tiles, centre)| SiteStagingArea { tiles, centre })
+        .map(|(_, tiles, _)| {
+            let centre = tiles.iter().fold(Vec2::ZERO, |a, t| a + t.as_vec2() + 0.5) / tiles.len() as f32;
+            SiteStagingArea { tiles, centre }
+        })
 }
 
 /// Road node tiles (centres) of the built network.
@@ -262,13 +285,14 @@ pub fn attach_site_staging_area_system(
     if sites.is_empty() || !water.ready() {
         return;
     }
+    let roads = network.as_deref().map(road_tiles).unwrap_or_default();
     for (e, fp, entrances) in &sites {
         if entrances.and_then(SiteEntrances::authored_access).is_some() {
             continue;
         }
         let centre = fp.tiles.iter().fold(Vec2::ZERO, |a, t| a + t.as_vec2()) / fp.tiles.len().max(1) as f32;
         let toward = network.as_deref().and_then(|n| nearest_road_node(n, centre));
-        let unusable = |t: IVec2| t.x < 0 || t.y < 0 || water.is_water(t.x, t.y);
+        let unusable = |t: IVec2| t.x < 0 || t.y < 0 || roads.contains(&t) || water.is_water(t.x, t.y);
         if let Some(area) = choose_staging_area(&fp.tiles, toward, unusable) {
             commands.entity(e).try_insert((area, SiteAccessTrack::default()));
         }
@@ -1779,6 +1803,17 @@ mod tests {
         let area = choose_staging_area(&fp, Some(Vec2::new(30.0, 12.0)), |_| false).expect("pad");
         assert!(area.tiles.iter().all(|t| !fp.contains(t)));
         assert!(area.tiles.iter().all(|t| t.x >= 14), "east side, toward the road: {:?}", area.centre);
+    }
+
+    #[test]
+    fn a_site_yard_leaves_the_road_before_the_building_free() {
+        // A 5x4 building right behind a road along z 9.
+        let fp = rect(10, 10, 5, 4);
+        let area = choose_staging_area(&fp, Some(Vec2::new(12.0, 9.5)), |t| t.y == 9).expect("pad");
+        assert!(area.tiles.iter().all(|t| t.y != 9 && !fp.contains(t)), "{:?}", area.tiles);
+        // Water behind it leaves the sides, level with the building's front.
+        let area = choose_staging_area(&fp, Some(Vec2::new(12.0, 9.5)), |t| t.y == 9 || t.y > 13).expect("pad");
+        assert!(area.tiles.iter().all(|t| (10..=13).contains(&t.y)), "{:?}", area.tiles);
     }
 
     #[test]

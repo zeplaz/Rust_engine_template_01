@@ -17,6 +17,7 @@ use bevy::prelude::*;
 
 use super::orders::plugin::LogisticsOrderSimRes;
 use super::orders::travel::SiteLegRouteBook;
+use crate::construction::corridor_works::CorridorWorksCaps;
 use crate::systems::transport::{TransportEdgeDirectory, TransportEdgeId};
 
 /// BPR coefficients (Bureau of Public Roads curve).
@@ -117,6 +118,13 @@ fn pair(a: IVec2, b: IVec2) -> (IVec2, IVec2) {
     if (a.x, a.y) <= (b.x, b.y) { (a, b) } else { (b, a) }
 }
 
+/// Slow-down on a road still being built, from its finished speed.
+fn building_site_mul(finished_mps: f32) -> f32 {
+    use crate::infrastructure::{road_profile_speed_mps, RoadTier};
+    let track = road_profile_speed_mps(RoadTier::Track.profile_id()).unwrap_or(finished_mps);
+    finished_mps / track.max(0.1)
+}
+
 /// Recomputes the flow on every road edge from the trucks on their legs.
 pub fn publish_road_flow_system(
     sim: Option<Res<LogisticsOrderSimRes>>,
@@ -124,7 +132,7 @@ pub fn publish_road_flow_system(
     directory: Option<Res<TransportEdgeDirectory>>,
     network: Option<Res<crate::construction::CorridorNetwork>>,
     crossings: Option<Res<super::level_crossings::LevelCrossingBook>>,
-    condition: Option<Res<super::road_condition::RoadConditionBook>>,
+    (condition, works): (Option<Res<super::road_condition::RoadConditionBook>>, Option<Res<CorridorWorksCaps>>),
     mut book: ResMut<RoadFlowBook>,
     mut index: Local<EdgeIndex>,
     mut frames: Local<u32>,
@@ -135,6 +143,7 @@ pub fn publish_road_flow_system(
     *frames += 1;
     let crossings_changed = crossings.as_ref().is_some_and(|c| c.is_changed())
         || condition.as_ref().is_some_and(|c| c.is_changed())
+        || works.as_ref().is_some_and(|w| w.is_changed())
         || network.as_ref().is_some_and(|n| n.is_changed());
     if *frames < REFRESH_FRAMES && !legs.is_changed() && !crossings_changed {
         return;
@@ -254,6 +263,13 @@ pub fn publish_road_flow_system(
             if m > 1.0 {
                 condition_mul.insert(TransportEdgeId(*id), m);
             }
+        }
+    }
+    // A road being built can be driven, but only as fast as a track.
+    for id in works.iter().flat_map(|w| w.by_edge.keys()) {
+        let speed = directory.by_edge.get(id).and_then(|m| crate::infrastructure::road_profile_speed_mps(&m.profile));
+        if let Some(m) = speed.map(building_site_mul).filter(|m| *m > 1.0) {
+            *condition_mul.entry(*id).or_insert(1.0) *= m;
         }
     }
     for (id, m) in &condition_mul {

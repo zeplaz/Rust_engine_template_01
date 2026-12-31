@@ -1,6 +1,6 @@
 //! The player's controls for road works yards. In the road sheet, before a line is ordered: the size
-//! of its yard and a place for it. On the card of a standing yard: smaller, larger, other ground, and
-//! front end loaders sent there to unload trucks faster.
+//! of its yard and a place for it. On the card of a standing yard: smaller, larger, a swap for a yard
+//! elsewhere, closing it, and front end loaders sent there to unload trucks faster.
 //!
 //! Writes only the tool choice ([`WorksYardTool`]) and requests; construction and the order sim
 //! decide.
@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
 
 use crate::construction::site_staging::{is_lot_works, SiteStagingArea};
+use crate::construction::corridor_works::yard_slots::RoadWorksRules;
 use crate::construction::corridor_works::{CorridorWorksBook, CorridorWorksSite};
 use crate::construction::works_yard::{WorksYardCommand, WorksYardGhost, WorksYardTool, YardChange, YardPick, YardSize};
 use crate::construction::ActiveRoadPlacement;
@@ -17,7 +18,7 @@ use crate::economy::logistics::orders::plugin::{LogisticsOrderRequest, Logistics
 use crate::economy::logistics::orders::sim::LogisticsOrderCommand;
 use crate::economy::logistics::orders::snapshot::{LogisticsOrdersSnapshot, MachineRow, MachineState};
 use crate::economy::logistics::orders::yard_surface::MAX_YARD_LOADERS;
-use crate::economy::logistics::orders::{LogisticsOrderSiteId, OwnerId, SiteId, VehicleId};
+use crate::economy::logistics::orders::{OwnerId, SiteId, VehicleId};
 use crate::gui::front_controls::FrontMapCursor;
 use crate::gui::style::widgets::{spawn_button, UiButton, UiButtonVariant, UiKit};
 use crate::gui::HudLogisticsFocus;
@@ -35,6 +36,8 @@ pub enum YardControl {
     LinePlace,
     Resize(YardSize),
     Move,
+    /// Closes the yard and gives its place to another line.
+    Release,
     /// Drive this loader to a tile of the yard.
     Send(VehicleId, IVec2),
     SendHome(VehicleId),
@@ -72,10 +75,21 @@ fn loader_tile(area: &SiteStagingArea, held: &[IVec2]) -> Option<IVec2> {
     })
 }
 
+/// The player's yards beside the one on the card.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Slots {
+    open: usize,
+    limit: usize,
+    /// Lines that wait for a yard.
+    waiting: usize,
+    /// This one only waits for its last trucks.
+    closing: bool,
+}
+
 /// The rows for one standing yard of the player's.
 fn yard_rows(
     snap: &LogisticsOrdersSnapshot,
-    id: SiteId,
+    slots: &Slots,
     area: &SiteStagingArea,
     moving: bool,
     problem: Option<&'static str>,
@@ -85,25 +99,35 @@ fn yard_rows(
     let loaders: Vec<&MachineRow> = loaders_for(snap, area).collect();
     let ready = loaders.iter().filter(|m| m.state == MachineState::OnSite && !m.held).count().min(MAX_YARD_LOADERS);
     let button = |control, label: String| Row::Button { control, label, enabled: true, selected: false };
+    if slots.closing {
+        return vec![Row::Line("Closing: it goes when the trucks already loaded for it have been".to_owned())];
+    }
+    let waiting = match slots.waiting {
+        0 => String::new(),
+        1 => ", 1 line waits for a yard".to_owned(),
+        n => format!(", {n} lines wait for a yard"),
+    };
     let mut rows = vec![Row::Line(format!(
-        "Size: {}, {bays} trucks unload side by side\nLoaders at work: {ready} of {MAX_YARD_LOADERS}, unloading {}",
+        "Yards in use: {} of {}{waiting}\nSize: {}, {bays} trucks unload side by side\nLoaders at work: {ready} of {MAX_YARD_LOADERS}, unloading {}",
+        slots.open,
+        slots.limit,
         size.label(),
         if ready == 0 { "at walking pace".to_owned() } else { format!("{} times as fast", ready + 1) },
     ))];
     rows.extend(size.smaller().map(|s| button(YardControl::Resize(s), format!("Make it {}", s.label()))));
     rows.extend(size.larger().map(|s| button(YardControl::Resize(s), format!("Make it {}", s.label()))));
-    let busy = snap.truck_standing_at(id);
     rows.push(Row::Button {
         control: YardControl::Move,
-        label: if moving { "Click new ground (Esc cancels)" } else { "Move the yard" }.to_owned(),
-        enabled: moving || !busy,
+        label: if moving { "Click new ground (Esc cancels)" } else { "Swap for a yard elsewhere" }.to_owned(),
+        enabled: true,
         selected: moving,
     });
     if moving {
-        rows.extend(problem.map(|why| Row::Line(why.to_owned())));
-    } else if busy {
-        rows.push(Row::Line("It can move once no truck stands in it".to_owned()));
+        let how = "The new yard opens at once; this one goes after its last truck";
+        rows.push(Row::Line(problem.unwrap_or(how).to_owned()));
     }
+    let close = if slots.waiting > 0 { "Close it, the next line gets a yard" } else { "Close this yard" };
+    rows.push(button(YardControl::Release, close.to_owned()));
     let name = |site: SiteId| snap.site(site).map_or_else(|| "a depot".to_owned(), |s| s.name.clone());
     if loaders.len() < MAX_YARD_LOADERS {
         let free = snap.machines.iter().find(|m| {
@@ -159,6 +183,9 @@ pub fn press_yard_control(
         (YardControl::Resize(size), Some(yard)) => {
             yards.write(WorksYardCommand { yard, change: YardChange::Size(size) });
         }
+        (YardControl::Release, Some(yard)) => {
+            yards.write(WorksYardCommand { yard, change: YardChange::Release });
+        }
         (YardControl::Move, Some(yard)) => tool.picking = toggled(tool.picking, YardPick::Move(yard)),
         (YardControl::Send(vehicle, tile), _) => {
             let tile = tile.to_array();
@@ -171,7 +198,7 @@ pub fn press_yard_control(
             let kind = MachineKind::Loader;
             orders.write(LogisticsOrderRequest(LogisticsOrderCommand::BuyMachine { owner, home, kind }));
         }
-        (YardControl::Resize(_) | YardControl::Move, None) => {}
+        (YardControl::Resize(_) | YardControl::Move | YardControl::Release, None) => {}
     }
 }
 
@@ -265,19 +292,26 @@ pub fn sync_road_sheet_yard_system(
 pub fn sync_works_yard_section_system(
     mut commands: Commands,
     focus: Res<HudLogisticsFocus>,
-    yards: Query<(&CorridorWorksSite, &LogisticsOrderSiteId, &SiteStagingArea)>,
-    data: (Option<Res<LogisticsOrdersSnapshotRes>>, Res<CorridorWorksBook>),
+    yards: Query<(&CorridorWorksSite, &SiteStagingArea)>,
+    data: (Option<Res<LogisticsOrdersSnapshotRes>>, Res<CorridorWorksBook>, Option<Res<RoadWorksRules>>),
     pick: (Res<WorksYardTool>, Res<WorksYardGhost>),
     card: Query<Entity, With<crate::gui::hud::plant_info_card::FacilityInfoCardRoot>>,
     sections: Query<(Entity, &WorksYardSection)>,
     style: (Option<Res<crate::gui::style::UiPalette>>, Option<Res<crate::gui::style::CmdUiMonoFont>>),
 ) {
-    let ((snapshot, book), (tool, ghost)) = (data, pick);
+    let ((snapshot, book, rules), (tool, ghost)) = (data, pick);
+    let rules = rules.map_or_else(RoadWorksRules::default, |r| *r);
     let view = focus.tracked_entity.zip(snapshot).and_then(|(yard, snap)| {
-        let (site, id, area) = yards.get(yard).ok()?;
+        let (site, area) = yards.get(yard).ok()?;
         let own = site.owner == OwnerId::PLAYER && !book.open_at(*site).any(|w| is_lot_works(w.segment_id));
         let moving = tool.picking == Some(YardPick::Move(yard));
-        own.then(|| WorksYardSection { yard, rows: yard_rows(&snap.0, id.0, area, moving, ghost.problem) })
+        let slots = Slots {
+            open: book.yards_open(site.owner),
+            limit: book.yard_limit(site.owner, &rules),
+            waiting: book.waiting_for_yard(site.owner).len(),
+            closing: book.is_closing(*site),
+        };
+        own.then(|| WorksYardSection { yard, rows: yard_rows(&snap.0, &slots, area, moving, ghost.problem) })
     });
     let mut kept = false;
     for (e, shown) in &sections {
@@ -343,7 +377,7 @@ mod tests {
     }
 
     #[test]
-    fn a_yard_offers_both_sizes_a_move_and_the_free_loader() {
+    fn a_yard_offers_the_other_size_a_swap_its_place_and_the_free_loader() {
         let snap = LogisticsOrdersSnapshot {
             machines: vec![
                 loader(3, MachineState::OnSite, Some([6, 10])),
@@ -352,24 +386,28 @@ mod tests {
             ],
             ..Default::default()
         };
-        let rows = yard_rows(&snap, SiteId(9), &area(), false, None);
+        let slots = Slots { open: 3, limit: 3, waiting: 2, closing: false };
+        let rows = yard_rows(&snap, &slots, &area(), false, None);
         assert_eq!(
             controls(&rows),
             [
                 YardControl::Resize(YardSize::Small),
-                YardControl::Resize(YardSize::Large),
                 YardControl::Move,
+                YardControl::Release,
                 YardControl::Send(VehicleId(4), IVec2::new(4, 11)),
                 YardControl::SendHome(VehicleId(3)),
             ],
         );
         let Row::Line(first) = &rows[0] else { panic!("{rows:?}") };
         assert!(first.contains("8 trucks") && first.contains("1 of 3") && first.contains("2 times"), "{first}");
+        assert!(first.contains("3 of 3, 2 lines wait"), "{first}");
+        let closing = yard_rows(&snap, &Slots { closing: true, ..slots }, &area(), false, None);
+        assert!(controls(&closing).is_empty(), "nothing to change any more");
     }
 
     #[test]
     fn without_a_loader_or_a_depot_that_sells_one_the_card_says_so() {
-        let rows = yard_rows(&LogisticsOrdersSnapshot::default(), SiteId(9), &area(), true, Some("Something is in the way"));
+        let rows = yard_rows(&LogisticsOrdersSnapshot::default(), &Slots::default(), &area(), true, Some("Something is in the way"));
         assert!(rows.contains(&Row::Line("Something is in the way".to_owned())));
         assert!(rows.contains(&Row::Line("No loader to send".to_owned())));
     }

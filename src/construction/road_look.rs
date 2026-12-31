@@ -13,7 +13,9 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 pub use super::visual_authority::RoadProfile;
+use super::corridor_network::CorridorSegment;
 use super::visual_authority::{PathLineRequest, PathLook, VisualPathKind, ZoneTileRequest};
+use super::way_in::ground_jobs::{road_crews::RoadJob, GroundJobsFrame};
 use crate::gui::UiRgba;
 use crate::infrastructure::RoadTier;
 use crate::strategic::BuildSiteTile;
@@ -85,7 +87,7 @@ pub fn road_color(tier: RoadTier, state: RoadState) -> UiRgba {
     }
 }
 
-fn centre(t: BuildSiteTile) -> Vec3 {
+pub(super) fn centre(t: BuildSiteTile) -> Vec3 {
     Vec3::new(t.x as f32 + 0.5, 0.0, t.z as f32 + 0.5)
 }
 
@@ -96,7 +98,12 @@ fn line(kind: VisualPathKind, a: Vec3, b: Vec3, width: f32, look: PathLook) -> P
 /// The lines one committed road stretch draws as.
 #[must_use]
 pub fn road_stretch_lines(a: BuildSiteTile, b: BuildSiteTile, tier: RoadTier, lanes: u8, state: RoadState) -> Vec<PathLineRequest> {
-    let (pa, pb) = (centre(a), centre(b));
+    road_lines_between(centre(a), centre(b), tier, lanes, state)
+}
+
+/// [`road_stretch_lines`] between any two points.
+#[must_use]
+pub fn road_lines_between(pa: Vec3, pb: Vec3, tier: RoadTier, lanes: u8, state: RoadState) -> Vec<PathLineRequest> {
     let mut out = vec![line(
         VisualPathKind::Road,
         pa,
@@ -117,8 +124,55 @@ pub fn road_stretch_lines(a: BuildSiteTile, b: BuildSiteTile, tier: RoadTier, la
     out
 }
 
+/// How far a road or railway being built has got at one place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuildStage {
+    /// Pegged out: only the strip shows.
+    Marked,
+    /// Graded to bare earth.
+    Levelled,
+    /// Loose material spread on it.
+    Laid,
+    /// Rolled, or the track is tamped: it looks as it will stay.
+    Finished,
+}
+
+/// Pieces `(from, to, stage)` of the stretch from `d0` to `d1` (shares of the whole line).
+#[must_use]
+pub fn stage_pieces(d0: f32, d1: f32, job: &RoadJob) -> Vec<(f32, f32, BuildStage)> {
+    let ends = [
+        (job.rolled, BuildStage::Finished),
+        (job.laid, BuildStage::Laid),
+        (job.levelled, BuildStage::Levelled),
+        (1.0, BuildStage::Marked),
+    ];
+    let (mut from, mut out) = (d0, Vec::new());
+    for (end, stage) in ends {
+        let to = if stage == BuildStage::Marked { d1 } else { end.min(d1) };
+        if to > from + 1e-5 {
+            out.push((from, to, stage));
+            from = to;
+        }
+    }
+    out
+}
+
+/// The strip of a stretch still being built, `None` once it is finished. `full` is the colour it
+/// will have.
+#[must_use]
+pub fn stage_line(a: Vec3, b: Vec3, stage: BuildStage, lanes: u8, full: UiRgba) -> Option<PathLineRequest> {
+    let (tier, lanes, color) = match stage {
+        BuildStage::Marked => (RoadTier::Track, 1, UiRgba::from_rgba_unmultiplied(134, 122, 78, 150)),
+        BuildStage::Levelled => (RoadTier::Dirt, lanes, UiRgba::from_rgba_unmultiplied(216, 132, 74, 245)),
+        BuildStage::Laid => (RoadTier::Dirt, lanes, mix(full, UiRgba::from_rgba_unmultiplied(232, 226, 210, 245), 0.92)),
+        BuildStage::Finished => return None,
+    };
+    let look = PathLook { color: Some(color), road: Some(RoadProfile { tier, lanes }), ..default() };
+    Some(line(VisualPathKind::Road, a, b, tier_width(tier, lanes), look))
+}
+
 /// Ballast colour, rail colour, sleeper colour.
-const BALLAST: UiRgba = UiRgba { r: 112, g: 104, b: 96, a: 235 };
+pub const BALLAST: UiRgba = UiRgba { r: 112, g: 104, b: 96, a: 235 };
 const RAIL: UiRgba = UiRgba { r: 40, g: 40, b: 44, a: 255 };
 const SLEEPER: UiRgba = UiRgba { r: 92, g: 70, b: 48, a: 245 };
 /// Rail gauge offset from the centre line (tile units) and sleeper spacing (tiles).
@@ -128,7 +182,12 @@ const SLEEPER_EVERY: f32 = 0.5;
 /// The lines one committed rail stretch draws as: ballast, sleepers, two rails.
 #[must_use]
 pub fn rail_stretch_lines(a: BuildSiteTile, b: BuildSiteTile, state: RoadState) -> Vec<PathLineRequest> {
-    let (pa, pb) = (centre(a), centre(b));
+    rail_lines_between(centre(a), centre(b), state)
+}
+
+/// [`rail_stretch_lines`] between any two points.
+#[must_use]
+pub fn rail_lines_between(pa: Vec3, pb: Vec3, state: RoadState) -> Vec<PathLineRequest> {
     let ballast = if state.flooded || state.blocked { road_color(RoadTier::Gravel, state) } else { BALLAST };
     let mut out = vec![line(VisualPathKind::Rail, pa, pb, 6.0, PathLook { color: Some(ballast), ..default() })];
     let d = Vec2::new(pb.x - pa.x, pb.z - pa.z);
@@ -349,6 +408,7 @@ pub struct RoadLookReads<'w, 's> {
     flow: Option<Res<'w, crate::economy::logistics::road_flow::RoadFlowBook>>,
     wear: Option<Res<'w, crate::economy::logistics::track_wear::TrackWearBook>>,
     condition: Option<Res<'w, crate::economy::logistics::road_condition::RoadConditionBook>>,
+    crews: Option<Res<'w, GroundJobsFrame>>,
     weather: Query<'w, 's, (&'static crate::terrain::generation::Chunk, &'static crate::systems::weather::ChunkWeather)>,
 }
 
@@ -375,6 +435,37 @@ impl RoadLookReads<'_, '_> {
         RoadState { flooded, blocked, congested, muddy, damaged, washed_out }
     }
 
+    /// The stretch `a → b` of `seg` cut where the stages of building it have got to; `None` when it
+    /// is finished, or a bridge carries it (that stands whole or not at all).
+    #[must_use]
+    pub fn building(&self, seg: &CorridorSegment, a: BuildSiteTile, b: BuildSiteTile) -> Option<Vec<(Vec3, Vec3, BuildStage)>> {
+        let job = self.crews.as_deref()?.roads.get(&seg.id)?;
+        let (pa, pb) = (centre(a), centre(b));
+        let (qa, qb) = (Vec2::new(pa.x, pa.z), Vec2::new(pb.x, pb.z));
+        if self.bridges.as_deref().is_some_and(|book| book.bridges.iter().any(|r| r.segment_id == seg.id && r.overlaps(qa, qb))) {
+            return None;
+        }
+        let step = |w: (BuildSiteTile, BuildSiteTile)| centre(w.0).distance(centre(w.1));
+        let whole: f32 = seg.spans().map(step).sum();
+        let before: f32 = seg.spans().take_while(|w| *w != (a, b)).map(step).sum();
+        let own = pa.distance(pb);
+        if whole <= 0.0 || own <= 0.0 || before >= whole {
+            return None;
+        }
+        // Half a tile is as fine as it is drawn: the road is not meshed anew every second.
+        let snap = |share: f32| if share >= 1.0 - 1e-4 { 1.0 } else { (share * whole * 2.0).floor() / (whole * 2.0) };
+        let drawn = RoadJob { levelled: snap(job.levelled), laid: snap(job.laid), rolled: snap(job.rolled), ..job.clone() };
+        let at = |share: f32| pa.lerp(pb, ((share * whole - before) / own).clamp(0.0, 1.0));
+        let pieces = stage_pieces(before / whole, (before + own) / whole, &drawn);
+        Some(pieces.into_iter().map(|(from, to, stage)| (at(from), at(to), stage)).collect())
+    }
+
+    /// What building `seg` has got to; `None` once it is finished.
+    #[must_use]
+    pub fn progress(&self, seg: &CorridorSegment) -> Option<String> {
+        self.crews.as_deref()?.roads.get(&seg.id).map(RoadJob::label)
+    }
+
     /// Worn-ground tint tiles.
     #[must_use]
     pub fn wear_tiles(&self) -> Vec<ZoneTileRequest> {
@@ -393,6 +484,20 @@ mod tests {
         assert!(tier_width(RoadTier::Paved, 2) < tier_width(RoadTier::Motorway, 4));
         assert_ne!(tier_color(RoadTier::Gravel), tier_color(RoadTier::Paved));
         assert_eq!(road_stretch_lines(BuildSiteTile { x: 0, z: 0 }, BuildSiteTile { x: 8, z: 0 }, RoadTier::Motorway, 4, RoadState::default()).len(), 2, "motorway median");
+    }
+
+    #[test]
+    fn a_road_being_built_shows_every_stage_in_order_and_without_gaps() {
+        let line = crate::construction::way_in::ground_jobs::road_crews::RoadJob { levelled: 0.8, laid: 0.5, rolled: 0.2, ..Default::default() };
+        let whole = stage_pieces(0.0, 1.0, &line);
+        assert_eq!(whole.iter().map(|p| p.2).collect::<Vec<_>>(), [BuildStage::Finished, BuildStage::Laid, BuildStage::Levelled, BuildStage::Marked]);
+        assert!(whole.windows(2).all(|w| w[0].1 == w[1].0) && whole[0].0 == 0.0 && whole[3].1 == 1.0);
+        assert_eq!(stage_pieces(0.3, 0.4, &line), [(0.3, 0.4, BuildStage::Laid)], "a stretch inside one stage");
+        let full = tier_color(RoadTier::Paved);
+        let colours: Vec<_> = [BuildStage::Marked, BuildStage::Levelled, BuildStage::Laid]
+            .map(|s| stage_line(Vec3::ZERO, Vec3::X, s, 2, full).expect("drawn").look.color)
+            .into();
+        assert!(colours[0] != colours[1] && colours[1] != colours[2] && colours[2] != Some(full));
     }
 
     #[test]

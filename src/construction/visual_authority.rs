@@ -596,7 +596,9 @@ fn sync_executed_road_paths(
     look: &crate::construction::road_look::RoadLookReads,
     requests: &mut ConstructionVisualRequests,
 ) {
-    use crate::construction::road_look::{rail_stretch_lines, road_stretch_lines, RoadState};
+    use crate::construction::road_look::{
+        rail_lines_between, rail_stretch_lines, road_lines_between, road_stretch_lines, stage_line, BuildStage, RoadState, BALLAST,
+    };
     use crate::construction::tile_visual::build_site_tiles_between;
 
     // RD-9: each tier at its width and colour, its state over it; zone tiles keep the footprint.
@@ -606,8 +608,21 @@ fn sync_executed_road_paths(
             crate::construction::corridor_network::CorridorKind::Rail { .. } => continue,
         };
         let state = look.state(a, b, tier);
-        requests.paths.extend(road_stretch_lines(a, b, tier, lanes, state));
-        let tint = crate::construction::road_look::road_color(tier, state);
+        let full = crate::construction::road_look::road_color(tier, state);
+        let mut tint = full;
+        if let Some(pieces) = look.building(seg, a, b) {
+            for (from, to, stage) in pieces {
+                match stage_line(from, to, stage, lanes, full) {
+                    Some(strip) => {
+                        tint = strip.look.color.unwrap_or(tint);
+                        requests.paths.push(strip);
+                    }
+                    None => requests.paths.extend(road_lines_between(from, to, tier, lanes, state)),
+                }
+            }
+        } else {
+            requests.paths.extend(road_stretch_lines(a, b, tier, lanes, state));
+        }
         for t in build_site_tiles_between(a, b) {
             requests.zone_tiles.push(ZoneTileRequest {
                 center: Vec3::new(t.x as f32 + 0.5, 0.0, t.z as f32 + 0.5),
@@ -616,13 +631,21 @@ fn sync_executed_road_paths(
         }
     }
     // Committed rail: ballast, sleepers, rails (it used to land in the road list and draw as road).
-    for (_, a, b) in roads.rail_spans() {
+    for (seg, a, b) in roads.rail_spans() {
         let state = RoadState {
             flooded: look.state(a, b, crate::infrastructure::RoadTier::Paved).flooded,
             blocked: look.state(a, b, crate::infrastructure::RoadTier::Paved).blocked,
             ..Default::default()
         };
-        requests.paths.extend(rail_stretch_lines(a, b, state));
+        for (from, to, stage) in look.building(seg, a, b).unwrap_or_default() {
+            requests.paths.extend(stage_line(from, to, stage, 1, BALLAST));
+            if stage == BuildStage::Finished {
+                requests.paths.extend(rail_lines_between(from, to, state));
+            }
+        }
+        if look.building(seg, a, b).is_none() {
+            requests.paths.extend(rail_stretch_lines(a, b, state));
+        }
     }
     // RD-5 worn ground, before it becomes a track.
     requests.zone_tiles.extend(look.wear_tiles());
