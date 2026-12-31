@@ -43,6 +43,8 @@ pub enum BuildReason {
     InputShort { cargo: String },
     /// First productive building for a faction with none.
     Bootstrap,
+    /// Lines under construction find no yard: a road depot serves them.
+    RoadWorks,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -110,6 +112,7 @@ impl AiOrder {
                 match reason {
                     BuildReason::InputShort { cargo } => format!("short of {cargo}"),
                     BuildReason::Bootstrap => "bootstrap".to_string(),
+                    BuildReason::RoadWorks => "roads without a yard".to_string(),
                 }
             ),
             Self::StandingLine { source, sink, cargo, priority } => {

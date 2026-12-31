@@ -7,21 +7,24 @@
 //!   and nothing we own or are building produces it: build a catalog producer of that cargo. Each
 //!   producer in turn publishes its own input demands, so a short chain grows one link per decision.
 //!   Road jobs publish no demands, so their open bills count here too.
+//! * **Roads without a yard** — lines wait because every yard is in use: build a road depot beside
+//!   the open road nearest to them.
 //! * **Bootstrap** — a faction with no productive building starts with the cheapest producer of a
 //!   construction staple.
 //!
 //! Pure over a [`LogisticsOrdersSnapshot`] and a catalog slice; no randomness except the seeded
 //! placement jitter in [`choose_origin`].
 
-use bevy::prelude::IVec2;
+use bevy::prelude::{IVec2, Vec2};
 
-use crate::construction::corridor_works::CorridorWorksBook;
+use crate::construction::corridor_works::{CorridorWorks, CorridorWorksBook};
 use crate::construction::library_taxonomy::BuildingLibrary;
-use crate::construction::{parametric_placement_snapshot, BuildingDefinitionRegistry};
+use crate::construction::{parametric_placement_snapshot, BuildingDefinitionRegistry, CorridorNetwork};
 use crate::research::ResearchCapabilityBook;
 use crate::strategic::{BuildSiteTile, CommittedPlacementSnapshot, SiteArchetype};
 use crate::economy::logistics::orders::construction_demand::CONSTRUCTION_MATERIALS;
 use crate::economy::logistics::orders::plant_demand::is_cargo_tag;
+use crate::economy::logistics::orders::road_depot::ROAD_DEPOT_CATALOG_ID;
 use crate::economy::shortage_hint::none_left;
 use crate::economy::logistics::orders::{
     best_source_for, DemandHealth, LogisticsOrdersSnapshot, OwnerId, SiteRole,
@@ -33,6 +36,8 @@ use super::rng::DetRng;
 
 /// Score a want needs before the faction commits to building it.
 pub const BUILD_MIN_SCORE: f32 = 0.15;
+/// Most road depots one faction builds.
+const MOST_ROAD_DEPOTS: usize = 3;
 /// Search radius (tiles) around the anchor for a placement.
 pub const PLACEMENT_RADIUS_TILES: i32 = 10;
 /// Construction sites a faction may have open at once.
@@ -85,6 +90,21 @@ pub fn catalog_rows(reg: &BuildingDefinitionRegistry) -> Vec<CatalogRow> {
     rows
 }
 
+/// The road depot, which makes nothing and so is in no list of [`catalog_rows`].
+#[must_use]
+pub fn road_depot_row(reg: &BuildingDefinitionRegistry) -> Option<CatalogRow> {
+    let d = reg.get(ROAD_DEPOT_CATALOG_ID)?;
+    Some(CatalogRow {
+        id: d.id.clone(),
+        produces: Vec::new(),
+        consumes: Vec::new(),
+        cost: d.construction_cost,
+        footprint: (d.footprint.width.max(1), d.footprint.depth.max(1)),
+        archetype: d.site_archetype,
+        locked: false,
+    })
+}
+
 /// Lock the roles whose library research gates faction `slot` has not unlocked. Without a research
 /// book nothing is gated.
 pub fn mark_locked(
@@ -115,6 +135,15 @@ pub struct EconomyView<'a> {
     pub owned: &'a [OwnedBuilding],
     /// Line works with their material bills.
     pub works: Option<&'a CorridorWorksBook>,
+    pub road_depot: Option<&'a CatalogRow>,
+}
+
+/// The line that has waited longest while every yard its side may open is in use and no road depot
+/// finds it, and how many wait like it.
+#[must_use]
+pub fn line_without_yard(works: Option<&CorridorWorksBook>, owner: OwnerId) -> Option<(&CorridorWorks, usize)> {
+    let waiting = works?.waiting_for_yard(owner);
+    Some((*waiting.first()?, waiting.len()))
 }
 
 /// A cargo one of our consumers is short of with no producer of ours behind it.
@@ -256,6 +285,30 @@ pub fn rank_builds(view: &EconomyView<'_>, doctrine: &FactionDoctrine, goal: Str
         }
     }
 
+    // One at a time, and no more than add yards.
+    let depots = view.owned.iter().filter(|o| o.catalog_id == ROAD_DEPOT_CATALOG_ID);
+    let (standing, coming) = depots.fold((0, 0), |(s, c), o| if o.operational { (s + 1, c) } else { (s, c + 1) });
+    // A depot that has just opened takes up the waiting lines only once the works book knows it.
+    let known = view.works.map_or(0, |b| b.depots.iter().filter(|d| d.owner == view.owner).count());
+    let settled = coming == 0 && known >= standing;
+    let lacking = line_without_yard(view.works, view.owner).filter(|_| settled && standing < MOST_ROAD_DEPOTS);
+    if let (Some((_, lines)), Some(row)) = (lacking, view.road_depot.filter(|r| !r.locked)) {
+        let mut terms = vec![
+            ScoreTerm { label: "lines without a yard", input: lines as f32, weight: 0.4 },
+            ScoreTerm { label: "depots already", input: -(standing as f32), weight: 0.3 },
+        ];
+        terms.extend(common_terms(view, row, doctrine, goal));
+        wants.push(BuildWant {
+            catalog_id: row.id.clone(),
+            footprint: row.footprint,
+            archetype: row.archetype,
+            reason: BuildReason::RoadWorks,
+            subject: format!("build {} for {lines} lines without a yard", row.id),
+            total: terms.iter().map(ScoreTerm::value).sum(),
+            terms,
+        });
+    }
+
     let has_productive = view.owned.iter().any(|o| view.catalog_row(&o.catalog_id).is_some());
     if !has_productive && wants.is_empty() {
         for row in view.catalog.iter().filter(|r| !r.locked) {
@@ -290,6 +343,20 @@ pub fn depot_anchor(snap: &LogisticsOrdersSnapshot, owner: OwnerId) -> Option<IV
     snap.sites_of(owner, SiteRole::Depot)
         .min_by_key(|s| s.id)
         .map(|s| IVec2::new(s.tile[0], s.tile[1]))
+}
+
+/// Where a road depot for the line at `mid` belongs: the nearest point of the roads trucks drive on
+/// now, open ones and those under construction from a yard.
+#[must_use]
+pub fn road_depot_anchor(network: &CorridorNetwork, works: Option<&CorridorWorksBook>, mid: Vec2) -> Option<IVec2> {
+    let served = |id: u32| works.and_then(|b| b.works.get(&id)).is_some_and(|w| w.site.is_some());
+    let centre = |t: BuildSiteTile| Vec2::new(t.x as f32 + 0.5, t.z as f32 + 0.5);
+    network
+        .road_spans()
+        .filter(|(s, ..)| !s.kind.limited_access() && (!network.awaits_works(s.id) || served(s.id)))
+        .flat_map(|(_, a, b)| [centre(a), centre(b), centre(a).midpoint(centre(b))])
+        .min_by(|a, b| a.distance(mid).total_cmp(&b.distance(mid)))
+        .map(|p| p.floor().as_ivec2())
 }
 
 /// Best origin within [`PLACEMENT_RADIUS_TILES`] of `anchor`. `score` returns `None` for an invalid
@@ -393,6 +460,74 @@ mod tests {
         ]
     }
 
+    fn waiting_line(id: u32, waits: bool) -> (u32, CorridorWorks) {
+        let slot = crate::construction::corridor_works::yard_slots::YardSlot { waits, ..Default::default() };
+        let w = CorridorWorks {
+            segment_id: id,
+            owner: OwnerId(1),
+            what: "Gravel road".into(),
+            mid: Vec2::new(id as f32 * 100.0, 0.5),
+            yard: Vec2::ZERO,
+            other_bank: None,
+            length_m: 100.0,
+            bill: Vec::new(),
+            last_source: None,
+            site: None,
+            closed: false,
+            slot,
+        };
+        (id, w)
+    }
+
+    #[test]
+    fn lines_without_a_yard_get_one_road_depot_at_a_time() {
+        use crate::construction::corridor_works::yard_slots::DepotSpot;
+        let (snap, cat, depot) = (LogisticsOrdersSnapshot::default(), catalog(), row(ROAD_DEPOT_CATALOG_ID, &[], &[], 1600));
+        let wanted_with = |waits, owned: &[OwnedBuilding], known: usize| {
+            let mut book = CorridorWorksBook::default();
+            book.depots.extend((0..known).map(|i| DepotSpot { owner: OwnerId(1), at: Vec2::new(i as f32, 0.0) }));
+            book.works.extend([waiting_line(1, false), waiting_line(2, waits)]);
+            let view = EconomyView {
+                owner: OwnerId(1),
+                snapshot: &snap,
+                catalog: &cat,
+                owned,
+                works: Some(&book),
+                road_depot: Some(&depot),
+            };
+            rank_builds(&view, &FactionDoctrine::default(), StrategicGoal::Develop)
+                .into_iter()
+                .find(|w| w.reason == BuildReason::RoadWorks)
+                .map(|w| w.total)
+        };
+        let wanted = |waits, owned: &[OwnedBuilding]| wanted_with(waits, owned, owned.iter().filter(|o| o.operational).count());
+        let has = |operational| OwnedBuilding { catalog_id: ROAD_DEPOT_CATALOG_ID.into(), operational };
+        assert!(wanted(true, &[]).is_some_and(|t| t >= BUILD_MIN_SCORE));
+        assert_eq!(wanted(false, &[]), None, "every line has a yard");
+        assert_eq!(wanted(true, &[has(false)]), None, "one is being built");
+        assert_eq!(wanted_with(true, &[has(true)], 0), None, "the new one has not taken up its lines yet");
+        assert!(wanted(true, &[has(true)]) < wanted(true, &[]));
+        assert_eq!(wanted(true, &[has(true), has(true), has(true)]), None);
+    }
+
+    #[test]
+    fn a_road_depot_goes_beside_a_road_trucks_already_drive_on() {
+        use crate::construction::corridor_network::CorridorKind;
+        let kind = CorridorKind::Road { tier: crate::infrastructure::RoadTier::Gravel, lanes: 2 };
+        let tile = |x| BuildSiteTile { x, z: 10 };
+        let mut roads = CorridorNetwork::default();
+        let id = roads.add_segment(kind, tile(10), tile(30)).expect("a road");
+        let mid = Vec2::new(40.0, 10.5);
+        assert!(road_depot_anchor(&roads, None, mid).is_some(), "an open road");
+        roads.mark_charged(id, 1);
+        assert_eq!(road_depot_anchor(&roads, None, mid), None, "nobody drives there yet");
+        let mut book = CorridorWorksBook::default();
+        let (_, mut line) = waiting_line(id, false);
+        line.site = Some(SiteId(7));
+        book.works.insert(id, line);
+        assert_eq!(road_depot_anchor(&roads, Some(&book), mid), Some(IVec2::new(30, 10)), "built from a yard");
+    }
+
     fn site(id: u32, owner: u8, role: SiteRole, stock: &[(&str, u32)]) -> SiteRow {
         SiteRow {
             priority: 8,
@@ -436,7 +571,7 @@ mod tests {
 
     fn rank(snap: &LogisticsOrdersSnapshot, owned: &[OwnedBuilding]) -> Vec<BuildWant> {
         let cat = catalog();
-        let view = EconomyView { owner: OwnerId(1), snapshot: snap, catalog: &cat, owned, works: None };
+        let view = EconomyView { owner: OwnerId(1), snapshot: snap, catalog: &cat, owned, works: None, road_depot: None };
         rank_builds(&view, &FactionDoctrine::default(), StrategicGoal::Develop)
     }
 
@@ -465,7 +600,7 @@ mod tests {
         mark_locked(&mut cat, &library, Some(&book), 1);
 
         let snap = LogisticsOrdersSnapshot { sites: vec![site(1, 1, SiteRole::Depot, &[])], ..Default::default() };
-        let view = EconomyView { owner: OwnerId(1), snapshot: &snap, catalog: &cat, owned: &[], works: None };
+        let view = EconomyView { owner: OwnerId(1), snapshot: &snap, catalog: &cat, owned: &[], works: None, road_depot: None };
         let wants = rank_builds(&view, &FactionDoctrine::default(), StrategicGoal::Develop);
         assert!(wants.iter().all(|w| w.catalog_id != "mixer"), "{wants:?}");
 
@@ -535,7 +670,7 @@ mod tests {
                 sites: vec![site(1, owner, SiteRole::Depot, &[("Gravel", gravel)])],
                 ..Default::default()
             };
-            let view = EconomyView { owner: OwnerId(owner), snapshot: &snapshot, catalog: &cat, owned, works: Some(&book) };
+            let view = EconomyView { owner: OwnerId(owner), snapshot: &snapshot, catalog: &cat, owned, works: Some(&book), road_depot: None };
             rank_builds(&view, &FactionDoctrine::default(), StrategicGoal::Develop)
         };
         let mixer = OwnedBuilding { catalog_id: "mixer".into(), operational: true };

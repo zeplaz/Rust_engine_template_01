@@ -133,6 +133,8 @@ pub struct FactionAiController {
     /// Sim ticks between two placements.
     pub build_cooldown_ticks: u64,
     pub next_build_tick: u64,
+    /// No ground was found for a road depot: other buildings come first until then.
+    pub next_road_depot_tick: u64,
     /// The faction's first depot has been registered (or found to exist).
     pub depot_founded: bool,
     /// Logistics orders issued recently, so a demand is not ordered twice before the snapshot updates.
@@ -153,6 +155,7 @@ impl FactionAiController {
             max_active_sites: economy::DEFAULT_MAX_ACTIVE_SITES,
             build_cooldown_ticks: economy::DEFAULT_BUILD_COOLDOWN_TICKS,
             next_build_tick: 0,
+            next_road_depot_tick: 0,
             depot_founded: false,
             memory: logistics::LogisticsMemory::default(),
             military: military::MilitaryParams::default(),
@@ -242,6 +245,7 @@ pub struct AiWorld<'w, 's> {
     pub library: Option<Res<'w, crate::construction::library_taxonomy::BuildingLibrary>>,
     pub research: Option<Res<'w, crate::research::ResearchCapabilityBook>>,
     pub works: Option<Res<'w, crate::construction::corridor_works::CorridorWorksBook>>,
+    pub network: Option<Res<'w, crate::construction::CorridorNetwork>>,
     pub sites: Query<'w, 's, (&'static ConstructionSite, Option<&'static BuildingDefinitionRef>)>,
     pub footprints: Query<'w, 's, &'static SiteFootprint>,
     pub raster: Option<Res<'w, StrategicRasterConfig>>,
@@ -409,6 +413,9 @@ fn run_military_brain(
     }
 }
 
+/// Sim ticks before a faction looks for ground for a road depot again.
+const ROAD_DEPOT_RETRY_TICKS: u64 = 1200;
+
 #[allow(clippy::too_many_arguments)]
 fn run_economy_brain(
     entity: Entity,
@@ -418,7 +425,7 @@ fn run_economy_brain(
     now: u64,
     session: u64,
     snap: &LogisticsOrdersSnapshot,
-    rows: &[economy::CatalogRow],
+    (rows, road_depot): (&[economy::CatalogRow], Option<&economy::CatalogRow>),
     world: &AiWorld,
     sinks: &mut AiOrderSinks,
     commands: &mut Commands,
@@ -477,16 +484,33 @@ fn run_economy_brain(
     if active > c.max_active_sites {
         return;
     }
-    let view = economy::EconomyView { owner, snapshot: snap, catalog: rows, owned: &owned, works: world.works.as_deref() };
+    let view = economy::EconomyView { owner, snapshot: snap, catalog: rows, owned: &owned, works: world.works.as_deref(), road_depot };
     let wants = economy::rank_builds(&view, &c.doctrine, goal);
-    let Some(want) = wants.into_iter().find(|w| !full || matches!(w.reason, orders::BuildReason::InputShort { .. })) else {
+    let may = |w: &economy::BuildWant| match w.reason {
+        orders::BuildReason::InputShort { .. } => true,
+        orders::BuildReason::RoadWorks => !full && now >= c.next_road_depot_tick,
+        orders::BuildReason::Bootstrap => !full,
+    };
+    let Some(want) = wants.into_iter().find(may) else {
         return;
     };
     if want.total < economy::BUILD_MIN_SCORE {
         out.push("economy", format!("{} — below threshold", want.subject), want.total, want.terms, None);
         return;
     }
-    let Some(anchor) = economy::depot_anchor(snap, owner).or(perception.rear_anchor) else {
+    let for_roads = want.reason == orders::BuildReason::RoadWorks;
+    let anchor = if for_roads {
+        // Beside the open road nearest the line that has waited longest.
+        economy::line_without_yard(view.works, owner)
+            .zip(world.network.as_deref())
+            .and_then(|((line, _), roads)| economy::road_depot_anchor(roads, view.works, line.mid))
+    } else {
+        economy::depot_anchor(snap, owner).or(perception.rear_anchor)
+    };
+    let Some(anchor) = anchor else {
+        if for_roads {
+            c.next_road_depot_tick = now + ROAD_DEPOT_RETRY_TICKS;
+        }
         out.push("economy", format!("{} — no anchor", want.subject), want.total, want.terms, None);
         return;
     };
@@ -497,6 +521,10 @@ fn run_economy_brain(
     }
     // Depots and other endpoints are not construction sites but still stand on their tile.
     occupied.extend(snap.sites.iter().map(|s| (s.tile[0], s.tile[1])));
+    if for_roads {
+        let roads = world.network.as_deref().map(crate::construction::site_staging::road_tiles).unwrap_or_default();
+        occupied.extend(roads.into_iter().map(|t| (t.x, t.y)));
+    }
     let slot = c.slot;
     let fp = want.footprint;
     let mut rng = DetRng::for_decision(session, slot, now, rng::SALT_ECONOMY);
@@ -541,6 +569,9 @@ fn run_economy_brain(
             .then(|| report.terrain_score + report.logistics_score + report.strategic_score + bonus)
     });
     let Some((origin, placement_score)) = chosen else {
+        if for_roads {
+            c.next_road_depot_tick = now + ROAD_DEPOT_RETRY_TICKS;
+        }
         out.push("economy", format!("{} — no valid placement", want.subject), want.total, want.terms, None);
         return;
     };
@@ -622,6 +653,7 @@ pub fn faction_ai_tick_system(
     due.sort_by_key(|(_, c)| c.slot);
 
     let session = rng::session_seed(world.ai_seed.as_deref(), world.world_gen.as_deref());
+    let mut road_depot: Vec<economy::CatalogRow> = world.catalog.as_deref().and_then(economy::road_depot_row).into_iter().collect();
     let mut catalog_rows = world.catalog.as_deref().map(economy::catalog_rows).unwrap_or_default();
     let snap: Option<&LogisticsOrdersSnapshot> = world.snapshot.as_deref().map(|s| &s.0);
     let mut reserved: Vec<(i32, i32)> = Vec::new();
@@ -680,9 +712,10 @@ pub fn faction_ai_tick_system(
             if sinks.commits.is_some() && !catalog_rows.is_empty() {
                 if let Some(library) = world.library.as_deref() {
                     economy::mark_locked(&mut catalog_rows, library, world.research.as_deref(), slot);
+                    economy::mark_locked(&mut road_depot, library, world.research.as_deref(), slot);
                 }
                 run_economy_brain(
-                    entity, &mut c, goal, &perception, now, session, snap, &catalog_rows, &world, &mut sinks,
+                    entity, &mut c, goal, &perception, now, session, snap, (&catalog_rows, road_depot.first()), &world, &mut sinks,
                     &mut commands, &mut reserved, &mut out,
                 );
             }
