@@ -48,6 +48,12 @@ pub enum YardSearchChange {
     AddLine(u32),
     /// Takes a line given by hand away again.
     DropLine(u32),
+    /// One place earlier (`true`) or later among this depot's jobs.
+    Raise(u32, bool),
+    /// Hold the job, or let it go on.
+    Pause(u32, bool),
+    /// Stop the job: laid work stays, unused material goes back.
+    Stop(u32),
 }
 
 /// A change to how the yard or road depot at `at` finds its work.
@@ -168,6 +174,9 @@ pub fn apply_yard_search_commands_system(
             }
             YardSearchChange::AddLine(id) => book.add_line(id, ask.owner, ask.at),
             YardSearchChange::DropLine(id) => book.drop_line(id),
+            YardSearchChange::Raise(id, up) => book.move_job(id, ask.owner, ask.at, up),
+            YardSearchChange::Pause(id, paused) => book.hold_job(id, ask.owner, ask.at, paused),
+            YardSearchChange::Stop(id) => book.stop_job(id, ask.owner, ask.at),
             YardSearchChange::Auto(_) | YardSearchChange::Radius(_) => false,
         };
         if changed {
@@ -237,6 +246,40 @@ mod tests {
         assert_eq!((b.works[&1].slot.depot, b.works[&1].slot.by_hand), (Some(near), false));
         ask(&mut b, Vec2::new(3.5, 3.5), &[YardSearchChange::AddLine(1)]);
         assert_eq!(b.works[&1].slot.depot, Some(near), "no depot there");
+    }
+
+    #[test]
+    fn a_depot_works_its_jobs_in_the_order_the_player_sets() {
+        let mut b = with_depot(&[(1, 390.5), (2, 395.5)]);
+        b.assign_lines(&[(1, false), (2, false)]);
+        let ids = |b: &CorridorWorksBook| b.built_by(ME, DEPOT).map(|w| w.segment_id).collect::<Vec<_>>();
+        assert_eq!(ids(&b), [1, 2]);
+        ask(&mut b, DEPOT, &[YardSearchChange::Raise(2, true)]);
+        assert_eq!(ids(&b), [2, 1]);
+        ask(&mut b, DEPOT, &[YardSearchChange::Raise(2, true)]);
+        assert_eq!(ids(&b), [2, 1], "the first job stays first");
+    }
+
+    #[test]
+    fn a_paused_job_is_held_and_goes_on_when_let_go() {
+        let mut b = with_depot(&[(1, 390.5), (2, 395.5)]);
+        b.assign_lines(&[(1, false), (2, false)]);
+        ask(&mut b, DEPOT, &[YardSearchChange::Pause(1, true)]);
+        assert!(b.works[&1].slot.paused && b.works[&1].slot.held());
+        assert!(!b.works[&2].slot.paused);
+        ask(&mut b, DEPOT, &[YardSearchChange::Pause(1, false)]);
+        assert!(!b.works[&1].slot.paused);
+    }
+
+    #[test]
+    fn a_stopped_job_keeps_what_it_got_until_the_rest_goes_back() {
+        let mut b = with_depot(&[(1, 390.5)]);
+        b.assign_lines(&[(1, false)]);
+        b.works.get_mut(&1).expect("line").bill[0].delivered = 30.0;
+        ask(&mut b, DEPOT, &[YardSearchChange::Stop(1)]);
+        let w = &b.works[&1];
+        assert!(w.slot.stopping && w.slot.recall && !w.closed);
+        assert_eq!(w.bill[0].delivered, 30.0);
     }
 
     #[test]

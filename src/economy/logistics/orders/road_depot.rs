@@ -116,6 +116,34 @@ impl DepotSize {
         }
     }
 
+    /// The next size up, if there is one.
+    #[must_use]
+    pub const fn next(self) -> Option<Self> {
+        match self {
+            Self::Yard => Some(Self::Small),
+            Self::Small => Some(Self::Medium),
+            Self::Medium => Some(Self::Large),
+            Self::Large => None,
+        }
+    }
+
+    /// Plot of this size (tiles).
+    #[must_use]
+    pub const fn plot(self) -> IVec2 {
+        match self {
+            Self::Yard => IVec2::new(2, 2),
+            Self::Small => IVec2::new(3, 2),
+            Self::Medium => IVec2::new(4, 3),
+            Self::Large => IVec2::new(5, 4),
+        }
+    }
+
+    /// Whether a site of this name is a road depot.
+    #[must_use]
+    pub fn names(site: &str) -> bool {
+        Self::ALL.iter().any(|size| site.strip_prefix(size.site_name()).is_some_and(|rest| rest.starts_with(" #")))
+    }
+
     /// Start of the site's name. The two larger ones share it: saves find a depot by its name.
     const fn site_name(self) -> &'static str {
         match self {
@@ -135,7 +163,7 @@ pub fn lay_out_road_depots_system(
 ) {
     for (entity, planned, site, footprint, old) in &depots {
         let Some(size) = planned.catalog_id.as_deref().and_then(DepotSize::of_catalog) else { continue };
-        if old.is_some() && site.phase.is_built() {
+        if old.is_some_and(|h| h.size == size) && site.phase.is_built() {
             continue;
         }
         let Some((lo, hi)) = plot(footprint) else { continue };
@@ -178,10 +206,11 @@ pub fn tag_road_depots_as_order_sites(
         Option<&mut LogisticsOrderSite>,
         Option<&RoadDepot>,
         Option<&YardTier>,
+        Option<&DepotSize>,
     )>,
     slots: Query<&FactionSlot>,
 ) {
-    for (entity, site, def, footprint, hall, existing, serving, tier) in sites {
+    for (entity, site, def, footprint, hall, existing, serving, tier, tagged) in sites {
         let id = registry.as_ref().map_or(def.catalog_id.as_str(), |r| r.process_catalog_id(&def.catalog_id));
         let Some(size) = DepotSize::of_catalog(id) else { continue };
         if !matches!(site.phase, SiteConstructionPhase::Operational | SiteConstructionPhase::Offline) {
@@ -190,7 +219,7 @@ pub fn tag_road_depots_as_order_sites(
             }
             continue;
         }
-        if serving.is_some() {
+        if serving.is_some() && tagged == Some(&size) {
             continue;
         }
         let Some(yard) = yard_of(footprint, hall) else { continue };
@@ -266,5 +295,32 @@ mod tests {
         assert_eq!(rows.map(no_material), [true, false, false, false], "graded ground is free");
         let works = crate::strategic::SiteArchetype::Factory;
         assert!(rows.iter().all(|d| d.site_archetype == works), "a small yard is no house");
+    }
+
+    #[test]
+    fn a_demolished_depot_leaves_its_stock_to_the_nearest_of_its_side() {
+        use crate::economy::logistics::orders::{CargoKind, LogisticsOrderCommand, LogisticsOrderSimRes, LogisticsOrderSiteId, LogisticsOrdersPlugin, OwnerId};
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(AssetPlugin::default())
+            .init_resource::<crate::terrain::generation::world_generator_enhanced::WorldGenParams>()
+            .add_plugins(crate::systems::terrain::MaterialUnificationPlugin)
+            .add_plugins(LogisticsOrdersPlugin);
+        let mut depot = |name: &str, owner: OwnerId, x: f32| {
+            let row = LogisticsOrderSite { name: name.into(), owner, role: SiteRole::Depot, position_m: Some([x, 0.0]) };
+            app.world_mut().spawn(row).id()
+        };
+        let gone = depot(&format!("{} #4", DepotSize::Small.site_name()), OwnerId::PLAYER, 0.0);
+        let [far, near, _] = [("HQ", OwnerId::PLAYER, 900.0), ("HQ 2", OwnerId::PLAYER, 300.0), ("HQ 3", OwnerId(1), 100.0)].map(|(n, o, x)| depot(n, o, x));
+        app.update();
+        let id = |app: &App, e| app.world().get::<LogisticsOrderSiteId>(e).expect("registered").0;
+        let (from, near, far) = (id(&app, gone), id(&app, near), id(&app, far));
+        let gravel = CargoKind::new("Gravel");
+        app.world_mut().resource_mut::<LogisticsOrderSimRes>().sim.apply(LogisticsOrderCommand::AddStock { site: from, cargo: gravel.clone(), amount: 70 });
+        app.world_mut().despawn(gone);
+        app.update();
+        let mut res = app.world_mut().resource_mut::<LogisticsOrderSimRes>();
+        let mut held = |site| res.sim.stock.entry_mut(site, &gravel).on_hand;
+        assert_eq!((held(near), held(far)), (70, 0));
     }
 }

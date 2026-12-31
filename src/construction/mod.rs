@@ -80,6 +80,10 @@ pub mod land_work;
 pub mod driveway;
 pub mod bridges;
 pub mod corridor_works;
+mod depot_grow;
+pub use depot_grow::{
+    execute_depot_grow_system, plan_depot_grow_system, remap_grown_depots_system, DepotGrew, DepotGrowQueue, GrowOffer,
+};
 pub mod corridor_grading;
 mod defense_concrete_stock;
 mod defense_staging_stock;
@@ -531,6 +535,7 @@ impl Plugin for BuildPlanningPlugin {
             .init_resource::<corridor_works::RoadDepotChoice>()
             .init_resource::<corridor_works::CorridorWorksBook>()
             .init_resource::<corridor_works::CorridorWorksCaps>()
+            .init_resource::<DepotGrowQueue>()
             .add_message::<corridor_works::yard_reach::YardSearchCommand>()
             .init_resource::<corridor_grading::CorridorGradingStats>()
             .init_resource::<SiteUpgradeQueue>()
@@ -557,6 +562,7 @@ impl Plugin for BuildPlanningPlugin {
                         corridor_works::sync_corridor_works_sites_system,
                         corridor_works::road_tip::move_road_tips_system,
                         corridor_works::supply_corridor_works_system,
+                        corridor_works::settle_stopped_jobs_system,
                         corridor_works::publish_corridor_works_caps_system,
                         corridor_works::road_tip::stock_road_depots_system,
                     )
@@ -579,6 +585,14 @@ impl Plugin for BuildPlanningPlugin {
                         .chain()
                         .after(complete_site_upgrades_system),
                     corridor_grading::grade_new_corridors_system.after(bridges::register_bridges_system),
+                    plan_depot_grow_system.before(execute_site_upgrade_requests_system),
+                    execute_depot_grow_system
+                        .after(plan_depot_grow_system)
+                        .before(crate::economy::logistics::orders::road_depot::lay_out_road_depots_system),
+                    remap_grown_depots_system
+                        .after(execute_depot_grow_system)
+                        .after(crate::economy::logistics::orders::road_depot::tag_road_depots_as_order_sites)
+                        .before(corridor_works::yard_slots::assign_works_yards_system),
                     (
                         driveway::queue_driveways_for_new_sites_system,
                         corridor_link::drain_corridor_link_requests_system,

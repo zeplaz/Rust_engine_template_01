@@ -93,12 +93,27 @@ pub struct YardSlot {
     /// Another depot builds it now: orders nobody has loaded are called off.
     #[serde(skip)]
     pub recall: bool,
+    /// On hold: no new order, loaded trucks finish, the crew takes the next road.
+    #[serde(default)]
+    pub paused: bool,
+    /// Stopped: what is laid stays, the rest of the material goes back.
+    #[serde(default)]
+    pub stopping: bool,
+    /// The laid share has been booked into the road; unused stock can go back.
+    #[serde(default)]
+    pub stopping_kept: bool,
 }
 
 impl YardSlot {
     #[must_use]
     pub fn got_before(&self, cargo: &str) -> f32 {
         self.before.get(cargo).copied().unwrap_or(0.0)
+    }
+
+    /// Paused or stopping: crews leave it and no new load is asked for.
+    #[must_use]
+    pub fn held(&self) -> bool {
+        self.paused || self.stopping
     }
 }
 
@@ -124,12 +139,85 @@ impl CorridorWorksBook {
             .min_by(|a, b| a.distance(mid).total_cmp(&b.distance(mid)))
     }
 
-    /// Unfinished lines that the depot at `at` builds.
+    /// Unfinished lines that the depot at `at` builds, in the order it works them.
     pub fn built_by(&self, owner: OwnerId, at: Vec2) -> impl Iterator<Item = &CorridorWorks> {
-        self.works.values().filter(move |w| {
-            let here = w.slot.depot == Some(at) || (w.slot.at_depot && w.yard == at);
-            here && w.owner == owner && !w.closed && w.shares_its_yard()
-        })
+        let mut jobs: Vec<_> = self
+            .works
+            .values()
+            .filter(move |w| {
+                let here = w.slot.depot == Some(at) || (w.slot.at_depot && w.yard == at);
+                here && w.owner == owner && !w.closed && w.shares_its_yard()
+            })
+            .collect();
+        jobs.sort_by_key(|w| (w.slot.turn, w.segment_id));
+        jobs.into_iter()
+    }
+
+    /// Moves line `id` one place up or down among the jobs of the depot at `at`.
+    pub(super) fn move_job(&mut self, id: u32, owner: OwnerId, at: Vec2, up: bool) -> bool {
+        let mut ids: Vec<u32> = self.built_by(owner, at).map(|w| w.segment_id).collect();
+        let Some(i) = ids.iter().position(|&n| n == id) else { return false };
+        let j = if up { i.checked_sub(1) } else { Some(i + 1).filter(|&n| n < ids.len()) };
+        let Some(j) = j else { return false };
+        ids.swap(i, j);
+        for (turn, id) in ids.into_iter().enumerate() {
+            if let Some(w) = self.works.get_mut(&id) {
+                w.slot.turn = turn as u32;
+            }
+        }
+        true
+    }
+
+    pub(super) fn hold_job(&mut self, id: u32, owner: OwnerId, at: Vec2, paused: bool) -> bool {
+        let Some(w) = self.works.get_mut(&id).filter(|w| {
+            w.owner == owner && !w.closed && w.shares_its_yard() && (w.slot.depot == Some(at) || (w.slot.at_depot && w.yard == at))
+        }) else {
+            return false;
+        };
+        if w.slot.stopping || w.slot.paused == paused {
+            return false;
+        }
+        w.slot.paused = paused;
+        w.slot.recall |= paused;
+        true
+    }
+
+    pub(super) fn stop_job(&mut self, id: u32, owner: OwnerId, at: Vec2) -> bool {
+        let Some(w) = self.works.get_mut(&id).filter(|w| {
+            w.owner == owner && !w.closed && w.shares_its_yard() && (w.slot.depot == Some(at) || (w.slot.at_depot && w.yard == at))
+        }) else {
+            return false;
+        };
+        if w.slot.stopping {
+            return false;
+        }
+        (w.slot.stopping, w.slot.paused, w.slot.recall) = (true, false, true);
+        true
+    }
+
+    /// When a depot's yard moves, its jobs and the radius the player set move with it.
+    pub fn remap_depot(&mut self, owner: OwnerId, from: Vec2, to: Vec2) {
+        if from == to {
+            return;
+        }
+        for d in &mut self.depots {
+            if d.owner == owner && d.at == from {
+                d.at = to;
+            }
+        }
+        for r in &mut self.searches {
+            if r.owner == owner && r.at == from {
+                r.at = to;
+            }
+        }
+        for w in self.works.values_mut() {
+            if w.owner == owner && w.slot.depot == Some(from) {
+                w.slot.depot = Some(to);
+            }
+            if w.owner == owner && w.slot.at_depot && w.yard == from {
+                w.yard = to;
+            }
+        }
     }
 
     /// Starts the lines whose way is open (`ready`: line, whether it is built from its last point)
@@ -328,7 +416,7 @@ pub(super) fn close_if_supplied(w: &mut CorridorWorks, used: &mut BTreeMap<SiteI
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(in crate::construction) mod tests {
     use super::*;
 
     fn line(id: u32, x: f32) -> CorridorWorks {
@@ -348,7 +436,7 @@ pub(super) mod tests {
         }
     }
 
-    pub(in super::super) fn book(lines: &[(u32, f32)]) -> CorridorWorksBook {
+    pub(in crate::construction) fn book(lines: &[(u32, f32)]) -> CorridorWorksBook {
         let works = lines.iter().map(|&(id, x)| (id, line(id, x))).collect();
         CorridorWorksBook { works, ..default() }
     }

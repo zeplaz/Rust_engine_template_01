@@ -469,6 +469,71 @@ impl CorridorNetwork {
         self.sections().into_iter().filter(|(s, ..)| s.id == id).map(|(_, a, b)| (a, b)).collect()
     }
 
+    /// Keeps the laid share of an unfinished line and drops the rest. A share near zero removes it.
+    /// Returns whether the network changed.
+    pub fn keep_laid_share(&mut self, id: u32, share: f32, backwards: bool) -> bool {
+        if share <= 1e-3 {
+            if self.remove_segment(id).is_some() {
+                self.graph_stale = true;
+                return true;
+            }
+            return false;
+        }
+        if share >= 1.0 - 1e-3 {
+            let was = self.awaits_works(id);
+            self.finish_works(id);
+            if let Some(seg) = self.segments.iter_mut().find(|s| s.id == id) {
+                seg.charged = false;
+            }
+            return was;
+        }
+        let Some(seg) = self.segments.iter_mut().find(|s| s.id == id) else { return false };
+        if seg.nodes.len() < 2 {
+            return false;
+        }
+        let mut nodes = seg.nodes.clone();
+        if backwards {
+            nodes.reverse();
+        }
+        let len = |a: BuildSiteTile, b: BuildSiteTile| {
+            let (dx, dz) = ((b.x as f32) - (a.x as f32), (b.z as f32) - (a.z as f32));
+            (dx * dx + dz * dz).sqrt()
+        };
+        let total: f32 = nodes.windows(2).map(|w| len(w[0], w[1])).sum();
+        let want = (share.clamp(0.0, 1.0) * total).max(1.0);
+        let mut kept = vec![nodes[0]];
+        let mut walked = 0.0;
+        for w in nodes.windows(2) {
+            let step = len(w[0], w[1]);
+            if walked + step > want + 0.5 {
+                // It ends where the laying got to, not at the next node.
+                let end = tile_at(centre(w[0]).lerp(centre(w[1]), (want - walked) / step));
+                if end != w[0] {
+                    kept.push(end);
+                }
+                break;
+            }
+            kept.push(w[1]);
+            walked += step;
+        }
+        if backwards {
+            kept.reverse();
+        }
+        if kept == seg.nodes {
+            self.finish_works(id);
+            if let Some(seg) = self.segments.iter_mut().find(|s| s.id == id) {
+                seg.charged = false;
+            }
+            return true;
+        }
+        seg.nodes = kept;
+        seg.charged = false;
+        self.unfinished.remove(&id);
+        self.revision = self.revision.wrapping_add(1);
+        self.graph_stale = true;
+        true
+    }
+
     /// A line's works have all their material: from now on it can stand for the sections it shares.
     pub fn finish_works(&mut self, id: u32) {
         if self.unfinished.remove(&id) {
@@ -764,6 +829,18 @@ mod tests {
         net.add_segment(road(RoadTier::Paved), t(0, 10), t(16, 10));
         net.add_segment(gravel(), t(8, 10), t(8, 30));
         assert_eq!(net.road_junction_tiles(), vec![t(8, 10)]);
+    }
+
+    #[test]
+    fn a_stopped_road_keeps_the_laid_part_and_is_not_billed_again() {
+        let mut net = CorridorNetwork::default();
+        let id = net.add_segment(gravel(), t(0, 0), t(20, 0)).unwrap();
+        net.mark_charged(id, 0);
+        let before = net.segment(id).unwrap().nodes.len();
+        assert!(net.keep_laid_share(id, 0.5, false));
+        let seg = net.segment(id).expect("laid part stays");
+        assert!(seg.nodes.len() < before && seg.nodes.len() >= 2);
+        assert!(!seg.charged && !net.awaits_works(id));
     }
 
     #[test]

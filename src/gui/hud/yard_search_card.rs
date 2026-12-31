@@ -10,8 +10,9 @@ use bevy::ui::RelativeCursorPosition;
 
 use crate::construction::corridor_works::yard_reach::{km_of, YardSearch, YardSearchChange, YardSearchCommand, SEARCH_KM};
 use crate::construction::corridor_works::yard_slots::RoadDepot;
-use crate::construction::corridor_works::CorridorWorksBook;
-use crate::construction::CorridorNetwork;
+use crate::construction::corridor_works::{CorridorWorks, CorridorWorksBook};
+use crate::construction::{CorridorNetwork, DepotGrowQueue, GrowOffer};
+use crate::economy::logistics::orders::road_depot::DepotSize;
 use crate::economy::logistics::orders::{LogisticsOrderSite, OwnerId};
 use crate::gui::front_controls::FrontMapCursor;
 use crate::gui::hud::plant_info_card::FacilityInfoCardRoot;
@@ -51,6 +52,11 @@ pub enum YardSearchControl {
     Step(bool),
     Add,
     Drop(u32),
+    Raise(u32, bool),
+    Pause(u32, bool),
+    Stop(u32),
+    /// Extend the depot to the next size, or call that off.
+    Grow(bool),
 }
 
 #[derive(Component)]
@@ -65,6 +71,14 @@ struct GivenLine {
     label: String,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct JobLine {
+    id: u32,
+    label: String,
+    paused: bool,
+    stopping: bool,
+}
+
 /// What the section shows apart from the radius; built again when it changes.
 #[derive(Component, Clone, Debug, PartialEq)]
 pub struct YardSearchSection {
@@ -72,6 +86,8 @@ pub struct YardSearchSection {
     auto: bool,
     note: String,
     given: Vec<GivenLine>,
+    jobs: Vec<JobLine>,
+    grow: Option<GrowOffer>,
     picking: Option<String>,
 }
 
@@ -100,6 +116,15 @@ fn next_stop(km: f32, up: bool) -> f32 {
     }
 }
 
+const fn size_name(size: DepotSize) -> &'static str {
+    match size {
+        DepotSize::Yard => "works yard",
+        DepotSize::Small => "roadside depot",
+        DepotSize::Medium => "road depot",
+        DepotSize::Large => "main road depot",
+    }
+}
+
 fn km_text(km: f32) -> String {
     if km < 1.0 { format!("{:.0} m", km * 1000.0) } else { format!("{km:.1} km") }
 }
@@ -110,37 +135,50 @@ fn focused_depot(focus: &HudLogisticsFocus, depots: &Query<(&RoadDepot, &Logisti
     (order.owner == OwnerId::PLAYER).then_some(depot.at)
 }
 
+/// One job with how far it is.
+fn job_line(w: &CorridorWorks, at: Vec2) -> JobLine {
+    let now = if w.slot.stopping {
+        "stopping: loaded trucks finish".to_owned()
+    } else if w.slot.paused {
+        "paused".to_owned()
+    } else if w.slot.waits {
+        "waits for the road before it".to_owned()
+    } else {
+        format!("{:.0}% supplied", (w.delivered_ratio() * 100.0).floor())
+    };
+    JobLine {
+        id: w.segment_id,
+        label: format!("{} #{}, {}: {now}", w.what, w.segment_id, km_text(km_of(w.mid.distance(at)))),
+        paused: w.slot.paused,
+        stopping: w.slot.stopping,
+    }
+}
+
 fn section_view(book: &CorridorWorksBook, at: Vec2, search: YardSearch, tool: &YardSearchTool) -> YardSearchSection {
     let owner = OwnerId::PLAYER;
-    let away = |mid: Vec2| km_text(km_of(mid.distance(at)));
     let lines: Vec<_> = book.built_by(owner, at).collect();
     let by_hand = lines.iter().filter(|w| w.slot.by_hand);
     let how = if search.auto { "Takes every road inside its radius" } else { "Works only on roads you give it" };
     let none = book.works.values().filter(|w| w.owner == owner && !w.closed && w.shares_its_yard() && w.slot.depot.is_none() && !w.slot.at_depot);
+    let away = |mid: Vec2| km_text(km_of(mid.distance(at)));
     let without = match none.count() {
         0 => String::new(),
         n => format!("\n{n} roads have no depot: the nearest stock supplies them"),
     };
-    let listed: String = lines
-        .iter()
-        .take(LISTED)
-        .map(|w| {
-            let now = if w.slot.waits {
-                "waits for the road before it".to_owned()
-            } else {
-                format!("{:.0}% supplied", (w.delivered_ratio() * 100.0).floor())
-            };
-            format!("\n  {} #{}, {}: {now}", w.what, w.segment_id, away(w.mid))
-        })
-        .collect();
     YardSearchSection {
         at,
         auto: search.auto,
-        note: format!("{how}\nRoads now: {}{listed}{without}", lines.len()),
+        note: format!("{how}\nRoads now: {}{without}", lines.len()),
         given: by_hand
             .take(LISTED)
             .map(|w| GivenLine { id: w.segment_id, label: format!("Give back {} #{}", w.what, w.segment_id) })
             .collect(),
+        jobs: lines
+            .iter()
+            .take(LISTED)
+            .map(|w| job_line(w, at))
+            .collect(),
+        grow: None,
         picking: (tool.picking == Some(at)).then(|| match tool.hover.and_then(|id| book.works.get(&id)) {
             Some(w) if w.slot.by_hand && w.slot.depot == Some(at) => "It has this one already".to_owned(),
             Some(w) if !book.depots.iter().any(|d| d.owner == owner && d.at == at && d.can_build(w)) => {
@@ -164,6 +202,7 @@ pub fn press_yard_search_system(
     book: Res<CorridorWorksBook>,
     mut tool: ResMut<YardSearchTool>,
     mut out: MessageWriter<YardSearchCommand>,
+    mut grow: Option<ResMut<DepotGrowQueue>>,
 ) {
     let Some(at) = sections.iter().next().map(|s| s.at) else {
         if tool.held_km.is_some() {
@@ -179,7 +218,15 @@ pub fn press_yard_search_system(
             YardSearchControl::Auto(auto) => send(YardSearchChange::Auto(auto)),
             YardSearchControl::Step(up) => send(YardSearchChange::Radius(next_stop(now.km, up))),
             YardSearchControl::Drop(id) => send(YardSearchChange::DropLine(id)),
+            YardSearchControl::Raise(id, up) => send(YardSearchChange::Raise(id, up)),
+            YardSearchControl::Pause(id, paused) => send(YardSearchChange::Pause(id, paused)),
+            YardSearchControl::Stop(id) => send(YardSearchChange::Stop(id)),
             YardSearchControl::Add => tool.picking = if tool.picking.is_some() { None } else { Some(at) },
+            YardSearchControl::Grow(on) => {
+                if let Some((queue, depot)) = grow.as_mut().and_then(|q| q.card.map(|depot| (q, depot))) {
+                    if on { &mut queue.requests } else { &mut queue.call_off }.push(depot);
+                }
+            }
         }
     }
     match sliders.iter().find_map(|(i, cursor)| ui_slider_drag(i, cursor)) {
@@ -241,11 +288,18 @@ pub fn sync_yard_search_section_system(
     sections: Query<(Entity, &YardSearchSection)>,
     style: (Option<Res<UiPalette>>, Option<Res<CmdUiMonoFont>>),
     mut ring: ResMut<YardSearchRing>,
+    mut grow: Option<ResMut<DepotGrowQueue>>,
 ) {
     let card = card.single().ok();
-    let shown = focused_depot(&focus, &depots).filter(|_| card.is_some()).map(|at| {
+    let at = focused_depot(&focus, &depots).filter(|_| card.is_some());
+    let depot = focus.tracked_entity.filter(|_| at.is_some());
+    if let Some(grow) = grow.as_mut().filter(|g| g.card != depot) {
+        grow.card = depot;
+    }
+    let offer = grow.as_deref().and_then(|g| g.offer.as_ref()).filter(|(e, _)| Some(*e) == depot).map(|(_, offer)| offer.clone());
+    let shown = at.map(|at| {
         let search = book.search_of(OwnerId::PLAYER, at);
-        (section_view(&book, at, search, &tool), search)
+        (YardSearchSection { grow: offer, ..section_view(&book, at, search, &tool) }, search)
     });
     let edge = shown.as_ref().filter(|(view, _)| view.auto).map(|(view, search)| {
         (view.at * TILE_METRES_GAMEPLAY, tool.held_km.unwrap_or(search.km) * 1000.0)
@@ -300,6 +354,36 @@ fn spawn_section(root: &mut ChildSpawnerCommands<'_>, kit: &UiKit, view: YardSea
         spawn_button(sec, kit, add, state, YardSearchControl::Add);
         if let Some(under) = view.picking {
             line(sec, under);
+        }
+        let last = view.jobs.len().saturating_sub(1);
+        for (i, job) in view.jobs.iter().enumerate() {
+            line(sec, job.label.clone());
+            if job.stopping {
+                continue;
+            }
+            sec.spawn(Node { column_gap: Val::Px(GAP), ..default() }).with_children(|row| {
+                let step = |off| UiButton::new(UiButtonVariant::Normal).disabled(off);
+                spawn_button(row, kit, "Up", step(i == 0), YardSearchControl::Raise(job.id, true));
+                spawn_button(row, kit, "Down", step(i == last), YardSearchControl::Raise(job.id, false));
+                let pause = if job.paused { "Resume" } else { "Pause" };
+                spawn_button(row, kit, pause, UiButton::new(UiButtonVariant::Normal), YardSearchControl::Pause(job.id, !job.paused));
+                spawn_button(row, kit, "Stop", UiButton::new(UiButtonVariant::Normal), YardSearchControl::Stop(job.id));
+            });
+        }
+        let mut button = |sec: &mut ChildSpawnerCommands<'_>, label: &str, on| {
+            _ = spawn_button(sec, kit, label, UiButton::new(UiButtonVariant::Normal), YardSearchControl::Grow(on));
+        };
+        match view.grow {
+            Some(GrowOffer::Ready { to, bill }) => {
+                button(sec, &format!("Extend to a {}", size_name(to)), true);
+                line(sec, bill);
+            }
+            Some(GrowOffer::Cannot(why)) => line(sec, format!("Cannot be extended. {why}")),
+            Some(GrowOffer::Busy(now)) => {
+                line(sec, now);
+                button(sec, "Call off the extension", false);
+            }
+            None => {}
         }
         for l in view.given {
             spawn_button(sec, kit, &l.label, UiButton::new(UiButtonVariant::Normal), YardSearchControl::Drop(l.id));
@@ -357,7 +441,7 @@ mod tests {
         app.init_resource::<CorridorWorksBook>().init_resource::<YardSearchTool>().add_message::<YardSearchCommand>();
         app.add_systems(Update, press_yard_search_system);
         let at = Vec2::new(4.5, 4.5);
-        app.world_mut().spawn(YardSearchSection { at, auto: true, note: String::new(), given: vec![], picking: None });
+        app.world_mut().spawn(YardSearchSection { at, auto: true, note: String::new(), given: vec![], jobs: vec![], grow: None, picking: None });
         let slider = app.world_mut().spawn((YardSearchSlider, DeprecatedInteraction::Pressed, RelativeCursorPosition::default())).id();
         let sent = |app: &mut App| -> Vec<YardSearchChange> {
             app.update();
@@ -387,7 +471,7 @@ mod tests {
         let auto = YardSearch { auto: true, km: 1.5 };
         let tool = YardSearchTool { picking: Some(here), hover: Some(2), held_km: None };
         let view = section_view(&book, here, auto, &tool);
-        assert!(view.note.contains("Roads now: 1") && view.note.contains("#1") && view.note.contains("1 roads have no"), "{}", view.note);
+        assert!(view.note.contains("Roads now: 1") && view.jobs[0].label.contains("#1") && view.note.contains("1 roads have no"), "{}", view.note);
         assert!(view.picking.expect("picking").contains("moves here from its depot"));
     }
 }

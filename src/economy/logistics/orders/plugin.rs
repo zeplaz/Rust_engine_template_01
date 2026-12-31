@@ -985,6 +985,17 @@ fn site_xz(
     Some([p.x, p.z])
 }
 
+/// Where the stock of road depot `gone` goes when it is demolished: its owner's nearest other depot.
+fn depot_stock_heir(sites: &BTreeMap<SiteId, SiteMeta>, gone: SiteId) -> Option<SiteId> {
+    let depot = sites.get(&gone).filter(|m| super::road_depot::DepotSize::names(&m.name))?;
+    let away = |m: &SiteMeta| Vec2::from(m.world_xz).distance(Vec2::from(depot.world_xz));
+    sites
+        .iter()
+        .filter(|(id, m)| **id != gone && m.owner == depot.owner && m.role == SiteRole::Depot)
+        .min_by(|a, b| away(a.1).total_cmp(&away(b.1)))
+        .map(|(id, _)| *id)
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 /// Order-sim site bookkeeping (first of the three chained order-sim systems): sites removed,
 /// new sites registered (with their starting stock and fleet, or rebound from a save), moved /
@@ -1021,6 +1032,13 @@ pub fn sync_logistics_order_sites_system(
         if let Some(site) = registry.by_entity.remove(&entity) {
             registry.revision += 1;
             registry.entity_of.remove(&site);
+            if let Some(to) = depot_stock_heir(&registry.meta, site) {
+                let orders: Vec<_> = res.sim.orders.values().filter(|o| o.source == site && !o.status.is_terminal()).map(|o| o.id).collect();
+                for order in orders {
+                    res.sim.apply(LogisticsOrderCommand::Cancel { order });
+                }
+                res.sim.apply(LogisticsOrderCommand::ReturnStock { from: site, to });
+            }
             registry.meta.remove(&site);
             registry.travel.positions.remove(&site);
             res.sim.apply(LogisticsOrderCommand::RemoveSite { site });

@@ -26,6 +26,7 @@ use crate::economy::logistics::orders::model::{OwnerId, SiteId};
 use crate::economy::logistics::orders::plugin::{
     FactionSlot, LogisticsOrderRequest, LogisticsOrderSite, LogisticsOrderSiteId, LogisticsOrdersSnapshotRes,
 };
+use crate::economy::logistics::orders::road_depot::DepotSize;
 use crate::economy::logistics::orders::snapshot::{LogisticsOrdersSnapshot, SiteRole};
 use serde::{Deserialize, Serialize};
 use crate::strategic::{
@@ -46,6 +47,8 @@ pub enum SiteUpgradeKind {
     LookUpdate { from_revision: u32, to_revision: u32 },
     /// Refit to a published revision whose simulation profile differs (a paid works order).
     Refit { from_revision: u32, to_revision: u32 },
+    /// Extend a road depot to the next size. `depot_grow` checks the ground and lays the plot.
+    DepotSize,
 }
 
 /// An ordered upgrade (player tool or AI): the intent the funnel validates.
@@ -54,8 +57,8 @@ pub struct SiteUpgradeRequest {
     pub site: Entity,
     pub kind: SiteUpgradeKind,
     pub owner_slot: u8,
-    /// For `Refit`: the target profile catalog id (`<variant>-p<k>`) the site becomes. `None` for
-    /// powerhouse and look-update requests.
+    /// For `Refit`: the target profile catalog id (`<variant>-p<k>`) the site becomes; for
+    /// `DepotSize` the next size's row. `None` for powerhouse and look-update requests.
     pub to_catalog: Option<String>,
 }
 
@@ -661,13 +664,28 @@ fn open_refit_works(book: &mut SiteUpgradeBook, wait: SiteUpgradeWait) {
     );
 }
 
+/// Bills a paid order to `wait.to_catalog`: works at once when its owner holds any of the material,
+/// else a place in the queue.
+fn order_paid_works(book: &mut SiteUpgradeBook, wait: SiteUpgradeWait, snapshot: Option<&LogisticsOrdersSnapshot>) {
+    match snapshot.and_then(|s| hauled_shortage(s, &book.works, wait.owner, &wait.bill)) {
+        Some(shortage) => _ = book.waiting.insert(wait.id, SiteUpgradeWait { shortage, ..wait }),
+        None => open_refit_works(book, wait),
+    }
+    book.last_refusal = None;
+}
+
+fn footprint_middle(footprint: &SiteFootprint) -> Vec2 {
+    let sum: Vec2 = footprint.tiles.iter().map(|t| t.as_vec2() + Vec2::splat(0.5)).sum();
+    sum / footprint.tiles.len().max(1) as f32
+}
+
 fn cancel_refit(book: &mut SiteUpgradeBook, site: Entity) {
     if let Some(id) = book.waiting.iter().find(|(_, w)| w.target == site).map(|(id, _)| *id) {
         book.waiting.remove(&id);
         book.revision = book.revision.wrapping_add(1);
         return;
     }
-    let Some(id) = book.works.iter().find(|(_, w)| w.target == site && matches!(w.kind, SiteUpgradeKind::Refit { .. })).map(|(id, _)| *id) else {
+    let Some(id) = book.works.iter().find(|(_, w)| w.target == site && is_paid_order(w.kind)).map(|(id, _)| *id) else {
         return;
     };
     let works = book.works.remove(&id).expect("found");
@@ -739,12 +757,7 @@ pub fn execute_site_upgrade_requests_system(
                     match validate_refit(site, fp, planned, id, &pin, &registry, req.kind, req.to_catalog.as_deref()) {
                         Err(why) => book.last_refusal = Some((req.site, why)),
                         Ok(target) => {
-                            let at = if fp.tiles.is_empty() {
-                                Vec2::ZERO
-                            } else {
-                                fp.tiles.iter().map(|t| t.as_vec2() + Vec2::splat(0.5)).sum::<Vec2>()
-                                    / fp.tiles.len() as f32
-                            };
+                            let at = footprint_middle(fp);
                             let works_id = book.next_id;
                             book.next_id += 1;
                             let bill = powerhouse_bill(id, &target.to_catalog, &registry);
@@ -758,17 +771,25 @@ pub fn execute_site_upgrade_requests_system(
                                 bill,
                                 shortage: String::new(),
                             };
-                            match snapshot.as_deref().and_then(|s| hauled_shortage(&s.0, &book.works, wait.owner, &wait.bill)) {
-                                Some(shortage) => {
-                                    book.waiting.insert(works_id, SiteUpgradeWait { shortage, ..wait });
-                                }
-                                None => open_refit_works(&mut book, wait),
-                            }
-                            book.last_refusal = None;
+                            order_paid_works(&mut book, wait, snapshot.as_deref().map(|s| &s.0));
                         }
                     }
                 }
                 _ => book.last_refusal = Some((req.site, "Site has no pinned Studio profile".into())),
+            }
+            book.revision = book.revision.wrapping_add(1);
+            continue;
+        }
+        if req.kind == SiteUpgradeKind::DepotSize {
+            if let (false, Some(from), Some(to_catalog)) = (busy, from, req.to_catalog) {
+                let id = book.next_id;
+                book.next_id += 1;
+                let bill = powerhouse_bill(from, &to_catalog, &registry);
+                let (owner, at) = (OwnerId(req.owner_slot), footprint_middle(fp));
+                let wait = SiteUpgradeWait { id, target: req.site, kind: req.kind, to_catalog, owner, at, bill, shortage: String::new() };
+                order_paid_works(&mut book, wait, snapshot.as_deref().map(|s| &s.0));
+            } else {
+                book.last_refusal = Some((req.site, "Site works are already under way".into()));
             }
             book.revision = book.revision.wrapping_add(1);
             continue;
@@ -819,6 +840,7 @@ fn works_site_name(w: &SiteUpgradeWorks) -> String {
     match w.kind {
         SiteUpgradeKind::Powerhouse => format!("Powerhouse works {}", w.id),
         SiteUpgradeKind::Refit { .. } => format!("Refit works {}", w.id),
+        SiteUpgradeKind::DepotSize => format!("Depot extension works {}", w.id),
         SiteUpgradeKind::LookUpdate { .. } => format!("Site upgrade works {}", w.id),
     }
 }
@@ -939,6 +961,7 @@ pub fn complete_site_upgrades_system(
         (&mut BuildingDefinitionRef, &mut PlannedSite, &mut SitePackagePin),
         Without<DamBody>,
     >,
+    depots: Query<&BuildingDefinitionRef, (Without<DamBody>, Without<SitePackagePin>)>,
 ) {
     if book.works.is_empty() {
         return;
@@ -987,6 +1010,13 @@ pub fn complete_site_upgrades_system(
                 commands.entity(w.target).remove::<IndustrialFacilityActivated>();
                 done.push(w.id);
             }
+            SiteUpgradeKind::DepotSize => match depots.get(w.target) {
+                // `depot_grow` has laid the larger plot, or the depot is gone.
+                Ok(def_ref) if def_ref.catalog_id == w.to_catalog => done.push(w.id),
+                Err(_) => done.push(w.id),
+                Ok(_) if w.supplied => w.build_left_s = (w.build_left_s - dt_s).max(0.0),
+                Ok(_) => {}
+            },
             SiteUpgradeKind::LookUpdate { .. } => {
                 // A look update never opens works; drop any stray row defensively.
                 done.push(w.id);
@@ -998,6 +1028,19 @@ pub fn complete_site_upgrades_system(
             book.works.remove(&id);
         }
         book.revision = book.revision.wrapping_add(1);
+    }
+}
+
+/// Orders with a bill that the player can remove and a save keeps.
+fn is_paid_order(kind: SiteUpgradeKind) -> bool {
+    matches!(kind, SiteUpgradeKind::Refit { .. } | SiteUpgradeKind::DepotSize)
+}
+
+fn saved_kind(to_catalog: &str, from_revision: u32, to_revision: u32) -> SiteUpgradeKind {
+    if DepotSize::of_catalog(to_catalog).is_some() {
+        SiteUpgradeKind::DepotSize
+    } else {
+        SiteUpgradeKind::Refit { from_revision, to_revision }
     }
 }
 
@@ -1026,7 +1069,7 @@ pub fn site_upgrade_book_to_save(book: &SiteUpgradeBook, site_id_of: impl Fn(Ent
             shortage: wait.shortage.clone(),
         });
     }
-    for works in book.works.values().filter(|w| matches!(w.kind, SiteUpgradeKind::Refit { .. })) {
+    for works in book.works.values().filter(|w| is_paid_order(w.kind)) {
         let Some(site_id) = site_id_of(works.target) else { continue };
         let (from_revision, to_revision) = refit_revisions(works.kind);
         saved.works.push(SavedSiteUpgradeWorks {
@@ -1051,7 +1094,7 @@ pub fn restore_site_upgrade_book(
     entity_of: impl Fn(u64) -> Option<Entity>,
 ) {
     book.waiting.clear();
-    book.works.retain(|_, w| !matches!(w.kind, SiteUpgradeKind::Refit { .. }));
+    book.works.retain(|_, w| !is_paid_order(w.kind));
     for row in &saved.waiting {
         let Some(target) = entity_of(row.site_id) else { continue };
         let id = book.next_id;
@@ -1061,7 +1104,7 @@ pub fn restore_site_upgrade_book(
             SiteUpgradeWait {
                 id,
                 target,
-                kind: SiteUpgradeKind::Refit { from_revision: row.from_revision, to_revision: row.to_revision },
+                kind: saved_kind(&row.to_catalog, row.from_revision, row.to_revision),
                 to_catalog: row.to_catalog.clone(),
                 owner: OwnerId(row.owner_slot),
                 at: Vec2::from_array(row.at),
@@ -1079,7 +1122,7 @@ pub fn restore_site_upgrade_book(
             SiteUpgradeWorks {
                 id,
                 target,
-                kind: SiteUpgradeKind::Refit { from_revision: row.from_revision, to_revision: row.to_revision },
+                kind: saved_kind(&row.to_catalog, row.from_revision, row.to_revision),
                 to_catalog: row.to_catalog.clone(),
                 owner: OwnerId(row.owner_slot),
                 at: Vec2::from_array(row.at),

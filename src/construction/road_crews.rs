@@ -356,9 +356,10 @@ pub fn build_roads_system(
     if secs <= 0.0 {
         return;
     }
-    let lines: Vec<RoadLine> = works
-        .works
-        .values()
+    let mut in_order: Vec<_> = works.works.values().collect();
+    in_order.sort_by_key(|w| (w.slot.turn, w.segment_id));
+    let lines: Vec<RoadLine> = in_order
+        .into_iter()
         .filter(|w| !is_lot_works(w.segment_id) && !is_road_repair_works(w.segment_id) && w.has_bill())
         .filter(|w| network.awaits_works(w.segment_id))
         .filter_map(|w| {
@@ -373,7 +374,7 @@ pub fn build_roads_system(
                 rail: seg.kind.is_rail(),
                 points,
                 delivered: if w.supplied() { 1.0 } else { w.delivered_ratio() },
-                waits: w.slot.waits && !w.closed,
+                waits: (w.slot.waits || w.slot.held()) && !w.closed,
                 backwards: w.slot.backwards,
             })
         })
