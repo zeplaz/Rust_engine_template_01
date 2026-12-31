@@ -82,7 +82,7 @@ Asked for by the operator on 2026-12-30: a yard is as big as its use needs, show
 - **Lights:** every works yard, building site and truck lot has a lighting mast with its own generator, lit without town power. The crew's hut carries a beacon: still and yellow while the yard waits, turning and pulsing from yellow to blue while a truck is handled there. Turning and blinking lamps keep real time at any game speed, so they never flash fast, and stop while the game is paused (`LampClock`). With reduced motion it holds blue instead (`yard_lights`).
 - **Off the road:** a building site's yard picks a side without road tiles, or slides along its side until the road is free.
 - **Drawn only:** the hut. Graders, rollers and loaders are vehicles of the game.
-- **Limits:** loads still on the way to a closing yard are ordered again after a load. A shared yard serves lines within 48 tiles, unless the player chose a size or a place.
+- **Limits:** loads still on the way to a closing yard are ordered again after a load. A shared yard serves lines within its [search radius](#how-a-yard-finds-its-work), unless the player chose a size or a place.
 
 ### Yard slots and road depots
 
@@ -90,8 +90,8 @@ Chosen by the operator on 2026-12-30: Y5 with Y2, after *Workers & Resources: So
 
 - **Few small yards.** A side has 3 at once and pays nothing for them. A line that finds none waits, in the order lines were drawn, and says so on its card.
 - **Swap, not move.** A new yard opens for the lines at once. The old one takes trucks already loaded for it and goes after the last. Closing a yard sends its lines to the back of the queue, so the next line gets a place.
-- **Road depot** (`road_depot_v1`). Lines within 96 tiles (1.5 km) unload in its yard and use no slot. It unloads three times as fast with its own two loaders, keeps stock, parks trucks and road machines, and adds one small yard, up to 6. Knocked out, it serves nobody and its lines queue again.
-- **Computer sides** follow the same limits. A yard of theirs without a run for 300 s makes room for a waiting line. They do not build road depots yet.
+- **Road depot** (`road_depot_v1`). Lines within its search radius unload in its yard and use no slot. It unloads three times as fast with its own two loaders, keeps stock, parks trucks and road machines, and adds one small yard, up to 6. Knocked out, it serves nobody and its lines queue again.
+- **Computer sides** follow the same limits. A yard of theirs without a run for 300 s makes room for a waiting line. When lines still wait, they build a road depot beside the road nearest the line that has waited longest, one at a time and at most three. That road must be in use: open, or being built from a yard. Without ground for a depot they build other things first and look again later.
 
 | Trade-off | |
 |-----------|--|
@@ -100,6 +100,24 @@ Chosen by the operator on 2026-12-30: Y5 with Y2, after *Workers & Resources: So
 | Readability | The road sheet says "yard 2 of 3" or that the line will wait. The card shows yards in use and waiting lines |
 
 Play check: draw five roads far apart. Three start, the card names the two that wait, and closing one yard starts the next.
+
+### How a yard finds its work
+
+Chosen by the operator on 2026-12-31, after the construction offices of *Workers & Resources: Soviet Republic*. Every small yard and road depot has its own setting (`corridor_works/yard_reach.rs`), on its card under "Finding work".
+
+- **Automatic** (the ordinary setting). It takes every road of its side that needs a yard within its search radius: 250 m to 50 km on a slider whose steps are equal factors. New yards search 750 m and depots 1.5 km. A yellow circle shows the edge on the map. The radius counts when the slider is let go.
+- **Manual.** It works only on roads given to it.
+- **Add roads by hand** works in both modes and at any distance: click roads under construction one after another, Esc ends it. The card lists them, each with a button to drop it. A road that already had a yard brings along what it got there.
+- **A smaller radius or manual mode drops nobody.** Roads it already serves are finished first.
+- **Distance costs time.** Material carried more than 1.5 km from the yard is laid more slowly, at 3 km half as fast. The road card says how far it is carried. Without this the widest radius would always be best.
+
+| Trade-off | |
+|-----------|--|
+| Agency | One wide depot saves yards but builds slowly far away; several tight ones build fast. By hand the player overrules both |
+| Room | A wide radius keeps far places free of gravel lots |
+| Readability | The circle shows what is searched, the card what is served, and the road card why it is slow |
+
+Play check: set a depot to 500 m, draw a road 1 km away, and give it to the depot by hand. It is listed on the card and no small yard opens.
 
 ### Road stages
 
