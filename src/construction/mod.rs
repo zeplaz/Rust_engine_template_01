@@ -80,7 +80,6 @@ pub mod land_work;
 pub mod driveway;
 pub mod bridges;
 pub mod corridor_works;
-pub mod works_yard;
 pub mod corridor_grading;
 mod defense_concrete_stock;
 mod defense_staging_stock;
@@ -136,6 +135,7 @@ pub use checked_site_commit::{
 pub mod site_staging;
 pub mod way_in;
 pub mod water_obstacles;
+pub mod yard_grading;
 pub mod rubble;
 pub mod ruin;
 pub use dam_barrier::{
@@ -528,11 +528,9 @@ impl Plugin for BuildPlanningPlugin {
             .add_message::<power_lines::PowerServiceDropCommand>()
             .init_resource::<bridges::BridgeBook>()
             .init_resource::<bridges::BridgeRepairQueue>()
+            .init_resource::<corridor_works::RoadDepotChoice>()
             .init_resource::<corridor_works::CorridorWorksBook>()
             .init_resource::<corridor_works::CorridorWorksCaps>()
-            .init_resource::<works_yard::WorksYardTool>()
-            .init_resource::<works_yard::WorksYardGhost>()
-            .add_message::<works_yard::WorksYardCommand>()
             .add_message::<corridor_works::yard_reach::YardSearchCommand>()
             .init_resource::<corridor_grading::CorridorGradingStats>()
             .init_resource::<SiteUpgradeQueue>()
@@ -557,9 +555,10 @@ impl Plugin for BuildPlanningPlugin {
                         corridor_works::yard_reach::apply_yard_search_commands_system,
                         corridor_works::yard_slots::assign_works_yards_system,
                         corridor_works::sync_corridor_works_sites_system,
-                        works_yard::apply_works_yard_commands_system,
+                        corridor_works::road_tip::move_road_tips_system,
                         corridor_works::supply_corridor_works_system,
                         corridor_works::publish_corridor_works_caps_system,
+                        corridor_works::road_tip::stock_road_depots_system,
                     )
                         .chain()
                         .after(bridges::register_bridges_system),
@@ -720,9 +719,7 @@ impl Plugin for BuildPlanningPlugin {
                         .after(sync_road_placement_width_from_tool)
                         .after(crate::gui::hud::simulation_pointer_gate::PointerGateSet::Publish),
                     update_road_path_preview_system.after(road_path_input_system),
-                    (works_yard::preview_works_yard_system, finish_pending_corridor_path)
-                        .chain()
-                        .after(update_road_path_preview_system),
+                    finish_pending_corridor_path.after(update_road_path_preview_system),
                     sync_road_path_build_preview.after(finish_pending_corridor_path),
                     zone_paint_input_system,
                     lots::find_yard_extensions_system,

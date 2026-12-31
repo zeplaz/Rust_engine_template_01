@@ -1,5 +1,6 @@
-//! How a works yard or road depot finds its work, on its card: automatic or manual, the search
-//! radius with its edge on the map, and a tool that gives it a road wherever that is.
+//! How a road depot finds its work, on its card: automatic or manual, the search radius with its edge
+//! on the map, the roads it builds, and a tool that gives it a road wherever that is, also one that
+//! another depot builds now.
 //!
 //! Writes only its own choice ([`YardSearchTool`]), the edge to draw ([`YardSearchRing`]) and
 //! requests ([`YardSearchCommand`]); construction decides.
@@ -8,8 +9,8 @@ use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
 
 use crate::construction::corridor_works::yard_reach::{km_of, YardSearch, YardSearchChange, YardSearchCommand, SEARCH_KM};
-use crate::construction::corridor_works::yard_slots::{RoadDepot, RoadWorksRules};
-use crate::construction::corridor_works::{CorridorWorksBook, CorridorWorksSite};
+use crate::construction::corridor_works::yard_slots::RoadDepot;
+use crate::construction::corridor_works::CorridorWorksBook;
 use crate::construction::CorridorNetwork;
 use crate::economy::logistics::orders::{LogisticsOrderSite, OwnerId};
 use crate::gui::front_controls::FrontMapCursor;
@@ -26,7 +27,7 @@ use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 const STOPS_KM: [f32; 14] = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 5.0, 7.5, 10.0, 15.0, 20.0, 30.0, 50.0];
 /// A click this near a road under construction means it (tiles).
 const PICK_TILES: f32 = 1.5;
-/// Roads given by hand that the card lists.
+/// Roads the card lists.
 const LISTED: usize = 6;
 
 /// What the player is doing with the yard on the card.
@@ -103,50 +104,52 @@ fn km_text(km: f32) -> String {
     if km < 1.0 { format!("{:.0} m", km * 1000.0) } else { format!("{km:.1} km") }
 }
 
-/// The player's yard or road depot on the card: where its lines unload.
-fn focused_yard(
-    focus: &HudLogisticsFocus,
-    book: &CorridorWorksBook,
-    yards: &Query<(Option<&CorridorWorksSite>, Option<&RoadDepot>, &LogisticsOrderSite)>,
-) -> Option<Vec2> {
-    let (works, depot, order) = yards.get(focus.tracked_entity?).ok()?;
-    if order.owner != OwnerId::PLAYER {
-        return None;
-    }
-    if let Some(depot) = depot {
-        return Some(depot.at);
-    }
-    let site = *works?;
-    (book.open_at(site).any(|w| w.has_yard()) && !book.is_closing(site)).then_some(site.anchor)
+/// The player's road depot on the card.
+fn focused_depot(focus: &HudLogisticsFocus, depots: &Query<(&RoadDepot, &LogisticsOrderSite)>) -> Option<Vec2> {
+    let (depot, order) = depots.get(focus.tracked_entity?).ok()?;
+    (order.owner == OwnerId::PLAYER).then_some(depot.at)
 }
 
-fn section_view(book: &CorridorWorksBook, at: Vec2, search: YardSearch, rules: &RoadWorksRules, tool: &YardSearchTool) -> YardSearchSection {
+fn section_view(book: &CorridorWorksBook, at: Vec2, search: YardSearch, tool: &YardSearchTool) -> YardSearchSection {
     let owner = OwnerId::PLAYER;
-    let away = |mid: Vec2| km_of(mid.distance(at));
-    let lines: Vec<_> = book.open_at(CorridorWorksSite { owner, anchor: at }).filter(|w| w.has_yard()).collect();
-    let by_hand: Vec<_> = lines.iter().filter(|w| w.slot.by_hand).collect();
+    let away = |mid: Vec2| km_text(km_of(mid.distance(at)));
+    let lines: Vec<_> = book.built_by(owner, at).collect();
+    let by_hand = lines.iter().filter(|w| w.slot.by_hand);
     let how = if search.auto { "Takes every road inside its radius" } else { "Works only on roads you give it" };
-    let waiting = match book.waiting_for_yard(owner).len() {
+    let none = book.works.values().filter(|w| w.owner == owner && !w.closed && w.shares_its_yard() && w.slot.depot.is_none() && !w.slot.at_depot);
+    let without = match none.count() {
         0 => String::new(),
-        n => format!("; {n} without a yard"),
+        n => format!("\n{n} roads have no depot: the nearest stock supplies them"),
     };
-    let slow = if lines.iter().any(|w| away(w.mid) > rules.carry_km) {
-        format!("\nMaterial carried over {} is laid slower", km_text(rules.carry_km))
-    } else {
-        String::new()
-    };
+    let listed: String = lines
+        .iter()
+        .take(LISTED)
+        .map(|w| {
+            let now = if w.slot.waits {
+                "waits for the road before it".to_owned()
+            } else {
+                format!("{:.0}% supplied", (w.delivered_ratio() * 100.0).floor())
+            };
+            format!("\n  {} #{}, {}: {now}", w.what, w.segment_id, away(w.mid))
+        })
+        .collect();
     YardSearchSection {
         at,
         auto: search.auto,
-        note: format!("{how}\nRoads now: {}, {} by hand{waiting}{slow}", lines.len(), by_hand.len()),
+        note: format!("{how}\nRoads now: {}{listed}{without}", lines.len()),
         given: by_hand
-            .iter()
             .take(LISTED)
-            .map(|w| GivenLine { id: w.segment_id, label: format!("Drop {} #{}, {}", w.what, w.segment_id, km_text(away(w.mid))) })
+            .map(|w| GivenLine { id: w.segment_id, label: format!("Give back {} #{}", w.what, w.segment_id) })
             .collect(),
         picking: (tool.picking == Some(at)).then(|| match tool.hover.and_then(|id| book.works.get(&id)) {
-            Some(w) if w.slot.by_hand && w.yard == at && !w.slot.waits => "It has this one already".to_owned(),
-            Some(w) => format!("{} #{}, {} away", w.what, w.segment_id, km_text(away(w.mid))),
+            Some(w) if w.slot.by_hand && w.slot.depot == Some(at) => "It has this one already".to_owned(),
+            Some(w) if !book.depots.iter().any(|d| d.owner == owner && d.at == at && d.can_build(w)) => {
+                "Too long for this depot, or it has a bridge".to_owned()
+            }
+            Some(w) if w.slot.depot.is_some_and(|d| d != at) => {
+                format!("{} #{}, {} away: moves here from its depot", w.what, w.segment_id, away(w.mid))
+            }
+            Some(w) => format!("{} #{}, {} away", w.what, w.segment_id, away(w.mid)),
             None => "Point at a road under construction".to_owned(),
         }),
     }
@@ -159,7 +162,6 @@ pub fn press_yard_search_system(
     sliders: Query<(&DeprecatedInteraction, &RelativeCursorPosition), With<YardSearchSlider>>,
     sections: Query<&YardSearchSection>,
     book: Res<CorridorWorksBook>,
-    rules: Option<Res<RoadWorksRules>>,
     mut tool: ResMut<YardSearchTool>,
     mut out: MessageWriter<YardSearchCommand>,
 ) {
@@ -170,8 +172,7 @@ pub fn press_yard_search_system(
         return;
     };
     let owner = OwnerId::PLAYER;
-    let rules = rules.map_or_else(RoadWorksRules::default, |r| *r);
-    let now = book.search_of(owner, at, &rules);
+    let now = book.search_of(owner, at);
     let mut send = |change| _ = out.write(YardSearchCommand { owner, at, change });
     for (_, _, control) in buttons.iter().filter(|(i, b, _)| ui_button_fired(i, b)) {
         match *control {
@@ -193,7 +194,7 @@ pub fn press_yard_search_system(
     }
 }
 
-/// While a road is being picked: a click gives it to the yard and the pick goes on, Esc or the right
+/// While a road is being picked: a click gives it to the depot and the pick goes on, Esc or the right
 /// button ends it. They are taken here, before the map.
 pub fn pick_yard_line_system(
     mut mouse: ResMut<ButtonInput<MouseButton>>,
@@ -229,23 +230,22 @@ pub fn pick_yard_line_system(
     }
 }
 
-/// The section on the card of a yard or road depot, and the edge of its search on the map.
+/// The section on the card of a road depot, and the edge of its search on the map.
 #[allow(clippy::type_complexity)]
 pub fn sync_yard_search_section_system(
     mut commands: Commands,
     (focus, tool): (Res<HudLogisticsFocus>, Res<YardSearchTool>),
-    (book, rules): (Res<CorridorWorksBook>, Option<Res<RoadWorksRules>>),
-    yards: Query<(Option<&CorridorWorksSite>, Option<&RoadDepot>, &LogisticsOrderSite)>,
+    book: Res<CorridorWorksBook>,
+    depots: Query<(&RoadDepot, &LogisticsOrderSite)>,
     card: Query<Entity, With<FacilityInfoCardRoot>>,
     sections: Query<(Entity, &YardSearchSection)>,
     style: (Option<Res<UiPalette>>, Option<Res<CmdUiMonoFont>>),
     mut ring: ResMut<YardSearchRing>,
 ) {
-    let rules = rules.map_or_else(RoadWorksRules::default, |r| *r);
     let card = card.single().ok();
-    let shown = focused_yard(&focus, &book, &yards).filter(|_| card.is_some()).map(|at| {
-        let search = book.search_of(OwnerId::PLAYER, at, &rules);
-        (section_view(&book, at, search, &rules, &tool), search)
+    let shown = focused_depot(&focus, &depots).filter(|_| card.is_some()).map(|at| {
+        let search = book.search_of(OwnerId::PLAYER, at);
+        (section_view(&book, at, search, &tool), search)
     });
     let edge = shown.as_ref().filter(|(view, _)| view.auto).map(|(view, search)| {
         (view.at * TILE_METRES_GAMEPLAY, tool.held_km.unwrap_or(search.km) * 1000.0)
@@ -295,7 +295,7 @@ fn spawn_section(root: &mut ChildSpawnerCommands<'_>, kit: &UiKit, view: YardSea
             sec.spawn((Text::new(text), kit.text_font(FONT_SMALL), TextColor(kit.palette.bevy_primary_text())));
         };
         line(sec, view.note);
-        let add = if view.picking.is_some() { "Click roads to add (Esc ends)" } else { "Add roads by hand" };
+        let add = if view.picking.is_some() { "Click roads (Esc ends)" } else { "Give it a road" };
         let state = UiButton::new(UiButtonVariant::Normal).selected(view.picking.is_some());
         spawn_button(sec, kit, add, state, YardSearchControl::Add);
         if let Some(under) = view.picking {
@@ -311,14 +311,12 @@ fn spawn_section(root: &mut ChildSpawnerCommands<'_>, kit: &UiKit, view: YardSea
 pub fn refresh_yard_search_radius_system(
     tool: Res<YardSearchTool>,
     book: Res<CorridorWorksBook>,
-    rules: Option<Res<RoadWorksRules>>,
     sections: Query<&YardSearchSection>,
     mut sliders: Query<&mut UiSlider, With<YardSearchSlider>>,
     mut readouts: Query<&mut Text, With<YardSearchReadout>>,
 ) {
     let Some(at) = sections.iter().next().map(|s| s.at) else { return };
-    let rules = rules.map_or_else(RoadWorksRules::default, |r| *r);
-    let km = tool.held_km.unwrap_or_else(|| book.search_of(OwnerId::PLAYER, at, &rules).km);
+    let km = tool.held_km.unwrap_or_else(|| book.search_of(OwnerId::PLAYER, at).km);
     for mut slider in &mut sliders {
         if (slider.fraction - fraction_of(km)).abs() > 1e-4 {
             slider.fraction = fraction_of(km);
@@ -335,6 +333,7 @@ pub fn refresh_yard_search_radius_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::construction::corridor_works::yard_slots::DepotSpot;
 
     #[test]
     fn the_slider_runs_from_250_m_to_50_km() {
@@ -372,5 +371,23 @@ mod tests {
         *app.world_mut().get_mut::<DeprecatedInteraction>(slider).expect("slider") = DeprecatedInteraction::None;
         assert_eq!(sent(&mut app), [YardSearchChange::Radius(km_at(0.5))]);
         assert!(sent(&mut app).is_empty(), "once");
+    }
+
+    #[test]
+    fn the_card_lists_its_roads_and_says_which_move_here_from_another_depot() {
+        let (here, other) = (Vec2::new(4.5, 4.5), Vec2::new(90.5, 4.5));
+        let mut book = CorridorWorksBook::default();
+        let size = crate::economy::logistics::orders::road_depot::DepotSize::Large;
+        book.depots.push(DepotSpot { owner: OwnerId::PLAYER, at: here, size });
+        for (id, depot) in [(1, Some(here)), (2, Some(other)), (3, None)] {
+            let mut w = crate::construction::corridor_works::tests::gravel_works(100.0);
+            (w.segment_id, w.slot.depot) = (id, depot);
+            book.works.insert(id, w);
+        }
+        let auto = YardSearch { auto: true, km: 1.5 };
+        let tool = YardSearchTool { picking: Some(here), hover: Some(2), held_km: None };
+        let view = section_view(&book, here, auto, &tool);
+        assert!(view.note.contains("Roads now: 1") && view.note.contains("#1") && view.note.contains("1 roads have no"), "{}", view.note);
+        assert!(view.picking.expect("picking").contains("moves here from its depot"));
     }
 }

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use bevy::prelude::*;
 
 use super::model::{MachineKind, SiteId, VehicleMode};
+use super::road_depot::DepotSize;
 use super::plugin::{owner_of, FactionSlot, LogisticsOrderSimRes, LogisticsOrderSite, LogisticsOrderSiteId};
 use super::sim::LogisticsOrderCommand;
 use super::snapshot::{SiteRole, METRES_PER_TILE};
@@ -28,9 +29,6 @@ const DOOR_BAY_M: f32 = 6.0;
 /// How far behind the hall's front an engine's middle stands, first and second row (tiles).
 const BAY_ROWS: [f32; 2] = [0.42, 1.04];
 
-/// Depth of a road depot's garage; the rest of its plot is yard (tiles).
-const GARAGE_TILES: f32 = 1.0;
-
 /// Buildings the engine draws itself, on part of their plot.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HallKind {
@@ -39,14 +37,42 @@ pub enum HallKind {
     RoadDepot,
 }
 
-impl HallKind {
+/// Such a building with everything its shape depends on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HallModel {
+    FireStation,
+    RoadDepot(DepotSize),
+}
+
+impl HallModel {
     #[must_use]
-    pub fn of(planned: &PlannedSite) -> Option<Self> {
-        match planned.catalog_id.as_deref()? {
-            FIRE_STATION_CATALOG_ID => Some(Self::FireStation),
-            super::road_depot::ROAD_DEPOT_CATALOG_ID => Some(Self::RoadDepot),
-            _ => None,
+    pub const fn kind(self) -> HallKind {
+        match self {
+            Self::FireStation => HallKind::FireStation,
+            Self::RoadDepot(_) => HallKind::RoadDepot,
         }
+    }
+}
+
+/// A road depot of unknown size counts as a large one.
+impl From<HallKind> for HallModel {
+    fn from(kind: HallKind) -> Self {
+        match kind {
+            HallKind::FireStation => Self::FireStation,
+            HallKind::RoadDepot => Self::RoadDepot(DepotSize::Large),
+        }
+    }
+}
+
+impl HallKind {
+    /// The building the engine draws for this plan, if it draws one.
+    #[must_use]
+    pub fn of(planned: &PlannedSite) -> Option<HallModel> {
+        let id = planned.catalog_id.as_deref()?;
+        if id == FIRE_STATION_CATALOG_ID {
+            return Some(HallModel::FireStation);
+        }
+        DepotSize::of_catalog(id).map(HallModel::RoadDepot)
     }
 }
 
@@ -54,6 +80,8 @@ impl HallKind {
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
 pub struct StationHall {
     pub kind: HallKind,
+    /// Size of a road depot; a fire station does not use it.
+    pub size: DepotSize,
     pub min: Vec2,
     pub max: Vec2,
     pub out: Vec2,
@@ -65,12 +93,12 @@ impl StationHall {
     /// A fire station on the plot `lo..hi`.
     #[must_use]
     pub fn on_plot(lo: Vec2, hi: Vec2, road: Option<Vec2>) -> Self {
-        Self::laid_out(lo, hi, road, HallKind::FireStation)
+        Self::laid_out(lo, hi, road, HallModel::FireStation)
     }
 
     /// On the plot `lo..hi`: the doors face `road`, or a long side where there is none.
     #[must_use]
-    pub fn laid_out(lo: Vec2, hi: Vec2, road: Option<Vec2>, kind: HallKind) -> Self {
+    pub fn laid_out(lo: Vec2, hi: Vec2, road: Option<Vec2>, model: HallModel) -> Self {
         let size = hi - lo;
         let to_road = road.map_or(Vec2::ZERO, |r| r - r.clamp(lo, hi));
         let out = if to_road == Vec2::ZERO {
@@ -80,11 +108,27 @@ impl StationHall {
         } else {
             Vec2::new(0.0, to_road.y.signum())
         };
-        let apron = match kind {
-            HallKind::FireStation => APRON,
-            HallKind::RoadDepot => (size.dot(out.abs()) - GARAGE_TILES).max(1.0),
+        let (depot, apron) = match model {
+            HallModel::FireStation => (DepotSize::default(), APRON),
+            HallModel::RoadDepot(depot) => (depot, (size.dot(out.abs()) - depot.hall_depth()).max(1.0)),
         };
-        Self { kind, min: lo - out.min(Vec2::ZERO) * apron, max: hi - out.max(Vec2::ZERO) * apron, out, apron }
+        let (min, max) = (lo - out.min(Vec2::ZERO) * apron, hi - out.max(Vec2::ZERO) * apron);
+        let mut hall = Self { kind: model.kind(), size: depot, min, max, out, apron };
+        if hall.kind == HallKind::RoadDepot && depot.hall_share() < 1.0 {
+            // It keeps to the left end of the front.
+            let (left, right) = (hall.front_left(), hall.right());
+            let far = left + right * ((max - min).dot(right.abs()) * depot.hall_share()) - out * (max - min).dot(out.abs());
+            (hall.min, hall.max) = (left.min(far), left.max(far));
+        }
+        hall
+    }
+
+    #[must_use]
+    pub const fn model(&self) -> HallModel {
+        match self.kind {
+            HallKind::FireStation => HallModel::FireStation,
+            HallKind::RoadDepot => HallModel::RoadDepot(self.size),
+        }
     }
 
     /// Along the front, to the right as seen from outside.

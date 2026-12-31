@@ -456,8 +456,12 @@ impl RoadLookReads<'_, '_> {
         let snap = |share: f32| if share >= 1.0 - 1e-4 { 1.0 } else { (share * whole * 2.0).floor() / (whole * 2.0) };
         let drawn = RoadJob { levelled: snap(job.levelled), laid: snap(job.laid), rolled: snap(job.rolled), ..job.clone() };
         let at = |share: f32| pa.lerp(pb, ((share * whole - before) / own).clamp(0.0, 1.0));
-        let pieces = stage_pieces(before / whole, (before + own) / whole, &drawn);
-        Some(pieces.into_iter().map(|(from, to, stage)| (at(from), at(to), stage)).collect())
+        let (from, to) = (before / whole, (before + own) / whole);
+        if job.backwards {
+            let pieces = stage_pieces(1.0 - to, 1.0 - from, &drawn);
+            return Some(pieces.into_iter().rev().map(|(from, to, stage)| (at(1.0 - to), at(1.0 - from), stage)).collect());
+        }
+        Some(stage_pieces(from, to, &drawn).into_iter().map(|(from, to, stage)| (at(from), at(to), stage)).collect())
     }
 
     /// What building `seg` has got to; `None` once it is finished.

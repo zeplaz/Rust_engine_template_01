@@ -1,10 +1,9 @@
-//! Building a road or railway in stages, along the line from its first point: the ground is
+//! Building a road or railway in stages, along the line from where it joins an open road: the ground is
 //! levelled, material is laid on it as trucks bring it, and a roller (or a track gang) finishes it.
 //! Only then is it open to traffic. A grader or bulldozer levels and a roller rolls; the nearest
 //! free one is sent and follows its stage along the line. Without one a crew does it by hand, slowly.
 
 use super::*;
-use crate::construction::corridor_works::yard_reach::km_of;
 use crate::construction::corridor_works::yard_slots::RoadWorksRules;
 use crate::construction::corridor_works::{road_repair::is_road_repair_works, CorridorWorksBook};
 use crate::construction::site_staging::is_lot_works;
@@ -89,10 +88,10 @@ pub struct RoadLine {
     pub points: Vec<Vec2>,
     /// Share of its material that has come.
     pub delivered: f32,
-    /// No yard yet: nobody works on it.
+    /// The line that leads to it is not built yet: nobody works on it.
     pub waits: bool,
-    /// From its yard to its middle (km).
-    pub carry_km: f32,
+    /// `points` run from the line's last point to its first: it is built from there.
+    pub backwards: bool,
 }
 
 impl RoadLine {
@@ -137,12 +136,12 @@ pub struct RoadJob {
     pub auto_send: bool,
     #[serde(skip)]
     pub by_hand: [bool; 2],
-    /// No yard yet, so nobody works on it.
+    /// The line that leads to it is not built yet, so nobody works on it.
     #[serde(skip)]
     pub waits: bool,
-    /// Distance its material is carried from the yard, when far enough to slow the work (km).
-    #[serde(skip)]
-    pub far_km: Option<f32>,
+    /// Built from the line's last point.
+    #[serde(default)]
+    pub backwards: bool,
     /// Tile each stage has got to.
     #[serde(skip)]
     pub front: [[i32; 2]; 2],
@@ -186,13 +185,12 @@ impl RoadJob {
     #[must_use]
     pub fn label(&self) -> String {
         if self.waits {
-            return "waits for a yard".to_owned();
+            return "waits for the road that leads to it".to_owned();
         }
         let pc = |v: f32| (v * 100.0).floor();
         let hand = |stage: RoadStage| if self.by_hand[stage.slot()] { " by hand" } else { "" };
-        let far = self.far_km.filter(|_| self.laid < 1.0).map_or_else(String::new, |km| format!(" slowly, carried {km:.1} km"));
         format!(
-            "levelled {:.0}%{}, laid {:.0}%{far}, rolled {:.0}%{}",
+            "levelled {:.0}%{}, laid {:.0}%, rolled {:.0}%{}",
             pc(self.levelled),
             hand(RoadStage::Levelling),
             pc(self.laid),
@@ -233,19 +231,17 @@ impl GroundJobBook {
                 roads.len() - 1
             });
             let job = &mut roads[k];
-            job.waits = line.waits;
+            (job.waits, job.backwards) = (line.waits, line.backwards);
             if line.waits {
                 job.sent.iter_mut().for_each(|m| send_home(m, job.owner, snap, outbox));
                 job.by_hand = [false; 2];
                 continue;
             }
-            let slower = (rules.carry_km / line.carry_km.max(1e-3)).min(1.0);
-            job.far_km = (slower < 1.0).then_some(line.carry_km);
             let length_m = line.length_tiles() * TILE_METRES_GAMEPLAY;
             let share = secs / length_m.max(1.0);
             for stage in RoadStage::ALL {
                 if stage == RoadStage::Rolling {
-                    let goal = (job.laid + speeds.lay * slower * share).min(job.levelled).min(line.delivered);
+                    let goal = (job.laid + speeds.lay * share).min(job.levelled).min(line.delivered);
                     job.laid = job.laid.max(goal);
                 }
                 run_stage(job, stage, line, snap, speeds, (secs, share), outbox);
@@ -367,14 +363,18 @@ pub fn build_roads_system(
         .filter(|w| network.awaits_works(w.segment_id))
         .filter_map(|w| {
             let seg = network.segment(w.segment_id)?;
+            let mut points: Vec<Vec2> = seg.nodes.iter().map(|n| Vec2::new(n.x as f32 + 0.5, n.z as f32 + 0.5)).collect();
+            if w.slot.backwards {
+                points.reverse();
+            }
             Some(RoadLine {
                 id: seg.id,
                 owner: w.owner,
                 rail: seg.kind.is_rail(),
-                points: seg.nodes.iter().map(|n| Vec2::new(n.x as f32 + 0.5, n.z as f32 + 0.5)).collect(),
+                points,
                 delivered: if w.supplied() { 1.0 } else { w.delivered_ratio() },
                 waits: w.slot.waits && !w.closed,
-                carry_km: km_of(w.yard.distance(w.mid)),
+                backwards: w.slot.backwards,
             })
         })
         .collect();
@@ -393,7 +393,7 @@ mod tests {
 
     /// 640 m of road, straight along x.
     fn line(delivered: f32) -> RoadLine {
-        RoadLine { id: 7, owner: ME, rail: false, points: vec![Vec2::new(10.5, 5.5), Vec2::new(50.5, 5.5)], delivered, waits: false, carry_km: 0.0 }
+        RoadLine { id: 7, owner: ME, rail: false, points: vec![Vec2::new(10.5, 5.5), Vec2::new(50.5, 5.5)], delivered, waits: false, backwards: false }
     }
 
     fn machine(id: u32, kind: MachineKind, tile: Option<[i32; 2]>) -> MachineRow {
@@ -425,14 +425,6 @@ mod tests {
             }
         }
         (book, None, snap)
-    }
-
-    #[test]
-    fn material_from_a_far_yard_is_laid_slowly() {
-        let laid = |carry_km| build(&RoadLine { carry_km, ..line(1.0) }, LogisticsOrdersSnapshot::default(), 60).0.roads[0].clone();
-        let (near, far) = (laid(1.5), laid(15.0));
-        assert!((far.laid * 640.0 - 0.8 * 60.0).abs() < 1.0 && near.laid > far.laid * 2.0, "{} {}", near.laid, far.laid);
-        assert!(far.label().contains("carried 15.0 km") && !near.label().contains("carried"), "{}", far.label());
     }
 
     #[test]
@@ -489,7 +481,7 @@ mod tests {
     }
 
     #[test]
-    fn nobody_works_on_a_line_that_waits_for_a_yard() {
+    fn nobody_works_on_a_line_no_road_leads_to_yet() {
         let (book, ..) = build(&RoadLine { waits: true, ..line(1.0) }, LogisticsOrdersSnapshot::default(), 100);
         assert_eq!(book.roads[0].levelled, 0.0);
     }

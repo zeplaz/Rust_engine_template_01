@@ -1,34 +1,25 @@
-//! Which yard supplies a line. A side has a limited number of small yards open at once
-//! ([`RoadWorksRules`]); a road depot in reach serves lines without using one up. A line that finds
-//! neither waits for the next yard to come free, in the order lines were drawn.
+//! Which depot builds a line. A line drawn anywhere gets a tipping place of its own ([`road_tip`]);
+//! the nearest depot whose search finds it supplies it, or the one the player picked. Without a depot
+//! the nearest stock does.
 //!
-//! A yard changes place by swapping: a new one opens for its lines, and the old one stays until the
-//! trucks already loaded for it have unloaded ([`ClosingYard`]). What they bring counts for the lines.
+//! Saves from before 2026-12-31 have lines that unload in a depot's own yard. They go on there; when
+//! that depot is lost, loaded trucks still unload at its yard and the lines go on at a tipping place
+//! ([`ClosingYard`]).
 
 use super::*;
+use crate::economy::logistics::orders::road_depot::DepotSize;
 use crate::construction::way_in::ground_jobs::road_crews::RoadCrewSpeeds;
 
 pub const ROAD_WORKS_PATH: &str = "assets/configs/construction/road_works.ron";
-/// A yard of a computer side that has got nothing for this long (sim s) lets another line go first.
-const STALLED_S: f32 = 300.0;
-
 /// Step to another point of the same road tile, so that two yards there are told apart.
 const NEXT_YARD: Vec2 = Vec2::new(1.0 / 64.0, 0.0);
 /// Simulation steps a road depot has to be missing before its lines look for another yard. A load
 /// brings the building back a little after its lines.
 const DEPOT_GONE_STEPS: u32 = 60;
 
-/// Limits of works yards and the speeds of road crews, from [`ROAD_WORKS_PATH`].
+/// How depots find work and the speeds of road crews, from [`ROAD_WORKS_PATH`].
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Deserialize)]
 pub struct RoadWorksRules {
-    pub yards: usize,
-    pub yards_per_depot: usize,
-    pub most_yards: usize,
-    /// Search radius of a small yard and of a road depot until the player sets another (km).
-    pub yard_search_km: f32,
-    pub depot_search_km: f32,
-    /// Material carried farther than this from its yard is laid more slowly (km).
-    pub carry_km: f32,
     #[serde(default)]
     pub crews: RoadCrewSpeeds,
 }
@@ -36,56 +27,72 @@ pub struct RoadWorksRules {
 impl Default for RoadWorksRules {
     fn default() -> Self {
         Self {
-            yards: 3,
-            yards_per_depot: 1,
-            most_yards: 6,
-            yard_search_km: 0.75,
-            depot_search_km: 1.5,
-            carry_km: 1.5,
             crews: RoadCrewSpeeds::BUILT_IN,
         }
     }
 }
 
-/// Reads the limits; an unreadable file gives the built-in ones and says why.
+/// Reads the rules; an unreadable file gives the built-in ones and says why.
 pub fn load_yard_rules(mut commands: Commands) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(ROAD_WORKS_PATH);
     let read = std::fs::read_to_string(path)
         .map_err(|e| e.to_string())
         .and_then(|text| ron::from_str::<RoadWorksRules>(&text).map_err(|e| e.to_string()));
     commands.insert_resource(read.unwrap_or_else(|why| {
-        warn!("{ROAD_WORKS_PATH}: {why}; built-in yard limits used");
+        warn!("{ROAD_WORKS_PATH}: {why}; built-in rules used");
         RoadWorksRules::default()
     }));
 }
 
-/// A finished road depot: its yard, with its middle `at` (tile units), supplies lines in reach.
+/// A finished road depot: its yard, with its middle `at` (tile units), supplies the lines it builds.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct RoadDepot {
     pub at: Vec2,
 }
 
-/// Where a road depot's trucks unload (tile units).
+/// A standing road depot.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DepotSpot {
     pub owner: OwnerId,
+    /// Middle of its yard (tile units).
     pub at: Vec2,
+    pub size: DepotSize,
 }
 
-/// A line's claim on a yard.
+impl DepotSpot {
+    /// The smallest depot builds only short roads without a bridge.
+    #[must_use]
+    pub fn can_build(&self, w: &CorridorWorks) -> bool {
+        self.size.longest_road_m().is_none_or(|m| w.length_m <= m && w.other_bank.is_none())
+    }
+}
+
+/// Who builds a line and where its material goes.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct YardSlot {
-    /// No yard yet: nothing is ordered for it.
+    /// Not started: the line that leads to it is still being built. Nothing is ordered for it.
     pub waits: bool,
-    /// Its yard is a road depot's.
+    /// It unloads in a road depot's own yard (old saves).
     pub at_depot: bool,
-    /// Lines with a lower turn get a free yard first.
+    /// Of lines that hang together, the one with the lowest turn starts.
     pub turn: u32,
     /// Units it got at yards it no longer uses, by cargo.
     pub before: BTreeMap<String, f32>,
-    /// The player gave it to its yard.
+    /// The player gave it to its depot.
     #[serde(default)]
     pub by_hand: bool,
+    /// Trucks tip at the end of the laid part.
+    #[serde(default)]
+    pub tips: bool,
+    /// Built from its last point, which joins an open road.
+    #[serde(default)]
+    pub backwards: bool,
+    /// The depot that builds it; without one the nearest stock supplies it.
+    #[serde(default)]
+    pub depot: Option<Vec2>,
+    /// Another depot builds it now: orders nobody has loaded are called off.
+    #[serde(skip)]
+    pub recall: bool,
 }
 
 impl YardSlot {
@@ -107,103 +114,88 @@ pub struct ClosingYard {
 }
 
 impl CorridorWorksBook {
-    /// The small yards `owner` has open, each once.
-    fn open_yards(&self, owner: OwnerId) -> Vec<Vec2> {
-        let mut out: Vec<Vec2> = Vec::new();
-        for w in self.works.values().filter(|w| w.owner == owner && w.has_yard() && !w.slot.at_depot) {
-            if !out.contains(&w.yard) {
-                out.push(w.yard);
-            }
-        }
-        out
-    }
-
+    /// The road depot nearest to `mid` whose search finds it, among those that `fits` takes.
     #[must_use]
-    pub fn yards_open(&self, owner: OwnerId) -> usize {
-        self.open_yards(owner).len()
+    pub fn depot_in_reach(&self, owner: OwnerId, mid: Vec2, fits: impl Fn(&DepotSpot) -> bool) -> Option<Vec2> {
+        self.depots
+            .iter()
+            .filter(|d| d.owner == owner && fits(d) && self.search_of(owner, d.at).finds(d.at.distance(mid)))
+            .map(|d| d.at)
+            .min_by(|a, b| a.distance(mid).total_cmp(&b.distance(mid)))
     }
 
-    #[must_use]
-    pub fn yard_limit(&self, owner: OwnerId, rules: &RoadWorksRules) -> usize {
-        let depots = self.depots.iter().filter(|d| d.owner == owner).count();
-        (rules.yards + depots * rules.yards_per_depot).min(rules.most_yards.max(rules.yards))
+    /// Unfinished lines that the depot at `at` builds.
+    pub fn built_by(&self, owner: OwnerId, at: Vec2) -> impl Iterator<Item = &CorridorWorks> {
+        self.works.values().filter(move |w| {
+            let here = w.slot.depot == Some(at) || (w.slot.at_depot && w.yard == at);
+            here && w.owner == owner && !w.closed && w.shares_its_yard()
+        })
     }
 
-    /// Lines of `owner` without a yard, the next one first.
-    #[must_use]
-    pub fn waiting_for_yard(&self, owner: OwnerId) -> Vec<&CorridorWorks> {
-        let mut out: Vec<&CorridorWorks> =
-            self.works.values().filter(|w| w.owner == owner && w.slot.waits && !w.closed).collect();
-        out.sort_by_key(|w| (w.slot.turn, w.segment_id));
-        out
-    }
-
-    /// Where a line of `owner` at `mid` can unload without another yard: the nearest road depot whose
-    /// search finds it, else the nearest such open yard, and whether it is a depot.
-    #[must_use]
-    pub fn yard_in_reach(&self, owner: OwnerId, mid: Vec2, rules: &RoadWorksRules) -> Option<(Vec2, bool)> {
-        let depots = self.depots.iter().filter(|d| d.owner == owner).map(|d| (d.at, true));
-        let yards = self.open_yards(owner).into_iter().map(|at| (at, false));
-        depots
-            .chain(yards)
-            .filter(|(at, _)| self.search_of(owner, *at, rules).finds(at.distance(mid)))
-            .filter(|(at, depot)| *depot || !self.is_closing(CorridorWorksSite { owner, anchor: *at }))
-            .min_by(|a, b| b.1.cmp(&a.1).then(a.0.distance(mid).total_cmp(&b.0.distance(mid))))
-    }
-
-    /// Gives waiting lines a yard: one in reach, or a new one while the side may open another.
-    /// Lines of a road depot that is gone wait again. `true` when anything changed.
-    pub(super) fn assign_yards(&mut self, rules: &RoadWorksRules) -> bool {
-        let lost: Vec<CorridorWorksSite> = self
+    /// Starts the lines whose way is open (`ready`: line, whether it is built from its last point)
+    /// and gives every line without a depot the one in reach. `true` when anything changed.
+    pub(super) fn assign_lines(&mut self, ready: &[(u32, bool)]) -> bool {
+        let lost: BTreeSet<u32> = self
             .works
             .values()
-            .filter(|w| w.has_yard() && w.slot.at_depot)
-            .filter(|w| !self.depots.contains(&DepotSpot { owner: w.owner, at: w.yard }))
-            .map(|w| CorridorWorksSite { owner: w.owner, anchor: w.yard })
+            .filter(|w| w.has_yard() && w.slot.at_depot && !self.is_depot(w.owner, w.yard))
+            .map(|w| w.segment_id)
             .collect();
-        let mut changed = false;
-        for site in lost {
-            for id in self.retire_yard(site) {
-                self.back_in_line(id);
-                changed = true;
+        let mut changed = !lost.is_empty();
+        for id in lost {
+            if let Some(w) = self.works.get(&id).filter(|w| !w.slot.waits) {
+                let site = CorridorWorksSite { owner: w.owner, anchor: w.yard };
+                for id in self.retire_yard(site) {
+                    self.back_in_line(id);
+                }
             }
         }
-        let kept: Vec<bool> =
-            self.searches.iter().map(|r| r.depot || self.open_yards(r.owner).contains(&r.at)).collect();
-        let mut kept = kept.into_iter();
-        self.searches.retain(|_| kept.next().unwrap_or(false));
-        let mut waiting: Vec<(u32, u32)> =
-            self.works.values().filter(|w| w.slot.waits && !w.closed).map(|w| (w.slot.turn, w.segment_id)).collect();
-        waiting.sort_unstable();
-        for (_, id) in waiting {
-            let w = &self.works[&id];
-            let (owner, own) = (w.owner, w.yard);
-            // The player drew its yard: it gets that one.
-            let drawn = self.ordered_yards.iter().any(|p| p.anchor == own);
-            let open = self.open_yards(owner);
-            let found = if drawn && open.contains(&own) {
-                Some((own, false))
-            } else {
-                self.yard_in_reach(owner, w.mid, rules).filter(|_| !drawn)
-            };
-            let at = found.or_else(|| {
-                (open.len() < self.yard_limit(owner, rules)).then_some((if drawn { own } else { w.mid }, false))
-            });
-            let Some((mut yard, at_depot)) = at else { continue };
-            if at_depot {
-                self.reopen(CorridorWorksSite { owner, anchor: yard });
+        self.searches.retain(|r| self.depots.iter().any(|d| d.owner == r.owner && d.at == r.at));
+        for &(id, backwards) in ready {
+            changed |= self.start_line(id, backwards);
+        }
+        let open: Vec<(u32, Option<Vec2>)> = self
+            .works
+            .values()
+            .filter(|w| !w.closed && w.shares_its_yard() && !w.slot.at_depot)
+            .map(|w| (w.segment_id, w.slot.depot))
+            .collect();
+        for (id, now) in open {
+            let line = &self.works[&id];
+            if now.is_some_and(|at| self.is_depot(line.owner, at)) {
+                continue;
             }
-            // A yard closing on the same spot keeps its own books.
-            while self.is_closing(CorridorWorksSite { owner, anchor: yard }) {
-                yard += NEXT_YARD;
-            }
-            if let Some(w) = self.works.get_mut(&id) {
-                w.yard = yard;
-                (w.slot.waits, w.slot.at_depot) = (false, at_depot);
+            let next = self.depot_in_reach(line.owner, line.mid, |d| d.can_build(line));
+            if let Some(w) = self.works.get_mut(&id).filter(|_| next != now) {
+                w.slot.recall = now.is_some();
+                (w.slot.depot, w.slot.by_hand) = (next, false);
                 changed = true;
             }
         }
         changed
+    }
+
+    /// Gives a waiting line its tipping place.
+    fn start_line(&mut self, id: u32, backwards: bool) -> bool {
+        let Some(w) = self.works.get_mut(&id).filter(|w| w.slot.waits && !w.closed) else { return false };
+        // Its own bank is the one it starts from.
+        if let Some(far) = w.other_bank.as_mut().filter(|_| backwards && !w.slot.backwards) {
+            std::mem::swap(far, &mut w.mid);
+        }
+        let (owner, mut at) = (w.owner, w.mid);
+        // The place tells works sites apart, so no other may have it.
+        let used = |book: &Self, at: Vec2| {
+            book.is_closing(CorridorWorksSite { owner, anchor: at })
+                || book.works.values().any(|o| o.segment_id != id && o.owner == owner && !o.slot.waits && !o.closed && o.yard == at)
+        };
+        while used(self, at) {
+            at += NEXT_YARD;
+        }
+        if let Some(w) = self.works.get_mut(&id) {
+            w.yard = at;
+            (w.slot.waits, w.slot.tips, w.slot.at_depot, w.slot.backwards) = (false, true, false, backwards);
+        }
+        true
     }
 
     /// Behind every line that waits now.
@@ -212,14 +204,7 @@ impl CorridorWorksBook {
         if let Some(w) = self.works.get_mut(&id) {
             w.yard = w.mid;
             (w.slot.waits, w.slot.at_depot, w.slot.turn, w.slot.by_hand) = (true, false, last + 1, false);
-        }
-    }
-
-    /// A road depot that was closing for want of lines goes on, with its books as they are.
-    pub(super) fn reopen(&mut self, site: CorridorWorksSite) {
-        if let Some(k) = self.closing.iter().position(|c| c.site == site) {
-            let c = self.closing.remove(k);
-            self.used.insert(c.id, c.booked);
+            w.slot.depot = None;
         }
     }
 
@@ -244,68 +229,36 @@ impl CorridorWorksBook {
         lines
     }
 
-    /// Opens a yard on `area` for the lines of `site`, which closes. Returns the new one.
-    pub fn swap_yard(&mut self, site: CorridorWorksSite, area: &SiteStagingArea) -> Option<CorridorWorksSite> {
-        let lines = self.retire_yard(site);
-        let first = *lines.first()?;
-        let anchor = site.anchor + NEXT_YARD;
-        self.swaps = self.swaps.wrapping_add(1);
-        for id in lines {
-            if let Some(w) = self.works.get_mut(&id) {
-                w.yard = anchor;
-            }
-        }
-        self.searches.iter_mut().filter(|r| r.owner == site.owner && r.at == site.anchor).for_each(|r| r.at = anchor);
-        let new = CorridorWorksSite { owner: site.owner, anchor };
-        self.restored_yards.push(SavedWorksYard {
-            site: new,
-            name: format!("Works {first}, new yard {}", self.swaps),
-            centre: area.centre,
-            tiles: area.tiles.clone(),
-            used: BTreeMap::new(),
-        });
-        self.revision = self.revision.wrapping_add(1);
-        Some(new)
-    }
-
-    /// Closes `site` and puts its lines behind the ones that wait, so the next line gets a yard.
-    pub fn release_yard(&mut self, site: CorridorWorksSite) {
-        for id in self.retire_yard(site) {
-            self.back_in_line(id);
-        }
-        self.revision = self.revision.wrapping_add(1);
-    }
-
     #[must_use]
     pub fn is_closing(&self, site: CorridorWorksSite) -> bool {
         self.closing.iter().any(|c| c.site == site)
     }
 }
 
-/// Keeps the list of standing road depots and gives every line that waits a yard, if there is one.
+/// Keeps the list of standing road depots, starts lines whose way is open and finds each its depot.
 pub fn assign_works_yards_system(
     mut book: ResMut<CorridorWorksBook>,
-    rules: Option<Res<RoadWorksRules>>,
-    depots: Query<(&LogisticsOrderSite, &RoadDepot)>,
+    depots: Query<(&LogisticsOrderSite, &RoadDepot, Option<&DepotSize>)>,
     clock: Option<Res<SimStepClock>>,
+    network: Res<CorridorNetwork>,
     mut missing: Local<u32>,
 ) {
-    let mut now: Vec<DepotSpot> = depots.iter().map(|(s, d)| DepotSpot { owner: s.owner, at: d.at }).collect();
-    let gone = book.depots.iter().any(|d| !now.contains(d));
+    let mut now: Vec<DepotSpot> = depots.iter().map(|(s, d, size)| DepotSpot { owner: s.owner, at: d.at, size: size.copied().unwrap_or_default() }).collect();
+    let gone = book.depots.iter().any(|d| !now.iter().any(|n| n.owner == d.owner && n.at == d.at));
     *missing = if gone { missing.saturating_add(clock.map_or(1, |c| c.due)) } else { 0 };
     if *missing < DEPOT_GONE_STEPS {
-        now.extend(book.depots.iter().copied().filter(|d| !depots.iter().any(|(_, y)| y.at == d.at)));
+        now.extend(book.depots.iter().copied().filter(|d| !depots.iter().any(|(_, y, _)| y.at == d.at)));
     }
     let same = now.len() == book.depots.len() && now.iter().all(|d| book.depots.contains(d));
-    if same && !book.is_changed() && !rules.as_ref().is_some_and(|r| r.is_changed()) {
+    if same && !book.is_changed() && !network.is_changed() {
         return;
     }
-    let rules = rules.map_or_else(RoadWorksRules::default, |r| *r);
     let inner = book.bypass_change_detection();
     if !same {
         inner.depots = now;
     }
-    if inner.assign_yards(&rules) || !same {
+    let ready = road_tip::lines_to_start(&inner.works, &network);
+    if inner.assign_lines(&ready) || !same {
         book.revision = book.revision.wrapping_add(1);
     }
 }
@@ -374,27 +327,6 @@ pub(super) fn close_if_supplied(w: &mut CorridorWorks, used: &mut BTreeMap<SiteI
     }
 }
 
-/// Counts how long each yard of a computer side has stood without a run while other lines wait.
-/// Returns those that have to make room.
-pub(super) fn stalled_yards(
-    stalled: &mut BTreeMap<SiteId, f32>,
-    idle: &[(SiteId, CorridorWorksSite)],
-    waiting: impl Fn(OwnerId) -> bool,
-    secs: f32,
-) -> Vec<CorridorWorksSite> {
-    stalled.retain(|id, _| idle.iter().any(|(i, y)| i == id && waiting(y.owner)));
-    let mut out = Vec::new();
-    for (id, yard) in idle.iter().filter(|(_, y)| y.owner != OwnerId::PLAYER && waiting(y.owner)) {
-        let s = stalled.entry(*id).or_default();
-        *s += secs;
-        if *s >= STALLED_S {
-            *s = 0.0;
-            out.push(*yard);
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
@@ -421,20 +353,6 @@ pub(super) mod tests {
         CorridorWorksBook { works, ..default() }
     }
 
-    pub(in super::super) const RULES: RoadWorksRules = RoadWorksRules {
-        yards: 2,
-        yards_per_depot: 1,
-        most_yards: 4,
-        yard_search_km: 0.75,
-        depot_search_km: 1.5,
-        carry_km: 1.5,
-        crews: RoadCrewSpeeds::BUILT_IN,
-    };
-
-    fn waiting(book: &CorridorWorksBook) -> Vec<u32> {
-        book.waiting_for_yard(OwnerId::PLAYER).iter().map(|w| w.segment_id).collect()
-    }
-
     #[test]
     fn the_shipped_limits_can_be_read() {
         let text = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(ROAD_WORKS_PATH)).expect("file");
@@ -442,86 +360,64 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_line_beyond_the_limit_waits_until_a_yard_comes_free() {
-        let mut book = book(&[(1, 0.5), (2, 100.5), (3, 200.5), (4, 110.5)]);
-        assert!(book.assign_yards(&RULES));
-        assert_eq!((book.yards_open(OwnerId::PLAYER), waiting(&book)), (2, vec![3]), "line 4 shares line 2's yard");
-        assert!(!book.assign_yards(&RULES), "nothing free");
-        book.works.get_mut(&1).expect("line").closed = true;
-        assert!(book.assign_yards(&RULES) && waiting(&book).is_empty());
+    fn a_line_gets_the_nearest_depot_that_finds_it_and_starts_without_one() {
+        let mut book = book(&[(1, 0.5), (2, 300.5), (3, 95.5)]);
+        let depot = |x: f32| DepotSpot { owner: OwnerId::PLAYER, at: Vec2::new(x, 0.5), size: DepotSize::Large };
+        book.depots.extend([depot(90.5), depot(60.5)]);
+        assert!(book.assign_lines(&[(1, false), (2, false)]));
+        let of = |b: &CorridorWorksBook, id: u32| (b.works[&id].slot.waits, b.works[&id].slot.depot.map(|d| d.x));
+        assert_eq!((of(&book, 1), of(&book, 2), of(&book, 3)), ((false, Some(60.5)), (false, None), (true, Some(90.5))));
+        assert!(!book.assign_lines(&[]), "nothing new");
+        // Its depot is lost: the next one takes over and orders at the old one are called off.
+        book.depots.retain(|d| d.at.x != 60.5);
+        assert!(book.assign_lines(&[]));
+        assert_eq!((of(&book, 1).1, book.works[&1].slot.recall), (Some(90.5), true));
     }
 
     #[test]
-    fn a_road_depot_serves_far_lines_uses_no_yard_and_allows_one_more() {
-        let mut book = book(&[(1, 0.5), (2, 200.5), (3, 400.5), (4, 600.5)]);
-        book.depots.push(DepotSpot { owner: OwnerId::PLAYER, at: Vec2::new(90.5, 0.5) });
-        assert!(book.assign_yards(&RULES));
-        assert!(book.works[&1].slot.at_depot && !book.works[&2].slot.at_depot);
-        assert_eq!((book.yards_open(OwnerId::PLAYER), waiting(&book)), (3, vec![]));
-        // The depot is lost: its line keeps what it got and waits.
+    fn a_works_yard_builds_only_short_roads_without_a_bridge() {
+        let mut book = book(&[(1, 0.5), (2, 0.5), (3, 0.5)]);
+        let at = Vec2::new(5.5, 0.5);
+        book.depots.push(DepotSpot { owner: OwnerId::PLAYER, at, size: DepotSize::Yard });
+        let longest = DepotSize::Yard.longest_road_m().expect("small jobs only");
+        book.works.values_mut().for_each(|w| w.length_m = longest);
+        book.works.get_mut(&2).expect("line").length_m += 1.0;
+        book.works.get_mut(&3).expect("line").other_bank = Some(Vec2::new(20.5, 0.5));
+        book.assign_lines(&[]);
+        assert_eq!([1, 2, 3].map(|id| book.works[&id].slot.depot), [Some(at), None, None]);
+    }
+
+    #[test]
+    fn two_lines_never_share_a_tipping_place() {
+        let mut book = book(&[(1, 0.5), (2, 0.5)]);
+        book.assign_lines(&[(1, false), (2, false)]);
+        assert_ne!(book.works[&1].yard, book.works[&2].yard);
+    }
+
+    #[test]
+    fn a_bridged_line_built_from_its_far_end_unloads_on_that_bank() {
+        let mut book = book(&[(1, 0.5)]);
+        book.works.get_mut(&1).expect("line").other_bank = Some(Vec2::new(40.5, 0.5));
+        book.assign_lines(&[(1, true)]);
+        assert_eq!((book.works[&1].yard.x, book.works[&1].other_bank.map(|p| p.x)), (40.5, Some(0.5)));
+    }
+
+    #[test]
+    fn a_line_of_an_old_save_keeps_what_it_got_when_its_depot_is_lost() {
+        let mut book = book(&[(1, 0.5)]);
+        let at = Vec2::new(90.5, 0.5);
+        book.depots.push(DepotSpot { owner: OwnerId::PLAYER, at, size: DepotSize::Large });
         let w = book.works.get_mut(&1).expect("line");
+        (w.yard, w.slot.waits, w.slot.at_depot) = (at, false, true);
         (w.site, w.bill[0].delivered) = (Some(SiteId(5)), 30.0);
+        assert_eq!(book.built_by(OwnerId::PLAYER, at).count(), 1);
         book.depots.clear();
-        assert!(book.assign_yards(&RULES));
-        assert_eq!((waiting(&book), book.works[&1].bill[0].delivered), (vec![1], 30.0));
-    }
-
-    #[test]
-    fn a_new_line_goes_to_the_road_depot_even_if_a_small_yard_is_nearer() {
-        let mut book = book(&[(1, 0.5)]);
-        book.assign_yards(&RULES);
-        book.depots.push(DepotSpot { owner: OwnerId::PLAYER, at: Vec2::new(40.5, 0.5) });
-        book.works.insert(2, line(2, 5.5));
-        assert!(book.assign_yards(&RULES));
-        assert!(book.works[&2].slot.at_depot && !book.works[&1].slot.at_depot, "the first keeps the yard it has");
-    }
-
-    #[test]
-    fn closing_a_yard_lets_the_next_line_go_first() {
-        let mut book = book(&[(1, 0.5), (2, 100.5), (3, 200.5)]);
-        book.assign_yards(&RULES);
-        book.release_yard(CorridorWorksSite { owner: OwnerId::PLAYER, anchor: Vec2::new(0.5, 0.5) });
-        book.assign_yards(&RULES);
-        assert_eq!(waiting(&book), [1]);
-    }
-
-    #[test]
-    fn a_swapped_yard_keeps_its_material_and_what_is_still_on_the_road() {
-        let mut book = book(&[(1, 0.5)]);
-        book.assign_yards(&RULES);
-        let old = CorridorWorksSite { owner: OwnerId::PLAYER, anchor: Vec2::new(0.5, 0.5) };
-        let w = book.works.get_mut(&1).expect("line");
-        (w.site, w.bill[0].delivered) = (Some(SiteId(5)), 40.0);
-        let area = SiteStagingArea { tiles: vec![IVec2::new(4, 4)], centre: Vec2::new(4.5, 4.5) };
-        let new = book.swap_yard(old, &area).expect("a new yard");
-        assert!(new != old && book.is_closing(old) && book.works[&1].uses(new));
-        // The new yard is asked for the rest only.
-        let bill = merged_bill(None, book.open_at(new));
-        assert_eq!((bill[0].needed, bill[0].delivered), (60.0, 0.0));
-        // 20 more unload at the old one.
-        let CorridorWorksBook { works, used, closing, .. } = &mut book;
-        let row = &mut closing[0];
-        assert_eq!(row.booked["Gravel"], 40.0);
-        row.booked.insert("Gravel".into(), 60.0);
-        let w = works.get_mut(&1).expect("line");
-        w.bill[0].delivered += 20.0;
-        w.slot.before.insert("Gravel".into(), 60.0);
-        let site = SiteId(6);
-        w.site = Some(site);
-        // The last 40 at the new yard finish the line, and only they are on its books.
-        let total = [WorksMaterial { cargo: "Gravel".into(), needed: 40.0, delivered: 40.0 }];
-        credit_lines(&total, used.entry(site).or_default(), &mut [w]);
-        assert!(w.closed);
-        assert_eq!(used[&site]["Gravel"], 40.0);
-    }
-
-    #[test]
-    fn only_a_computer_sides_idle_yard_makes_room_by_itself() {
-        let yard = |owner| CorridorWorksSite { owner, anchor: Vec2::ZERO };
-        let idle = [(SiteId(1), yard(OwnerId::PLAYER)), (SiteId(2), yard(OwnerId(1)))];
-        let mut counted = BTreeMap::new();
-        assert!(stalled_yards(&mut counted, &idle, |_| true, STALLED_S - 1.0).is_empty());
-        assert_eq!(stalled_yards(&mut counted, &idle, |_| true, 1.0), [yard(OwnerId(1))]);
-        assert!(stalled_yards(&mut counted, &idle, |_| false, STALLED_S * 2.0).is_empty(), "nobody waits");
+        assert!(book.assign_lines(&[]));
+        let w = &book.works[&1];
+        assert!(w.slot.waits && book.is_closing(CorridorWorksSite { owner: OwnerId::PLAYER, anchor: at }));
+        book.assign_lines(&[(1, false)]);
+        let site = CorridorWorksSite { owner: OwnerId::PLAYER, anchor: book.works[&1].yard };
+        let bill = merged_bill(None, book.open_at(site));
+        assert_eq!((bill[0].needed, bill[0].delivered), (70.0, 0.0), "only the rest is asked for");
     }
 }

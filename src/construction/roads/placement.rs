@@ -52,9 +52,6 @@ pub struct ActiveRoadPlacement {
     /// Esc (or explicit pin): hide the rubber-band snake; keep clicked control points so Build /
     /// Enter can commit without the ghost chasing the cursor over the panel.
     pub snake_suppressed: bool,
-    /// Drop-off yard the placed path is ordered with; sole writer
-    /// [`preview_works_yard_system`](crate::construction::works_yard::preview_works_yard_system).
-    pub yard: Option<crate::construction::works_yard::WorksYardPlan>,
 }
 
 impl Default for ActiveRoadPlacement {
@@ -78,7 +75,6 @@ impl Default for ActiveRoadPlacement {
             assist_note: None,
             preview_key: 0,
             snake_suppressed: false,
-            yard: None,
         }
     }
 }

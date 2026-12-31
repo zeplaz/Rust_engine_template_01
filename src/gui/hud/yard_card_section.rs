@@ -340,7 +340,7 @@ pub fn works_yard_lines(
         .map(|m| format!("  {:<12} {:>5.0} of {:.0}", m.cargo, m.delivered, m.needed))
         .collect();
     let is_lot = book.open_at(yard).any(|w| crate::construction::site_staging::is_lot_works(w.segment_id));
-    let ending = if is_lot { "Done when all of it is here" } else { "Its place is free again when these lines are supplied" };
+    let ending = if is_lot { "Done when all of it is here" } else { "The crew goes on laying it with what is here" };
     let coming = snap.vehicles.iter().filter(|v| v.to == id && v.at != id).count();
     format!(
         "Building ({}):\n{}\nStill short, delivered so far:\n{}\nTrucks on the way: {coming}\n{ending}{none_left}",

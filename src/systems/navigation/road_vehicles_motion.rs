@@ -880,6 +880,15 @@ pub fn plan_site_leg_routes_system(
             n_new += 1;
         }
     }
+    let works_now: std::collections::BTreeMap<SiteId, [f32; 2]> = registry
+        .meta
+        .iter()
+        .filter(|(id, m)| m.role == SiteRole::Construction && approach(**id).is_none())
+        .map(|(id, m)| (*id, m.world_xz))
+        .collect();
+    let moved = |id: SiteId, seen: &std::collections::BTreeMap<SiteId, [f32; 2]>| {
+        works_now.get(&id).zip(seen.get(&id)).is_some_and(|(now, then)| now != then)
+    };
     for (&pair, l) in &mut book.legs {
         let is_wanted = wanted.contains(&pair);
         if is_wanted {
@@ -897,7 +906,8 @@ pub fn plan_site_leg_routes_system(
             !endpoints.iter().flatten().any(|path| path.is_empty())
                 && (endpoints[0].and_then(|p| p.last()).is_some_and(|p| *p != l.from_tile)
                     || endpoints[1].and_then(|p| p.last()).is_some_and(|p| *p != l.to_tile))
-        };
+        } || moved(pair.0, &book.works_seen)
+            || moved(pair.1, &book.works_seen);
         if roads_changed || access_stale {
             book.pending.insert(pair);
         }
@@ -953,6 +963,7 @@ pub fn plan_site_leg_routes_system(
             todo.push((1, pair));
         }
     }
+    book.works_seen = works_now;
     // The stuck-truck watchdog's pairs go first (a truck is standing on them). A pair just found
     // cut keeps its back-off: the truck looks for its own way on from where it stands.
     todo.sort_unstable();

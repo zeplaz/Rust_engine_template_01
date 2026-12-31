@@ -116,6 +116,8 @@ pub struct SiteLegRouteBook {
     /// Pairs awaiting hard validation. Their cached geometry may describe a closed route.
     pub pending: BTreeSet<(SiteId, SiteId)>,
     pub revision: u64,
+    /// Where building sites stood when last looked at: a road's tipping place moves along with it.
+    pub works_seen: BTreeMap<SiteId, [f32; 2]>,
     pub suffix_results: BTreeMap<super::model::VehicleId, super::suffix::SuffixResult>,
     pub suffix_clearance: BTreeMap<super::model::VehicleId, super::suffix::SuffixClearance>,
     pub suffix_access: BTreeMap<super::model::VehicleId, super::suffix::SuffixAccessKey>,

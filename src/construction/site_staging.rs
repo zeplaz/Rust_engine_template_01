@@ -2431,11 +2431,6 @@ impl LotGround<'_, '_> {
         t.x < 0 || t.y < 0 || (self.water.ready() && self.water.is_water(t.x, t.y))
     }
 
-    /// Ground of a yard or pad.
-    pub(super) fn pad(&self, of: Entity) -> Option<&SiteStagingArea> {
-        self.pads.get(of).ok().map(|(area, _)| area)
-    }
-
     /// Whether `plan` is the first yard of a depot of its owner; depots in `served` have theirs.
     pub(super) fn first_yard(&self, plan: &LotPlan, served: &[Entity]) -> FirstYard {
         let (lo, hi) = (plan.lo.as_vec2(), plan.hi.as_vec2());

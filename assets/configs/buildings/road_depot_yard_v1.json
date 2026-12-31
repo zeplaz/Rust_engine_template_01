@@ -1,0 +1,17 @@
+{
+    "library_subcategory": "logistics.yards",
+    "asset_name": "Works yard",
+    "asset_type": "Building",
+    "segment": "Industrial",
+    "description": "Graded ground between marker posts, almost free. Supplies short roads without bridges, up to 400 m long, within 500 m. Room for one road machine or three trucks. Has no loader of its own. Build it beside a road",
+    "supply_chain": "logistics_storage",
+    "is_building": true,
+    "is_productive": false,
+    "role_only": true,
+    "construction_cost_per_tile_floor": 5,
+    "power_generation": 0,
+    "power_consumption": 0,
+    "produces_resources": [],
+    "consumes_resources": ["Labour"],
+    "version": "1.0.0"
+}

@@ -112,7 +112,7 @@ impl AiOrder {
                 match reason {
                     BuildReason::InputShort { cargo } => format!("short of {cargo}"),
                     BuildReason::Bootstrap => "bootstrap".to_string(),
-                    BuildReason::RoadWorks => "roads without a yard".to_string(),
+                    BuildReason::RoadWorks => "roads far from any depot".to_string(),
                 }
             ),
             Self::StandingLine { source, sink, cargo, priority } => {

@@ -6,7 +6,7 @@ use bevy::prelude::*;
 
 use super::layers::layer;
 use super::motion_still;
-use super::power_lights::{beacon_beams, beacon_lamp, lamp_night_strength, push_glow_disc, BeaconTurn, LampAnchor, LampClock, PowerLampMaterials};
+use super::power_lights::{beacon_beams, beacon_lamp, lamp_dusk, lamp_night_strength, push_glow_disc, push_marker, BeaconTurn, LampAnchor, LampClock, LampSize, PowerLampMaterials};
 use super::terrain::MeshBuf;
 use super::yard_look::push_mast_lamps;
 use crate::economy::logistics::orders::{LogisticsOrdersSnapshotRes, SiteId};
@@ -27,10 +27,26 @@ pub(crate) struct YardLightPlace {
     pub beacon: Option<Vec3>,
 }
 
+/// A small lamp at a yard's gate, on at night only (world 3D).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct GateLamp {
+    pub at: Vec3,
+    pub ground: f32,
+}
+
 /// Yards with lights; empty while the voxel view is off. Sole writer
 /// [`super::yards::sync_pixel_world_yard_stock`].
 #[derive(Resource, Debug, Default)]
-pub(crate) struct YardLightPlaces(pub Vec<YardLightPlace>);
+pub(crate) struct YardLightPlaces {
+    pub yards: Vec<YardLightPlace>,
+    pub gate_lamps: Vec<GateLamp>,
+}
+
+impl YardLightPlaces {
+    pub fn is_empty(&self) -> bool {
+        self.yards.is_empty() && self.gate_lamps.is_empty()
+    }
+}
 
 /// What the yards add to the lamps that throw real light. Sole writer [`sync_yard_lights`].
 #[derive(Resource, Debug, Default)]
@@ -56,19 +72,27 @@ pub(super) fn beacon_tint(seconds: f32, still: bool) -> LinearRgba {
     mixed.with_alpha(1.0)
 }
 
-/// Lens and beams of working beacons, tinted together by [`animate_yard_beacons`].
+/// Lens and beams of working beacons, and bulbs and glow of gate lamps; [`animate_yard_beacons`]
+/// tints them.
 #[derive(Resource)]
 pub(crate) struct YardBeaconMaterials {
     lens: Handle<StandardMaterial>,
     beams: Handle<StandardMaterial>,
+    gate_bulb: Handle<StandardMaterial>,
+    gate_glow: Handle<StandardMaterial>,
 }
 
 impl FromWorld for YardBeaconMaterials {
     fn from_world(world: &mut World) -> Self {
+        let glow = world.get_resource_or_init::<PowerLampMaterials>().glow.clone();
         let mut mats = world.resource_mut::<Assets<StandardMaterial>>();
+        // As the street lamps' glow, but with a strength of its own.
+        let glow = mats.get(&glow).cloned().unwrap_or_default();
         let plain = StandardMaterial { unlit: true, fog_enabled: false, ..default() };
         Self {
             lens: mats.add(plain.clone()),
+            gate_bulb: mats.add(plain.clone()),
+            gate_glow: mats.add(glow),
             beams: mats.add(StandardMaterial { alpha_mode: AlphaMode::Add, double_sided: true, cull_mode: None, ..plain }),
         }
     }
@@ -82,13 +106,21 @@ pub(crate) fn animate_yard_beacons(
     materials: Res<YardBeaconMaterials>,
     mut assets: ResMut<Assets<StandardMaterial>>,
 ) {
-    if places.0.is_empty() {
+    if places.is_empty() {
         return;
     }
     let tint = beacon_tint(clock.secs, motion_still(motion.as_deref()));
     // The beams have to show on sunlit gravel as well.
-    let strength = lamp_night_strength(night.as_deref().map_or(0.0, |n| n.night_factor)).max(0.55);
-    for (handle, colour) in [(&materials.lens, tint), (&materials.beams, (tint * strength).with_alpha(1.0))] {
+    let night = night.as_deref().map_or(0.0, |n| n.night_factor);
+    let strength = lamp_night_strength(night).max(0.55);
+    let dusk = (lamp_dusk(night) * 20.0).round() / 20.0;
+    let grey = |k: f32| LinearRgba::rgb(k, k, k);
+    for (handle, colour) in [
+        (&materials.lens, tint),
+        (&materials.beams, (tint * strength).with_alpha(1.0)),
+        (&materials.gate_bulb, grey(0.25 + 0.75 * dusk)),
+        (&materials.gate_glow, grey(dusk)),
+    ] {
         if assets.get(handle).is_some_and(|m| m.base_color != colour.into()) {
             if let Some(mut material) = assets.get_mut(handle) {
                 material.base_color = colour.into();
@@ -119,7 +151,7 @@ pub(crate) fn sync_yard_lights(
         return;
     }
     let busy = |site: SiteId| snapshot.as_ref().is_some_and(|s| s.0.truck_standing_at(site));
-    let working: Vec<bool> = places.0.iter().map(|p| p.beacon.is_some() && p.site.is_some_and(busy)).collect();
+    let working: Vec<bool> = places.yards.iter().map(|p| p.beacon.is_some() && p.site.is_some_and(busy)).collect();
     if !places.is_changed() && state.working == working {
         return;
     }
@@ -143,9 +175,10 @@ pub(crate) fn sync_yard_lights(
         state.drawn.push(drawn.id());
     };
     let yellow = YELLOW.to_f32_array();
-    for (place, works) in places.0.iter().zip(&working) {
+    for (place, works) in places.yards.iter().zip(&working) {
         let lamp = push_mast_lamps(&mut bulbs, place.mast, place.base, place.upm);
-        push_glow_disc(&mut glow, lamp, Vec3::X, Vec3::Z, 0.22, [1.0, 0.88, 0.62, 0.8]);
+        // Four small lamps in one halo; together they throw as much as a flood light.
+        push_glow_disc(&mut glow, lamp, Vec3::X, Vec3::Z, LampSize::Small.measures().halo_r, [1.0, 0.88, 0.62, 0.8]);
         let [lo, hi] = place.yard;
         let middle = lo.midpoint(hi);
         let pool = Vec3::new(middle.x, place.base + 0.03, -middle.y);
@@ -162,9 +195,17 @@ pub(crate) fn sync_yard_lights(
             spawn(beacon_lamp(yellow, [0.16, 0.10, 0.01, 1.0]), &lamps.bulb, at, false);
         }
     }
-    if !places.0.is_empty() {
+    if !places.yards.is_empty() {
         spawn(bulbs, &lamps.bulb, Vec3::ZERO, false);
         spawn(glow, &lamps.glow, Vec3::ZERO, false);
+    }
+    if !places.gate_lamps.is_empty() {
+        let (mut bulbs, mut glow) = (MeshBuf::default(), MeshBuf::default());
+        for lamp in &places.gate_lamps {
+            push_marker(&mut bulbs, &mut glow, lamp.at, lamp.ground);
+        }
+        spawn(bulbs, &beacons.gate_bulb, Vec3::ZERO, false);
+        spawn(glow, &beacons.gate_glow, Vec3::ZERO, false);
     }
     anchors.0 = lit;
     state.working = working;
@@ -173,6 +214,45 @@ pub(crate) fn sync_yard_lights(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::economy::logistics::orders::snapshot::VehicleRow;
+    use crate::economy::logistics::orders::{CargoClassMask, OwnerId, VehicleId};
+
+    fn truck_at(at: SiteId) -> VehicleRow {
+        VehicleRow {
+            id: VehicleId(1),
+            owner: OwnerId::PLAYER,
+            class_mask: CargoClassMask::FREIGHT,
+            capacity_units: 20,
+            phase: "unloading",
+            order: None,
+            cargo: None,
+            load: 0,
+            at,
+            from: at,
+            to: at,
+            fraction: Some(0.0),
+            unknown_legacy_held: false,
+            confirmed_pose_m: None,
+            road_held: false,
+            rail: false,
+        }
+    }
+
+    #[test]
+    fn gate_lamps_glow_without_taking_a_light() {
+        let mut app = App::new();
+        app.init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<PowerLampMaterials>()
+            .init_resource::<YardBeaconMaterials>()
+            .init_resource::<YardLampAnchors>()
+            .add_systems(Update, sync_yard_lights);
+        let lamp = GateLamp { at: Vec3::new(1.0, 0.1, -1.0), ground: 0.0 };
+        app.insert_resource(YardLightPlaces { yards: Vec::new(), gate_lamps: vec![lamp] });
+        app.update();
+        assert_eq!(app.world_mut().query::<&Mesh3d>().iter(app.world()).count(), 2, "bulbs and glow");
+        assert!(app.world().resource::<YardLampAnchors>().0.is_empty());
+    }
 
     #[test]
     fn the_beacon_pulses_between_yellow_and_blue_and_rests_blue() {
@@ -202,7 +282,7 @@ mod tests {
             upm: 1.0 / 16.0,
             beacon: Some(Vec3::new(x + 1.0, 0.2, -1.0)),
         };
-        app.insert_resource(YardLightPlaces(vec![place(1, 0.0), place(2, 10.0)]));
+        app.insert_resource(YardLightPlaces { yards: vec![place(1, 0.0), place(2, 10.0)], gate_lamps: Vec::new() });
         let turning = |app: &mut App| {
             app.update();
             let mut found = app.world_mut().query::<(&BeaconTurn, &Transform)>();
@@ -212,7 +292,7 @@ mod tests {
         assert_eq!(app.world().resource::<YardLampAnchors>().0.len(), 2, "both lit");
 
         let mut snapshot = LogisticsOrdersSnapshotRes::default();
-        snapshot.0.vehicles.push(crate::construction::works_yard::tests::truck_at(SiteId(2)));
+        snapshot.0.vehicles.push(truck_at(SiteId(2)));
         app.insert_resource(snapshot);
         assert_eq!(turning(&mut app), vec![11.0, 11.0], "lens and beams of the second");
 

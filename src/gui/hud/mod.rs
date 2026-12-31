@@ -23,7 +23,7 @@ pub mod road_info_card;
 pub mod power_line_card;
 pub mod ruin_card;
 pub mod vehicle_info_card;
-pub mod works_yard_controls;
+pub mod road_depot_row;
 pub mod yard_search_card;
 pub mod yard_card_section;
 pub mod ground_job_card_section;

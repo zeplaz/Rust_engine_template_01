@@ -4,8 +4,9 @@
 //! asks [`LogisticsOrderSim::handling_ticks`] when it starts a load or unload countdown. A yard
 //! still being paved has no [`YardTier::Paved`] yet, so it counts as gravel.
 //!
-//! A road works yard unloads as many trucks side by side as it has bays, and faster with front end
-//! loaders in it ([`sync_works_yards_system`]).
+//! A yard for road works handles as many trucks side by side as it has bays, and faster with front end
+//! loaders in it ([`sync_works_yards_system`]). That holds for a road depot too. Without a yard,
+//! trucks tip at the end of the road, [`TIP_PLACES`] at a time.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,7 +15,7 @@ use bevy::prelude::*;
 use super::model::{MachineKind, SiteId, VehicleMode, VehiclePhase};
 use super::plugin::{LogisticsOrderSimRes, LogisticsOrderSiteId};
 use super::sim::{LogisticsOrderCommand, LogisticsOrderSim};
-use super::road_depot::DEPOT_LOADERS;
+use super::road_depot::DepotSize;
 use crate::construction::corridor_works::yard_slots::RoadDepot;
 use crate::construction::corridor_works::CorridorWorksSite;
 use crate::construction::site_staging::{DepotYard, SiteStagingArea, TruckLot, YardTier};
@@ -22,10 +23,13 @@ use crate::construction::site_staging::{DepotYard, SiteStagingArea, TruckLot, Ya
 /// Load / unload time at a paved yard as a share of the gravel time (ratio, no unit).
 pub const PAVED_YARD_HANDLING_MUL: f32 = 0.8;
 
-/// A road works yard as the order sim sees it.
+/// Trucks that tip side by side at the end of a road being built.
+pub const TIP_PLACES: usize = 2;
+
+/// A road works yard, a road depot or the end of a road as the order sim sees it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WorksYardRow {
-    /// Trucks that can unload side by side.
+    /// Trucks that can be handled side by side.
     pub bays: usize,
     /// Its ground, tiles `[lo, hi)`.
     pub lo: [i32; 2],
@@ -35,6 +39,14 @@ pub struct WorksYardRow {
 }
 
 impl WorksYardRow {
+    /// The end of a road: no ground of its own and nobody to help.
+    const TIP: Self = Self { bays: TIP_PLACES, lo: [0; 2], hi: [0; 2], loaders: 0 };
+
+    fn of(yard: &DepotYard, loaders: usize) -> Self {
+        let tiles = |v: Vec2| v.as_ivec2().to_array();
+        Self { bays: yard.capacity(), lo: tiles(yard.lo), hi: tiles(yard.hi), loaders }
+    }
+
     #[must_use]
     pub fn contains(&self, [x, y]: [i32; 2]) -> bool {
         x >= self.lo[0] && y >= self.lo[1] && x < self.hi[0] && y < self.hi[1]
@@ -57,7 +69,7 @@ impl LogisticsOrderSim {
             .count()
     }
 
-    /// Unloading time at a works yard as a multiple of the usual: trucks beyond its bays make all of
+    /// Handling time at a works yard or road depot as a multiple of the usual: trucks beyond its bays make all of
     /// them wait their turn, and every loader there takes a share of the work.
     #[must_use]
     pub fn works_yard_mul(&self, site: SiteId) -> f32 {
@@ -65,7 +77,7 @@ impl LogisticsOrderSim {
         let busy = self
             .vehicles
             .values()
-            .filter(|v| v.at == site && matches!(v.phase, VehiclePhase::Unloading(_)))
+            .filter(|v| v.at == site && matches!(v.phase, VehiclePhase::Loading(_) | VehiclePhase::Unloading(_)))
             .count();
         let turns = (busy + 1).div_ceil(yard.bays.max(1)) as f32;
         turns / (1 + (yard.loaders + self.loaders_in(site)).min(MAX_YARD_LOADERS)) as f32
@@ -76,13 +88,12 @@ impl LogisticsOrderSim {
     #[must_use]
     pub fn handling_ticks(&self, site: SiteId, mode: VehicleMode, base_ticks: u32) -> u32 {
         let ticks = base_ticks * mode.handling_mul();
-        if !mode.is_rail() && self.works_yards.contains_key(&site) {
-            return ((ticks as f32 * self.works_yard_mul(site)).round() as u32).max(1);
-        }
-        if mode.is_rail() || !self.paved_yards.contains(&site) {
+        let paved = self.paved_yards.contains(&site);
+        if mode.is_rail() || !(paved || self.works_yards.contains_key(&site)) {
             return ticks;
         }
-        (ticks as f32 * PAVED_YARD_HANDLING_MUL).round() as u32
+        let surface = if paved { PAVED_YARD_HANDLING_MUL } else { 1.0 };
+        ((ticks as f32 * surface * self.works_yard_mul(site)).round() as u32).max(ticks.min(1))
     }
 }
 
@@ -103,21 +114,27 @@ pub fn sync_paved_yards_system(
 /// sent there drive after it; when it is cleared away, they drive home. Runs before the order step.
 pub fn sync_works_yards_system(
     yards: Query<(&LogisticsOrderSiteId, &CorridorWorksSite, Option<&SiteStagingArea>)>,
-    depots: Query<(&RoadDepot, &DepotYard)>,
+    depots: Query<(&RoadDepot, &DepotYard, Option<&DepotSize>, Option<&LogisticsOrderSiteId>)>,
     mut res: ResMut<LogisticsOrderSimRes>,
 ) {
-    let now: BTreeMap<SiteId, WorksYardRow> = yards
+    let depot_row = |yard: &DepotYard, size: Option<&DepotSize>| {
+        WorksYardRow::of(yard, size.copied().unwrap_or_default().loaders())
+    };
+    let mut now: BTreeMap<SiteId, WorksYardRow> = yards
         .iter()
         .filter_map(|(id, site, area)| {
-            // Without ground of its own it unloads in a road depot's yard.
-            let (yard, loaders) = match area {
-                Some(area) => (DepotYard::over(&area.tiles)?, 0),
-                None => (depots.iter().find(|(d, _)| d.at == site.anchor)?.1.clone(), DEPOT_LOADERS),
+            let row = match area {
+                Some(area) => WorksYardRow::of(&DepotYard::over(&area.tiles)?, 0),
+                // Without ground of its own: in the road depot it is anchored at, else on the road.
+                None => depots
+                    .iter()
+                    .find(|(d, ..)| d.at == site.anchor)
+                    .map_or(WorksYardRow::TIP, |(_, yard, size, _)| depot_row(yard, size)),
             };
-            let tiles = |v: Vec2| v.as_ivec2().to_array();
-            Some((id.0, WorksYardRow { bays: yard.capacity(), lo: tiles(yard.lo), hi: tiles(yard.hi), loaders }))
+            Some((id.0, row))
         })
         .collect();
+    now.extend(depots.iter().filter_map(|(_, yard, size, id)| Some((id?.0, depot_row(yard, size)))));
     if res.sim.works_yards == now {
         return;
     }
@@ -129,15 +146,17 @@ pub fn sync_works_yards_system(
         .filter_map(|v| {
             let VehicleMode::Machine { job: Some(stop), .. } = v.mode else { return None };
             let tile = *sim.machine_stops.get(&stop)?;
+            if now.values().any(|y| y.contains(tile)) {
+                return None;
+            }
             let (id, old) = sim.works_yards.iter().find(|(_, y)| y.contains(tile))?;
             let (owner, vehicle) = (v.owner, v.id);
             match now.get(id) {
-                Some(new) if new.contains(tile) => None,
-                Some(new) => {
+                Some(new) if new.lo != new.hi => {
                     let tile = [0, 1].map(|k| (tile[k] - old.lo[k] + new.lo[k]).clamp(new.lo[k], new.hi[k] - 1));
                     Some(LogisticsOrderCommand::SendMachine { owner, vehicle, tile })
                 }
-                None => Some(LogisticsOrderCommand::CallBackMachine { owner, vehicle }),
+                _ => Some(LogisticsOrderCommand::CallBackMachine { owner, vehicle }),
             }
         })
         .collect();
@@ -250,6 +269,48 @@ mod tests {
             v.phase = VehiclePhase::Unloading(super::super::model::Leg::new(5));
         }
         assert_eq!(sim.handling_ticks(SITE, mode, 20), 30);
+    }
+
+    #[test]
+    fn a_larger_depot_handles_trucks_faster_and_two_tip_at_the_end_of_a_road() {
+        let ticks = |size: DepotSize| {
+            let mut app = App::new();
+            app.init_resource::<LogisticsOrderSimRes>()
+                .add_systems(Update, (sync_paved_yards_system, sync_works_yards_system).chain());
+            let yard = DepotYard::over(&[IVec2::new(4, 4), IVec2::new(8, 7)]).expect("yard");
+            let depot = RoadDepot { at: yard.lo.midpoint(yard.hi) };
+            app.world_mut().spawn((LogisticsOrderSiteId(DEPOT), depot, size, yard, size.tier()));
+            let road = CorridorWorksSite { owner: OwnerId(1), anchor: Vec2::new(90.5, 4.5) };
+            app.world_mut().spawn((LogisticsOrderSiteId(SITE), road));
+            app.update();
+            let sim = &app.world().resource::<LogisticsOrderSimRes>().sim;
+            let tip = sim.works_yards[&SITE];
+            assert_eq!((tip.bays, tip.loaders), (TIP_PLACES, 0));
+            assert!(!tip.contains([0, 0]) && !tip.contains([90, 4]));
+            assert_eq!(sim.handling_ticks(SITE, VehicleMode::Road, 20), 20);
+            sim.handling_ticks(DEPOT, VehicleMode::Road, 20)
+        };
+        assert_eq!(DepotSize::ALL.map(ticks), [20, 20, 8, 5]);
+    }
+
+    #[test]
+    fn a_third_truck_waits_at_the_end_of_a_road() {
+        let mut sim = LogisticsOrderSim::new(SimConfig::default());
+        sim.apply(LogisticsOrderCommand::RegisterSite { site: SITE, name: "Works 1".into() });
+        sim.works_yards.insert(SITE, WorksYardRow::TIP);
+        for due in [20, 20, 40] {
+            assert_eq!(sim.handling_ticks(SITE, VehicleMode::Road, 20), due);
+            sim.apply(LogisticsOrderCommand::AddVehicle {
+                owner: OwnerId(1),
+                home: SITE,
+                class_mask: CargoClassMask::FREIGHT,
+                capacity_units: 10,
+                speed_mps: 10.0,
+            });
+            for v in sim.vehicles.values_mut() {
+                v.phase = VehiclePhase::Unloading(super::super::model::Leg::new(5));
+            }
+        }
     }
 
     #[test]

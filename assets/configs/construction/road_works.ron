@@ -1,16 +1,6 @@
-// Drop-off yards of roads and railways under construction. First pass, not confirmed
-// (plan_truck_yards_v1.md, Work yards).
+// Roads and railways under construction. First pass, not confirmed
+// (plan_truck_yards_v1.md, Roads are built from depots).
 (
-    // Small yards one side may have open at once; they cost nothing.
-    yards: 3,
-    // Further ones for every road depot, and the most a side can have.
-    yards_per_depot: 1,
-    most_yards: 6,
-    // Search radius of a small yard and of a road depot until the player sets another (km).
-    yard_search_km: 0.75, depot_search_km: 1.5,
-    // Material carried farther than this from its yard is laid more slowly, twice as far at half
-    // the speed (km).
-    carry_km: 1.5,
     // Metres of line finished per sim second. A crew does each stage by hand where no machine is.
     crews: (
         level_by_hand: 2.0, level_dozer: 5.0, level_grader: 8.0,

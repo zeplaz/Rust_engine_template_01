@@ -1,9 +1,9 @@
 {
     "library_subcategory": "logistics.yards",
-    "asset_name": "Road depot",
+    "asset_name": "Main road depot",
     "asset_type": "Building",
     "segment": "Industrial",
-    "description": "Garage and paved yard for road works. Lines you build within 1.5 km unload here instead of using up one of your small yards, faster and with more trucks at once. Gives one more small yard, and room for graders and rollers. Build it beside a road",
+    "description": "Garage hall with silos and a large paved yard. Supplies roads being built within 3 km. Two loaders of its own and the most bays, so many trucks load at once and faster. Room for graders and rollers. Build it beside a road",
     "supply_chain": "logistics_storage",
     "is_building": true,
     "is_productive": false,

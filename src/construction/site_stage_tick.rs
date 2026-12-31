@@ -6,6 +6,7 @@ use crate::construction::site_stage::SiteStageProgress;
 use crate::construction::site_stage_transitions::{
     next_site_stage, phase_progress_step, saturating_phase_progress,
 };
+use crate::construction::yard_grading::YardGrading;
 use crate::construction::BuildingDefinitionRegistry;
 use crate::strategic::{
     ConstructionSite,
@@ -49,11 +50,16 @@ pub fn advance_site_construction_tick_system(
         &mut SiteStageProgress,
         Option<&mut SiteResourceManifest>,
         Has<SiteMaterialStarved>,
+        Option<&YardGrading>,
     )>,
     mut book: ResMut<SiteConstructionBook>,
     catalog: Option<Res<BuildingDefinitionRegistry>>,
 ) {
-    for (entity, mut site, planned, mut stage, mut manifest, was_starved) in &mut q {
+    for (entity, mut site, planned, mut stage, mut manifest, was_starved, grading) in &mut q {
+        // Its ground is being graded.
+        if grading.is_some_and(|g| *g != YardGrading::Done) {
+            continue;
+        }
         let framing_ticks = planned
             .catalog_id
             .as_deref()
@@ -173,6 +179,8 @@ impl Plugin for SiteStageTickPlugin {
             Update,
             (
                 init_site_stage_progress_for_planned_sites,
+                ApplyDeferred,
+                super::yard_grading::grade_works_yards_system.run_if(sim_step_due),
                 ApplyDeferred,
                 advance_site_construction_tick_system.run_if(sim_step_due),
             )

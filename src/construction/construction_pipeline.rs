@@ -91,8 +91,6 @@ pub struct ConstructionValidation {
 #[derive(Resource, Default, Debug)]
 pub struct ConstructionPlanQueue {
     pub plans: Vec<ConstructionPlan>,
-    /// Drop-off yards ordered with the player's lines, until those lines are billed.
-    pub yard_plans: Vec<super::works_yard::WorksYardPlan>,
     next_id: u64,
     next_group: u64,
     road_permits: HashMap<u64, RoadPlanPermit>,

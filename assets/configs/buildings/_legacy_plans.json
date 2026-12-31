@@ -221,11 +221,29 @@
     "building_height": 8,
     "construction_cost": 18000
   },
+  "road_depot_medium_v1": {
+    "building_size_x": 4,
+    "building_size_y": 3,
+    "building_height": 1,
+    "construction_cost": 700
+  },
+  "road_depot_small_v1": {
+    "building_size_x": 3,
+    "building_size_y": 2,
+    "building_height": 1,
+    "construction_cost": 250
+  },
   "road_depot_v1": {
     "building_size_x": 5,
     "building_size_y": 4,
     "building_height": 1,
     "construction_cost": 1600
+  },
+  "road_depot_yard_v1": {
+    "building_size_x": 2,
+    "building_size_y": 2,
+    "building_height": 1,
+    "construction_cost": 20
   },
   "sam_site_medium_v1": {
     "building_size_x": 5,

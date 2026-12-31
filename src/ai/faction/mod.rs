@@ -425,7 +425,7 @@ fn run_economy_brain(
     now: u64,
     session: u64,
     snap: &LogisticsOrdersSnapshot,
-    (rows, road_depot): (&[economy::CatalogRow], Option<&economy::CatalogRow>),
+    (rows, road_depots): (&[economy::CatalogRow], &[economy::CatalogRow]),
     world: &AiWorld,
     sinks: &mut AiOrderSinks,
     commands: &mut Commands,
@@ -484,14 +484,14 @@ fn run_economy_brain(
     if active > c.max_active_sites {
         return;
     }
-    let view = economy::EconomyView { owner, snapshot: snap, catalog: rows, owned: &owned, works: world.works.as_deref(), road_depot };
+    let view = economy::EconomyView { owner, snapshot: snap, catalog: rows, owned: &owned, works: world.works.as_deref(), road_depots };
     let wants = economy::rank_builds(&view, &c.doctrine, goal);
     let may = |w: &economy::BuildWant| match w.reason {
         orders::BuildReason::InputShort { .. } => true,
         orders::BuildReason::RoadWorks => !full && now >= c.next_road_depot_tick,
         orders::BuildReason::Bootstrap => !full,
     };
-    let Some(want) = wants.into_iter().find(may) else {
+    let Some(mut want) = wants.into_iter().find(may) else {
         return;
     };
     if want.total < economy::BUILD_MIN_SCORE {
@@ -499,11 +499,12 @@ fn run_economy_brain(
         return;
     }
     let for_roads = want.reason == orders::BuildReason::RoadWorks;
+    let line = if for_roads { economy::line_without_yard(view.works, snap, owner).map(|(line, _)| line) } else { None };
     let anchor = if for_roads {
-        // Beside the open road nearest the line that has waited longest.
-        economy::line_without_yard(view.works, owner)
-            .zip(world.network.as_deref())
-            .and_then(|((line, _), roads)| economy::road_depot_anchor(roads, view.works, line.mid))
+        // Beside the open road nearest the line farthest from any depot.
+        line.zip(world.network.as_deref())
+            .and_then(|(line, roads)| economy::road_depot_anchor(roads, view.works, line.mid))
+            .filter(|at| !economy::depot_already_near(view.works, snap, owner, *at))
     } else {
         economy::depot_anchor(snap, owner).or(perception.rear_anchor)
     };
@@ -526,17 +527,16 @@ fn run_economy_brain(
         occupied.extend(roads.into_iter().map(|t| (t.x, t.y)));
     }
     let slot = c.slot;
-    let fp = want.footprint;
     let mut rng = DetRng::for_decision(session, slot, now, rng::SALT_ECONOMY);
     // ART-PLACE: resolve the catalog mask (not the bounding box) so the occupancy reservation and
     // the placement gates see the exact occupied cells the player sees, while ranking stays a
     // separate score on top of the hard validity report.
-    let chosen = economy::choose_origin(anchor, &mut rng, |origin| {
+    let mut place = |id: &str, fp: (u32, u32)| economy::choose_origin(anchor, &mut rng, |origin| {
         let origin_tile = BuildSiteTile { x: origin.x as u32, z: origin.y as u32 };
         let footprint = FootprintTiles { width: fp.0, depth: fp.1 };
         let snapshot = economy::catalog_placement_snapshot(
             world.catalog.as_deref(),
-            &want.catalog_id,
+            id,
             origin_tile,
             0,
             false,
@@ -568,6 +568,19 @@ fn run_economy_brain(
             .allows_commit
             .then(|| report.terrain_score + report.logistics_score + report.strategic_score + bonus)
     });
+    let mut chosen = place(&want.catalog_id, want.footprint);
+    if let Some(line) = line.filter(|_| chosen.is_none()) {
+        // Where the size it wants finds no ground, the next smaller one may.
+        let size = road_depots.iter().position(|r| r.id == want.catalog_id).unwrap_or(0);
+        let mut smaller = road_depots[..size].iter().rev().filter(|r| !r.locked && economy::depot_builds(r, line));
+        let fits = smaller.find_map(|r| Some((r, place(&r.id, r.footprint)?)));
+        if let Some((row, at)) = fits {
+            want.subject = want.subject.replace(&want.catalog_id, &row.id);
+            (want.catalog_id, want.footprint, want.archetype) = (row.id.clone(), row.footprint, row.archetype);
+            chosen = Some(at);
+        }
+    }
+    let fp = want.footprint;
     let Some((origin, placement_score)) = chosen else {
         if for_roads {
             c.next_road_depot_tick = now + ROAD_DEPOT_RETRY_TICKS;
@@ -653,7 +666,7 @@ pub fn faction_ai_tick_system(
     due.sort_by_key(|(_, c)| c.slot);
 
     let session = rng::session_seed(world.ai_seed.as_deref(), world.world_gen.as_deref());
-    let mut road_depot: Vec<economy::CatalogRow> = world.catalog.as_deref().and_then(economy::road_depot_row).into_iter().collect();
+    let mut road_depots = world.catalog.as_deref().map(economy::road_depot_rows).unwrap_or_default();
     let mut catalog_rows = world.catalog.as_deref().map(economy::catalog_rows).unwrap_or_default();
     let snap: Option<&LogisticsOrdersSnapshot> = world.snapshot.as_deref().map(|s| &s.0);
     let mut reserved: Vec<(i32, i32)> = Vec::new();
@@ -712,10 +725,10 @@ pub fn faction_ai_tick_system(
             if sinks.commits.is_some() && !catalog_rows.is_empty() {
                 if let Some(library) = world.library.as_deref() {
                     economy::mark_locked(&mut catalog_rows, library, world.research.as_deref(), slot);
-                    economy::mark_locked(&mut road_depot, library, world.research.as_deref(), slot);
+                    economy::mark_locked(&mut road_depots, library, world.research.as_deref(), slot);
                 }
                 run_economy_brain(
-                    entity, &mut c, goal, &perception, now, session, snap, (&catalog_rows, road_depot.first()), &world, &mut sinks,
+                    entity, &mut c, goal, &perception, now, session, snap, (&catalog_rows, &road_depots), &world, &mut sinks,
                     &mut commands, &mut reserved, &mut out,
                 );
             }

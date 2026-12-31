@@ -236,7 +236,6 @@ impl Plugin for InGameHudPlugin {
                 (
                     crate::gui::hud::repair_window::repair_window_escape_system,
                     crate::gui::hud::yard_card_section::machine_send_pick_system,
-                    crate::gui::hud::works_yard_controls::pick_yard_ground_system,
                     crate::gui::hud::yard_search_card::pick_yard_line_system,
                     crate::gui::hud::yard_card_section::machine_pick_keys_system,
                     crate::gui::hud::yard_card_section::machine_card_keyboard_system,
@@ -253,11 +252,10 @@ impl Plugin for InGameHudPlugin {
                     crate::gui::hud::yard_card_section::sync_machine_section_system
                         .after(crate::gui::hud::yard_card_section::sync_yard_card_section_system),
                     crate::gui::hud::yard_card_section::paint_machine_focus_system,
-                    crate::gui::hud::works_yard_controls::sync_works_yard_section_system,
                     crate::gui::hud::yard_search_card::press_yard_search_system,
                     crate::gui::hud::yard_search_card::sync_yard_search_section_system,
                     crate::gui::hud::yard_search_card::refresh_yard_search_radius_system,
-                    crate::gui::hud::works_yard_controls::sync_road_sheet_yard_system,
+                    crate::gui::hud::road_depot_row::sync_road_depot_row_system,
                 )
                     .chain()
                     .run_if(in_simulation_or_editor),

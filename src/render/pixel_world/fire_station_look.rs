@@ -10,7 +10,8 @@ use super::super::site_submit::{SIGN_MARK_Y, WINDOW_MARK_Y};
 use super::super::terrain::MeshBuf;
 use super::studio_facade::textured_box;
 use super::{column, mix64, p3, shade};
-use crate::economy::logistics::orders::fire_station::{HallKind, StationHall};
+use crate::economy::logistics::orders::fire_station::{HallKind, HallModel, StationHall};
+use crate::economy::logistics::orders::road_depot::DepotSize;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 /// Atlas finishes the building samples; the package book packs them for it.
@@ -23,10 +24,11 @@ mod road_depot_look;
 
 /// Height of a building's main roof in 3 m storeys.
 #[must_use]
-pub(crate) const fn floors(kind: HallKind) -> u8 {
-    match kind {
-        HallKind::FireStation => FLOORS,
-        HallKind::RoadDepot => road_depot_look::FLOORS,
+pub(crate) fn floors(model: impl Into<HallModel>) -> u8 {
+    let model: HallModel = model.into();
+    match model {
+        HallModel::FireStation => FLOORS,
+        HallModel::RoadDepot(size) => road_depot_look::floors(size),
     }
 }
 
@@ -84,7 +86,7 @@ impl Wall {
 pub(super) struct Station<'a> {
     pub buf: &'a mut MeshBuf,
     /// The hall on its plot (tiles), how deep walls reach into a slope, the ground and the roof
-    /// (display units).
+    /// (display units). `lo` is as far under the roof as `floors` of the hall's kind says.
     pub hall: StationHall,
     pub foot: f32,
     pub lo: f32,
@@ -102,7 +104,7 @@ pub(super) struct Station<'a> {
 
 impl Station<'_> {
     fn z(&self, m: f32) -> f32 {
-        self.lo + (self.hi - self.lo) * m / (3.0 * f32::from(floors(self.hall.kind)))
+        self.lo + (self.hi - self.lo) * m / (3.0 * f32::from(floors(self.hall.model())))
     }
 
     fn owner(&self, p: Vec2) -> IVec2 {
@@ -177,7 +179,15 @@ impl Station<'_> {
 
     pub fn draw(mut self) {
         if self.hall.kind == HallKind::RoadDepot {
-            return self.draw_depot();
+            // Smaller depots have fewer storeys than their kind.
+            let storey = (self.hi - self.lo) / f32::from(floors(self.hall.kind));
+            self.lo = self.hi - storey * f32::from(floors(self.hall.model()));
+            return match self.hall.size {
+                DepotSize::Yard => self.draw_yard(),
+                DepotSize::Small => self.draw_roadside(),
+                DepotSize::Medium => self.draw_workshop(),
+                DepotSize::Large => self.draw_depot(),
+            };
         }
         let [front, back, side, other] = self.walls();
         self.door_side(front, true);
@@ -448,12 +458,12 @@ fn sign_at(w: Wall, bays: usize) -> f32 {
 /// Middle of each illuminated symbol (tiles, metres up) and the way it faces, for the light it throws.
 pub(crate) fn sign_places(hall: StationHall) -> Vec<(Vec2, f32, Vec2)> {
     let [front, back, ..] = walls(hall);
-    let (_, bays) = hall.front();
     if hall.kind == HallKind::RoadDepot {
-        use road_depot_look::{ROAD, SIGN_OUT_M, SIGN_PX_M, SIGN_TOP_M};
-        let up = SIGN_TOP_M - 0.5 * SIGN_PX_M * ROAD.len() as f32;
-        return vec![(front.at(sign_at(front, bays), SIGN_OUT_M + 0.2), up, front.out)];
+        let sign = road_depot_look::sign(&hall, front.len_m);
+        let up = sign.top_m - 0.5 * sign.px_m * road_depot_look::ROAD.len() as f32;
+        return vec![(front.at(sign.mid_m, sign.out_m + 0.2), up, front.out)];
     }
+    let (_, bays) = hall.front();
     [front, back].map(|w| (w.at(sign_at(w, bays), SIGN_OUT_M + 0.2), SIGN_TOP_M - 0.5 * SIGN_PX_M * FLAME.len() as f32, w.out)).to_vec()
 }
 
@@ -518,16 +528,34 @@ mod tests {
     }
 
     #[test]
-    fn a_road_depot_stays_over_its_garage_and_shows_its_sign_only_with_power() {
-        let draw = |supply: f32| {
-            let mut buf = MeshBuf::default();
-            let hall = StationHall { kind: HallKind::RoadDepot, min: Vec2::ZERO, max: Vec2::new(5.0, 1.0), out: Vec2::NEG_Y, apron: 3.0 };
-            Station { buf: &mut buf, hall, foot: -0.4, lo: 0.0, hi: 0.5625, dim: 1.0, supply, concrete: None, gravel: None, coarse: false, stands: &|_| true }.draw();
-            buf
-        };
-        let (on, off) = (draw(1.0), draw(0.0));
-        assert!(on.positions.iter().all(|p| p[0] > -0.25 && p[0] < 5.25 && -p[2] > -0.25 && -p[2] < 1.25));
-        let sign = |b: &MeshBuf| b.tiles.iter().filter(|t| t[1] == SIGN_MARK_Y && t[0] > 0.0).count();
-        assert!(sign(&on) > 0 && sign(&off) == 0);
+    fn every_road_depot_stays_on_its_plot_and_shows_its_sign_only_with_power() {
+        for (size, plot, storeys) in [
+            (DepotSize::Yard, Vec2::new(2.0, 2.0), 1.0),
+            (DepotSize::Small, Vec2::new(3.0, 2.0), 1.0),
+            (DepotSize::Medium, Vec2::new(4.0, 3.0), 2.0),
+            (DepotSize::Large, Vec2::new(5.0, 4.0), 3.0),
+        ] {
+            let mid = plot * 0.5;
+            for road in [Vec2::new(mid.x, -1.0), Vec2::new(mid.x, plot.y + 1.0), Vec2::new(-1.0, mid.y), Vec2::new(plot.x + 1.0, mid.y)] {
+                let hall = StationHall::laid_out(Vec2::ZERO, plot, Some(road), HallModel::RoadDepot(size));
+                // The roof stands `storeys` of 3 m above ground at zero.
+                let hi = storeys * 0.1875;
+                let draw = |supply: f32, coarse: bool| {
+                    let mut buf = MeshBuf::default();
+                    Station { buf: &mut buf, hall, foot: 0.0, lo: hi - 3.0 * 0.1875, hi, dim: 1.0, supply, concrete: None, gravel: None, coarse, stands: &|_| true }.draw();
+                    buf
+                };
+                let (on, off) = (draw(1.0, false), draw(0.0, false));
+                for p in &on.positions {
+                    assert!(p[0] > -0.25 && p[0] < plot.x + 0.25 && -p[2] > -0.25 && -p[2] < plot.y + 0.25, "{size:?} {road}: {p:?}");
+                    assert!(p[1] > -1e-3, "{size:?} under the ground: {p:?}");
+                }
+                let sign = |b: &MeshBuf| b.tiles.iter().filter(|t| t[1] == SIGN_MARK_Y && t[0] > 0.0).count();
+                assert!(sign(&on) > 0 && sign(&off) == 0);
+                assert!(draw(1.0, true).positions.len() < on.positions.len(), "less from far away");
+                let (at, up, out) = sign_places(hall)[0];
+                assert!(at.cmpge(Vec2::ZERO).all() && at.cmple(plot).all() && up > 0.0 && out == hall.out);
+            }
+        }
     }
 }

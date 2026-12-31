@@ -31,6 +31,7 @@ mod field;
 mod clouds;
 mod ground_material;
 mod ground_scar;
+mod yard_gate_look;
 mod yard_lights;
 mod yard_look;
 mod yards;

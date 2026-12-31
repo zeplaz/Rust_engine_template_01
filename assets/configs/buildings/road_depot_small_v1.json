@@ -1,0 +1,17 @@
+{
+    "library_subcategory": "logistics.yards",
+    "asset_name": "Roadside depot",
+    "asset_type": "Building",
+    "segment": "Industrial",
+    "description": "Container office, tarpaulin shelter and a small gravel yard. Cheap and soon built: brings the material nearer to a road or two within 750 m. Has no loader of its own. Build it beside a road",
+    "supply_chain": "logistics_storage",
+    "is_building": true,
+    "is_productive": false,
+    "role_only": true,
+    "construction_cost_per_tile_floor": 40,
+    "power_generation": 0,
+    "power_consumption": 1,
+    "produces_resources": [],
+    "consumes_resources": ["Labour"],
+    "version": "1.0.0"
+}

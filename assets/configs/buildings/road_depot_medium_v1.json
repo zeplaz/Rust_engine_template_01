@@ -1,0 +1,17 @@
+{
+    "library_subcategory": "logistics.yards",
+    "asset_name": "Road depot",
+    "asset_type": "Building",
+    "segment": "Industrial",
+    "description": "Workshop with two doors and a paved yard. Supplies roads being built within 1.5 km and has a loader of its own, so trucks load faster. Room for graders and rollers. Build it beside a road",
+    "supply_chain": "logistics_storage",
+    "is_building": true,
+    "is_productive": false,
+    "role_only": true,
+    "construction_cost_per_tile_floor": 60,
+    "power_generation": 0,
+    "power_consumption": 3,
+    "produces_resources": [],
+    "consumes_resources": ["Labour"],
+    "version": "1.0.0"
+}
