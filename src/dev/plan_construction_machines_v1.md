@@ -25,6 +25,7 @@ The same rule holds for repairs, new buildings and road works, and for every sid
 | Excavator (digger) | Cuts slopes, digs, loads rubble | The only one that cuts a steep slope |
 | Front end loader | Carries loose material, loads trucks | Faster on the road; weak at cutting |
 | Grader | Finishes the surface, mends worn road | No bulk earth; makes the way faster to drive |
+| Road roller | Rolls the surface of a new road ([road stages](plan_truck_yards_v1.md#road-stages)) | Moves no earth |
 
 - Work is measured in cubic metres. Each machine has a rate per kind of work; several share a job.
 - A crew with hand tools does the same work at about a tenth of a machine's rate, so no side can be stuck for good.
@@ -60,7 +61,7 @@ The Ecology menu has a submenu for each machine. Bulldozer: level ground, clear 
 ## Art
 
 - The vehicle format gets **implements**: named parts with a pivot, a rest angle, a range and an optional parent, so a stick hangs on a boom and a bucket on a stick.
-- Four families: `dozer_01`, `excavator_01`, `loader_01`, `grader_01`, true to size in metres. Same input, same shape.
+- Five families: `dozer_01`, `excavator_01`, `loader_01`, `grader_01`, `roller_01`, true to size in metres. Same input, same shape.
 - Artists edit implements and give a machine its role in the Studio: [vehicle workflow](plan_studio_editors_v1.md#vehicle-workflow).
 - Review before use: every family in eight directions, at rest and working, beside a truck. The operator accepts the look.
 

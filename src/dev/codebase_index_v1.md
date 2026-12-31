@@ -115,6 +115,9 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Rain on fire | src/systems/fire/cell_spread.rs | `fire_strength_in_rain` weakens every fire evenly up to `RAIN_BLOCKS_SPREAD_MM_H` (5 mm/h), which puts it out; read by the cell, chunk, ember, site and bridge fires. Rain levels: assets/configs/weather/weather_v1.ron `low_humidity_load` |
 | Road works drop-off yard | src/construction/corridor_works.rs | `drop_off_yard` lays a SiteStagingArea beside the road for each CorridorWorksSite; lines of one owner within `SHARED_YARD_TILES` share one yard and one merged bill (`CorridorWorksBook::open_at`); drawn by src/render/pixel_world/yards.rs; gone with the works |
 | Road works yard size, preview, resize and move | src/construction/works_yard.rs | YardSize, WorksYardPlan, WorksYardTool, WorksYardGhost (sole writer `preview_works_yard_system`), WorksYardCommand (applied by `apply_works_yard_commands_system`) |
+| Works yard limits and road depot service | src/construction/corridor_works/yard_slots.rs | RoadWorksRules (`road_works.ron`), RoadDepot; `assign_works_yards_system` |
+| Road building stages | src/construction/road_crews.rs | RoadJob in `GroundJobBook.roads` (sole writer `build_roads_system`), RoadStage, RoadLine, RoadCrewSpeeds |
+| Road depot building | src/economy/logistics/orders/road_depot.rs | ROAD_DEPOT_CATALOG_ID, `lay_out_road_depots_system`, `tag_road_depots_as_order_sites`; look in `src/render/pixel_world/road_depot_look.rs` |
 | Works yard controls | src/gui/hud/works_yard_controls.rs | YardControl, WorksYardSection, RoadSheetYardText |
 | Works yard unloading speed | src/economy/logistics/orders/yard_surface.rs | WorksYardRow, `works_yard_mul`; sole writer `sync_works_yards_system` |
 | Yard lighting mast and working beacon | src/render/pixel_world/yard_lights.rs | YardLightPlaces (writer `yards::sync_pixel_world_yard_stock`), YardLampAnchors (writer `sync_yard_lights`) read by the lamp light pool |

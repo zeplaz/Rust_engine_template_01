@@ -70,36 +70,63 @@ Asked for by the operator on 2026-12-30: a yard is as big as its use needs, show
 
 | Yard | Size | What stands in it |
 |------|------|-------------------|
-| Road and railway works | By the material the line needs: 2x2 tiles up to 250 units, 3x2 up to 1,000, 4x3 beyond | Bays, a bin per cargo (empty while awaited), crew hut, roller, grader, sign without words, barriers |
+| Road and railway works | By the material the line needs: 2x2 tiles up to 250 units, 3x2 beyond | Bays, a bin per cargo (empty while awaited), crew hut, sign without words, barriers |
+| Road depot | 5x4 tiles: a garage hall and a paved yard with 26 bays | Its stock, trucks, graders, rollers and loaders |
 | Building site | 2 tiles deep for a building of up to 12 tiles, deeper for large ones | Bays, a bin per cargo there, crew hut, barriers |
 | Depot | Unchanged | Bays, stock piles |
 | Truck lot | Drawn by the player | Bays, tyres, fuel point |
 
-- **Before building:** the road sheet has Yard size (auto, small, medium, large) and Place yard (within 12 tiles of the line). The map shows the yard while the line is drawn.
-- **After building:** the yard's card makes it smaller or larger, moves it while no truck stands in it, and sends, buys or calls back front end loaders.
+- **Before building:** the road sheet has Yard size (auto, small, medium) and Place yard (within 12 tiles of the line). The map shows the yard while the line is drawn.
+- **After building:** the yard's card makes it smaller or larger, swaps it for one elsewhere, closes it, and sends, buys or calls back front end loaders.
 - **Why it matters:** trucks beyond the bays share the unloading time. Up to three loaders each take a share of the work (2, 3 or 4 times as fast).
-- **Lights:** every works yard, building site and truck lot has a lighting mast with its own generator, lit without town power. The crew's hut carries a beacon: still and yellow while the yard waits, turning and pulsing from yellow to blue while a truck is handled there. Turning and blinking lamps keep real time at any game speed, so they never flash fast, and stop while the game is paused (`LampClock`). Beacons keep real time at any game speed, so they never flash fast, and stop when the game is paused. With reduced motion it holds blue instead (`yard_lights`).
-- **Drawn only:** the hut, the roller and the grader are not vehicles of the game.
-- **Limits:** a truck already on its way when the yard moves ends its trip at the old ground first. A shared yard serves lines within 48 tiles, unless the player chose a size or a place.
+- **Lights:** every works yard, building site and truck lot has a lighting mast with its own generator, lit without town power. The crew's hut carries a beacon: still and yellow while the yard waits, turning and pulsing from yellow to blue while a truck is handled there. Turning and blinking lamps keep real time at any game speed, so they never flash fast, and stop while the game is paused (`LampClock`). With reduced motion it holds blue instead (`yard_lights`).
+- **Off the road:** a building site's yard picks a side without road tiles, or slides along its side until the road is free.
+- **Drawn only:** the hut. Graders, rollers and loaders are vehicles of the game.
+- **Limits:** loads still on the way to a closing yard are ordered again after a load. A shared yard serves lines within 48 tiles, unless the player chose a size or a place.
 
-### Options for yards and road machines
+### Yard slots and road depots
 
-Open: the operator asked for this comparison on 2026-12-30 and has not chosen yet. Today a yard jumps to its new ground at once with its material, and trucks on the way drive to the old ground first. Road work itself takes almost no time once the material is there.
+Chosen by the operator on 2026-12-30: Y5 with Y2, after *Workers & Resources: Soviet Republic*. Numbers are a first pass in `assets/configs/construction/road_works.ron`.
 
-| Yard option | How it works | For | Against |
-|-------------|--------------|-----|---------|
-| Y1 Fixed | Placed before building, never moves | Simplest | A bad spot stays until the road is done |
-| Y2 Swap (recommended) | A new yard opens and new trips go there; the old one empties, then closes | No jumping, every truck has a real destination | Two yards take land for a while |
-| Y3 Follows the work | A small camp shifts along the road as it is built | Lively, no clicks | Little to decide; needs roads built from one end to the other |
-| Y4 Roadside | Trucks unload on the verge or a lane | Takes no land | Blocks traffic, no place for loaders |
-| Y5 Road depot | A permanent building serves all roads in reach | Long-term planning, home for crews | Long trips; a first road needs a depot first |
+- **Few small yards.** A side has 3 at once and pays nothing for them. A line that finds none waits, in the order lines were drawn, and says so on its card.
+- **Swap, not move.** A new yard opens for the lines at once. The old one takes trucks already loaded for it and goes after the last. Closing a yard sends its lines to the back of the queue, so the next line gets a place.
+- **Road depot** (`road_depot_v1`). Lines within 96 tiles (1.5 km) unload in its yard and use no slot. It unloads three times as fast with its own two loaders, keeps stock, parks trucks and road machines, and adds one small yard, up to 6. Knocked out, it serves nobody and its lines queue again.
+- **Computer sides** follow the same limits. A yard of theirs without a run for 300 s makes room for a waiting line. They do not build road depots yet.
 
-| Machine option | How it works | For | Against |
-|----------------|--------------|-----|---------|
-| M1 Remove | No roller or grader in the yard | Honest at once | Yards look emptier |
-| M2 Bonus | Owning one makes roads quicker | Little work | Cause is hard to see |
-| M3 Real stages (recommended) | The grader levels, trucks bring material, the roller finishes; they go by themselves, and a hand crew does it slowly without them | Uses the grader depots already sell; the work is seen on the road | Largest change: needs a roller and road work that takes time |
-| M4 By order | The player sends each machine to each road | Most control | Much clicking |
+| Trade-off | |
+|-----------|--|
+| Agency | Which lines come first is a choice, and a depot trades money and land for freedom from it. Without a click the queue still works itself off |
+| Room | At most a few gravel lots at once. One planned depot replaces many of them |
+| Readability | The road sheet says "yard 2 of 3" or that the line will wait. The card shows yards in use and waiting lines |
+
+Play check: draw five roads far apart. Three start, the card names the two that wait, and closing one yard starts the next.
+
+### Road stages
+
+Chosen on 2026-12-30: M3. A road or railway is built from its first point to its last in stages that follow each other (`road_crews`).
+
+| Stage | Done by | By hand | Seen as |
+|-------|---------|---------|---------|
+| Pegged out | - | - | Pale strip |
+| Levelled | Grader 8 m/s, bulldozer 5 m/s | 2 m/s | Bare earth |
+| Laid | Trucks' material, up to the share delivered | - | Loose gravel, no markings |
+| Rolled | Road roller 6 m/s | 1.5 m/s | The finished road |
+
+- The nearest free machine that does the stage best goes by itself, follows it along the line and drives home when the stage is done or waits for material for two minutes. Sending one by hand, or switching a depot to manual, leaves it to the player.
+- Until it is rolled, a road is driven at the speed of a track, and bridges and railways stay shut.
+- Railway track is tamped by its crew at 3 m/s. Lots and repairs have no stages.
+- Computer sides buy a grader or roller for a stage they do by hand.
+
+Play check: watch a road without machines, then buy a roller. The rolled part visibly catches up with the loose gravel.
+
+### Options that were compared
+
+| Option | Verdict |
+|--------|---------|
+| Y1 fixed yards | A bad spot stays until the road is done |
+| Y3 a camp that follows the work | Lively, but nothing to decide |
+| Y4 unloading at the roadside | Blocks traffic, no place for loaders |
+| M1 no machines, M2 a bonus for owning one, M4 each sent by order | Empty yards, a cause nobody sees, much clicking |
 
 ## Still open
 
