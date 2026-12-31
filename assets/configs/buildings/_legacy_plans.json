@@ -243,7 +243,7 @@
     "building_size_x": 2,
     "building_size_y": 2,
     "building_height": 1,
-    "construction_cost": 20
+    "construction_cost": 0
   },
   "sam_site_medium_v1": {
     "building_size_x": 5,

@@ -590,7 +590,7 @@ fn infer_archetype(raw: &BuildingDefinitionFile, name_lower: &str) -> SiteArchet
     let housing = if raw.role_only {
         raw.segment.eq_ignore_ascii_case("civilian")
     } else {
-        raw.building_size_x <= 2 && raw.building_size_y <= 2
+        raw.building_size_x <= 2 && raw.building_size_y <= 2 && !raw.segment.eq_ignore_ascii_case("industrial")
     };
     if housing && raw.produces_resources.is_empty() {
         return SiteArchetype::CivilHousing;
@@ -653,7 +653,8 @@ fn file_to_definition(id: String, raw: BuildingDefinitionFile) -> BuildingDefini
         footprint: FootprintMatrix::from_size(w, d, true),
         studio_height_m: None,
         construction_cost: raw.construction_cost.max(1),
-        construction_materials: None,
+        // What costs nothing, such as graded ground, needs no material either.
+        construction_materials: (raw.construction_cost == 0).then(Default::default),
         installed_capacity_per_tick: None,
         construction_time_ticks: (raw.construction_cost / 10).max(30)
             + raw.building_height.saturating_mul(2),

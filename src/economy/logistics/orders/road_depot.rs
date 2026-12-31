@@ -262,5 +262,9 @@ mod tests {
         let plots = rows.map(|d| (d.footprint.width, d.footprint.depth));
         assert_eq!(plots, [(2, 2), (3, 2), (4, 3), (5, 4)]);
         assert!(rows.windows(2).all(|d| d[0].construction_cost < d[1].construction_cost));
+        let no_material = |d: &crate::construction::building_definitions::BuildingDefinition| d.construction_materials == Some(Default::default());
+        assert_eq!(rows.map(no_material), [true, false, false, false], "graded ground is free");
+        let works = crate::strategic::SiteArchetype::Factory;
+        assert!(rows.iter().all(|d| d.site_archetype == works), "a small yard is no house");
     }
 }

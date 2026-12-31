@@ -2895,6 +2895,10 @@ pub(crate) struct FrontLayerState {
     wash_key: Option<u64>,
     wash_mesh: Option<Handle<Mesh>>,
     wash_entity: Option<Entity>,
+    /// Territory tint, lit like the ground it lies on.
+    territory_mesh: Option<Handle<Mesh>>,
+    territory_entity: Option<Entity>,
+    wash_material: Option<Handle<StandardMaterial>>,
     key: Option<u64>,
     /// `field.revision` the overlay last draped on, and when (`Time::elapsed_secs`).
     drape_rev: u64,
@@ -3597,7 +3601,7 @@ pub(crate) fn sync_pixel_world_fronts(
         state.wash_mesh = None;
     }
     if !on {
-        for e in [state.entity, state.wash_entity].into_iter().flatten() {
+        for e in [state.entity, state.wash_entity, state.territory_entity].into_iter().flatten() {
             commands.entity(e).try_insert(Visibility::Hidden);
         }
         state.key = None;
@@ -3627,6 +3631,22 @@ pub(crate) fn sync_pixel_world_fronts(
             })
         })
         .clone();
+    // The washes take the light of the ground, or they shine on open yards at night.
+    let wash_material = state
+        .wash_material
+        .get_or_insert_with(|| {
+            materials.add(StandardMaterial {
+                base_color: Color::WHITE,
+                alpha_mode: AlphaMode::Blend,
+                perceptual_roughness: 1.0,
+                reflectance: 0.0,
+                double_sided: true,
+                cull_mode: None,
+                depth_bias: 8.0,
+                ..default()
+            })
+        })
+        .clone();
     if let Some(wk) = wash_key.filter(|k| state.wash_key != Some(*k)) {
         let geo = src.growth_geometry(px);
         let (lowered, wash, _) = split_ground_wash(&geo.positions, &geo.indices);
@@ -3645,7 +3665,7 @@ pub(crate) fn sync_pixel_world_fronts(
                     None => {
                         state.wash_entity = Some(
                             commands
-                                .spawn((PixelWorldFrontLayer, Mesh3d(mesh), MeshMaterial3d(material.clone()), Transform::IDENTITY, Visibility::Inherited, layer(), Pickable::IGNORE))
+                                .spawn((PixelWorldFrontLayer, Mesh3d(mesh), MeshMaterial3d(wash_material.clone()), Transform::IDENTITY, Visibility::Inherited, layer(), Pickable::IGNORE))
                                 .id(),
                         );
                     }
@@ -3664,18 +3684,32 @@ pub(crate) fn sync_pixel_world_fronts(
     state.key = Some(key);
     let geo = src.build_geometry(px, pulse_t);
     let (wash_positions, wash, raised) = split_ground_wash(&geo.positions, &geo.indices);
-    let mut buf = drape(&geo.positions, &geo.colors, &raised, |p| field.surface_max_around(p) + DRAPE_LIFT);
-    buf.append(drape(&wash_positions, &geo.colors, &wash, |p| field.surface_max_around(p) + GROUND_WASH_LIFT));
+    let buf = drape(&geo.positions, &geo.colors, &raised, |p| field.surface_max_around(p) + DRAPE_LIFT);
+    let tint = drape(&wash_positions, &geo.colors, &wash, |p| field.surface_max_around(p) + GROUND_WASH_LIFT);
+    let FrontLayerState { mesh, entity, territory_mesh, territory_entity, .. } = &mut *state;
+    show_front_mesh(&mut commands, &mut meshes, tint, territory_mesh, territory_entity, wash_material);
+    show_front_mesh(&mut commands, &mut meshes, buf, mesh, entity, material);
+}
+
+/// Shows `buf` as one front layer, or hides the layer when there is nothing to draw.
+fn show_front_mesh(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    buf: MeshBuf,
+    slot: &mut Option<Handle<Mesh>>,
+    entity: &mut Option<Entity>,
+    material: Handle<StandardMaterial>,
+) {
     // Empty builds never reach `Assets<Mesh>` (zero-vertex meshes trip the render slab allocator):
     // keep the last asset and hide the layer instead.
-    let before = state.mesh.as_ref().map(Handle::id);
+    let before = slot.as_ref().map(Handle::id);
     let drawable = !buf.is_empty()
-        && crate::render::upload_layer_mesh(&mut meshes, &mut state.mesh, buf.into_mesh());
+        && crate::render::upload_layer_mesh(meshes, slot, buf.into_mesh());
     let vis = if drawable { Visibility::Inherited } else { Visibility::Hidden };
-    let Some(mesh) = state.mesh.clone() else {
+    let Some(mesh) = slot.clone() else {
         return;
     };
-    match state.entity {
+    match *entity {
         Some(e) => {
             if before != Some(mesh.id()) {
                 commands.entity(e).try_insert((Mesh3d(mesh), vis));
@@ -3684,7 +3718,7 @@ pub(crate) fn sync_pixel_world_fronts(
             }
         }
         None => {
-            state.entity = Some(
+            *entity = Some(
                 commands
                     .spawn((PixelWorldFrontLayer, Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY, vis, layer(), Pickable::IGNORE))
                     .id(),

@@ -3,7 +3,7 @@
     "asset_name": "Works yard",
     "asset_type": "Building",
     "segment": "Industrial",
-    "description": "Graded ground between marker posts, almost free. Supplies short roads without bridges, up to 400 m long, within 500 m. Room for one road machine or three trucks. Has no loader of its own. Build it beside a road",
+    "description": "Graded ground between marker posts. Free: it needs a bulldozer or a crew, and no material. Supplies short roads without bridges, up to 400 m long, within 500 m. Room for one road machine or three trucks. Has no loader of its own. Build it beside a road",
     "supply_chain": "logistics_storage",
     "is_building": true,
     "is_productive": false,
