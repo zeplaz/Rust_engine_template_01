@@ -1,5 +1,6 @@
 //! Presentation entities for logistics trucks — read [`LogisticsOrderSimRes`], never write sim.
 
+use crate::construction::site_staging::{yard_loop, yard_way_out, YardExit};
 use std::collections::HashMap;
 
 use bevy::prelude::*;
@@ -612,8 +613,10 @@ pub fn sync_truck_presentation(
 /// A road truck drawn in its lane, and how far it has pulled out of it towards the verge.
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct VergePull {
-    /// Road heading this frame; `None` when the truck is not drawn in a lane.
+    /// Road heading this frame, until the pull is worked out; `None` when the truck is not drawn in a lane.
     heading: Option<Vec2>,
+    /// The same, for [`park_trucks_in_yard_bays`].
+    on_road: Option<Vec2>,
     stopped: bool,
     shift_m: f32,
 }
@@ -658,6 +661,7 @@ pub fn pull_broken_trucks_onto_verge(
     let mut taken: Vec<Vec2> = Vec::new();
     for (.., e) in order {
         let Ok((.., mut pull, mut tf)) = trucks.get_mut(e) else { continue };
+        pull.on_road = pull.heading;
         let Some(heading) = pull.heading.take() else {
             pull.shift_m = 0.0;
             continue;
@@ -702,59 +706,64 @@ pub struct YardBays<'w, 's> {
         (
             &'static crate::construction::site_staging::SiteStagingArea,
             Option<&'static crate::construction::site_staging::SiteAccessTrack>,
+            Option<&'static crate::strategic::ConstructionSite>,
+            Option<&'static crate::strategic::SiteFootprint>,
         ),
-        (
-            With<crate::construction::corridor_works::CorridorWorksSite>,
-            Without<crate::construction::site_staging::DepotYard>,
-        ),
+        Without<crate::construction::site_staging::DepotYard>,
     >,
     stations: Query<'w, 's, &'static StationBays>,
     network: Option<Res<'w, crate::construction::CorridorNetwork>>,
 }
 
-/// Most points of a yard's way out a truck is drawn through.
-const WAY_POINTS: usize = 9;
+impl YardBays<'_, '_> {
+    /// The drop-off pad of a road or a building under construction at `e`, laid out in bays, and
+    /// its way out. A finished building's pad is gone.
+    fn pad(&self, e: Entity) -> Option<(crate::construction::site_staging::DepotYard, Option<YardExit>)> {
+        let (area, track, site, footprint) = self.pads.get(e).ok()?;
+        if site.is_some_and(|s| s.phase.is_built()) {
+            return None;
+        }
+        crate::construction::site_staging::pad_and_exit(area, track, footprint, self.network.as_deref())
+    }
+
+    fn has_pad(&self, e: Entity) -> bool {
+        self.pads.get(e).is_ok_and(|(_, _, site, _)| !site.is_some_and(|s| s.phase.is_built()))
+    }
+}
+
 /// A truck this near a stretch of the way out is on it (m): the lane beside it, with room to spare.
 const WAY_SLACK_M: f32 = TRUCK_LANE_OFFSET_M * 2.0;
 
 /// A yard as a truck crosses its edge (metres): its box and the built way out to the road
 /// ([`yard_way_out`](crate::construction::site_staging::yard_way_out)), from the yard's edge on.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct PadGate {
     lo: Vec2,
     hi: Vec2,
-    way: [Vec2; WAY_POINTS],
-    len: usize,
-    /// The point of `way` on the yard's edge; those before it lead there from the bay.
+    /// In from the road, past the bay, and out to the road.
+    way: Vec<Vec2>,
+    /// The point of `way` in front of the bay.
+    turn: usize,
+    /// The point of `way` where a truck going out leaves the yard.
     edge: usize,
     /// The way the building faces, when its bays are indoors: trucks stand nose to their door.
     doors: Option<Vec2>,
 }
 
 impl PadGate {
-    /// `lo`, `hi` and `way` in metres; `way` starts on the yard's edge.
-    fn new(lo: Vec2, hi: Vec2, way: &[Vec2]) -> Option<Self> {
-        let mut points = [Vec2::ZERO; WAY_POINTS];
-        let len = way.len().min(WAY_POINTS);
-        points[..len].copy_from_slice(&way[..len]);
-        (len > 0).then_some(Self { lo, hi, way: points, len, edge: 0, doors: None })
+    /// A yard with one way for both directions: `out` leads from its edge to the road (all metres).
+    fn new(lo: Vec2, hi: Vec2, out: &[Vec2]) -> Option<Self> {
+        let turn = out.len();
+        let way = out.iter().rev().chain(out).copied().collect();
+        (turn > 0).then_some(Self { lo, hi, way, turn, edge: turn, doors: None })
     }
 
-    /// The way from `bay` out of the yard laid out as `pad` (tile units), if one is built.
-    fn of(
-        pad: &crate::construction::site_staging::DepotYard,
-        track: &[Vec2],
-        network: Option<&crate::construction::CorridorNetwork>,
-        bay: Vec2,
-    ) -> Option<Self> {
-        use crate::construction::site_staging::{way_inside_yard, yard_way_out};
+    /// The round for `bay` through the yard laid out as `pad` (tile units), which meets the roads by `exit`.
+    fn of(pad: &crate::construction::site_staging::DepotYard, exit: &YardExit, bay: Vec2) -> Option<Self> {
         let tm = crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
-        let out = yard_way_out(pad.lo, pad.hi, track, network)?;
-        let mut way = way_inside_yard(pad.lo, pad.hi, bay, *out.first()?);
-        let edge = way.len();
-        way.extend(out);
-        let gate = Self::new(pad.lo * tm, pad.hi * tm, &way.iter().map(|p| *p * tm).collect::<Vec<_>>())?;
-        Some(Self { edge, ..gate })
+        let round = yard_loop(pad.lo, pad.hi, bay, exit)?;
+        let way = round.way.iter().map(|p| *p * tm).collect();
+        Some(Self { lo: pad.lo * tm, hi: pad.hi * tm, way, turn: round.turn, edge: round.edge, doors: None })
     }
 
     /// The way from a fire station's `bay` (tile units) through its door.
@@ -771,33 +780,26 @@ impl PadGate {
 
     /// Distance (m) of `p` from the stretch from point `i` of the way to the next, if it is on it.
     fn off_leg(&self, i: usize, p: Vec2) -> Option<f32> {
-        if i + 1 >= self.len {
-            return None;
-        }
-        let (a, d) = (self.way[i], self.way[i + 1] - self.way[i]);
+        let (a, b) = (*self.way.get(i)?, *self.way.get(i + 1)?);
+        let d = b - a;
         let t = ((p - a).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0);
         Some(p.distance(a + d * t)).filter(|off| *off <= WAY_SLACK_M)
     }
 
-    fn on_leg(&self, i: usize, p: Vec2) -> bool {
-        self.off_leg(i, p).is_some()
-    }
-
-    /// First point to drive to from `at`, `None` for straight on: from its bay (`parked`) the first
-    /// one; for a truck already on the way, or turning back on it, the next in its direction; from
-    /// the road the road end.
-    fn first_point(&self, at: Vec2, leaving: bool, parked: bool) -> Option<usize> {
-        if leaving && parked {
-            return Some(0);
+    /// First point to drive to from `at`, `None` for straight on: from its bay the one in front of
+    /// it, from the road the road end, else on round the way.
+    fn first_point(&self, at: Vec2, leaving: bool, in_bay: bool) -> Option<usize> {
+        if leaving && in_bay {
+            return Some(self.turn);
         }
-        // The nearest stretch: at a corner two of them are in reach.
-        let on = (0..self.len).filter_map(|i| Some((i, self.off_leg(i, at)?))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i);
-        match (on, leaving) {
-            (Some(i), true) => Some(i + 1),
-            (Some(i), false) => Some(i),
-            (None, true) => self.holds(at).then_some(0),
-            (None, false) => (!self.holds(at)).then_some(self.len - 1),
-        }
+        let nearest = |legs: std::ops::Range<usize>| {
+            legs.filter_map(|i| Some((i + 1, self.off_leg(i, at)?))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i)
+        };
+        let (inward, outward) = (0..self.turn, self.turn..self.way.len());
+        let here = at.cmpge(self.lo - WAY_SLACK_M).all() && at.cmple(self.hi + WAY_SLACK_M).all();
+        let (own, other) = if leaving { (outward, inward) } else { (inward, outward) };
+        let on = nearest(own).or_else(|| here.then(|| nearest(other)).flatten());
+        on.or(if leaving { here.then_some(self.turn) } else { (!here).then_some(0) })
     }
 }
 
@@ -818,13 +820,15 @@ const YARD_DRIVE_MAX_M: f32 = 500.0;
 
 /// A truck this near the yard it drives to (tiles) heads for its bay there: the road along it.
 const YARD_REACHED_TILES: f32 = 1.0;
+/// The same on a road that runs along the yard (tiles).
+const YARD_ROAD_TILES: f32 = 2.0;
 
 /// How long an idle truck without a free bay stays in sight before it waits in the shed (sim
 /// seconds). A job given, taken back and given again within this time does not make it blink.
 const SHED_AFTER_IDLE_S: f32 = 30.0;
 
 /// Where a truck was last drawn, so it drives between bay and road instead of hopping.
-#[derive(Component, Clone, Copy, Debug, PartialEq)]
+#[derive(Component, Clone, Debug, PartialEq)]
 pub struct YardDrive {
     at: Vec2,
     bay: Option<Vec2>,
@@ -839,17 +843,21 @@ pub struct YardDrive {
     pad: Option<PadGate>,
     /// Point of that way still to be driven through.
     via: Option<usize>,
+    /// Backing out of its bay.
+    backing: bool,
+    /// Has stood behind another truck in the yard for this long (sim seconds of driving).
+    waited_s: f32,
 }
 
 impl YardDrive {
     fn start(at: Vec2, bay: Option<Vec2>) -> Self {
-        Self { at, bay, driving: false, stood: false, bayless_s: 0.0, parked_once: bay.is_some(), pad: None, via: None }
+        Self { at, bay, driving: false, stood: false, bayless_s: 0.0, parked_once: bay.is_some(), pad: None, via: None, backing: false, waited_s: 0.0 }
     }
 
     /// Where a truck is (m) while it drives between an indoor bay and the road.
     #[must_use]
     pub fn at_doors(&self) -> Option<Vec2> {
-        (self.driving && self.pad.is_some_and(|p| p.doors.is_some())).then_some(self.at)
+        (self.driving && self.pad.as_ref().is_some_and(|p| p.doors.is_some())).then_some(self.at)
     }
 
     /// Whether an idle truck is out of sight this frame. One already in the shed stays there; one
@@ -874,29 +882,39 @@ impl YardDrive {
         // Only leaving, entering or changing a bay is driven; the road itself is the sim's.
         if bay != self.bay {
             self.driving = true;
-            let parked = self.bay.is_some_and(|b| b.distance(self.at) < 0.1);
-            self.via = self.pad.and_then(|p| p.first_point(self.at, leaving, parked));
+            let lanes = self.pad.as_ref().is_some_and(|p| p.edge > p.turn);
+            let in_bay = self.bay.is_some_and(|b| {
+                b.distance(self.at) < 0.1 || (lanes && self.via.is_none() && (b.x - self.at.x).abs() < 0.1)
+            });
+            self.via = self.pad.as_ref().and_then(|p| p.first_point(self.at, leaving, in_bay));
+            self.backing = leaving && in_bay && lanes;
         }
         self.bay = bay;
         let far = self.at.distance(target) > YARD_DRIVE_MAX_M;
-        if let (Some(pad), Some(i), false) = (self.pad, self.via, far) {
-            let i = i.min(pad.len - 1);
+        if let (Some(pad), Some(i), false) = (&self.pad, self.via, far) {
+            let i = i.min(pad.way.len() - 1);
             // Already on the way short of that point in the sim: no driving on and back.
-            if !(leaving && i > pad.edge && pad.on_leg(i - 1, target)) {
+            if !(leaving && i > pad.edge && pad.off_leg(i - 1, target).is_some()) {
                 let point = pad.way[i];
                 let to = point - self.at;
                 if to.length() > reach {
                     let dir = to.normalize();
                     self.at += dir * reach;
-                    // Out of its bay it backs up.
-                    let nose = if leaving && i < pad.edge && i == 0 { -dir } else { dir };
-                    return (self.at, Some(nose));
+                    return (self.at, Some(if self.backing { -dir } else { dir }));
                 }
                 self.at = point;
+                self.backing = false;
                 if leaving && i == pad.edge && pad.holds(target) {
-                    return (point, Some((point - (pad.lo + pad.hi) * 0.5).normalize_or(Vec2::Y)));
+                    // Waits as it stands, so that it does not swing into the one behind it.
+                    let out = (point - (pad.lo + pad.hi) * 0.5).normalize_or(Vec2::Y);
+                    return (point, Some((point - pad.way[i.max(1) - 1]).normalize_or(out)));
                 }
-                self.via = if leaving { Some(i + 1).filter(|n| *n < pad.len) } else { i.checked_sub(1) };
+                self.via = match i + 1 {
+                    _ if !leaving && i == pad.turn => None,
+                    next if next < pad.way.len() => Some(next),
+                    // Out again to come in by the entrance.
+                    _ => (!leaving).then_some(0),
+                };
                 let next = self.via.map_or(target, |n| pad.way[n]);
                 return (point, Some((next - point).normalize_or(Vec2::Y)));
             }
@@ -913,6 +931,53 @@ impl YardDrive {
         self.at += dir * reach;
         (self.at, Some(dir))
     }
+
+    /// The step `to` it has just made from `before`, or a wait where it was: it does not drive into
+    /// another truck of the yard (`others`: place and heading). After [`YARD_WAIT_MAX_S`] it goes on
+    /// all the same, so that no two wait for each other for good.
+    fn give_way(
+        &mut self,
+        before: Self,
+        to: (Vec2, Option<Vec2>),
+        nose: Vec2,
+        mut others: impl Iterator<Item = (Vec2, Vec2)>,
+        secs: f32,
+    ) -> (Vec2, Option<Vec2>) {
+        let (at, heading) = to;
+        let ahead = at + (at - before.at).normalize_or_zero() * YARD_GAP_M;
+        let in_the_way = others.any(|(p, h)| {
+            // Coming closer, or turning into it.
+            let nose_to = heading.unwrap_or(nose);
+            (trucks_touch((ahead, nose_to), (p, h)) || trucks_touch((at, nose_to), (p, h)))
+                && (at.distance(p) < before.at.distance(p) || !trucks_touch((before.at, nose), (p, h)))
+        });
+        let waited = before.waited_s + secs;
+        if !in_the_way {
+            self.waited_s = 0.0;
+        } else if waited < YARD_WAIT_MAX_S {
+            *self = Self { waited_s: waited, driving: true, ..before };
+            return (self.at, Some(nose));
+        } else {
+            self.waited_s = waited;
+        }
+        to
+    }
+}
+
+/// Room a truck keeps to the one in front of it in a yard (m).
+const YARD_GAP_M: f32 = 1.0;
+/// Longest a truck in a yard waits for another to get out of its way (sim seconds of driving).
+const YARD_WAIT_MAX_S: f32 = 90.0;
+/// Half the width of a truck (m).
+const TRUCK_HALF_WIDTH_M: f32 = 1.3;
+
+/// Whether two trucks (place, heading) stand in each other.
+fn trucks_touch(a: (Vec2, Vec2), b: (Vec2, Vec2)) -> bool {
+    let reach = |(_, nose): (Vec2, Vec2), axis: Vec2| {
+        nose.dot(axis).abs() * TRUCK_HALF_LENGTH_M + nose.perp().dot(axis).abs() * TRUCK_HALF_WIDTH_M
+    };
+    let apart = b.0 - a.0;
+    [a.1, a.1.perp(), b.1, b.1.perp()].into_iter().all(|axis| apart.dot(axis).abs() < reach(a, axis) + reach(b, axis))
 }
 
 /// Bay per standing truck (`ids` in order): it keeps the bay it has, others take the first free
@@ -944,7 +1009,7 @@ pub fn park_trucks_in_yard_bays(
     yards: YardBays,
     time: Option<Res<SimTimeMicros>>,
     mut last_micros: Local<u64>,
-    mut trucks: Query<(Entity, &TruckPresentation, &mut Transform, Option<&ParkedHeading>, Has<InDepotShed>, Option<&mut YardDrive>)>,
+    mut trucks: Query<(Entity, &TruckPresentation, &mut Transform, Option<&ParkedHeading>, Has<InDepotShed>, Option<&mut YardDrive>, Option<&VergePull>)>,
 ) {
     let (Some(sim), Some(registry)) = (sim, registry) else {
         return;
@@ -959,7 +1024,7 @@ pub fn park_trucks_in_yard_bays(
     let mut yard_site_of = |site: SiteId| {
         *yard_site.entry(site).or_insert_with(|| {
             let own = registry.entity_of.get(&site).is_some_and(|e| {
-                yards.yards.contains(*e) || yards.pads.contains(*e) || yards.stations.contains(*e)
+                yards.yards.contains(*e) || yards.has_pad(*e) || yards.stations.contains(*e)
             });
             let shared = (!own).then(|| site_xz(&registry, site)).flatten().and_then(|m| depot_at(m / tm));
             shared.unwrap_or(site)
@@ -969,12 +1034,17 @@ pub fn park_trucks_in_yard_bays(
     let reaches_yard = |yard: SiteId, pose_m: Vec2| {
         let entity = registry.entity_of.get(&yard);
         let at = pose_m / tm;
+        // On a road along the yard it is there before it has driven past the entrance.
+        let by_road = |exit: Option<&YardExit>| exit.is_some_and(|x| x.along.is_some());
         entity.is_some_and(|e| {
-            yards.yards.get(*e).is_ok_and(|y| y.contains(at, YARD_REACHED_TILES))
-                || yards.pads.get(*e).is_ok_and(|(a, _)| {
-                    crate::construction::site_staging::DepotYard::over(&a.tiles)
-                        .is_some_and(|y| y.contains(at, YARD_REACHED_TILES))
-                })
+            let own = yards.yards.get(*e).is_ok_and(|y| {
+                y.contains(at, YARD_REACHED_TILES)
+                    || y.contains(at, YARD_ROAD_TILES)
+                        && by_road(yard_way_out(y.lo, y.hi, &[], yards.network.as_deref()).as_ref())
+            });
+            own || yards.pad(*e).is_some_and(|(y, exit)| {
+                y.contains(at, YARD_REACHED_TILES) || y.contains(at, YARD_ROAD_TILES) && by_road(exit.as_ref())
+            })
         })
     };
     let mut standing: HashMap<SiteId, Vec<VehicleId>> = HashMap::new();
@@ -1008,7 +1078,7 @@ pub fn park_trucks_in_yard_bays(
     // The bay each truck is in now (tile units).
     let held: HashMap<VehicleId, Vec2> = trucks
         .iter()
-        .filter_map(|(_, tp, .., drive)| Some((tp.vehicle_id, drive?.bay? / tm)))
+        .filter_map(|(_, tp, .., drive, _)| Some((tp.vehicle_id, drive?.bay? / tm)))
         .collect();
     for (site, mut ids) in standing {
         let entity = registry.entity_of.get(&site);
@@ -1016,21 +1086,23 @@ pub fn park_trucks_in_yard_bays(
         let own = entity.and_then(|e| yards.yards.get(*e).ok());
         let lot = own.map(|y| crate::construction::site_staging::site_bays(y, yards.lots.iter()));
         // A works drop-off pad parks trucks the same way (drawing only, no parking capacity).
-        let pad = entity.and_then(|e| yards.pads.get(*e).ok()).and_then(|(a, track)| {
-            let lot = crate::construction::site_staging::DepotYard::over(&a.tiles)?;
-            Some((lot, track.map_or(&[][..], |t| t.waypoints.as_slice())))
-        });
+        let pad = entity.and_then(|e| yards.pad(*e));
         let station = entity.and_then(|e| yards.stations.get(*e).ok());
-        let way_of = |bay: Vec2| {
-            let network = yards.network.as_deref();
+        let mut ways: Vec<(Vec2, Option<YardExit>)> = Vec::new();
+        let mut way_of = |bay: Vec2| {
             if let Some(station) = station {
                 return PadGate::of_station(station, bay);
             }
-            if let Some((p, track)) = &pad {
-                return PadGate::of(p, track, network, bay);
+            if let Some((p, exit)) = &pad {
+                return PadGate::of(p, exit.as_ref()?, bay);
             }
             let on = own.into_iter().chain(yards.lots.iter()).find(|y| y.contains(bay, 0.0))?;
-            PadGate::of(on, &[], network, bay)
+            // Once for each of its lots.
+            if !ways.iter().any(|(lo, _)| *lo == on.lo) {
+                ways.push((on.lo, yard_way_out(on.lo, on.hi, &[], yards.network.as_deref())));
+            }
+            let (_, exit) = ways.iter().find(|(lo, _)| *lo == on.lo)?;
+            PadGate::of(on, exit.as_ref()?, bay)
         };
         let lot = lot.or_else(|| pad.as_ref().map(|(p, _)| p.bays.clone())).or_else(|| station.map(|s| s.bays.clone()));
         // A depot whose yard is not laid yet: nobody stands on its junction, busy or not.
@@ -1057,15 +1129,26 @@ pub fn park_trucks_in_yard_bays(
     let sim_secs = now.saturating_sub(*last_micros) as f32 / 1e6;
     *last_micros = now;
     let secs = sim_secs * registry.travel.seconds_per_tick;
-    for (e, tp, mut tf, heading, in_shed, drive) in &mut trucks {
+    // Trucks in the lanes and bays of yards, and those on the road: place and heading.
+    let mut in_yards: HashMap<VehicleId, (Vec2, Vec2)> = trucks
+        .iter()
+        .filter_map(|(_, tp, tf, heading, in_shed, drive, pull)| {
+            if drive.is_some_and(|d| d.bay.is_none() && !d.driving) && !in_shed && !bay_of.contains_key(&tp.vehicle_id) {
+                return Some((tp.vehicle_id, (tf.translation.truncate(), pull?.on_road?)));
+            }
+            let d = drive.filter(|d| !in_shed && d.pad.as_ref().is_some_and(|p| p.doors.is_none()))?;
+            (d.bay.is_some() || d.driving).then_some((tp.vehicle_id, (d.at, heading.map_or(Vec2::Y, |h| h.0))))
+        })
+        .collect();
+    for (e, tp, mut tf, heading, in_shed, drive, pull) in &mut trucks {
         let slot = bay_of.get(&tp.vehicle_id);
         // Where the truck belongs this frame: its bay, else where the road places it.
         let bay = slot.copied().flatten().map(|b| b * tm);
         let road = tf.translation.truncate();
         let idle_without_bay = matches!(slot, Some(None));
-        let indoors = drive.as_ref().is_some_and(|d| d.pad.is_some_and(|p| p.doors.is_some() && p.holds(d.at)));
+        let indoors = drive.as_ref().is_some_and(|d| d.pad.as_ref().is_some_and(|p| p.doors.is_some() && p.holds(d.at)));
         let reach = secs * if bay.is_some() { YARD_PARK_MPS } else if indoors { INDOOR_MPS } else { YARD_PULL_OUT_MPS };
-        let nose = pad_of.get(&tp.vehicle_id).copied().flatten().and_then(|p| p.doors).unwrap_or(Vec2::Y);
+        let nose = pad_of.get(&tp.vehicle_id).and_then(|p| p.as_ref()?.doors).unwrap_or(Vec2::Y);
         let (hide, (at, way)) = if let Some(mut drive) = drive {
             if in_shed && bay.is_some() && !drive.parked_once {
                 // The yard has just been laid and nobody has seen this truck yet: it stands in its
@@ -1073,18 +1156,28 @@ pub fn park_trucks_in_yard_bays(
                 *drive = YardDrive::start(bay.unwrap_or(road), bay);
             }
             if let Some(pad) = pad_of.get(&tp.vehicle_id) {
-                drive.pad = *pad;
+                drive.pad.clone_from(pad);
             }
             drive.parked_once |= bay.is_some();
             let hide = drive.goes_in_shed(idle_without_bay, in_shed, sim_secs);
             let off_bay = if idle_without_bay && !hide { drive.lingers_at(road) } else { road };
-            let place = drive.follow(bay.unwrap_or(off_bay), bay, reach);
+            let before = drive.clone();
+            // On the road until now, it faces along that.
+            let faced = heading.map(|h| h.0).or_else(|| pull?.on_road).unwrap_or(Vec2::Y);
+            let mut place = drive.follow(bay.unwrap_or(off_bay), bay, reach);
+            if in_yards.contains_key(&tp.vehicle_id) || drive.driving {
+                let others = in_yards.iter().filter(|(id, _)| **id != tp.vehicle_id).map(|(_, o)| *o);
+                if drive.driving && !hide && drive.pad.as_ref().is_some_and(|p| p.doors.is_none()) {
+                    place = drive.give_way(before, place, faced, others, secs);
+                    in_yards.insert(tp.vehicle_id, (place.0, place.1.unwrap_or(faced)));
+                }
+            }
             drive.stood = parked.contains(&tp.vehicle_id);
             (hide, place)
         } else {
             // Never drawn before: nothing in sight to keep.
             let target = bay.unwrap_or(road);
-            let pad = pad_of.get(&tp.vehicle_id).copied().flatten();
+            let pad = pad_of.get(&tp.vehicle_id).cloned().flatten();
             commands.entity(e).try_insert(YardDrive { pad, ..YardDrive::start(target, bay) });
             (idle_without_bay, (target, None))
         };
@@ -1245,12 +1338,13 @@ mod parked_tests {
             (road((0, 14), (20, 14)), Vec2::new(15.0, 14.5)),
             (road((5, 2), (5, 22)), Vec2::new(5.5, 20.0)),
         ] {
+            let exit = yard_way_out(yard.lo, yard.hi, &[], Some(&net)).expect("the road runs along the yard");
             for bay in &yard.bays {
-                let pad = PadGate::of(&yard, &[], Some(&net), *bay).expect("the road runs along the yard");
+                let pad = PadGate::of(&yard, &exit, *bay).expect("a round");
                 let home = *bay * tm;
                 let mut drive = YardDrive { pad: Some(pad), ..YardDrive::start(home, Some(home)) };
                 // Out and in, then turning back after a while on the way in or out.
-                let trips = [800, 800, 40, 800, 90, 800, 800, 60, 800, 110, 800, 800];
+                let trips = [1600, 1600, 40, 1600, 90, 1600, 1600, 60, 1600, 110, 1600, 1600];
                 for (i, steps) in trips.into_iter().enumerate() {
                     let (target, to_bay) = if i % 2 == 0 { (far * tm, None) } else { (home, Some(home)) };
                     for _ in 0..steps {
@@ -1261,8 +1355,69 @@ mod parked_tests {
                         });
                         assert_eq!(over, None, "from {bay} at {at}");
                     }
-                    assert!(steps < 800 || drive.at == target, "from {bay}, trip {i}");
+                    assert!(steps < 1600 || drive.at == target, "from {bay}, trip {i}: {drive:?}");
                 }
+            }
+        }
+    }
+
+    /// Trucks in and out of one yard at the same time, by a road along it and by a driveway.
+    #[test]
+    fn trucks_in_a_yard_never_drive_through_each_other() {
+        use crate::construction::site_staging::DepotYard;
+        let tm = crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+        let yard = DepotYard::over(&(0..5).flat_map(|x| (10..13).map(move |z| IVec2::new(x, z))).collect::<Vec<_>>());
+        let yard = yard.expect("a yard");
+        let v = Vec2::new;
+        let exits = [
+            ("road in front", YardExit { way: vec![v(2.5, 10.0), v(2.5, 9.5)], along: Some((v(-9.0, 9.5), v(20.0, 9.5))), laid: false }),
+            ("road at the side", YardExit { way: vec![v(5.0, 11.5), v(5.5, 11.5)], along: Some((v(5.5, 0.0), v(5.5, 30.0))), laid: false }),
+            ("driveway in front", YardExit { way: vec![v(2.5, 10.0), v(2.5, 6.0)], along: None, laid: false }),
+            ("driveway at the side", YardExit { way: vec![v(5.0, 11.5), v(9.0, 11.5)], along: None, laid: false }),
+            ("driveway at the other side", YardExit { way: vec![v(0.0, 11.5), v(-4.0, 11.5)], along: None, laid: false }),
+            ("driveway at the back", YardExit { way: vec![v(1.5, 13.0), v(1.5, 17.0)], along: None, laid: false }),
+        ];
+        for (name, exit) in exits {
+            let mut trucks: Vec<(YardDrive, Vec2, Vec2)> = yard
+                .bays
+                .iter()
+                .step_by(2)
+                .enumerate()
+                .map(|(k, bay)| {
+                    let pad = PadGate::of(&yard, &exit, *bay).expect("a round");
+                    let home = *bay * tm;
+                    // Every other one is still on its way in, one behind the other.
+                    let away = pad.way[0] + (pad.way[0] - pad.way[1]).normalize() * (12.0 * k as f32);
+                    let at = if k % 2 == 0 { home } else { away };
+                    let bay = (k % 2 == 0).then_some(home);
+                    (YardDrive { pad: Some(pad), ..YardDrive::start(at, bay) }, Vec2::Y, home)
+                })
+                .collect();
+            // On along the road, away from where they come in, or on along the driveway.
+            let way = &trucks[0].0.pad.as_ref().expect("a round").way;
+            let (first, end, last) = (way[0], way[way.len() - 1], way[way.len() - 2]);
+            let far = end + (if exit.along.is_some() { end - first } else { end - last }).normalize() * 400.0;
+            for step in 0..6000 {
+                for k in 0..trucks.len() {
+                    let others: Vec<(Vec2, Vec2)> =
+                        trucks.iter().enumerate().filter(|(i, t)| *i != k && t.0.at != far).map(|(_, t)| (t.0.at, t.1)).collect();
+                    let (drive, nose, home) = &mut trucks[k];
+                    let (target, bay) = if k % 2 == 0 { (far, None) } else { (*home, Some(*home)) };
+                    let before = drive.clone();
+                    let was: Vec<bool> = others.iter().map(|o| trucks_touch((before.at, *nose), *o)).collect();
+                    let to = drive.follow(target, bay, 0.5);
+                    let (at, way) = if drive.driving { drive.give_way(before, to, *nose, others.iter().copied(), 0.06) } else { to };
+                    *nose = way.unwrap_or(Vec2::Y);
+                    for (o, was) in others.iter().zip(was) {
+                        // Beyond the way it is the road's matter who follows whom.
+                        let pad = drive.pad.as_ref().expect("a round");
+                        let near = (0..pad.way.len()).any(|i| pad.off_leg(i, at).is_some_and(|d| d < 0.5));
+                        assert!(was || !near || !trucks_touch((at, *nose), *o), "{name}: step {step}, truck {k} at {} into {}", at / tm, o.0 / tm);
+                    }
+                }
+            }
+            for (k, (drive, _, home)) in trucks.iter().enumerate() {
+                assert_eq!(drive.at, if k % 2 == 0 { far } else { *home }, "{name}: truck {k} never got there");
             }
         }
     }
@@ -1270,18 +1425,38 @@ mod parked_tests {
     #[test]
     fn the_way_out_of_a_yard_is_its_track_or_its_driveway_and_nothing_else() {
         use crate::construction::corridor_network::{CorridorKind, CorridorNetwork};
-        use crate::construction::site_staging::yard_way_out;
         use crate::strategic::BuildSiteTile;
         let (lo, hi) = (Vec2::ZERO, Vec2::splat(3.0));
         // A works track is stored road first, as driven in.
         let track = [Vec2::new(5.5, 1.5), Vec2::new(2.5, 1.5), Vec2::new(1.5, 1.5)];
-        assert_eq!(yard_way_out(lo, hi, &track, None), Some(vec![Vec2::new(3.0, 1.5), Vec2::new(5.5, 1.5)]));
+        assert_eq!(yard_way_out(lo, hi, &track, None).map(|e| e.way), Some(vec![Vec2::new(3.0, 1.5), Vec2::new(5.5, 1.5)]));
         let mut net = CorridorNetwork::default();
         let kind = CorridorKind::Road { tier: crate::infrastructure::RoadTier::Gravel, lanes: 1 };
         net.add_segment(kind.clone(), BuildSiteTile { x: 8, z: 0 }, BuildSiteTile { x: 8, z: 9 }).expect("main road");
         assert_eq!(yard_way_out(lo, hi, &[], Some(&net)), None, "a road that only passes is no way in");
         net.add_segment(kind, BuildSiteTile { x: 8, z: 1 }, BuildSiteTile { x: 2, z: 1 }).expect("driveway");
-        assert_eq!(yard_way_out(lo, hi, &[], Some(&net)), Some(vec![Vec2::new(3.0, 1.5), Vec2::new(8.5, 1.5)]));
+        assert_eq!(yard_way_out(lo, hi, &[], Some(&net)).map(|e| e.way), Some(vec![Vec2::new(3.0, 1.5), Vec2::new(8.5, 1.5)]));
+    }
+
+    /// Road lab, 2026-12-31: with a joint of the road beside the yard one driveway went off aslant.
+    #[test]
+    fn a_road_laid_in_pieces_is_one_road_beside_a_yard() {
+        use crate::construction::corridor_network::{CorridorKind, CorridorNetwork};
+        use crate::strategic::BuildSiteTile;
+        let mut net = CorridorNetwork::default();
+        let kind = CorridorKind::Road { tier: crate::infrastructure::RoadTier::Gravel, lanes: 2 };
+        for (a, b) in [(0, 6), (6, 20)] {
+            net.add_segment(kind.clone(), BuildSiteTile { x: a, z: 9 }, BuildSiteTile { x: b, z: 9 }).expect("road");
+        }
+        let (lo, hi) = (Vec2::new(4.0, 10.0), Vec2::new(9.0, 13.0));
+        let exit = yard_way_out(lo, hi, &[], Some(&net)).expect("the road runs along it");
+        let (a, b) = exit.along.expect("alongside");
+        assert!(a.x.min(b.x) <= lo.x && a.x.max(b.x) >= hi.x, "{a} {b}");
+        for x in [lo.x, hi.x] {
+            let bay = Vec2::new(5.0, 10.5);
+            let round = yard_loop(lo, hi, bay, &exit).expect("a round");
+            assert!(round.way.contains(&Vec2::new(x, 9.5)), "square to the road at {x}: {:?}", round.way);
+        }
     }
 
     /// Dam game: trucks at a road works drop-off stood on the grass beside the pad.
@@ -1326,7 +1501,25 @@ mod parked_tests {
         let place = app.world().get::<Transform>(truck).expect("truck").translation.truncate();
         assert!(bays.iter().any(|b| b.distance(place) < 0.1), "{place} is not in a bay");
 
+        // The same beside a building, until it stands: then the pad is gone.
+        use crate::strategic::{ConstructionSite, SiteArchetype, SiteConstructionPhase};
+        for (phase, on_pad) in [(SiteConstructionPhase::UnderConstruction, true), (SiteConstructionPhase::Operational, false)] {
+            let building = ConstructionSite {
+                site_id: 1,
+                owner: Entity::PLACEHOLDER,
+                archetype: SiteArchetype::Factory,
+                phase,
+                operational_readiness: 0.0,
+            };
+            app.world_mut().entity_mut(site).remove::<CorridorWorksSite>().insert(building);
+            app.world_mut().entity_mut(truck).remove::<YardDrive>().insert(Transform::default());
+            app.update();
+            let place = app.world().get::<Transform>(truck).expect("truck").translation.truncate();
+            assert_eq!(bays.iter().any(|b| b.distance(place) < 0.1), on_pad, "{phase:?}: {place}");
+        }
+
         // A road that a depot serves has a site in the depot's yard and no pad of its own.
+        app.world_mut().entity_mut(site).remove::<ConstructionSite>();
         let yard = DepotYard::over(&(0..5).flat_map(|x| (20..24).map(move |z| IVec2::new(x, z))).collect::<Vec<_>>());
         let yard = yard.expect("a yard");
         let (bays, middle): (Vec<Vec2>, _) = (yard.bays.iter().map(|b| *b * tm).collect(), yard.lo.midpoint(yard.hi) * tm);
@@ -1350,7 +1543,7 @@ mod parked_tests {
             let pad = PadGate::of_station(&station, *bay).expect("a door");
             let door = station.way_out(*bay)[0] * tm;
             let bay = *bay * tm;
-            let mut drive = YardDrive { pad: Some(pad), ..YardDrive::start(bay, Some(bay)) };
+            let mut drive = YardDrive { pad: Some(pad.clone()), ..YardDrive::start(bay, Some(bay)) };
             assert_eq!(drive.at_doors(), None, "parked");
             for (target, to_bay) in [(far, None), (bay, Some(bay))] {
                 let mut through = false;

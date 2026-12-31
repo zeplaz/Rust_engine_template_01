@@ -735,12 +735,120 @@ pub fn yard_has_way_in(lo: Vec2, hi: Vec2, network: &CorridorNetwork) -> bool {
 /// A road at most this far (tiles) from a yard's edge is driven onto without a driveway.
 const ALONGSIDE_TILES: f32 = 1.5;
 
-/// The built way out of the yard box `[lo, hi]` (tile units): the point where it leaves the yard,
-/// then on over that ground to the road. A works yard's cleared `track` (road first, as a truck
-/// drives in), else a road that ends at the yard (its driveway), else one that runs right along the
-/// yard, straight across to it. `None` where nothing is built between the two.
+/// How a yard meets the roads (tile units).
+#[derive(Clone, Debug, PartialEq)]
+pub struct YardExit {
+    /// The point where the way leaves the yard, then on over that ground to the road.
+    pub way: Vec<Vec2>,
+    /// The stretch of road that runs right along the yard, when that is the way out.
+    pub along: Option<(Vec2, Vec2)>,
+    /// The way is a road of its own (a driveway) that stands already.
+    pub laid: bool,
+}
+
+/// Ground outside a yard that its trucks drive over: straight from `from` to `to` (tile units).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DrivewayLeg {
+    pub from: Vec2,
+    pub to: Vec2,
+    /// `from` lies in the middle of the road.
+    pub at_road: bool,
+    /// `to` lies on the yard's edge.
+    pub at_yard: bool,
+}
+
+/// Every stretch between the road and the yard `lot` that its trucks use to come and go by `exit`,
+/// as [`yard_loop`] leads them. A driveway that is a road already is left out.
 #[must_use]
-pub fn yard_way_out(lo: Vec2, hi: Vec2, track: &[Vec2], network: Option<&CorridorNetwork>) -> Option<Vec<Vec2>> {
+pub fn yard_driveways(lot: &DepotYard, exit: &YardExit) -> Vec<DrivewayLeg> {
+    let mut legs: Vec<DrivewayLeg> = Vec::new();
+    let mut rows: Vec<f32> = Vec::new();
+    let holds = |p: Vec2| p.cmpge(lot.lo - 1e-3).all() && p.cmple(lot.hi + 1e-3).all();
+    let close = |p: Vec2| p.distance(p.clamp(lot.lo, lot.hi)) <= RING_TILES + 1e-3;
+    for bay in &lot.bays {
+        if rows.contains(&bay.y) {
+            continue;
+        }
+        rows.push(bay.y);
+        let Some(round) = yard_loop(lot.lo, lot.hi, *bay, exit) else { continue };
+        let last = round.way.len() - 1;
+        for (i, w) in round.way.windows(2).enumerate() {
+            let outside = !holds(w[0]) || !holds(w[1]);
+            if !outside || exit.laid && !(close(w[0]) && close(w[1])) {
+                continue;
+            }
+            // From the road, or from outside, towards the yard.
+            let out = i + 1 == last || holds(w[0]);
+            let (from, to) = if out { (w[1], w[0]) } else { (w[0], w[1]) };
+            let at_road = !exit.laid && (i == 0 || i + 1 == last);
+            let leg = DrivewayLeg { from, to, at_road, at_yard: holds(to) };
+            if !legs.contains(&leg) {
+                legs.push(leg);
+            }
+        }
+    }
+    legs
+}
+
+/// The road that runs along the yard box `[lo, hi]`, and the straight way there. `past`: only one
+/// that runs past at least half of a side, not one that ends at the yard.
+fn road_along(lo: Vec2, hi: Vec2, network: &CorridorNetwork, past: bool) -> Option<YardExit> {
+    let centre = |t: &crate::strategic::BuildSiteTile| Vec2::new(t.x as f32 + 0.5, t.z as f32 + 0.5);
+    let mid = lo.midpoint(hi);
+    let least = if past { (hi - lo).min_element() * 0.5 } else { 0.0 };
+    let roads = network.segments.iter().filter(|s| !s.kind.is_rail() && !s.kind.limited_access());
+    let spans = || roads.clone().flat_map(|s| s.spans()).map(|(a, b)| (centre(&a), centre(&b)));
+    // A road laid in pieces is one road as far as it runs straight on past the yard.
+    let far = (hi - lo).max_element() * 2.0;
+    let run_on = |from: Vec2, mut end: Vec2| {
+        let way = (end - from).normalize_or_zero();
+        while end.distance(mid) < far {
+            let on = spans().flat_map(|(a, b)| [(a, b), (b, a)]).find(|(a, b)| {
+                a.distance(end) < 1e-3 && (*b - *a).normalize_or_zero().dot(way) > 0.999
+            });
+            let Some((_, next)) = on else { break };
+            end = next;
+        }
+        end
+    };
+    spans()
+        .map(|(a, b)| (nearest_on(a, b, mid), (a, b)))
+        .filter(|(_, (a, b))| nearest_on(*a, *b, lo).distance(nearest_on(*a, *b, hi)) >= least)
+        .filter(|(p, _)| p.distance(p.clamp(lo, hi)) <= ALONGSIDE_TILES)
+        .min_by(|(a, _), (b, _)| a.distance(mid).total_cmp(&b.distance(mid)))
+        .map(|(_, (a, b))| {
+            let road = (run_on(b, a), run_on(a, b));
+            let p = nearest_on(road.0, road.1, mid);
+            YardExit { way: vec![p.clamp(lo, hi), p], along: Some(road), laid: false }
+        })
+}
+
+/// The pad of a road or a building under construction, laid out in bays, and its way out: what is
+/// built, else over the ground as a works yard's track would go, which is where the trucks' routes
+/// leave the road, clear of the building (`footprint`) itself.
+#[must_use]
+pub fn pad_and_exit(
+    area: &SiteStagingArea,
+    track: Option<&SiteAccessTrack>,
+    footprint: Option<&crate::strategic::SiteFootprint>,
+    network: Option<&CorridorNetwork>,
+) -> Option<(DepotYard, Option<YardExit>)> {
+    let lot = DepotYard::over(&area.tiles)?;
+    let track = track.map_or(&[][..], |t| t.waypoints.as_slice());
+    let over_ground = || {
+        let own = &footprint?.tiles;
+        let (_, way) = yard_track(area, network?, |t| own.contains(&t));
+        yard_way_out(lot.lo, lot.hi, &way, None).filter(|_| !way.is_empty())
+    };
+    let exit = yard_way_out(lot.lo, lot.hi, track, network).or_else(over_ground);
+    Some((lot, exit))
+}
+
+/// The built way out of the yard box `[lo, hi]` (tile units). A works yard's cleared `track` (road
+/// first, as a truck drives in), else a road that runs past the yard, straight across to it, else one
+/// that ends there (its driveway). `None` where nothing is built between the two.
+#[must_use]
+pub fn yard_way_out(lo: Vec2, hi: Vec2, track: &[Vec2], network: Option<&CorridorNetwork>) -> Option<YardExit> {
     let centre = |t: &crate::strategic::BuildSiteTile| Vec2::new(t.x as f32 + 0.5, t.z as f32 + 0.5);
     let at_yard = |p: Vec2| p.cmpge(lo - Vec2::ONE).all() && p.cmple(hi + Vec2::ONE).all();
     let driveway = || {
@@ -752,23 +860,14 @@ pub fn yard_way_out(lo: Vec2, hi: Vec2, track: &[Vec2], network: Option<&Corrido
             (at_yard(*path.first()?) && !at_yard(*path.last()?)).then_some(path)
         })
     };
-    let alongside = || {
-        let mid = lo.midpoint(hi);
-        let roads = network?.segments.iter().filter(|s| !s.kind.is_rail() && !s.kind.limited_access());
-        roads
-            .flat_map(|s| s.spans())
-            .map(|(a, b)| {
-                let (a, d) = (centre(&a), centre(&b) - centre(&a));
-                a + d * ((mid - a).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0)
-            })
-            .filter(|p| p.distance(p.clamp(lo, hi)) <= ALONGSIDE_TILES)
-            .min_by(|a, b| a.distance(mid).total_cmp(&b.distance(mid)))
-            .map(|p| vec![p.clamp(lo, hi), p])
-    };
+    let alongside = |past| road_along(lo, hi, network?, past);
     let path = if track.is_empty() {
+        if let Some(exit) = alongside(true) {
+            return Some(exit);
+        }
         match driveway() {
             Some(path) => path,
-            None => return alongside(),
+            None => return alongside(false),
         }
     } else {
         track.iter().rev().copied().collect()
@@ -785,26 +884,103 @@ pub fn yard_way_out(lo: Vec2, hi: Vec2, track: &[Vec2], network: Option<&Corrido
         }
         None => path[0].clamp(lo, hi),
     };
-    Some(std::iter::once(edge).chain(path[out..].iter().copied()).collect())
+    Some(YardExit { way: std::iter::once(edge).chain(path[out..].iter().copied()).collect(), along: None, laid: track.is_empty() })
 }
 
-/// The way a truck drives from `bay` to `gate`, a point on the edge of the yard box `[lo, hi]` (tile
-/// units), without crossing another bay: back out of the bay onto the lane in front of its row,
-/// along that lane, and round the yard's edge. The bay and the gate are not part of it.
+fn nearest_on(a: Vec2, b: Vec2, p: Vec2) -> Vec2 {
+    let d = b - a;
+    a + d * ((p - a).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0)
+}
+
+/// The one-way round through a yard for the truck of one bay (tile units): from the road along the
+/// lane in front of its row, and on out to the road. Rows stand 5 m apart, room for one truck.
+#[derive(Clone, Debug, PartialEq)]
+pub struct YardLoop {
+    pub way: Vec<Vec2>,
+    /// The point of `way` in front of the bay.
+    pub turn: usize,
+    /// Where a truck on its way out leaves the yard.
+    pub edge: usize,
+}
+
+/// Trucks going round the yard's edge keep this far outside it (tiles), clear of the lane on it.
+const RING_TILES: f32 = 0.25;
+/// Trucks keep this far right of the middle of a driveway (tiles).
+const DRIVE_SIDE_TILES: f32 = 0.175;
+/// The same at the yard, where one turns in beside another that turns out.
+const MOUTH_SIDE_TILES: f32 = 0.35;
+
+/// The round for `bay` through the yard box `[lo, hi]` that meets the roads by `exit`. Every truck of
+/// a yard goes round it the same way, so none meets another head on.
 #[must_use]
-pub fn way_inside_yard(lo: Vec2, hi: Vec2, bay: Vec2, gate: Vec2) -> Vec<Vec2> {
+pub fn yard_loop(lo: Vec2, hi: Vec2, bay: Vec2, exit: &YardExit) -> Option<YardLoop> {
+    let gate = *exit.way.first()?;
     let lane = bay.y - 0.5;
-    let turn = Vec2::new(bay.x, lane);
-    if (gate.y - lane).abs() < 1e-3 {
-        return vec![turn];
-    }
-    let around = |x: f32| (gate.x - x).abs() + (bay.x - x).abs();
-    let side = if gate.x <= lo.x || (gate.x < hi.x && around(lo.x) <= around(hi.x)) { lo.x } else { hi.x };
-    let mut way = vec![turn, Vec2::new(side, lane)];
-    if gate.x != side {
-        way.push(Vec2::new(side, gate.y));
-    }
-    way
+    let (front, back) = ((gate.y - lo.y).abs() < 1e-3, (gate.y - hi.y).abs() < 1e-3);
+    // In on the right-hand side of the gate, so that the two directions do not cross there.
+    let right = if front || back { front } else { gate.x - lo.x > hi.x - gate.x };
+    let (near, far, outside) = if right { (hi.x, lo.x, RING_TILES) } else { (lo.x, hi.x, -RING_TILES) };
+    // Out in front of the storage row where there is one: beside its lanes, on the yard's own
+    // ground, and apart from the way in. Else round the outside.
+    let (out, out_x) =
+        if hi.y - lo.y > 1.0 { (hi.y - 1.0, near) } else { (lo.y - RING_TILES, near + outside) };
+    let keep_right = |way: Vec<Vec2>, mouth: Vec2| -> Vec<Vec2> {
+        let dir = |i: usize| {
+            let (a, b) = if i + 1 < way.len() { (way[i], way[i + 1]) } else { (way[i.max(1) - 1], way[i]) };
+            (b - a).normalize_or_zero()
+        };
+        let side = |i: usize| if way[i] == mouth { MOUTH_SIDE_TILES } else { DRIVE_SIDE_TILES };
+        (0..way.len()).map(|i| way[i] + Vec2::new(dir(i).y, -dir(i).x) * side(i)).collect()
+    };
+    // The ends of the lane by which it comes in and goes out.
+    let (mut enter, mut leave) = (near, far);
+    let (mut into, mut round, off) = match exit.along {
+        Some((a, b)) if front || back => {
+            let y = gate.y;
+            let (come, go) = (Vec2::new(near, y), Vec2::new(far, y));
+            (vec![nearest_on(a, b, come), come], vec![go], vec![nearest_on(a, b, go)])
+        }
+        Some((a, b)) => {
+            // All rows by one entrance, at the first lane.
+            let (come, go) = (Vec2::new(near, lo.y), Vec2::new(near, out));
+            (vec![nearest_on(a, b, come), come], vec![Vec2::new(far, out), go], vec![nearest_on(a, b, go)])
+        }
+        None => {
+            let at = if front || back {
+                Vec2::new(gate.x, if front { lo.y - RING_TILES } else { hi.y + RING_TILES })
+            } else {
+                Vec2::new(near + outside, gate.y)
+            };
+            let drive: Vec<Vec2> = std::iter::once(at).chain(exit.way[1..].iter().copied()).collect();
+            let mut into = keep_right(drive.iter().rev().copied().collect(), at);
+            into.push(if front || back { Vec2::new(near, at.y) } else { gate });
+            if !front && !back && right && hi.y - lo.y > 1.0 {
+                // On this side trucks come in above those going out: the round runs the other way.
+                into.push(Vec2::new(near, out));
+                into.push(Vec2::new(far, out));
+                (enter, leave) = (far, near);
+            }
+            let round = if front || back {
+                vec![Vec2::new(far, at.y)]
+            } else if leave == near {
+                Vec::new()
+            } else {
+                vec![Vec2::new(far, out), Vec2::new(out_x, out)]
+            };
+            (into, round, keep_right(drive, at))
+        }
+    };
+    into.push(Vec2::new(enter, lane));
+    into.dedup();
+    let turn = into.len();
+    into.push(Vec2::new(bay.x, lane));
+    round.insert(0, Vec2::new(leave, lane));
+    round.dedup();
+    into.append(&mut round);
+    // Along the road it leaves at the yard's edge, by a driveway where that begins.
+    let edge = if exit.along.is_some() { into.len() - 1 } else { into.len() };
+    into.extend(off);
+    Some(YardLoop { way: into, turn, edge })
 }
 
 /// Sim steps between checks that every yard and lot has its way in.
