@@ -129,7 +129,7 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Rail reservations and signal snapshot | src/economy/logistics/rail_dispatch.rs | RailSignalFrame |
 | Rail route planning and publication | src/systems/navigation/rail_legs.rs | plan_rail_legs_system, publish_rail_signal_frame_system |
 | Lot preview | src/construction/lots.rs | LotPaintGhost, LotPaintPointer |
-| Yard placement and capacity | src/construction/site_staging.rs | SiteStagingArea, DepotYard, TruckLot, LotPlanQueue, GroundHeights, YardWait, YardTier, WaitingLot, FirstYard, choose_joined_depot_yard, yard_track, yard_way_out (where a driveway leaves the yard), way_inside_yard (lanes from a bay to it), drop_driveways_of_removed_yards_system |
+| Yard placement and capacity | src/construction/site_staging.rs | SiteStagingArea, DepotYard, TruckLot, LotPlanQueue, GroundHeights, YardWait, YardTier, WaitingLot, FirstYard, choose_joined_depot_yard, yard_track, yard_way_out and pad_and_exit (YardExit: where a yard meets the road), yard_loop (YardLoop: the one-way round past a bay), yard_driveways (DrivewayLeg: ground its trucks cross, drawn as driveways), drop_driveways_of_removed_yards_system |
 | Free sides a yard can grow to | src/construction/lots.rs | YardExtensions, YardExtension |
 | First truck arrivals (sole owner) | src/economy/logistics/orders/fleet_arrival.rs | HandLaidFirstYard, WaitingTrucks; a freed bay goes to the waiting kind with the smallest share here |
 | Paved yard loading time | src/economy/logistics/orders/yard_surface.rs | PAVED_YARD_HANDLING_MUL, `sync_paved_yards_system` writes `LogisticsOrderSim::paved_yards` |

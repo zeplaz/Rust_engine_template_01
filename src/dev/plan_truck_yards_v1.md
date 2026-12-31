@@ -137,6 +137,52 @@ Chosen on 2026-12-30: M3. A road or railway is built from its first point to its
 
 Play check: watch a road without machines, then buy a roller. The rolled part visibly catches up with the loose gravel.
 
+### Do roads need yards of their own
+
+**Open: the operator chooses (asked 2026-12-31).** Nothing below is built. Recommended: R3.
+
+What a player meets today:
+
+| | Road yard | Building site's pad | Road depot |
+|--|-----------|---------------------|------------|
+| Comes from | The game, with a road; can be placed first | The game, with a building | The player builds it |
+| How many | 3 at once, up to 6 with depots | One for each site, no limit | No limit |
+| Controls | Size, place, swap, close, loaders, search radius, roads by hand | None | Search radius, roads by hand, trucks, machines, stock |
+| Effect of size and loaders | Shorter unloading | None | Two loaders of its own |
+| Goes when | Its roads have their material | The building stands | Never |
+
+What the controls are worth. A truck loads for 20 s, unloads for 20 s and drives at 12 m/s:
+
+| Material lies | Whole trip | With one loader | With three | Material brought 1 km nearer |
+|---------------|-----------|-----------------|------------|------------------------------|
+| 1.5 km away | 290 s | 280 s (3% less) | 275 s (5% less) | 123 s (58% less) |
+| 5 km away | 873 s | 863 s (1% less) | 858 s (2% less) | 707 s (19% less) |
+
+- Size decides little: a small yard has 5 bays. A sixth truck in a convoy makes unloading take 20 s longer, against a trip of 290 s or more.
+- The limit of three is the only strong effect. Usually trucks are short before yards are: in the run with a computer side 12 orders waited for a truck.
+- What does shorten a job is where the material lies and how many trucks there are. The yard card speaks of neither.
+- The player sees two lots that look alike and follow different rules for no reason the game shows.
+
+| Option | What changes | For | Against |
+|--------|--------------|-----|---------|
+| R0 as it is, radius in the road sheet too | One more control before building | Little work | Adds to controls that hardly matter; two kinds of yard stay |
+| R1 one kind of pad | Every road and building gets a free pad by itself. No limit, size, swap or loaders | One rule to learn. Pads still show what is missing | Many gravel lots with many roads; a depot is worth less without the limit |
+| R2 offices only | Trucks and machines belong to depots. A road without a depot in reach is not built | Clear and strategic, nearest to *Workers & Resources* | A new game is stuck until a depot stands; every truck needs a depot; computer sides need it too |
+| R3 trucks tip at the end of the road, depots are the only yards | No road yards. Trucks drive over the finished part and tip where the road ends. Depots hold material, machines and a radius; without one the headquarters supplies. Building pads stay, by themselves | As real roads are built. Nothing to manage on a short road, a real choice (where to put depots) on a long one. No lots beside roads | Most work to draw. Repairs and widening of an open road close a lane. Bridges and railways need a rule for the far bank |
+| R4 yards only for large jobs | Short roads as R3, a yard from a set length on | Fits scale | Two rules again, and a limit nobody can see coming |
+
+Y4 (unloading at the roadside) was turned down on 2026-12-30 because it blocks traffic. For a new road that does not hold: nobody drives there until it is rolled. It does hold for repairs.
+
+With R3 the road sheet has one line, "Built from: Road depot #1, 1.2 km, about 6 min", and a click on it picks another depot. The radius belongs to the depot and is set while placing it. Search, roads by hand, stages and depots are kept. Yard size, place, swap, close, loaders at road yards and the limit go.
+
+| Trade-off of R3 | |
+|-----------------|--|
+| Agency | Fewer choices, but each one changes the time a road takes |
+| Room | Road fronts stay free. Depots are few and planned |
+| Readability | The road visibly grows from the end where trucks tip. The bins that showed missing material go, so the road card has to say it |
+
+Play check for R3: a new player draws a short and a long road, and without help says where the material comes from and what would make the long one faster.
+
 ### Options that were compared
 
 | Option | Verdict |
