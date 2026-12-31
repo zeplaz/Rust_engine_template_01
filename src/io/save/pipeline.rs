@@ -192,6 +192,7 @@ pub fn build_incremental_save_manifest(
             overlays.extend(crate::io::save::build_road_repairs_overlay_refs());
             overlays.extend(crate::io::save::build_utility_overlay_refs());
             overlays.extend(crate::io::save::build_power_damage_overlay_refs());
+            overlays.push(super::grid_frequency_overlay::overlay_ref());
             overlays.extend(crate::io::save::build_weather_overlay_refs());
             overlays.extend(crate::io::save::build_destruction_overlay_refs());
             overlays.extend(crate::io::save::build_construction_sites_overlay_refs());
@@ -506,6 +507,21 @@ impl Plugin for WorldSaveSpinePlugin {
             .init_resource::<crate::io::save::VoxelOccupationHydrateState>()
             .init_resource::<crate::io::save::PlayLoadPending>()
             .init_resource::<crate::io::save::PlayHydrateResetRequested>()
+            .init_resource::<crate::entities::production::power::frequency::GovernorRestore>()
+            .add_systems(
+                Update,
+                (
+                    super::grid_frequency_overlay::request_restore
+                        .after(crate::io::save::apply_play_hydrate_reset_a_system)
+                        .before(crate::io::save::apply_play_hydrate_reset_b_system)
+                        .before(crate::entities::production::power::frequency::prepare_governors),
+                    super::grid_frequency_overlay::write_on_flush
+                        .after(crate::io::save::dirty_queue::arm_save_flush_from_requests)
+                        .after(crate::io::save::autosave::tick_world_save_autosave)
+                        .after(crate::entities::production::power::compute_power_flow_system)
+                        .before(flush_dirty_chunk_save_queue),
+                ),
+            )
             .init_resource::<crate::io::save::ConstructionSitesHydrateState>()
             .init_resource::<crate::io::save::FacilityBuffersHydrateState>()
             .init_resource::<crate::io::save::SiteMagazineHydrateState>()

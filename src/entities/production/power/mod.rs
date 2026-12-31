@@ -4,6 +4,7 @@ pub mod dispatch;
 pub mod events;
 pub mod failure_modes;
 pub mod flow;
+pub mod frequency;
 #[cfg(test)]
 mod sample_grid_tests;
 pub mod grid_topology;

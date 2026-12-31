@@ -13,9 +13,9 @@
 |---|---|
 | Islands, supply and demand, shedding by rank, overload trips, reclose, cascades | Working |
 | Low, medium and high voltage lines | Limit MW and decide what may join. No drop along the line |
-| Inertia, ramp speed, least stable output, black start | In `plant_definitions.json` for each plant, read by nothing |
-| Solar has an inertia of 2.0 s in that file | Wrong for a plant without a turning mass; correct to 0 with GRID-FREQ |
-| Frequency, voltage at a building, phases, DC, stores of power | Missing |
+| Inertia and ramp speed | GRID-FREQ reads plant ratings and ramp limits from `plant_definitions.json`. Least stable output and black start remain separate work. |
+| Solar and wind | Both are modelled as converter-connected with zero synchronous inertia. |
+| Frequency | Implemented for review. Voltage drop, phases, DC and storage remain separate work. |
 
 ## How deep
 
@@ -44,6 +44,16 @@ One value per island, 50 Hz at rest, in fixed simulation steps.
 | Joining islands | Allowed when both are within 0.2 Hz; otherwise the switch waits and says so |
 
 Large grids forgive the loss of a plant; small islands do not. This is the point of the feature: a cut line makes a small, nervous grid.
+
+### Reading a frequency event
+
+The power dropdown shows up to four grids, with abnormal readings first. Select a line to inspect both ends after a split. Reserve is available capacity less current generation. A plant with slow ramps can have spare capacity while frequency falls. This keeps the map clear and lets the player compare where a faster plant would help.
+
+The power dump records Hz, state, reserve, generation and stored energy per island. The power charts in `charts_all.py` plot sampled frequency and reserve against simulation tick. Each series follows the lowest node ID in its island because numeric grid IDs can change. When two islands merge, one series ends. Gaps denote missing samples and crosses denote lost supply. The bounded chain history may miss short dips between dumps.
+
+On save, `overlays/grid_frequency.ron` stores frequency and output by construction site ID. Unsited plants have no persistent key. A missing overlay starts from nominal frequency. Check a save during a ramp, restore it and compare the next steps against uninterrupted play.
+
+**Play check.** Disconnect a plant and compare the two line endpoints with the chart at the same tick. Check that the smaller grid is flagged even if demand is still met. Frequency-based trips and synchronization remain GRID-SHED.
 
 ## Voltage
 

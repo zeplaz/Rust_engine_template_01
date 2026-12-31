@@ -108,6 +108,16 @@ pub fn map_pick_power_line_focus_system(
     }
 }
 
+fn line_grids(flow: Option<&PowerFlowBook>, from: u64, to: u64) -> Vec<String> {
+    let Some(flow) = flow else { return Vec::new() };
+    let a = flow.island_of_node.get(&from);
+    let b = flow.island_of_node.get(&to);
+    [a, b.filter(|_| a != b)].into_iter().flatten()
+        .filter_map(|id| flow.island(*id))
+        .map(super::power_grid_copy::island_readout)
+        .collect()
+}
+
 /// Card lines for the selected line (empty when nothing is selected or the line is gone).
 pub fn sync_power_line_report_system(
     focus: Res<HudPowerLineFocus>,
@@ -128,10 +138,7 @@ pub fn sync_power_line_report_system(
                 .sum();
             let rating = line_rating_mw(edge.voltage);
             let mw = flow.as_deref().and_then(|f| f.link_mw.get(&link)).copied().unwrap_or(0.0).abs();
-            let island = flow
-                .as_deref()
-                .and_then(|f| f.island_of_node.get(&edge.from))
-                .map_or_else(|| "none".to_owned(), |i| format!("#{i}"));
+            let grids = line_grids(flow.as_deref(), edge.from, edge.to);
             let sw = switches.as_deref().and_then(|s| s.by_link.get(&link));
             let tripped = trips.as_deref().and_then(|t| t.tripped.get(&GridElement::Line(link))).copied();
             let state = match (sw.map(|s| s.state), tripped) {
@@ -150,12 +157,17 @@ pub fn sync_power_line_report_system(
             let owner = if edge.owner_slot == LOCAL_PLAYER_SLOT { "yours".to_owned() } else { format!("faction {}", edge.owner_slot) };
             next.lines = vec![
                 format!("{:?} voltage power line", edge.voltage),
-                format!("Owner: {owner}   Grid: {island}"),
+                format!("Owner: {owner}"),
                 format!("Length: {length_m:.0} m"),
                 format!("Flow: {mw:.1} / {rating:.0} MW ({:.0} %)", 100.0 * mw / rating.max(1e-3)),
                 format!("Switch: {state}"),
                 format!("Condition: {condition}"),
             ];
+            if grids.is_empty() {
+                next.lines.push("Grid: none".into());
+            } else {
+                next.lines.extend(grids);
+            }
             if edge.owner_slot == LOCAL_PLAYER_SLOT {
                 let conducting = switches.as_deref().map_or(true, |s| s.is_conducting(link)) && tripped.is_none();
                 next.switch_label = Some(if conducting { "Open line" } else { "Close line" });
@@ -281,6 +293,22 @@ mod tests {
 
     fn node(id: u64, x: i32, z: i32) -> UtilityGraphNode {
         UtilityGraphNode { id, key: format!("pwr_{x}_{z}"), position: Vec2::ZERO }
+    }
+
+    #[test]
+    fn line_shows_both_grids_after_split_and_one_after_reconnection() {
+        use crate::entities::production::power::IslandFlow;
+        let mut flow = PowerFlowBook::default();
+        flow.islands = vec![IslandFlow { id: 7, ..default() }, IslandFlow { id: 9, ..default() }];
+        flow.islands[1].frequency.hz = 0.0;
+        flow.island_of_node.extend([(1, 7), (2, 9)]);
+        let lines = line_grids(Some(&flow), 1, 2);
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains("#7  50.00 Hz Normal"));
+        assert!(lines[1].contains("#9  0.00 Hz Off"));
+        flow.island_of_node.insert(2, 7);
+        assert_eq!(line_grids(Some(&flow), 1, 2), &lines[..1]);
+        assert!(line_grids(None, 1, 2).is_empty());
     }
 
     #[test]

@@ -432,6 +432,11 @@ pub fn power_flow_value(
             *dispatched_by_type.entry(k.clone()).or_insert(0.0) += v;
         }
     }
+    // Island indices can be reassigned after a split. Follow the lowest node across samples.
+    let mut anchors = std::collections::BTreeMap::<u32, u64>::new();
+    for (&node, &id) in &flow.island_of_node {
+        anchors.entry(id).and_modify(|key| *key = (*key).min(node)).or_insert(node);
+    }
     let islands: Vec<_> = flow
         .islands
         .iter()
@@ -442,6 +447,10 @@ pub fn power_flow_value(
                 .unwrap_or_default();
             json!({
                 "id": i.id, "nodes": i.node_count, "supply_mw": i.supply_mw,
+                "anchor_node": anchors.get(&i.id).map(u64::to_string),
+                "frequency_hz": i.frequency.hz, "frequency_state": i.frequency.label(),
+                "reserve_mw": i.frequency.reserve_mw, "generation_mw": i.frequency.generation_mw,
+                "stored_mw_s": i.frequency.stored_mw_s,
                 "dispatch_mw": i.dispatch_mw, "demand_mw": i.demand_mw, "served_mw": i.served_mw,
                 "served_share": i.served_share(), "shed_mw": i.shed_mw, "shed_loads": i.shed_loads,
                 "plants": i.plants, "loads": i.loads, "owners": owners,
@@ -764,6 +773,9 @@ mod tests {
         )).id();
         let mut flow = PowerFlowBook::default();
         flow.islands.push(IslandFlow { id: 1, demand_mw: 9.0, served_mw: 9.0, loads: 1, ..Default::default() });
+        flow.island_of_node.extend([(77, 1), (1, 1)]);
+        flow.islands[0].frequency.hz = 49.25;
+        flow.islands[0].frequency.reserve_mw = 4.5;
         flow.buildings.insert(served, BuildingPowerState { island: Some(1), demand_mw: 9.0, served_mw: 9.0, ..Default::default() });
         flow.buildings.insert(terminal, BuildingPowerState { demand_mw: 17.5, ..Default::default() });
         let mut attach = PowerAttachBook::default();
@@ -780,6 +792,11 @@ mod tests {
         assert_eq!(dump["demand_mw"].as_f64(), Some(9.0));
         assert_eq!(dump["served_mw"].as_f64(), Some(9.0));
         assert_eq!(dump["eligible_demand_mw"].as_f64(), Some(26.5));
+        let island = &dump["islands"][0];
+        assert_eq!(island["anchor_node"], "1");
+        assert_eq!(island["frequency_hz"], 49.25);
+        assert_eq!(island["frequency_state"], "Low");
+        assert_eq!(island["reserve_mw"], 4.5);
         assert_eq!(dump["eligible_served_mw"].as_f64(), Some(9.0));
         assert_eq!(dump["disconnected_demand_mw"].as_f64(), Some(17.5));
         assert_eq!(dump["load_rows_complete"], json!(true));

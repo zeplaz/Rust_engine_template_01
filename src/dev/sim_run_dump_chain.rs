@@ -49,6 +49,7 @@ pub fn chain_row(dump: &SimRunDump, tick: u64) -> Value {
         }
     };
     let mut dispatched_by_type = None;
+    let mut island_samples = Vec::new();
     // Power.
     if dump.get("power_flow").and_then(|p| p.get("present")).and_then(Value::as_bool) == Some(true) {
         let by_type = dump.get("power_flow").and_then(|p| p.get("supply_by_type_mw")).and_then(Value::as_object);
@@ -81,6 +82,17 @@ pub fn chain_row(dump: &SimRunDump, tick: u64) -> Value {
             dispatched_by_type.as_ref().map(|m| m.values().filter_map(Value::as_f64).sum()),
         );
         let islands = dump.get("power_flow").and_then(|p| p.get("islands")).and_then(Value::as_array);
+        for island in islands.into_iter().flatten() {
+            if let (Some(anchor), Some(hz), Some(reserve)) = (
+                island["anchor_node"].as_str(),
+                island["frequency_hz"].as_f64(),
+                island["reserve_mw"].as_f64(),
+            ) {
+                island_samples.push(json!({
+                    "anchor_node": anchor, "id": island["id"], "frequency_hz": hz, "reserve_mw": reserve,
+                }));
+            }
+        }
         put(
             "shed_mw",
             islands.map(|is| is.iter().filter_map(|i| i.get("shed_mw").and_then(Value::as_f64)).sum()),
@@ -140,6 +152,9 @@ pub fn chain_row(dump: &SimRunDump, tick: u64) -> Value {
     put("territory_change", num(dump, "combat", "territory_change_cells"));
     // Damage.
     put("debris_blocked_tiles", num(dump, "ground_delta", "debris_blocked_tiles"));
+    if !island_samples.is_empty() {
+        row.insert("grid_islands".into(), Value::Array(island_samples));
+    }
     if let Some(map) = dispatched_by_type {
         row.insert("dispatched_by_type_mw".into(), Value::Object(map));
     }
@@ -197,6 +212,22 @@ mod tests {
         assert_eq!(row["plants_unpowered"], 1.0);
         assert!(row.get("deliveries").is_none(), "no logistics section -> no key, not zero");
         assert!(row.get("formations_short").is_none());
+    }
+
+    #[test]
+    fn chain_keeps_offline_islands_distinct_from_unmeasured_ones() {
+        let mut dump = SimRunDump::default();
+        dump.put_value("power_flow", json!({"present": true, "islands": [
+            {"id": 1, "anchor_node": "17", "frequency_hz": 0.0, "reserve_mw": 0.0},
+            {"id": 2, "anchor_node": "23", "frequency_hz": 49.25, "reserve_mw": 4.5},
+            {"id": 3}
+        ]}));
+        let row = chain_row(&dump, 12);
+        let samples = row["grid_islands"].as_array().unwrap();
+        assert_eq!(samples.len(), 2);
+        assert_eq!(samples[0]["frequency_hz"], 0.0);
+        assert_eq!(samples[1]["anchor_node"], "23");
+        assert_eq!(samples[1]["reserve_mw"], 4.5);
     }
 
     #[test]

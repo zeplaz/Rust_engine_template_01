@@ -34,6 +34,7 @@ use crate::infrastructure::{
 use crate::strategic::PlannedSite;
 
 use super::components::{ElectricalComponent, PowerPlant};
+use super::frequency::{GovernorInputs, GovernorState, IslandFrequency};
 use super::power_states::PowerPlantType;
 use super::ratings::PowerRatings;
 
@@ -53,6 +54,7 @@ pub fn merit_rank(kind: PowerPlantType) -> u8 {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct IslandFlow {
     pub id: u32,
+    pub frequency: IslandFrequency,
     pub node_count: usize,
     /// Available generation by source type (MW), e.g. `"Coal" -> 600.0`.
     pub supply_mw: BTreeMap<String, f32>,
@@ -141,6 +143,8 @@ impl ElementLoading {
 
 #[derive(Resource, Debug, Default)]
 pub struct PowerFlowBook {
+    /// Last fixed step, keyed by plant so island renumbering cannot transfer history.
+    pub governors: HashMap<Entity, GovernorState>,
     /// Islands that hold at least one plant or load, by id.
     pub islands: Vec<IslandFlow>,
     pub island_of_node: HashMap<u64, u32>,
@@ -221,6 +225,17 @@ pub fn compute_power_flow_with_ratings(
     sources: &[FlowSource],
     loads: &[FlowLoad],
     ratings: &PowerRatings,
+) -> PowerFlowBook {
+    solve_flow(utility, attach, sources, loads, ratings, None)
+}
+
+fn solve_flow(
+    utility: &UtilityGraph,
+    attach: &PowerAttachBook,
+    sources: &[FlowSource],
+    loads: &[FlowLoad],
+    ratings: &PowerRatings,
+    dynamics: Option<(&GovernorInputs, &PowerFlowBook)>,
 ) -> PowerFlowBook {
     // Conducting adjacency: open links dropped; yard buses fused.
     let mut adj: HashMap<u64, Vec<(u64, Hop)>> = HashMap::new();
@@ -324,6 +339,8 @@ pub fn compute_power_flow_with_ratings(
         });
     }
 
+    // The governor and the delivery pass must use the same merit order.
+    source_at.sort_by_key(|(s, _, _)| (merit_rank(s.kind), s.entity.to_bits()));
     // Per island: shed by rank until supply covers live demand, then ration the rest.
     let mut shed: HashSet<Entity> = HashSet::new();
     let mut share: HashMap<u32, f32> = HashMap::new();
@@ -346,7 +363,17 @@ pub fn compute_power_flow_with_ratings(
                 isl.shed_loads += 1;
             }
         }
-        let s = if demand <= f32::EPSILON { 0.0 } else { (supply / demand).min(1.0) };
+        let generation = if let Some((inputs, previous)) = dynamics {
+            isl.frequency = inputs.advance(
+                isl.id, demand.max(0.0), &mut source_at, &previous.governors, &mut book.governors,
+            );
+            isl.frequency.generation_mw
+        } else {
+            isl.frequency.generation_mw = supply.min(demand.max(0.0));
+            isl.frequency.reserve_mw = supply - isl.frequency.generation_mw;
+            supply
+        };
+        let s = if demand <= f32::EPSILON { 0.0 } else { (generation / demand).min(1.0) };
         share.insert(isl.id, s);
     }
 
@@ -368,11 +395,6 @@ pub fn compute_power_flow_with_ratings(
     }
 
     // Merit-order dispatch of each island's served MW.
-    source_at.sort_by(|a, b| {
-        merit_rank(a.0.kind)
-            .cmp(&merit_rank(b.0.kind))
-            .then(a.0.entity.to_bits().cmp(&b.0.entity.to_bits()))
-    });
     let mut remaining: HashMap<u32, f32> = islands.values().map(|i| (i.id, i.served_mw)).collect();
     let mut roots: Vec<u64> = Vec::new();
     for (s, node, id) in &source_at {
@@ -463,6 +485,7 @@ pub fn compute_power_flow_system(
         Without<PowerPlant>,
     >,
     mut book: ResMut<PowerFlowBook>,
+    governors: Option<Res<GovernorInputs>>,
 ) {
     let (Some(utility), Some(attach)) = (utility, attach) else {
         *book = PowerFlowBook::default();
@@ -491,7 +514,10 @@ pub fn compute_power_flow_system(
             }),
         })
         .collect();
-    *book = compute_power_flow_with_ratings(&utility, &attach, &sources, &demand, &ratings);
+    *book = solve_flow(
+        &utility, &attach, &sources, &demand, &ratings,
+        governors.as_deref().map(|inputs| (inputs, &*book)),
+    );
 }
 
 #[cfg(test)]

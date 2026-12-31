@@ -17,6 +17,12 @@ pub const POWER_HOVER_VOLTAGE_MIXED: &str = "Mixed voltage";
 
 pub const POWER_HOVER_YARD_BUS: &str = "bus + breakers";
 
+/// Shared readout for the power dropdown and the selected line's endpoints.
+pub(super) fn island_readout(island: &crate::entities::production::power::IslandFlow) -> String {
+    let f = island.frequency;
+    format!("#{}  {:.2} Hz {}  Reserve {:.1} MW", island.id, f.hz, f.label(), f.reserve_mw)
+}
+
 #[must_use]
 pub fn power_hover_feeds_fmt(n: u32) -> String {
     format!("{n} consumers")

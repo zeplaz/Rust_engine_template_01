@@ -1,0 +1,8 @@
+(
+    nominal_hz: 50.0,
+    warning_hz: 49.5,
+    // Proportional response: a 1% frequency error asks for 5% more or less generation.
+    response_gain: 5.0,
+    // Bound the zero-inertia approximation after abrupt load rejection.
+    ceiling_hz: 55.0,
+)

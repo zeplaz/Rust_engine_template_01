@@ -57,17 +57,15 @@ pub fn power_chip_view(
     offline: u32,
     trip: Option<&str>,
 ) -> PowerChipView {
-    let (demand, served, grids, shed) = flow.map_or((0.0, 0.0, 0, 0.0), |f| {
-        let live: Vec<_> = f.islands.iter().filter(|i| i.demand_mw > 0.0).collect();
-        (
-            live.iter().map(|i| i.demand_mw).sum::<f32>(),
-            live.iter().map(|i| i.served_mw).sum::<f32>(),
-            live.len(),
-            live.iter().map(|i| i.shed_mw).sum::<f32>(),
-        )
-    });
+    let grids: Vec<_> = flow.into_iter().flat_map(|f| &f.islands)
+        .filter(|i| i.demand_mw > 0.0 || i.plants > 0)
+        .collect();
+    let demand = grids.iter().map(|i| i.demand_mw).sum::<f32>();
+    let served = grids.iter().map(|i| i.served_mw).sum::<f32>();
+    let shed = grids.iter().map(|i| i.shed_mw).sum::<f32>();
+    let unstable = grids.iter().any(|i| i.frequency.label() != "Normal");
     let share = (demand > f32::EPSILON).then(|| (served / demand).clamp(0.0, 1.0));
-    let alarm = trip.is_some() || offline > 0 || share.is_some_and(|s| s < 0.9);
+    let alarm = trip.is_some() || offline > 0 || unstable || share.is_some_and(|s| s < 0.9);
     let chip = match share {
         Some(s) => format!("Power {:>3.0}%{}", s * 100.0, if alarm { " !" } else { "" }),
         None => "Power —".to_owned(),
@@ -80,7 +78,17 @@ pub fn power_chip_view(
         Some(s) => detail.push(format!("Served {served:.0} of {demand:.0} MW ({:.0} %)", s * 100.0)),
         None => detail.push("No grid demand yet".to_owned()),
     }
-    detail.push(format!("Grids: {grids}"));
+    detail.push(format!("Grids: {}", grids.len()));
+    // Bound the dropdown even on a fragmented map. A selected line always shows its own grids.
+    const MAX_GRIDS: usize = 4;
+    let urgent = grids.iter().filter(|i| i.frequency.label() != "Normal");
+    let normal = grids.iter().filter(|i| i.frequency.label() == "Normal");
+    for island in urgent.chain(normal).take(MAX_GRIDS) {
+        detail.push(super::power_grid_copy::island_readout(island));
+    }
+    if grids.len() > MAX_GRIDS {
+        detail.push(format!("{} more grids. Select a line for details.", grids.len() - MAX_GRIDS));
+    }
     if shed > 0.0 {
         detail.push(format!("Shed: {shed:.0} MW (low-priority loads)"));
     }
@@ -257,6 +265,22 @@ mod tests {
             islands: vec![IslandFlow { demand_mw: demand, served_mw: served, ..Default::default() }],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn power_chip_prioritises_low_frequency_even_when_all_demand_is_served() {
+        let mut flow = book(10.0, 10.0);
+        for id in 1..=5 {
+            flow.islands.push(IslandFlow { id, plants: 1, ..default() });
+        }
+        flow.islands[5].frequency.hz = 49.25;
+        flow.islands[5].frequency.reserve_mw = 3.5;
+        let view = power_chip_view(Some(&flow), 1.0, 1.0, 0, None);
+        assert!(view.alarm);
+        assert_eq!(view.chip, "Power 100% !");
+        assert_eq!(view.detail[2], "#5  49.25 Hz Low  Reserve 3.5 MW");
+        assert_eq!(view.detail.iter().filter(|line| line.contains(" Hz ")).count(), 4);
+        assert!(view.detail.iter().any(|line| line.starts_with("2 more grids")));
     }
 
     #[test]

@@ -196,7 +196,9 @@ def main() -> None:
         ) and []),
         ("ecology_flood", ["ecology_flood"], lambda: run_script(
             "ecology_flood_chart.py", [dump, "--out", str(domain_dir("ecology_flood")), "--tag", f"{label}_"])),
-        ("power", ["power_flow", "power_lights", "power_stages"], lambda: (
+        ("power", ["power_flow", "power_lights", "power_stages", "chain_history"], lambda: (
+            run_script("power_frequency_chart.py", [dump, "--label", label, "-o", str(domain_dir("power") / "frequency.png")])
+            if any(row.get("grid_islands") for row in (d.get("chain_history") or {}).get("rows", [])) else [],
             run_script("power_network_chart.py", [dump, "--label", label, "-o", str(domain_dir("power") / "power_network.png")])
             if "power_flow" in d else [],
             run_script("power_lights_chart.py", [dump, "-o", str(domain_dir("power") / "power_lights.png")])

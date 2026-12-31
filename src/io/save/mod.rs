@@ -19,6 +19,7 @@ mod atmosphere_clipmap_overlay;
 mod transport_overlay;
 mod corridor_books_overlay;
 mod power_damage_overlay;
+mod grid_frequency_overlay;
 mod road_repairs_overlay;
 mod ground_jobs_overlay;
 mod corridor_network_overlay;

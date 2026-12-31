@@ -1051,7 +1051,7 @@
         "min_stable_output_fraction": 0.05,
         "ramp_up_mw_per_minute": 300.0,
         "ramp_down_mw_per_minute": 40.0,
-        "inertia_constant_h": 2.0
+        "inertia_constant_h": 0.0
       },
       "operational": {
         "status_modifiers": {
@@ -1218,7 +1218,7 @@
         "min_stable_output_fraction": 0.05,
         "ramp_up_mw_per_minute": 60.0,
         "ramp_down_mw_per_minute": 40.0,
-        "inertia_constant_h": 2.0
+        "inertia_constant_h": 0.0
       },
       "operational": {
         "status_modifiers": {

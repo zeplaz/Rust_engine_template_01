@@ -33,6 +33,7 @@ pub struct PowerRuntimePlugin;
 impl Plugin for PowerRuntimePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<super::flow::PowerFlowBook>()
+            .init_resource::<super::frequency::GovernorInputs>()
             .init_resource::<super::trips::PowerTripBook>()
             .init_resource::<super::switches::PowerSwitchBook>()
             .init_resource::<super::events::PowerEventBook>()
@@ -44,6 +45,10 @@ impl Plugin for PowerRuntimePlugin {
                 (
                     super::switches::apply_power_switch_requests_system
                         .before(crate::infrastructure::publish_power_attach_book_system),
+                    super::frequency::prepare_governors
+                        .after(crate::systems::sim_control::SimControlSystemSet::AdvanceSimTick)
+                        .after(crate::infrastructure::publish_power_attach_book_system)
+                        .before(super::flow::compute_power_flow_system),
                     super::flow::compute_power_flow_system
                         .after(crate::infrastructure::publish_power_attach_book_system)
                         .before(update_electrical_load_system),
