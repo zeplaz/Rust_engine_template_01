@@ -35,6 +35,7 @@ use std::collections::HashMap;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
+use super::yard_lights::{animate_yard_beacons, beacon_tint, sync_yard_lights, YardBeaconMaterials, YardLampAnchors, YardLightPlaces};
 use super::camera::PixelWorldCameraFrame;
 use super::field::PixelWorldTerrainField;
 use super::layers::{layer, mix64, p3, pixel_world_on};
@@ -659,6 +660,8 @@ fn off_wall(out: Vec2) -> Vec3 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct AuthoredLight {
     colour: Color,
+    /// Its colour runs with the working yards' beacons ([`beacon_tint`]) instead.
+    yard_beacon: bool,
     state: PowerLightState,
     active_when: LightWhen,
     behaviour: LightBehaviour,
@@ -793,6 +796,29 @@ struct AuthoredLightGlow {
     at: Vec3,
 }
 
+impl LampAnchor {
+    /// The lamps on a yard's lighting mast: their own generator, so no town power needed.
+    pub(super) fn yard_mast(pos: Vec3) -> Self {
+        Self { pos, building: false, warning: false, level: 1.0, facing: None, authored: None }
+    }
+
+    /// The light a working yard's beacon throws as it turns.
+    pub(super) fn yard_beacon(pos: Vec3) -> Self {
+        let light = AuthoredLight {
+            colour: Color::WHITE,
+            yard_beacon: true,
+            state: PowerLightState::Powered,
+            active_when: LightWhen::Powered,
+            behaviour: LightBehaviour::Steady,
+            hz: 0.0,
+            irregularity: 0.0,
+            seed: 0,
+            aim: Some(BEACON_AIM),
+        };
+        Self { authored: Some(light), ..Self::yard_mast(pos) }
+    }
+}
+
 /// How far a glow stands toward the camera from its bulb, so the roof or wall behind never cuts it.
 const GLOW_LIFT: f32 = 0.25;
 
@@ -871,7 +897,7 @@ pub(crate) struct PowerLightLayerState {
 }
 
 /// Soft round glow in the plane of `a` x `b`, drawn with the glow materials' puff texture.
-fn push_glow_disc(buf: &mut MeshBuf, centre: Vec3, a: Vec3, b: Vec3, radius: f32, col: [f32; 4]) {
+pub(super) fn push_glow_disc(buf: &mut MeshBuf, centre: Vec3, a: Vec3, b: Vec3, radius: f32, col: [f32; 4]) {
     let (a, b) = (a * radius, b * radius);
     let n = a.cross(b).normalize_or_zero();
     buf.quad([centre - a - b, centre + a - b, centre + a + b, centre - a + b], n, [Vec2::Y, Vec2::ONE, Vec2::X, Vec2::ZERO], col);
@@ -950,6 +976,7 @@ fn push_station_signs(bufs: &mut LampBufs, lit: &mut Vec<LampAnchor>, l: &Buildi
         push_glow_disc(&mut bufs.glow, pos + p3(out.x, out.y, 0.0) * 0.05, along, Vec3::Y * 1.5, 0.5, [1.0, 0.07, 0.035, 0.42 * share]);
         let light = AuthoredLight {
             colour: Color::srgb(1.0, 0.16, 0.08),
+            yard_beacon: false,
             state: l.state,
             active_when: LightWhen::Powered,
             behaviour: LightBehaviour::Steady,
@@ -962,13 +989,16 @@ fn push_station_signs(bufs: &mut LampBufs, lit: &mut Vec<LampAnchor>, l: &Buildi
     }
 }
 
-/// The lamp on a fire station's tower: it turns while engines are out on a call.
+/// A turning lamp: on a fire station's tower while engines are out on a call, on a yard's hut while
+/// a truck is handled there.
 #[derive(Component)]
-struct BeaconTurn {
-    turning: bool,
+pub(super) struct BeaconTurn {
+    pub(super) turning: bool,
 }
 
 const BEACON_TURNS_PER_SECOND: f32 = 0.6;
+/// The beams lie along the lamp's z axis, as this light does at rest.
+const BEACON_AIM: LightAim = LightAim { radians: 0.0, swivel: LightSwivel::Rotate, arc: 0.0, turns_per_second: BEACON_TURNS_PER_SECOND };
 const BEACON_RED: [f32; 3] = [1.0, 0.07, 0.035];
 /// Length of a beam and its half width at the far end (tiles).
 const BEAM_REACH: f32 = 1.7;
@@ -995,22 +1025,21 @@ fn push_tower_lights(bufs: &mut LampBufs, l: &BuildingPowerLight, ground: f32, u
     halo(at + Vec3::Y * 0.07, if l.on_call { 0.42 } else { 0.2 });
     let light = AuthoredLight {
         colour: Color::srgb(1.0, 0.16, 0.08),
+        yard_beacon: false,
         state: l.state,
         active_when: LightWhen::Powered,
         behaviour: LightBehaviour::Steady,
         hz: 0.0,
         irregularity: 0.0,
         seed: 0,
-        // The beams lie along the lamp's z axis, as this light does at rest.
-        aim: Some(LightAim { radians: 0.0, swivel: LightSwivel::Rotate, arc: 0.0, turns_per_second: BEACON_TURNS_PER_SECOND }),
+        aim: Some(BEACON_AIM),
     };
     Some((at, LampAnchor { pos: at, building: true, warning: false, level: share, facing: None, authored: Some(light) }))
 }
 
 /// The lamp itself: two bright faces and two dark ones, so its turning shows by day as well.
-fn beacon_lamp() -> MeshBuf {
+pub(super) fn beacon_lamp(bright: [f32; 4], dark: [f32; 4]) -> MeshBuf {
     let mut buf = MeshBuf::default();
-    let (bright, dark) = ([1.0, 0.16, 0.08, 1.0], [0.22, 0.01, 0.01, 1.0]);
     buf.open_box(Vec3::splat(-0.05), Vec3::splat(0.05), dark, dark);
     for z in [-0.075, 0.05] {
         buf.open_box(Vec3::new(-0.04, -0.03, z), Vec3::new(0.04, 0.06, z + 0.025), bright, bright);
@@ -1019,11 +1048,12 @@ fn beacon_lamp() -> MeshBuf {
 }
 
 /// Two flat beams, opposite each other, fading out along their length.
-fn beacon_beams(share: f32) -> MeshBuf {
+/// `near`: colour at the lamp; `size`: length against a fire station's.
+pub(super) fn beacon_beams(near: [f32; 4], size: f32) -> MeshBuf {
     let mut buf = MeshBuf::default();
-    let (near, far) = ([1.0, 0.12, 0.06, 0.85 * share], [0.0; 4]);
+    let far = [0.0; 4];
     for z in [-1.0, 1.0] {
-        let end = |x: f32| Vec3::new(x, 0.03, z * BEAM_REACH);
+        let end = |x: f32| Vec3::new(x * size, 0.03, z * BEAM_REACH * size);
         let start = |x: f32| Vec3::new(x, 0.03, z * 0.07);
         buf.quad_colors([start(-0.03), start(0.03), end(BEAM_HALF), end(-BEAM_HALF)], Vec3::Y, [near, near, far, far]);
     }
@@ -1032,15 +1062,29 @@ fn beacon_beams(share: f32) -> MeshBuf {
     buf
 }
 
+/// Seconds the turning and blinking lamps have run: real time that stops with the game. Game speed must not
+/// speed them up, or they would flash at a rate that can harm. Sole writer [`advance_lamp_clock`].
+#[derive(Resource, Debug, Default)]
+pub(crate) struct LampClock {
+    pub(super) secs: f32,
+    /// [`SimVisualTime`] last seen; it stands still while the game is paused.
+    seen: f32,
+}
+
+fn advance_lamp_clock(time: Res<Time>, visual: Option<Res<SimVisualTime>>, mut clock: ResMut<LampClock>) {
+    let Some(visual) = visual.filter(|v| v.secs != clock.seen) else { return };
+    clock.seen = visual.secs;
+    clock.secs = (clock.secs + time.delta_secs().min(0.25)) % crate::systems::sim_control::SIM_VISUAL_WRAP_S;
+}
+
 fn turn_beacons(
-    time: Option<Res<SimVisualTime>>,
+    clock: Res<LampClock>,
     motion: Option<Res<ReducedMotionSettings>>,
     mut lamps: Query<(&BeaconTurn, &mut Transform)>,
 ) {
-    let seconds = time.as_deref().map_or(0.0, |time| time.secs);
     let still = motion_still(motion.as_deref());
     for (lamp, mut at) in &mut lamps {
-        let turns = if lamp.turning && !still { (seconds * BEACON_TURNS_PER_SECOND).fract() } else { 0.0 };
+        let turns = if lamp.turning && !still { (clock.secs * BEACON_TURNS_PER_SECOND).fract() } else { 0.0 };
         let rotation = Quat::from_rotation_y(turns * std::f32::consts::TAU);
         if at.rotation != rotation {
             at.rotation = rotation;
@@ -1115,6 +1159,7 @@ fn package_lamps(
                 facing: wall.map(|(out, _)| off_wall(out)),
                 authored: Some(AuthoredLight {
                     colour,
+                    yard_beacon: false,
                     state: building.state,
                     active_when: row.active_when,
                     behaviour: row.behaviour,
@@ -1334,9 +1379,9 @@ pub(crate) fn sync_pixel_world_power_lights(
                         Pickable::IGNORE,
                     )).id()
                 };
-                state.authored_glow.push(spawn(beacon_lamp(), &materials.bulb));
+                state.authored_glow.push(spawn(beacon_lamp([1.0, 0.16, 0.08, 1.0], [0.22, 0.01, 0.01, 1.0]), &materials.bulb));
                 if l.on_call {
-                    state.authored_glow.push(spawn(beacon_beams(l.state.window_output()), &materials.glow));
+                    state.authored_glow.push(spawn(beacon_beams([1.0, 0.12, 0.06, 0.85 * l.state.window_output()], 1.0), &materials.glow));
                     lit.push(light);
                 }
             }
@@ -1428,7 +1473,7 @@ pub(crate) fn sync_pixel_world_power_lights(
 /// Night glow strength and the warning blink, driven through the two additive materials (no
 /// remesh: the lamp meshes only rebuild when a lamp changes).
 pub(crate) fn animate_power_lamp_materials(
-    time: Option<Res<SimVisualTime>>,
+    clock: Res<LampClock>,
     motion: Option<Res<ReducedMotionSettings>>,
     night: Option<Res<crate::render::PowerNightDistrictPresentation>>,
     materials: Res<PowerLampMaterials>,
@@ -1437,7 +1482,7 @@ pub(crate) fn animate_power_lamp_materials(
 ) {
     let strength = lamp_night_strength(night.as_deref().map_or(0.0, |n| n.night_factor));
     let step = (strength * 20.0).round() as u8;
-    let blink = warning_lit(time.as_deref().map_or(0.0, |time| time.secs), motion_still(motion.as_deref()));
+    let blink = warning_lit(clock.secs, motion_still(motion.as_deref()));
     if *last == Some((step, blink)) {
         return;
     }
@@ -1453,12 +1498,12 @@ pub(crate) fn animate_power_lamp_materials(
 }
 
 fn animate_authored_light_glow(
-    time: Option<Res<SimVisualTime>>,
+    clock: Res<LampClock>,
     motion: Option<Res<ReducedMotionSettings>>,
     cam: Res<PixelWorldCameraFrame>,
     mut fixtures: Query<(&AuthoredLightGlow, &mut Transform, &mut Visibility)>,
 ) {
-    let seconds = time.as_deref().map_or(0.0, |time| time.secs);
+    let seconds = clock.secs;
     let still = motion_still(motion.as_deref());
     for (fixture, mut transform, mut visible) in &mut fixtures {
         let level = fixture.light.level(seconds, still);
@@ -1485,8 +1530,9 @@ pub(crate) fn sync_power_lamp_point_lights(
     mut commands: Commands,
     cam: Res<PixelWorldCameraFrame>,
     anchors: Res<PowerLampAnchors>,
+    yards: Res<YardLampAnchors>,
     night: Option<Res<crate::render::PowerNightDistrictPresentation>>,
-    time: Option<Res<SimVisualTime>>,
+    clock: Res<LampClock>,
     motion: Option<Res<ReducedMotionSettings>>,
     mut slots: Query<(
         Entity,
@@ -1518,14 +1564,17 @@ pub(crate) fn sync_power_lamp_point_lights(
     }
     let night_k = lamp_night_strength(night.as_deref().map_or(0.0, |n| n.night_factor));
     // By day the sun drowns the lamps: no lights, no cluster or shadow cost.
-    let on = cam.active && night_k > 0.4 && !anchors.lit.is_empty();
+    let on = cam.active && night_k > 0.4 && !(anchors.lit.is_empty() && yards.0.is_empty());
     picked.0 = picked.0.wrapping_add(1);
-    if on && (picked.0.is_multiple_of(10) || picked.1.is_empty() || anchors.is_changed()) {
+    if on && (picked.0.is_multiple_of(10) || picked.1.is_empty() || anchors.is_changed() || yards.is_changed()) {
         let focus = p3(cam.focus.x, cam.focus.y, cam.focus_height);
-        picked.1 = nearest_lit_lamps(&anchors.lit, focus, LAMP_LIGHT_POOL);
+        let lit = [anchors.lit.as_slice(), &yards.0].concat();
+        picked.1 = nearest_lit_lamps(&lit, focus, LAMP_LIGHT_POOL);
     }
-    let seconds = time.as_deref().map_or(0.0, |time| time.secs);
+    let seconds = clock.secs;
     let still = motion_still(motion.as_deref());
+    // A resting lamp's light rests with it.
+    let turned = if still { 0.0 } else { seconds };
     let blink = warning_lit(seconds, still);
     for (entity, slot, point, spot, mut tf, mut vis) in &mut slots {
         let Some(a) = picked.1.get(slot.0 as usize).filter(|_| on) else {
@@ -1541,7 +1590,8 @@ pub(crate) fn sync_power_lamp_point_lights(
         };
         let (colour, lumens, range) = a.authored.map_or((colour, lumens, range), |light| {
             let (lumens, range) = if light.aim.is_some() { (3_500.0, 2.6) } else { (1_800.0, 1.6) };
-            (light.colour, lumens * light.level(seconds, still), range)
+            let colour = if light.yard_beacon { beacon_tint(turned, still).into() } else { light.colour };
+            (colour, lumens * light.level(seconds, still), range)
         });
         // Many windows light one yard together, so each throws little.
         let lumens = if a.facing.is_some() && a.authored.is_none() { lumens * 0.35 } else { lumens };
@@ -1552,7 +1602,7 @@ pub(crate) fn sync_power_lamp_point_lights(
         }
         let intensity = lumens * night_k;
         let shadows = usize::from(slot.0) < LAMP_SHADOWED_LIGHTS;
-        let beam = a.authored.and_then(|light| light.aim).map(|aim| aim.direction(seconds));
+        let beam = a.authored.and_then(|light| light.aim).map(|aim| aim.direction(turned));
         if let Some(direction) = beam.or(a.facing) {
             let (inner_angle, outer_angle) = if beam.is_some() { (0.0, std::f32::consts::FRAC_PI_4) } else { (0.5, 1.3) };
             let rotation = Transform::IDENTITY.looking_to(direction, Vec3::Y).rotation;
@@ -1619,6 +1669,10 @@ impl Plugin for PowerLightsPlugin {
             .init_resource::<StreetPowerLights>()
             .init_resource::<PowerLampAnchors>()
             .init_resource::<PowerLampMaterials>()
+            .init_resource::<LampClock>()
+            .init_resource::<YardLightPlaces>()
+            .init_resource::<YardLampAnchors>()
+            .init_resource::<YardBeaconMaterials>()
             .init_resource::<StreetLampCorridorBook>()
             .init_resource::<StreetLampPaintBook>()
             .init_resource::<StreetLampResidualBook>()
@@ -1635,7 +1689,9 @@ impl Plugin for PowerLightsPlugin {
                     apply_street_lamp_residuals.after(publish_street_lamp_corridors).after(drain_street_lamp_strokes),
                     publish_street_power_lights.after(apply_street_lamp_residuals),
                     sync_pixel_world_power_lights,
-                    (animate_power_lamp_materials, animate_authored_light_glow, turn_beacons, sync_power_lamp_point_lights),
+                    advance_lamp_clock,
+                    sync_yard_lights.after(super::yards::sync_pixel_world_yard_stock),
+                    (animate_power_lamp_materials, animate_yard_beacons, animate_authored_light_glow, turn_beacons, sync_power_lamp_point_lights),
                 )
                     .chain()
                     .in_set(super::PixelWorldViewSet::Layers)
@@ -1679,6 +1735,20 @@ mod tests {
     }
 
     #[test]
+    fn turning_lamps_keep_real_time_at_any_game_speed_and_stop_on_pause() {
+        let mut app = App::new();
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_millis(100));
+        app.insert_resource(time).init_resource::<LampClock>().add_systems(Update, advance_lamp_clock);
+        for visual in [1.2, 2.4, 2.4, 2.4] {
+            app.insert_resource(SimVisualTime { secs: visual });
+            app.update();
+        }
+        let secs = app.world().resource::<LampClock>().secs;
+        assert!((secs - 0.2).abs() < 1e-4, "two frames at x12, then paused: {secs}");
+    }
+
+    #[test]
     fn authored_behaviours_and_supply_gates_follow_studio() {
         use LightBehaviour::*;
         use LightWhen::{Running, Warning};
@@ -1695,7 +1765,7 @@ mod tests {
         assert_eq!(authored_lamp_on(Powered, Running, Pulse, 0.0), 1.0);
         assert_eq!(authored_lamp_on(Powered, Running, Pulse, 0.5), 0.0);
         let flicker = AuthoredLight {
-            colour: Color::WHITE, state: Powered, active_when: Running,
+            colour: Color::WHITE, yard_beacon: false, state: Powered, active_when: Running,
             behaviour: Flicker, hz: 1.0, irregularity: 1.0, seed: 5, aim: None,
         };
         assert!((0..120).any(|step| flicker.level(step as f32 / 12.0, false) < 1.0));
@@ -1707,7 +1777,7 @@ mod tests {
         app.init_resource::<Assets<StandardMaterial>>()
             .init_resource::<PowerLampMaterials>()
             // A moment in the dark half of the blink.
-            .insert_resource(SimVisualTime { secs: WARNING_BLINK_PERIOD_S * 0.75 })
+            .insert_resource(LampClock { secs: WARNING_BLINK_PERIOD_S * 0.75, seen: 0.0 })
             .add_systems(Update, animate_power_lamp_materials);
         let shine = |app: &mut App, enabled| {
             app.insert_resource(ReducedMotionSettings { enabled });
@@ -1725,7 +1795,7 @@ mod tests {
         use PowerLightState::*;
         for behaviour in [Blink, Pulse, Flicker] {
             let lamp = |state| AuthoredLight {
-                colour: Color::WHITE, state, active_when: LightWhen::Running,
+                colour: Color::WHITE, yard_beacon: false, state, active_when: LightWhen::Running,
                 behaviour, hz: 1.0, irregularity: 1.0, seed: 5, aim: None,
             };
             for step in 0..120 {

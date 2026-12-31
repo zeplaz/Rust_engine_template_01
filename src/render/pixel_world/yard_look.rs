@@ -23,6 +23,11 @@ const BIN_MAX_W: f32 = 0.5;
 const WALL_W: f32 = 0.025;
 const WALL_M: f32 = 1.6;
 
+/// Corner of the crew's hut in the crew's part of the strip, and its height (m).
+const HUT_AT: [f32; 2] = [2.6, 12.4];
+const HUT_TOP_M: f32 = 2.8;
+
+const LAMP: [f32; 3] = [1.0, 0.95, 0.80];
 const CONCRETE: [f32; 3] = [0.62, 0.61, 0.58];
 const HUT: [f32; 3] = [0.80, 0.82, 0.80];
 const HUT_ROOF: [f32; 3] = [0.24, 0.36, 0.46];
@@ -101,7 +106,7 @@ impl Kit<'_> {
     /// Site cabin, 6 x 2.5 m, door and windows to the front.
     fn hut(&mut self, x: f32, y: f32) {
         self.boxed([x, x + 6.0], [y, y + 2.5], [0.2, 2.6], HUT);
-        self.boxed([x - 0.15, x + 6.15], [y - 0.15, y + 2.65], [2.6, 2.8], HUT_ROOF);
+        self.boxed([x - 0.15, x + 6.15], [y - 0.15, y + 2.65], [2.6, HUT_TOP_M], HUT_ROOF);
         self.boxed([x + 0.5, x + 1.5], [y - 0.06, y], [0.2, 2.2], HUT_ROOF);
         for k in 0..2 {
             let w = x + 2.4 + k as f32 * 1.8;
@@ -205,12 +210,63 @@ pub(crate) fn push_bins(buf: &mut MeshBuf, lot: &DepotYard, strip: &StripLayout,
 pub(crate) fn push_crew(buf: &mut MeshBuf, lot: &DepotYard, strip: &StripLayout, road_crew: bool, base: f32, upm: f32) {
     let Some([x, _]) = strip.crew else { return };
     let mut kit = Kit { buf, at: Vec2::new(x, lot.store_lo.y), base, upm };
-    kit.hut(2.6, 12.4);
+    kit.hut(HUT_AT[0], HUT_AT[1]);
     if road_crew {
         kit.roller(3.4, 7.6);
         kit.grader(1.4, 2.4);
         kit.works_sign(-0.8, 14.6);
     }
+}
+
+/// Height of the lighting mast's lamps (m).
+const MAST_M: f32 = 7.0;
+/// Middle of the lighting mast from the end of the strip and from its front (tile units).
+const MAST_IN: Vec2 = Vec2::new(0.16, 0.3);
+
+/// Where the lighting mast stands: the end of the strip the crew does not use. `None` in a yard
+/// without a strip.
+#[must_use]
+pub(crate) fn mast_at(lot: &DepotYard, strip: Option<&StripLayout>) -> Option<Vec2> {
+    if lot.store_hi.y <= lot.store_lo.y {
+        return None;
+    }
+    let crew_left = strip.is_some_and(|s| s.crew.is_some_and(|c| c[0] < s.bins[0]));
+    let x = if crew_left { lot.store_hi.x - MAST_IN.x } else { lot.store_lo.x + MAST_IN.x };
+    Some(Vec2::new(x, lot.store_lo.y + MAST_IN.y))
+}
+
+/// The mast's four lamps on ground `base` (m from its middle; `heads` only), or the rest of it.
+fn mast_parts(kit: &mut Kit, heads: bool) {
+    if heads {
+        for x in [-1.3, -0.6, 0.1, 0.8] {
+            kit.boxed([x, x + 0.5], [-0.45, -0.1], [MAST_M - 0.25, MAST_M + 0.25], LAMP);
+        }
+        return;
+    }
+    kit.boxed([-1.0, 1.0], [-0.7, 0.7], [0.4, 1.4], PLANT_YELLOW);
+    kit.boxed([-0.7, 0.7], [-0.8, 0.8], [0.0, 0.5], DARK);
+    kit.boxed([-0.12, 0.12], [-0.12, 0.12], [1.4, MAST_M], STEEL);
+    kit.boxed([-1.4, 1.4], [-0.1, 0.1], [MAST_M - 0.1, MAST_M + 0.1], STEEL);
+}
+
+/// A lighting mast on its trailer, its own generator below; the lamps are drawn lit
+/// ([`push_mast_lamps`]).
+pub(crate) fn push_mast(buf: &mut MeshBuf, at: Vec2, base: f32, upm: f32) {
+    mast_parts(&mut Kit { buf, at, base, upm }, false);
+}
+
+/// The lit faces of the mast's lamps; returns their middle.
+pub(crate) fn push_mast_lamps(buf: &mut MeshBuf, at: Vec2, base: f32, upm: f32) -> Vec3 {
+    mast_parts(&mut Kit { buf, at, base, upm }, true);
+    Vec3::new(at.x, base + MAST_M * upm, -at.y)
+}
+
+/// The beacon's place on the crew's hut: tile and height (m).
+#[must_use]
+pub(crate) fn beacon_at(lot: &DepotYard, strip: &StripLayout) -> Option<(Vec2, f32)> {
+    let [x, _] = strip.crew?;
+    let hut = Vec2::new(HUT_AT[0] + 3.0, HUT_AT[1] + 1.25) / TILE_METRES_GAMEPLAY;
+    Some((Vec2::new(x, lot.store_lo.y) + hut, HUT_TOP_M))
 }
 
 /// Barrier boards round the yard, 8 m apart, open round the way in.
@@ -271,6 +327,20 @@ mod tests {
     }
 
     #[test]
+    fn the_mast_stands_clear_of_the_crew_and_the_beacon_on_their_hut() {
+        // With the way in over the strip the crew's part may be at either end.
+        for gate in [None, Some(Vec2::new(11.5, 21.5)), Some(Vec2::new(12.5, 21.5))] {
+            let yard = lot(4, 2);
+            let strip = StripLayout::of(&yard, gate).expect("a strip");
+            let (mast, crew) = (mast_at(&yard, Some(&strip)).expect("a mast"), strip.crew.expect("a crew"));
+            assert!(mast.x + 0.1 < crew[0] || mast.x - 0.1 > crew[1], "{gate:?}");
+            assert!(gate.is_none_or(|g| (mast.x - g.x).abs() > GATE_HALF));
+            let (beacon, _) = beacon_at(&yard, &strip).expect("a beacon");
+            assert!(beacon.x > crew[0] && beacon.x < crew[1] && yard.contains(beacon, 0.0));
+        }
+    }
+
+    #[test]
     fn everything_drawn_stands_on_its_own_yard() {
         for (w, d) in [(2, 2), (3, 2), (2, 3), (4, 3)] {
             let yard = lot(w, d);
@@ -280,6 +350,9 @@ mod tests {
             push_crew(&mut buf, &yard, &strip, true, 0.0, 1.0 / 16.0);
             push_boards(&mut buf, &yard, Some(Vec2::new(10.5, 20.5)), 0.0, 1.0 / 16.0);
             push_truck_service(&mut buf, &yard, 0.0, 1.0 / 16.0);
+            let mast = mast_at(&yard, Some(&strip)).expect("a mast");
+            push_mast(&mut buf, mast, 0.0, 1.0 / 16.0);
+            push_mast_lamps(&mut buf, mast, 0.0, 1.0 / 16.0);
             for p in &buf.positions {
                 let at = Vec2::new(p[0], -p[2]);
                 assert!(yard.contains(at, 0.02), "{w}x{d}: {at}");

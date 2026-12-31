@@ -12,13 +12,14 @@ use super::camera::PixelWorldCameraFrame;
 use super::field::PixelWorldTerrainField;
 use super::layers::{drape, layer, mix64, pixel_world_on, road_height_at, LayerAssets};
 use super::road_mesh::FlatTris;
-use super::yard_look::{push_bins, push_boards, push_crew, push_truck_service, StripLayout};
+use super::yard_lights::{YardLightPlace, YardLightPlaces};
+use super::yard_look::{beacon_at, mast_at, push_bins, push_boards, push_crew, push_mast, push_truck_service, StripLayout};
 use crate::construction::corridor_works::{is_local_works_cargo, merged_bill, CorridorWorksBook, CorridorWorksSite};
 use crate::construction::works_yard::WorksYardGhost;
 use crate::construction::lots::LotPaintGhost;
 use crate::construction::site_staging::{DepotYard, LotPlan, SiteAccessTrack, SiteStagingArea, TruckLot, YardTier, YARD_BAY_L, YARD_BAY_W};
 use crate::economy::logistics::orders::fire_station::{StationBays, StationHall, APRON};
-use crate::economy::logistics::orders::LogisticsOrderSite;
+use crate::economy::logistics::orders::{LogisticsOrderSite, LogisticsOrderSiteId, SiteId};
 use crate::strategic::SiteFootprint;
 use crate::gui::WorldPresentationMode;
 
@@ -433,13 +434,19 @@ struct CrewYard {
     /// `(cargo, units there)`, one bin each; nothing there yet is an empty bin.
     bins: Vec<(String, u32)>,
     road_crew: bool,
+    /// Where its trucks call in the order sim.
+    site: Option<SiteId>,
 }
 
 impl CrewYard {
     fn new(area: &SiteStagingArea, track: Option<&SiteAccessTrack>, bins: Vec<(String, u32)>, road_crew: bool) -> Option<Self> {
         let lot = DepotYard::over(&area.tiles)?;
         let gate = track.and_then(|t| t.waypoints.get(1).copied());
-        Some(Self { strip: StripLayout::of(&lot, gate)?, lot, gate, bins, road_crew })
+        Some(Self { strip: StripLayout::of(&lot, gate)?, lot, gate, bins, road_crew, site: None })
+    }
+
+    fn at_site(self, site: Option<SiteId>) -> Self {
+        Self { site, ..self }
     }
 
     fn piles(&self) -> Vec<Pile> {
@@ -513,9 +520,13 @@ pub struct PixelWorldYardStockLayer;
 /// waiting at road works yards.
 #[derive(SystemParam)]
 pub(crate) struct YardStockReads<'w, 's> {
-    yards: Query<'w, 's, (&'static DepotYard, &'static crate::economy::logistics::orders::LogisticsOrderSiteId)>,
+    yards: Query<'w, 's, (&'static DepotYard, &'static LogisticsOrderSiteId)>,
     snapshot: Option<Res<'w, crate::economy::logistics::orders::LogisticsOrdersSnapshotRes>>,
-    works_yards: Query<'w, 's, (&'static SiteStagingArea, &'static CorridorWorksSite, Option<&'static SiteAccessTrack>)>,
+    works_yards: Query<
+        'w,
+        's,
+        (&'static SiteStagingArea, &'static CorridorWorksSite, Option<&'static SiteAccessTrack>, Option<&'static LogisticsOrderSiteId>),
+    >,
     /// Pads of buildings going up.
     site_pads: Query<
         'w,
@@ -523,7 +534,7 @@ pub(crate) struct YardStockReads<'w, 's> {
         (
             &'static SiteStagingArea,
             &'static crate::strategic::ConstructionSite,
-            &'static crate::economy::logistics::orders::LogisticsOrderSiteId,
+            &'static LogisticsOrderSiteId,
         ),
         (With<SiteFootprint>, Without<DepotYard>, Without<CorridorWorksSite>),
     >,
@@ -533,13 +544,14 @@ pub(crate) struct YardStockReads<'w, 's> {
 
 /// Stock piles on each depot yard's storage strip, from the order sim snapshot; bins, crew and
 /// barriers on road works yards (from the works book) and building sites; tyres and fuel in truck
-/// lots. Reads only.
+/// lots. Sole writer of [`YardLightPlaces`]; reads the game only.
 pub(crate) fn sync_pixel_world_yard_stock(
     mut commands: Commands,
     mode: Option<Res<WorldPresentationMode>>,
     cam: Res<PixelWorldCameraFrame>,
     field: Res<PixelWorldTerrainField>,
     reads: YardStockReads,
+    mut lights: ResMut<YardLightPlaces>,
     mut assets: LayerAssets,
     mut state: Local<YardStockLayerState>,
 ) {
@@ -548,11 +560,14 @@ pub(crate) fn sync_pixel_world_yard_stock(
             commands.entity(e).try_insert(Visibility::Hidden);
         }
         state.key = None;
+        if !lights.0.is_empty() {
+            lights.0.clear();
+        }
         return;
     }
     let YardStockReads { yards, snapshot, works_yards, works, site_pads, truck_lots } = reads;
     let Some(snapshot) = snapshot else { return };
-    let stock_at = |id: crate::economy::logistics::orders::SiteId| -> Vec<(String, u32)> {
+    let stock_at = |id: SiteId| -> Vec<(String, u32)> {
         let site = snapshot.0.site(id);
         site.map(|s| s.stock.iter().map(|r| (r.cargo.clone(), r.on_hand)).collect()).unwrap_or_default()
     };
@@ -563,14 +578,16 @@ pub(crate) fn sync_pixel_world_yard_stock(
     let mut crews: Vec<CrewYard> = Vec::new();
     if let Some(works) = works {
         crews.extend(
-            works_yards.iter().filter_map(|(pad, site, track)| CrewYard::new(pad, track, works_bins(&works, *site), true)),
+            works_yards.iter().filter_map(|(pad, site, track, id)| {
+                Some(CrewYard::new(pad, track, works_bins(&works, *site), true)?.at_site(id.map(|id| id.0)))
+            }),
         );
     }
     crews.extend(site_pads.iter().filter(|(_, site, _)| !site.phase.is_built()).filter_map(|(pad, _, id)| {
         let mut bins = stock_at(id.0);
         bins.sort();
         bins.truncate(MAX_PILES);
-        CrewYard::new(pad, None, bins, false)
+        Some(CrewYard::new(pad, None, bins, false)?.at_site(Some(id.0)))
     }));
     let order = |a: Vec2, b: Vec2| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y));
     crews.sort_by(|a, b| order(a.lot.lo, b.lot.lo));
@@ -588,6 +605,7 @@ pub(crate) fn sync_pixel_world_yard_stock(
         let gate = c.gate.unwrap_or(Vec2::NEG_ONE);
         key = mix64(key ^ box_key(&c.lot));
         key = mix64(key ^ q(gate.x) ^ q(gate.y) << 24 ^ (c.bins.len() as u64) << 48 ^ u64::from(c.road_crew) << 60);
+        key = mix64(key ^ c.site.map_or(u64::MAX, |s| u64::from(s.0)));
     }
     for l in &lots {
         key = mix64(key ^ 0x10f ^ box_key(l));
@@ -602,14 +620,25 @@ pub(crate) fn sync_pixel_world_yard_stock(
         push_pile(&mut buf, p, road_height_at(field.as_ref(), p.centre), upm);
     }
     let ground = |l: &DepotYard| road_height_at(field.as_ref(), (l.lo + l.hi) * 0.5);
+    lights.0.clear();
     for c in &crews {
         let base = ground(&c.lot);
+        if let Some(mast) = mast_at(&c.lot, Some(&c.strip)) {
+            push_mast(&mut buf, mast, base, upm);
+            let beacon = beacon_at(&c.lot, &c.strip).map(|(at, m)| Vec3::new(at.x, base + m * upm, -at.y));
+            lights.0.push(YardLightPlace { site: c.site, mast, yard: [c.lot.lo, c.lot.hi], base, upm, beacon });
+        }
         push_bins(&mut buf, &c.lot, &c.strip, c.bins.len(), base, upm);
         push_crew(&mut buf, &c.lot, &c.strip, c.road_crew, base, upm);
         push_boards(&mut buf, &c.lot, c.gate, base, upm);
     }
     for l in lots {
-        push_truck_service(&mut buf, l, ground(l), upm);
+        let base = ground(l);
+        push_truck_service(&mut buf, l, base, upm);
+        if let Some(mast) = mast_at(l, None) {
+            push_mast(&mut buf, mast, base, upm);
+            lights.0.push(YardLightPlace { site: None, mast, yard: [l.lo, l.hi], base, upm, beacon: None });
+        }
     }
     let material = state
         .material

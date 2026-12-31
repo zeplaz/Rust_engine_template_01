@@ -414,7 +414,7 @@ pub fn apply_works_yard_commands_system(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::construction::corridor_tool::StretchVerdict;
 
@@ -422,7 +422,7 @@ mod tests {
         StretchCheck { a: a.into(), b: b.into(), length_m: 320.0, verdict: StretchVerdict::Ok, bridge: None }
     }
 
-    fn truck_at(at: crate::economy::logistics::orders::SiteId) -> crate::economy::logistics::orders::snapshot::VehicleRow {
+    pub(crate) fn truck_at(at: crate::economy::logistics::orders::SiteId) -> crate::economy::logistics::orders::snapshot::VehicleRow {
         crate::economy::logistics::orders::snapshot::VehicleRow {
             id: crate::economy::logistics::orders::VehicleId(1),
             owner: OwnerId::PLAYER,
