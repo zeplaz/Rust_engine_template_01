@@ -71,8 +71,8 @@ def forward(data: dict) -> float:
     return data["turret"]["pivot_m"][0] / (max(size["length_m"], size["width_m"]) * PAD) * fit(data)
 
 
-def shaded(data: dict, state: str) -> list[tuple]:
-    quads = vd.mesh(data, state)
+def shaded(data: dict, state: str, *, angles: dict | None = None) -> list[tuple]:
+    quads = vd.mesh(data, state, angles)
     if not state.startswith("night"):
         return quads
     # Small dark fittings otherwise obscure the faction wash on split night sheets.
