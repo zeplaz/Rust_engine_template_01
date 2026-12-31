@@ -191,7 +191,7 @@ pub fn dump_truck_yards_section(
                 "lot": lot,
                 "surface": tier.copied().unwrap_or_default().label(),
                 "bays": y.bays.len(),
-                "way_in": crate::construction::site_staging::yard_has_way_in(y.lo, y.hi, &network),
+                "way_in": crate::construction::site_staging::yard_is_reached(y.lo, y.hi, &network),
             })
         })
         .collect();

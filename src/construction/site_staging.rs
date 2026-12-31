@@ -732,6 +732,13 @@ pub fn yard_has_way_in(lo: Vec2, hi: Vec2, network: &CorridorNetwork) -> bool {
     road_nodes(network).any(|n| n.cmpge(lo).all() && n.cmple(hi).all())
 }
 
+/// Whether trucks get from the yard to a road without another driveway: one reaches it
+/// ([`yard_has_way_in`]), or one runs straight past, which the yard's own ramps meet.
+#[must_use]
+pub fn yard_is_reached(lo: Vec2, hi: Vec2, network: &CorridorNetwork) -> bool {
+    yard_has_way_in(lo, hi, network) || road_along(lo, hi, network, true).is_some()
+}
+
 /// A road at most this far (tiles) from a yard's edge is driven onto without a driveway.
 const ALONGSIDE_TILES: f32 = 1.5;
 
@@ -1010,7 +1017,7 @@ pub fn reask_missing_yard_driveways_system(
     }
     *last = Some(clock.steps);
     for (e, yard, slot, lot) in &yards {
-        if yard_has_way_in(yard.lo, yard.hi, network) {
+        if yard_is_reached(yard.lo, yard.hi, network) {
             continue;
         }
         let Some((from, to)) = yard_way_in(yard.lo, yard.hi, network) else {
@@ -1653,6 +1660,24 @@ mod tests {
         app.update();
         assert!(app.world().get::<SiteAccessTrack>(yard).expect("track").waypoints.is_empty());
         assert!(driveway_asks(&mut app).is_empty(), "the driveway is the way in");
+    }
+
+    #[test]
+    fn a_yard_a_road_runs_past_asks_for_no_driveway_and_a_far_one_does() {
+        use super::super::corridor_link::CorridorLinkCommand;
+        let mut app = App::new();
+        app.init_resource::<CorridorNetwork>()
+            .init_resource::<crate::systems::sim_control::SimStepClock>()
+            .add_message::<CorridorLinkCommand>()
+            .add_systems(Update, reask_missing_yard_driveways_system);
+        // A straight road has a node every 7 to 8 tiles: this yard lies between two of them.
+        add_road(&mut app, (128, 128), (165, 128));
+        let beside = DepotYard::over(&rect(154, 129, 2, 2)).expect("yard");
+        assert!(!yard_has_way_in(beside.lo, beside.hi, app.world().resource::<CorridorNetwork>()));
+        app.world_mut().spawn(beside);
+        let far = app.world_mut().spawn(DepotYard::over(&rect(140, 134, 2, 2)).expect("yard")).id();
+        app.update();
+        assert_eq!(driveway_asks(&mut app), vec![(0, depot_yard_link_key(far))]);
     }
 
     #[test]
