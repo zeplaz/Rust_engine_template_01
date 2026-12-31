@@ -531,6 +531,16 @@ mod tests {
     use crate::render::pixel_world::roads::RoadSurfaceSeg;
 
     #[test]
+    fn road_styles_keep_their_own_lamp_colour() {
+        let paved = StreetLampStyle::for_tier(RoadTier::Paved).colour;
+        let concrete = StreetLampStyle::for_tier(RoadTier::Concrete).colour;
+        let motorway = StreetLampStyle::for_tier(RoadTier::Motorway).colour;
+        assert_ne!(paved, concrete);
+        assert_ne!(concrete, motorway);
+        assert_ne!(paved, motorway);
+    }
+
+    #[test]
     fn lamps_follow_the_style_until_a_distance_is_set() {
         let book = StreetLampStyleBook::default();
         let style = StreetLampStyle { spacing_m: 40.0, ..book.style("paved", RoadTier::Paved).clone() };

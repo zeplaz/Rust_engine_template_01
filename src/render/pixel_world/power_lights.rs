@@ -45,7 +45,7 @@ use super::instance_cull::GroundCullRect;
 use super::street_lamps::{
     apply_street_lamp_residuals, drain_street_lamp_strokes, fixture_for_lamp, hour_from_clock,
     lamp_forced_dark, load_street_lamp_styles, publish_street_lamp_corridors, spacing_tiles,
-    street_lamp_publish_key, StreetLampCorridorBook, StreetLampFixture, StreetLampPaintBook,
+    street_lamp_publish_key, StreetLampCorridor, StreetLampCorridorBook, StreetLampFixture, StreetLampPaintBook,
     StreetLampResidualBook, StreetLampResidualOps, StreetLampStrokeQueue, StreetLampStyleBook,
 };
 use super::studio_package::{StudioPackage, StudioPackageBook};
@@ -158,14 +158,109 @@ pub fn building_light_from_flow(state: &BuildingPowerState) -> PowerLightState {
     PowerLightState::Powered
 }
 
-/// Lamp state for a street light from its nearest grid point `(distance m, energised)`.
+/// Lamp state for a street light from its nearest grid point `(distance m, supply)`.
 #[must_use]
-pub fn street_light_state(nearest: Option<(f32, bool)>) -> PowerLightState {
+pub fn street_light_state(nearest: Option<(f32, FeedSupply)>) -> PowerLightState {
     match nearest {
-        Some((d, true)) if d <= STREET_LIGHT_GRID_REACH_M => PowerLightState::Powered,
-        Some((d, false)) if d <= STREET_LIGHT_GRID_REACH_M => PowerLightState::Unpowered,
+        Some((d, FeedSupply::Live)) if d <= STREET_LIGHT_GRID_REACH_M => PowerLightState::Powered,
+        Some((d, FeedSupply::Short)) if d <= STREET_LIGHT_GRID_REACH_M => PowerLightState::Short,
+        Some((d, FeedSupply::Dead)) if d <= STREET_LIGHT_GRID_REACH_M => PowerLightState::Unpowered,
         _ => PowerLightState::Dark,
     }
+}
+
+/// Road pieces whose ends meet, as one line. `pieces[i]` is the piece between points `i` and `i + 1`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct JoinedRoad {
+    pub points: Vec<Vec2>,
+    pub pieces: Vec<usize>,
+}
+
+/// Road pieces whose ends meet become one line, so lamp spacing runs on across a split.
+/// A junction of three or more pieces stays a break: spacing starts again on each arm.
+#[must_use]
+pub fn join_road_pieces(segs: &[(Vec2, Vec2)]) -> Vec<JoinedRoad> {
+    let key = |p: Vec2| ((p.x * 10_000.0).round() as i32, (p.y * 10_000.0).round() as i32);
+    let mut at: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+    let mut used: Vec<bool> = segs.iter().map(|(a, b)| (*a - *b).length_squared() <= 1e-8).collect();
+    for (i, (a, b)) in segs.iter().enumerate().filter(|(i, _)| !used[*i]) {
+        at.entry(key(*a)).or_default().push(i);
+        at.entry(key(*b)).or_default().push(i);
+    }
+    let mut out = Vec::new();
+    for (first, &(a, b)) in segs.iter().enumerate() {
+        if std::mem::replace(&mut used[first], true) {
+            continue;
+        }
+        let mut run = |mut end: Vec2| {
+            let mut found = Vec::new();
+            while let Some(&next) = at.get(&key(end)).filter(|here| here.len() == 2).and_then(|here| here.iter().find(|i| !used[**i])) {
+                used[next] = true;
+                let (p, q) = segs[next];
+                end = if key(p) == key(end) { q } else { p };
+                found.push((end, next));
+            }
+            found
+        };
+        let (after, before) = (run(b), run(a));
+        let mut road = JoinedRoad::default();
+        for &(p, piece) in before.iter().rev() {
+            road.points.push(p);
+            road.pieces.push(piece);
+        }
+        road.points.extend([a, b]);
+        road.pieces.push(first);
+        for (p, piece) in after {
+            road.points.push(p);
+            road.pieces.push(piece);
+        }
+        out.push(road);
+    }
+    out
+}
+
+/// Where the lamps of `rows` stand: row, place and number on its road, in the order of the rows.
+/// Rows that share style, spacing and hours are spaced as one road where they join. The number
+/// counts along the road's own rows, so a lamp the player took away stays that lamp.
+fn place_road_lamps(rows: &[StreetLampCorridor], run_of: impl Fn(&StreetLampCorridor) -> LampRun) -> Vec<(usize, Vec2, u16)> {
+    let mut groups: Vec<(LampRun, Vec<usize>)> = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        let run = run_of(row);
+        match groups.iter_mut().find(|(r, _)| *r == run) {
+            Some((_, members)) => members.push(i),
+            None => groups.push((run, vec![i])),
+        }
+    }
+    let mut lamps: Vec<(usize, f32, Vec2)> = Vec::new();
+    for (run, members) in &groups {
+        let pieces: Vec<(Vec2, Vec2)> = members.iter().map(|&i| (rows[i].seg.a, rows[i].seg.b)).collect();
+        for road in join_road_pieces(&pieces) {
+            for (p, span) in stations_along(&road.points, run.spacing).into_iter().map(|(p, _, span)| (p, span)) {
+                let row = members[road.pieces[span]];
+                lamps.push((row, p.distance(rows[row].seg.a), p));
+            }
+        }
+    }
+    lamps.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    let mut count: HashMap<u64, u16> = HashMap::new();
+    lamps
+        .into_iter()
+        .map(|(row, _, p)| {
+            let next = count.entry(rows[row].edge).or_default();
+            let index = *next;
+            *next = next.saturating_add(1);
+            (row, p, index)
+        })
+        .collect()
+}
+
+/// What joined roads must share to be lit as one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LampRun {
+    spacing: f32,
+    colour: [f32; 4],
+    on_from_night: f32,
+    hours: Option<(u8, u8)>,
 }
 
 /// Buildings drawing power (not the plants / dams that make it, nor works still going up).
@@ -186,13 +281,18 @@ pub fn shows_building_light(archetype: SiteArchetype, phase: SiteConstructionPha
 /// direction of the stretch it lies on.
 #[must_use]
 pub fn points_along_polyline(pts: &[Vec2], spacing: f32) -> Vec<(Vec2, Vec2)> {
+    stations_along(pts, spacing).into_iter().map(|(p, dir, _)| (p, dir)).collect()
+}
+
+/// As [`points_along_polyline`], with the span each point stands on.
+fn stations_along(pts: &[Vec2], spacing: f32) -> Vec<(Vec2, Vec2, usize)> {
     let mut out = Vec::new();
     if pts.len() < 2 || !(spacing > 1e-4) || !spacing.is_finite() {
         return out;
     }
     let mut next = spacing * 0.5;
     let mut walked = 0.0_f32;
-    for w in pts.windows(2) {
+    for (span, w) in pts.windows(2).enumerate() {
         let d = w[1] - w[0];
         let len = d.length();
         if len < 1e-6 {
@@ -200,7 +300,7 @@ pub fn points_along_polyline(pts: &[Vec2], spacing: f32) -> Vec<(Vec2, Vec2)> {
         }
         let dir = d / len;
         while next <= walked + len {
-            out.push((w[0] + dir * (next - walked), dir));
+            out.push((w[0] + dir * (next - walked), dir, span));
             next += spacing;
         }
         walked += len;
@@ -222,10 +322,28 @@ pub fn chain_road_segments(segs: &[RoadSurfaceSeg]) -> Vec<Vec<Vec2>> {
     out
 }
 
-/// Grid points (tile XY + energised) bucketed for the nearest-feed lookup.
+/// How well a feed supplies a street lamp.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum FeedSupply {
+    Dead,
+    Short,
+    Live,
+}
+
+impl FeedSupply {
+    fn of_building(state: PowerLightState) -> Self {
+        match state {
+            PowerLightState::Powered => Self::Live,
+            PowerLightState::Short => Self::Short,
+            PowerLightState::Unpowered | PowerLightState::Dark => Self::Dead,
+        }
+    }
+}
+
+/// Grid points (tile XY + supply) bucketed for the nearest-feed lookup.
 #[derive(Default)]
 pub struct GridFeedIndex {
-    buckets: HashMap<IVec2, Vec<(Vec2, bool)>>,
+    buckets: HashMap<IVec2, Vec<(Vec2, FeedSupply)>>,
 }
 
 impl GridFeedIndex {
@@ -235,22 +353,22 @@ impl GridFeedIndex {
         (p / Self::BUCKET_TILES).floor().as_ivec2()
     }
 
-    pub fn push(&mut self, tile: Vec2, energised: bool) {
-        self.buckets.entry(Self::bucket(tile)).or_default().push((tile, energised));
+    pub fn push(&mut self, tile: Vec2, supply: FeedSupply) {
+        self.buckets.entry(Self::bucket(tile)).or_default().push((tile, supply));
     }
 
-    /// Nearest grid point to `tile`: `(distance m, energised)`, within reach only.
+    /// Nearest grid point to `tile`: `(distance m, supply)`, within reach only.
     #[must_use]
-    pub fn nearest(&self, tile: Vec2) -> Option<(f32, bool)> {
+    pub fn nearest(&self, tile: Vec2) -> Option<(f32, FeedSupply)> {
         let b = Self::bucket(tile);
-        let mut best: Option<(f32, bool)> = None;
+        let mut best: Option<(f32, FeedSupply)> = None;
         for dy in -1..=1 {
             for dx in -1..=1 {
-                for &(p, on) in self.buckets.get(&(b + IVec2::new(dx, dy))).into_iter().flatten() {
+                for &(p, supply) in self.buckets.get(&(b + IVec2::new(dx, dy))).into_iter().flatten() {
                     let d = (p - tile).length() * TILE_METRES_GAMEPLAY;
-                    // Ties go to the energised point (a lamp between two feeds stays lit).
-                    if best.is_none_or(|(bd, bon)| d < bd - 1e-3 || (d < bd + 1e-3 && on && !bon)) {
-                        best = Some((d, on));
+                    // Ties go to the stronger feed (a lamp between two feeds stays as lit as it can).
+                    if best.is_none_or(|(bd, bs)| d < bd - 1e-3 || (d < bd + 1e-3 && supply > bs)) {
+                        best = Some((d, supply));
                     }
                 }
             }
@@ -341,6 +459,8 @@ pub struct StreetPowerLight {
     pub index: u16,
     pub pole_h_m: f32,
     pub bulb_half: f32,
+    /// Style colour of a powered lamp.
+    pub colour: [f32; 4],
 }
 
 /// Street + entrance lamps (sole writer: [`publish_street_power_lights`]).
@@ -505,56 +625,62 @@ pub(crate) fn publish_street_power_lights(
     }
     *last_key = Some(key);
 
-    let mut lights = Vec::new();
+    let mut lights: Vec<StreetPowerLight> = Vec::new();
     if settings.enabled {
         let mut feeds = GridFeedIndex::default();
         if let (Some(g), Some(b)) = (graph.as_deref(), attach.as_deref()) {
             for n in &g.nodes {
                 if let Some(cell) = utility_node_cell(&n.key) {
                     let tile = (cell.as_vec2() + Vec2::splat(0.5)) / TILE_METRES_GAMEPLAY;
-                    feeds.push(tile, b.powered.contains(&n.id));
+                    feeds.push(tile, if b.powered.contains(&n.id) { FeedSupply::Live } else { FeedSupply::Dead });
                 }
             }
         }
-        // A connected consumer is itself on the grid; a cut-off one marks a dead feed.
+        // A connected consumer is itself on the grid; a short one dims the street, a cut-off one
+        // marks a dead feed.
         for l in &buildings.lights {
-            feeds.push(l.centre, l.state == PowerLightState::Powered);
+            feeds.push(l.centre, FeedSupply::of_building(l.state));
         }
-        'roads: for corridor in &reads.corridors.rows {
+        let run_of = |corridor: &StreetLampCorridor| {
             let paint = reads.paint.by_edge.get(&corridor.edge);
-            let style_id = paint.and_then(|p| p.style.as_deref()).unwrap_or("");
-            let style = reads.styles.style(style_id, corridor.seg.tier);
-            let spacing = spacing_tiles(&style, paint, settings.own_spacing_m);
-            let on_from_night = paint.and_then(|p| p.on_from_night).unwrap_or(style.on_from_night);
-            let hours = paint.and_then(|p| p.hours);
+            let style = reads.styles.style(paint.and_then(|p| p.style.as_deref()).unwrap_or(""), corridor.seg.tier);
+            LampRun {
+                spacing: spacing_tiles(&style, paint, settings.own_spacing_m),
+                colour: style.colour,
+                on_from_night: paint.and_then(|p| p.on_from_night).unwrap_or(style.on_from_night),
+                hours: paint.and_then(|p| p.hours),
+            }
+        };
+        for (row, p, index) in place_road_lamps(&reads.corridors.rows, run_of) {
+            if lights.len() >= STREET_LIGHT_CAP {
+                break;
+            }
+            let corridor = &reads.corridors.rows[row];
+            let paint = reads.paint.by_edge.get(&corridor.edge);
+            let style = reads.styles.style(paint.and_then(|p| p.style.as_deref()).unwrap_or(""), corridor.seg.tier);
             let burnt = reads.residual.burnt.get(&corridor.edge).copied().unwrap_or(false)
                 && !corridor.washed_out
                 && !corridor.seg.fallen;
-            let line = [corridor.seg.a, corridor.seg.b];
-            for (index, (p, _)) in points_along_polyline(&line, spacing).into_iter().enumerate() {
-                if lights.len() >= STREET_LIGHT_CAP {
-                    break 'roads;
-                }
-                let index = index as u16;
-                let fixture = fixture_for_lamp(corridor, paint, burnt, index);
-                if !fixture.drawn() {
-                    continue;
-                }
-                let mut state = street_light_state(feeds.nearest(p));
-                if lamp_forced_dark(corridor, fixture, index, night, hour, on_from_night, hours) {
-                    state = PowerLightState::Dark;
-                }
-                lights.push(StreetPowerLight {
-                    at: p,
-                    kind: StreetLightKind::Road,
-                    state,
-                    fixture,
-                    edge: corridor.edge,
-                    index,
-                    pole_h_m: if fixture == StreetLampFixture::Stub { style.pole_h_m * 0.35 } else { style.pole_h_m },
-                    bulb_half: style.bulb_half,
-                });
+            let fixture = fixture_for_lamp(corridor, paint, burnt, index);
+            if !fixture.drawn() {
+                continue;
             }
+            let run = run_of(corridor);
+            let mut state = street_light_state(feeds.nearest(p));
+            if lamp_forced_dark(corridor, fixture, index, night, hour, run.on_from_night, run.hours) {
+                state = PowerLightState::Dark;
+            }
+            lights.push(StreetPowerLight {
+                at: p,
+                kind: StreetLightKind::Road,
+                state,
+                fixture,
+                edge: corridor.edge,
+                index,
+                pole_h_m: if fixture == StreetLampFixture::Stub { style.pole_h_m * 0.35 } else { style.pole_h_m },
+                bulb_half: style.bulb_half,
+                colour: style.colour,
+            });
         }
         if settings.at_entrances {
             for b in &buildings.lights {
@@ -562,16 +688,17 @@ pub(crate) fn publish_street_power_lights(
                 lights.push(StreetPowerLight {
                     at: entrance_spot(b.lo, b.hi, road_pt),
                     kind: StreetLightKind::Entrance,
-                    state: if b.state == PowerLightState::Powered {
-                        PowerLightState::Powered
-                    } else {
-                        PowerLightState::Unpowered
+                    state: match b.state {
+                        PowerLightState::Powered => PowerLightState::Powered,
+                        PowerLightState::Short => PowerLightState::Short,
+                        _ => PowerLightState::Unpowered,
                     },
                     fixture: StreetLampFixture::Standing,
                     edge: 0,
                     index: 0,
                     pole_h_m: 3.6,
                     bulb_half: 0.06,
+                    colour: LAMP_WARM,
                 });
             }
         }
@@ -607,10 +734,21 @@ pub struct LampLook {
 /// entrance lamps go dark and only buildings keep a blinking red warning lamp.
 #[must_use]
 pub fn lamp_look(building: bool, state: PowerLightState) -> LampLook {
+    street_lamp_look(building, state, LAMP_WARM)
+}
+
+/// Street look: the style's colour when powered, dimmed when supply is short, dark when cut off.
+#[must_use]
+pub fn street_lamp_look(building: bool, state: PowerLightState, colour: [f32; 4]) -> LampLook {
     match (building, state) {
-        (_, PowerLightState::Powered) => LampLook { bulb: LAMP_WARM, glow: Some(LAMP_WARM), blink: false },
+        (true, PowerLightState::Powered) => LampLook { bulb: LAMP_WARM, glow: Some(LAMP_WARM), blink: false },
+        (false, PowerLightState::Powered) => LampLook { bulb: colour, glow: Some(colour), blink: false },
         (true, PowerLightState::Unpowered | PowerLightState::Short) => {
             LampLook { bulb: LAMP_WARNING, glow: Some(LAMP_WARNING), blink: true }
+        }
+        (false, PowerLightState::Short) => {
+            let dim = [colour[0] * 0.35, colour[1] * 0.35, colour[2] * 0.35, colour[3]];
+            LampLook { bulb: dim, glow: Some(dim), blink: false }
         }
         _ => LampLook { bulb: LAMP_OFF, glow: None, blink: false },
     }
@@ -706,6 +844,8 @@ pub struct LampAnchor {
     /// Way out of the wall for a window or wall lamp: it lights that side only, never the room.
     facing: Option<Vec3>,
     authored: Option<AuthoredLight>,
+    /// Style colour of a street lamp's real light.
+    tint: Option<[f32; 4]>,
 }
 
 /// Bays are a quarter tile, so a wall stands this far (tiles) from its bay centre.
@@ -889,7 +1029,7 @@ struct AuthoredLightGlow {
 impl LampAnchor {
     /// The lamps on a yard's lighting mast: their own generator, so no town power needed.
     pub(super) fn yard_mast(pos: Vec3) -> Self {
-        Self { pos, building: false, warning: false, size: LampSize::Flood, level: 1.0, facing: None, authored: None }
+        Self { pos, building: false, warning: false, size: LampSize::Flood, level: 1.0, facing: None, authored: None, tint: None }
     }
 
     /// The light a working yard's beacon throws as it turns.
@@ -1050,6 +1190,7 @@ fn push_lamp(
     size: LampSize,
     building: bool,
     pole: [f32; 4],
+    level: f32,
 ) {
     let w = (half * 0.3).max(0.02);
     if stalk > 0.0 {
@@ -1071,7 +1212,7 @@ fn push_lamp(
     // Street styles set the bulb, and the halo goes with it.
     push_shine(out, centre, base, half * (m.halo_r / m.bulb_half), pool_r, [g[0], g[1], g[2]]);
     if size.throws_light() {
-        anchors.push(LampAnchor { pos: centre, building, warning: look.blink, size, level: 1.0, facing: None, authored: None });
+        anchors.push(LampAnchor { pos: centre, building, warning: look.blink, size, level, facing: None, authored: None, tint: look.glow });
     }
 }
 
@@ -1115,7 +1256,7 @@ fn push_station_signs(bufs: &mut LampBufs, lit: &mut Vec<LampAnchor>, l: &Buildi
             aim: None,
             trim: LightTrim::PLAIN,
         };
-        lit.push(LampAnchor { pos: pos + p3(out.x, out.y, 0.0) * 0.25, building: true, warning: false, size: LampSize::Small, level: share, facing: None, authored: Some(light) });
+        lit.push(LampAnchor { pos: pos + p3(out.x, out.y, 0.0) * 0.25, building: true, warning: false, size: LampSize::Small, level: share, facing: None, authored: Some(light), tint: None });
     }
 }
 
@@ -1165,7 +1306,7 @@ fn push_tower_lights(bufs: &mut LampBufs, l: &BuildingPowerLight, ground: f32, u
         aim: Some(BEACON_AIM),
         trim: LightTrim::PLAIN,
     };
-    Some((at, LampAnchor { pos: at, building: true, warning: false, size: LampSize::Large, level: share, facing: None, authored: Some(light) }))
+    Some((at, LampAnchor { pos: at, building: true, warning: false, size: LampSize::Large, level: share, facing: None, authored: Some(light), tint: None }))
 }
 
 /// The lamp itself: two bright faces and two dark ones, so its turning shows by day as well.
@@ -1301,6 +1442,7 @@ fn package_lamps(
                     aim,
                     trim: LightTrim { glow: row.glow, brightness: row.brightness, reach: row.reach },
                 }),
+                tint: None,
             })
         }).collect()
 }
@@ -1377,6 +1519,7 @@ fn package_window_lights(
                     size: LampSize::Large,
                     level: state.window_output(),
                     authored: None,
+                    tint: None,
                 });
             }
         }
@@ -1534,7 +1677,7 @@ pub(crate) fn sync_pixel_world_power_lights(
         if l.broken_roof.contains(&l.centre.floor().as_ivec2()) {
             continue;
         }
-        push_lamp(&mut bufs, &mut lit, l.centre, roof, 0.18, LampSize::Large.measures().bulb_half, lamp_look(true, l.state), LampSize::Large, true, [0.30, 0.30, 0.32, 1.0]);
+        push_lamp(&mut bufs, &mut lit, l.centre, roof, 0.18, LampSize::Large.measures().bulb_half, lamp_look(true, l.state), LampSize::Large, true, [0.30, 0.30, 0.32, 1.0], 1.0);
     }
     for l in &books.street.lights {
         if !l.fixture.drawn() {
@@ -1572,8 +1715,9 @@ pub(crate) fn sync_pixel_world_power_lights(
             (StreetLightKind::Road, _) => (pole_h, l.bulb_half, [0.30, 0.30, 0.32, 1.0]),
             (StreetLightKind::Entrance, _) => (pole_h * 0.6, LampSize::Normal.measures().bulb_half, [0.30, 0.30, 0.32, 1.0]),
         };
-        let look = if l.fixture.can_light() { lamp_look(false, l.state) } else { lamp_look(false, PowerLightState::Dark) };
-        push_lamp(&mut bufs, &mut lit, at, base, h, half, look, LampSize::Normal, false, pole);
+        let look = if l.fixture.can_light() { street_lamp_look(false, l.state, l.colour) } else { lamp_look(false, PowerLightState::Dark) };
+        let level = if l.state == PowerLightState::Short { 0.35 } else { 1.0 };
+        push_lamp(&mut bufs, &mut lit, at, base, h, half, look, LampSize::Normal, false, pole, level);
     }
     anchors.lit = lit;
 
@@ -1731,7 +1875,10 @@ pub(crate) fn sync_power_lamp_point_lights(
             }
             (None, true, _) => (Color::srgb(1.0, 0.12, 0.06), if blink { 2_500.0 } else { 0.0 }, 2.0),
             (None, false, true) => (Color::srgb(1.0, 0.80, 0.50), lumens, range),
-            (None, false, false) => (Color::srgb(1.0, 0.82, 0.55), lumens, range),
+            (None, false, false) => {
+                let colour = a.tint.map_or(Color::srgb(1.0, 0.82, 0.55), |c| Color::linear_rgba(c[0], c[1], c[2], 1.0));
+                (colour, lumens, range)
+            }
         };
         // Many windows light one yard together, so each throws little.
         let lumens = if a.facing.is_some() && a.authored.is_none() { lumens * 0.35 } else { lumens };
@@ -2268,9 +2415,10 @@ mod tests {
     #[test]
     fn street_light_state_from_nearest_feed() {
         use PowerLightState::*;
-        assert_eq!(street_light_state(Some((10.0, true))), Powered);
-        assert_eq!(street_light_state(Some((10.0, false))), Unpowered);
-        assert_eq!(street_light_state(Some((STREET_LIGHT_GRID_REACH_M + 1.0, true))), Dark);
+        assert_eq!(street_light_state(Some((10.0, FeedSupply::Live))), Powered);
+        assert_eq!(street_light_state(Some((10.0, FeedSupply::Short))), Short);
+        assert_eq!(street_light_state(Some((10.0, FeedSupply::Dead))), Unpowered);
+        assert_eq!(street_light_state(Some((STREET_LIGHT_GRID_REACH_M + 1.0, FeedSupply::Live))), Dark);
         assert_eq!(street_light_state(None), Dark);
     }
 
@@ -2338,10 +2486,10 @@ mod tests {
     #[test]
     fn nearest_feed_prefers_closest_and_respects_reach() {
         let mut idx = GridFeedIndex::default();
-        idx.push(Vec2::new(10.0, 10.0), false);
-        idx.push(Vec2::new(12.0, 10.0), true);
-        assert_eq!(idx.nearest(Vec2::new(10.5, 10.0)).map(|n| n.1), Some(false));
-        assert_eq!(idx.nearest(Vec2::new(11.8, 10.0)).map(|n| n.1), Some(true));
+        idx.push(Vec2::new(10.0, 10.0), FeedSupply::Dead);
+        idx.push(Vec2::new(12.0, 10.0), FeedSupply::Live);
+        assert_eq!(idx.nearest(Vec2::new(10.5, 10.0)).map(|n| n.1), Some(FeedSupply::Dead));
+        assert_eq!(idx.nearest(Vec2::new(11.8, 10.0)).map(|n| n.1), Some(FeedSupply::Live));
         // 20 tiles = 320 m: out of reach.
         assert!(idx.nearest(Vec2::new(32.0, 10.0)).is_none());
     }
@@ -2372,13 +2520,60 @@ mod tests {
             assert_eq!(l.glow, Some(LAMP_WARNING));
             assert!(l.blink);
         }
-        // ... and street / entrance lamps go dark, never red.
-        for s in [Unpowered, Short, Dark] {
+        // ... a short street dims and keeps its colour, a cut-off one goes dark, never red.
+        let short = street_lamp_look(false, Short, [0.2, 0.6, 1.0, 1.0]);
+        assert!(short.glow.is_some_and(|g| g[2] > g[0] && g[2] < 1.0));
+        assert!(!short.blink);
+        for s in [Unpowered, Dark] {
             let l = lamp_look(false, s);
             assert_eq!(l.glow, None);
             assert_eq!(l.bulb, LAMP_OFF);
             assert!(!l.blink);
         }
+        let cool = street_lamp_look(false, Powered, [0.7, 0.85, 1.0, 1.0]);
+        let warm = street_lamp_look(false, Powered, [1.0, 0.82, 0.48, 1.0]);
+        assert_ne!(cool.bulb, warm.bulb);
+    }
+
+    #[test]
+    fn joined_road_pieces_keep_even_lamp_gaps() {
+        // The second piece is drawn the other way round.
+        let (a, b, c) = (Vec2::ZERO, Vec2::new(20.0, 0.0), Vec2::new(40.0, 0.0));
+        let roads = join_road_pieces(&[(a, b), (c, b)]);
+        assert_eq!(roads, [JoinedRoad { points: vec![a, b, c], pieces: vec![0, 1] }]);
+        let lamps: Vec<f32> = points_along_polyline(&roads[0].points, 16.0).iter().map(|l| l.0.x).collect();
+        assert_eq!(lamps, [8.0, 24.0, 40.0]);
+        // A side road makes the join a junction: every arm starts again.
+        assert_eq!(join_road_pieces(&[(a, b), (c, b), (b, Vec2::new(20.0, 9.0))]).len(), 3);
+        // A ring is walked once.
+        assert_eq!(join_road_pieces(&[(a, b), (b, c), (c, a)])[0].pieces.len(), 3);
+    }
+
+    #[test]
+    fn lamps_are_numbered_along_their_own_road_whatever_it_joins() {
+        let row = |a: f32, b: f32, edge: u64| StreetLampCorridor {
+            seg: RoadSurfaceSeg {
+                a: Vec2::new(a, 0.0),
+                b: Vec2::new(b, 0.0),
+                half_width: 0.2,
+                deck: None,
+                lit: true,
+                tier: crate::infrastructure::RoadTier::Paved,
+                tile_a: IVec2::ZERO,
+                tile_b: IVec2::ZERO,
+                fallen: false,
+            },
+            edge,
+            damage: 0.0,
+            washed_out: false,
+            flooded: false,
+            blocked: false,
+        };
+        let run = |_: &StreetLampCorridor| LampRun { spacing: 4.0, colour: LAMP_WARM, on_from_night: 0.5, hours: None };
+        let lamps = place_road_lamps(&[row(0.0, 12.0, 7), row(24.0, 12.0, 8)], run);
+        let of = |edge: usize| lamps.iter().filter(|l| l.0 == edge).map(|l| (l.1.x, l.2)).collect::<Vec<_>>();
+        assert_eq!(of(0), [(2.0, 0), (6.0, 1), (10.0, 2)]);
+        assert_eq!(of(1), [(22.0, 0), (18.0, 1), (14.0, 2)]);
     }
 
     #[test]
@@ -2401,7 +2596,7 @@ mod tests {
 
     #[test]
     fn point_lights_go_to_nearest_lamps_nearest_first() {
-        let a = |x: f32| LampAnchor { pos: Vec3::new(x, 0.0, 0.0), building: false, warning: false, size: LampSize::Normal, level: 1.0, facing: None, authored: None };
+        let a = |x: f32| LampAnchor { pos: Vec3::new(x, 0.0, 0.0), building: false, warning: false, size: LampSize::Normal, level: 1.0, facing: None, authored: None, tint: None };
         let lit: Vec<_> = [9.0, 1.0, 5.0, 3.0, 7.0].map(a).to_vec();
         let got = nearest_lit_lamps(&lit, Vec3::ZERO, 3);
         let xs: Vec<f32> = got.iter().map(|l| l.pos.x).collect();
@@ -2436,7 +2631,7 @@ mod tests {
             let mut bufs = LampBufs { posts: MeshBuf::default(), bulbs: MeshBuf::default(), glow: MeshBuf::default(), warning: MeshBuf::default() };
             let mut lit = Vec::new();
             let half = size.measures().bulb_half;
-            push_lamp(&mut bufs, &mut lit, Vec2::ONE, 0.0, 0.1, half, lamp_look(false, PowerLightState::Powered), size, false, LAMP_OFF);
+            push_lamp(&mut bufs, &mut lit, Vec2::ONE, 0.0, 0.1, half, lamp_look(false, PowerLightState::Powered), size, false, LAMP_OFF, 1.0);
             assert!(!bufs.glow.is_empty());
             lit
         };
