@@ -39,7 +39,8 @@
         "dozer",
         "excavator",
         "loader",
-        "grader"
+        "grader",
+        "roller"
       ]
     },
     "seed": {

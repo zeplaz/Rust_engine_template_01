@@ -21,6 +21,7 @@ pub enum VehicleKind {
     Excavator,
     Loader,
     Grader,
+    Roller,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]

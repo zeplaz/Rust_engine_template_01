@@ -383,13 +383,13 @@ pub enum LogisticsOrderCommand {
     },
     /// A depot buys a construction machine at the price of [`machines::MachineSpecs`], into two
     /// bays of its yard (all or nothing).
-    /// A fire station's engine, free with the building.
-    AddFireEngine { owner: OwnerId, home: SiteId },
     BuyMachine {
         owner: OwnerId,
         home: SiteId,
         kind: MachineKind,
     },
+    /// A fire station's engine, free with the building.
+    AddFireEngine { owner: OwnerId, home: SiteId },
     /// Send a machine by road to a tile; it waits there until called back or sent on.
     SendMachine {
         owner: OwnerId,

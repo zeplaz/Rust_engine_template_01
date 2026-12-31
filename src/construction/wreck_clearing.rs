@@ -14,7 +14,7 @@ const fn clear_secs(kind: MachineKind) -> Option<f32> {
     match kind {
         MachineKind::Excavator | MachineKind::Loader => Some(60.0),
         MachineKind::Dozer => Some(90.0),
-        MachineKind::Grader | MachineKind::FireEngine => None,
+        MachineKind::Grader | MachineKind::Roller | MachineKind::FireEngine => None,
     }
 }
 
@@ -45,10 +45,10 @@ fn stand_beside(row: &WreckRow, snap: &LogisticsOrdersSnapshot) -> [i32; 2] {
 impl GroundJobBook {
     /// Send machines to the wrecks, count the work and take away what is cleared.
     pub fn clear_wrecks(&mut self, snap: &LogisticsOrdersSnapshot, secs: f32) {
-        let Self { jobs, wrecks, outbox, manual_depots, .. } = self;
-        if snap.wrecks.is_empty() && wrecks.is_empty() {
+        if snap.wrecks.is_empty() && self.wrecks.is_empty() {
             return;
         }
+        let Self { wrecks, outbox, .. } = self;
         for row in &snap.wrecks {
             if !wrecks.iter().any(|j| j.wreck == row.wreck.id) {
                 let stand = stand_beside(row, snap);
@@ -64,8 +64,8 @@ impl GroundJobBook {
             }
             there
         });
-        let mut taken: BTreeSet<VehicleId> =
-            jobs.iter().flat_map(|j| j.sent.iter()).chain(wrecks.iter().filter_map(|j| j.sent.as_ref())).map(|s| s.id).collect();
+        let mut taken = self.machines_in_use();
+        let Self { wrecks, outbox, manual_depots, .. } = self;
         for job in wrecks {
             if job.sent.as_mut().is_some_and(|s| !follow_sent(s, job.stand, snap, secs)) {
                 job.sent = None;

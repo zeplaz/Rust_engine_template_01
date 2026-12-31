@@ -339,6 +339,7 @@ pub(super) fn machine_role(mode: VehicleMode) -> Option<VehicleRole> {
         MachineKind::Excavator => VehicleRole::MachineExcavator,
         MachineKind::Loader => VehicleRole::MachineLoader,
         MachineKind::Grader => VehicleRole::MachineGrader,
+        MachineKind::Roller => VehicleRole::MachineRoller,
         MachineKind::FireEngine => VehicleRole::FireEngine,
     })
 }

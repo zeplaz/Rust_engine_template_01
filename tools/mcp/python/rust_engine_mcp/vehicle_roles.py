@@ -24,10 +24,10 @@ LABELS = dict(
     rail_wagon="Rail wagon", unit_armor="Armour unit", unit_mechanized="Mechanised unit",
     unit_artillery="Artillery unit", unit_air_defense="Air defence unit", unit_recon="Recon unit",
     unit_engineer="Engineer unit", machine_dozer="Dozer", machine_excavator="Excavator", machine_loader="Loader",
-    machine_grader="Grader", fire_engine="Fire engine")
+    machine_grader="Grader", machine_roller="Road roller", fire_engine="Fire engine")
 KINDS = dict(truck="truck", bus="bus", train_engine="train engine", train_wagon="train wagon", armor="tank",
              ifv="infantry vehicle", spg="self-propelled gun", aa="anti-air vehicle", recon="recon car",
-             dozer="dozer", excavator="excavator", loader="loader", grader="grader")
+             dozer="dozer", excavator="excavator", loader="loader", grader="grader", roller="road roller")
 _COMMENT_OR_TEXT = re.compile(r'("(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?\*/', re.S)
 _FAMILY_NAME = re.compile(r"[A-Za-z0-9_]+")
 

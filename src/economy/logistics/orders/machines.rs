@@ -49,8 +49,14 @@ pub struct MachineSpecs {
     pub excavator: MachineSpec,
     pub loader: MachineSpec,
     pub grader: MachineSpec,
+    #[serde(default = "roller_spec")]
+    pub roller: MachineSpec,
     #[serde(default = "fire_engine_spec")]
     pub fire_engine: MachineSpec,
+}
+
+fn roller_spec() -> MachineSpec {
+    MachineSpec::new(9, 4, 5.0)
 }
 
 /// Comes with its station, so it has no price.
@@ -65,6 +71,7 @@ impl Default for MachineSpecs {
             excavator: MachineSpec::new(12, 8, 5.0),
             loader: MachineSpec::new(9, 5, 9.0),
             grader: MachineSpec::new(10, 6, 10.0),
+            roller: roller_spec(),
             fire_engine: fire_engine_spec(),
         }
     }
@@ -78,6 +85,7 @@ impl MachineSpecs {
             MachineKind::Excavator => &self.excavator,
             MachineKind::Loader => &self.loader,
             MachineKind::Grader => &self.grader,
+            MachineKind::Roller => &self.roller,
             MachineKind::FireEngine => &self.fire_engine,
         }
     }
@@ -513,7 +521,7 @@ mod tests {
         assert_eq!(snap.machines.len(), 1);
         assert_eq!((snap.machines[0].id, snap.machines[0].state), (id, MachineState::InYard));
         let yard = &snap.machine_yards[0];
-        assert_eq!((yard.site, yard.machines, yard.offers.len()), (HOME, 1, 4));
+        assert_eq!((yard.site, yard.machines, yard.offers.len()), (HOME, 1, 5));
         assert_eq!(yard.offers[0].refusal, Some(MachineRefusal::YardFull));
     }
 

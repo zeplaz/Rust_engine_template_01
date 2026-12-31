@@ -331,7 +331,7 @@ pub enum VehicleMode {
 }
 
 /// Which construction machine.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, bevy::reflect::Reflect)]
 pub enum MachineKind {
     Dozer,
     Excavator,
@@ -339,11 +339,13 @@ pub enum MachineKind {
     Grader,
     /// Belongs to a fire station. It moves no earth and no depot buys it.
     FireEngine,
+    /// Rolls the finished surface of a road. It moves no earth.
+    Roller,
 }
 
 impl MachineKind {
     /// The machines a depot buys.
-    pub const ALL: [Self; 4] = [Self::Dozer, Self::Excavator, Self::Loader, Self::Grader];
+    pub const ALL: [Self; 5] = [Self::Dozer, Self::Excavator, Self::Loader, Self::Grader, Self::Roller];
 
     #[must_use]
     pub const fn label(self) -> &'static str {
@@ -353,6 +355,7 @@ impl MachineKind {
             Self::Loader => "Front end loader",
             Self::Grader => "Grader",
             Self::FireEngine => "Fire engine",
+            Self::Roller => "Road roller",
         }
     }
 }

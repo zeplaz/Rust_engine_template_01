@@ -24,7 +24,7 @@ _COMMON_SOCKETS = (
 )
 _CARGO_KINDS = ("truck", "bus", "train_wagon")
 _GUN_KINDS = ("armor", "ifv", "spg", "aa", "recon")
-MACHINE_KINDS = ("dozer", "excavator", "loader", "grader")
+MACHINE_KINDS = ("dozer", "excavator", "loader", "grader", "roller")
 HOUSE = "house"  # an implement parent: the turret part, a machine's turning upper body.
 WORK_TIP = "work_tip"
 

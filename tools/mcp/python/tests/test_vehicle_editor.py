@@ -121,7 +121,7 @@ def test_every_vehicle_draws_every_state_and_angle(page):
     for family in page.families:
         page.open(family)
         assert page.message.cget("text") == "" and page.sheet_error == "", family
-        no_sheet = family.endswith("_refit") or family.startswith(("train_", "dozer_", "excavator_", "loader_", "grader_"))
+        no_sheet = family.endswith("_refit") or family.startswith(("train_", "dozer_", "excavator_", "loader_", "grader_", "roller_", "fire_engine_", "tanker_"))
         assert bool(page.rows) is not no_sheet, family  # 3D-only refits and machines
         quads = {}
         for shown, state in ve.STATES.items():

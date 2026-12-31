@@ -29,12 +29,13 @@ pub enum VehicleRole {
     MachineExcavator,
     MachineLoader,
     MachineGrader,
+    MachineRoller,
     FireEngine,
 }
 
 impl VehicleRole {
     /// In declaration order: a role's place here is its place in the table.
-    pub const ALL: [VehicleRole; 17] = [
+    pub const ALL: [VehicleRole; 18] = [
         Self::CargoLight,
         Self::CargoHeavy,
         Self::CargoTanker,
@@ -51,6 +52,7 @@ impl VehicleRole {
         Self::MachineExcavator,
         Self::MachineLoader,
         Self::MachineGrader,
+        Self::MachineRoller,
         Self::FireEngine,
     ];
 
@@ -74,6 +76,7 @@ impl VehicleRole {
             Self::MachineExcavator => "machine_excavator",
             Self::MachineLoader => "machine_loader",
             Self::MachineGrader => "machine_grader",
+            Self::MachineRoller => "machine_roller",
             Self::FireEngine => "fire_engine",
         }
     }
@@ -97,6 +100,7 @@ impl VehicleRole {
             Self::MachineExcavator => "excavator_01",
             Self::MachineLoader => "loader_01",
             Self::MachineGrader => "grader_01",
+            Self::MachineRoller => "roller_01",
             Self::FireEngine => "fire_engine_01",
         }
     }
@@ -120,6 +124,7 @@ impl VehicleRole {
             Self::MachineExcavator => &[K::Excavator],
             Self::MachineLoader => &[K::Loader],
             Self::MachineGrader => &[K::Grader],
+            Self::MachineRoller => &[K::Roller],
         }
     }
 

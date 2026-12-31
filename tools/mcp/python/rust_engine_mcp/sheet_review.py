@@ -28,7 +28,7 @@ STATE_WORDS = {WAITING: "Waiting", IN_GAME: "Accepted (in the game)", ACCEPTED: 
 TRUCK = "civ_truck_01"
 NAMES = dict(aa_01="Anti-air", bus_01="Bus", civ_truck_01="Civilian truck", ifv_01="Infantry vehicle",
              mbt_01="Battle tank", recon_01="Recon car", spg_01="Self-propelled gun", ural_01="Ural truck",
-             dozer_01="Bulldozer", excavator_01="Excavator", loader_01="Loader", grader_01="Grader",
+             dozer_01="Bulldozer", excavator_01="Excavator", loader_01="Loader", grader_01="Grader", roller_01="Road roller",
              fire_engine_01="Fire engine")
 _READ_ERRORS = (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError)
 

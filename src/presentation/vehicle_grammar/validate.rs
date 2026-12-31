@@ -124,7 +124,8 @@ pub fn validate_vehicle_grammar(grammar: &VehicleGrammar) -> Result<(), String> 
         | VehicleKind::Dozer
         | VehicleKind::Excavator
         | VehicleKind::Loader
-        | VehicleKind::Grader => {}
+        | VehicleKind::Grader
+        | VehicleKind::Roller => {}
     }
     validate_implements(grammar)?;
 
@@ -306,7 +307,8 @@ mod tests {
                 | VehicleKind::Dozer
                 | VehicleKind::Excavator
                 | VehicleKind::Loader
-                | VehicleKind::Grader => {}
+                | VehicleKind::Grader
+                | VehicleKind::Roller => {}
             }
         }
     }
