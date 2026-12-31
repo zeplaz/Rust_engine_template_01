@@ -16,8 +16,11 @@ use super::yard_lights::{YardLightPlace, YardLightPlaces};
 use super::yard_look::{beacon_at, mast_at, push_bins, push_boards, push_crew, push_mast, push_truck_service, StripLayout};
 use crate::construction::corridor_works::{is_local_works_cargo, merged_bill, CorridorWorksBook, CorridorWorksSite};
 use crate::construction::works_yard::WorksYardGhost;
+use crate::construction::CorridorNetwork;
 use crate::construction::lots::LotPaintGhost;
-use crate::construction::site_staging::{DepotYard, LotPlan, SiteAccessTrack, SiteStagingArea, TruckLot, YardTier, YARD_BAY_L, YARD_BAY_W};
+use crate::construction::site_staging::{
+    pad_and_exit, yard_driveways, yard_way_out, DepotYard, DrivewayLeg, LotPlan, SiteAccessTrack, SiteStagingArea, TruckLot, YardTier, YARD_BAY_L, YARD_BAY_W,
+};
 use crate::economy::logistics::orders::fire_station::{StationBays, StationHall, APRON};
 use crate::economy::logistics::orders::{LogisticsOrderSite, LogisticsOrderSiteId, SiteId};
 use crate::strategic::SiteFootprint;
@@ -46,6 +49,8 @@ const KERB_W: f32 = 0.03;
 /// Draw lift over the ground (flat-tri z above 1.0 lifts by ×4 in `drape`): lot, paint on top.
 const LOT_Z: f32 = 1.0005;
 const PAINT_Z: f32 = 1.0015;
+/// Driveways lie over the kerb they cross.
+const DRIVE_Z: f32 = 1.002;
 
 #[derive(Component)]
 pub struct PixelWorldYardLayer;
@@ -128,6 +133,38 @@ pub(crate) fn track_tris(track: &SiteAccessTrack, road_half: f32, flat: &mut Fla
     }
 }
 
+/// Half width of a driveway (tile units): 6 m across, and 10 m where it meets the road.
+const DRIVE_HALF_W: f32 = 0.19;
+const DRIVE_FLARE_HALF_W: f32 = 0.32;
+/// Length of the wider end at the road (tile units).
+const DRIVE_FLARE_L: f32 = 0.2;
+
+/// The driveways between a yard and its road, in the yard's own surface: from the edge of the road,
+/// where they widen, over the kerb. `road_half`: half the drawn width of the road at a point.
+pub(crate) fn driveway_tris(legs: &[DrivewayLeg], tier: YardTier, road_half: impl Fn(Vec2) -> f32, flat: &mut FlatTris) {
+    let col = match tier {
+        YardTier::Gravel => TRACK_RGBA,
+        YardTier::Paved => LOT_RGBA,
+    };
+    for leg in legs {
+        let Some(way) = (leg.to - leg.from).try_normalize() else { continue };
+        let side = way.perp();
+        let to = leg.to + way * if leg.at_yard { KERB_W * 2.0 } else { DRIVE_HALF_W };
+        let from = leg.from + way * if leg.at_road { road_half(leg.from) } else { -DRIVE_HALF_W };
+        if (to - from).dot(way) <= 0.0 {
+            continue;
+        }
+        let across = |p: Vec2, w: f32| (p - side * w, p + side * w);
+        let ((a, b), (c, d)) = (across(from, DRIVE_HALF_W), across(to, DRIVE_HALF_W));
+        slab_at(flat, [a, c, d, b], DRIVE_Z, col);
+        if leg.at_road {
+            let (a, b) = across(from, DRIVE_FLARE_HALF_W);
+            let (c, d) = across(from + way * DRIVE_FLARE_L.min((to - from).dot(way)), DRIVE_HALF_W);
+            slab_at(flat, [a, c, d, b], DRIVE_Z, col);
+        }
+    }
+}
+
 /// Paving round a fire station (tile units).
 const STATION_SKIRT: f32 = 0.22;
 
@@ -158,9 +195,13 @@ pub(crate) fn forecourt_tris(station: &StationBays, road_half: f32, flat: &mut F
 }
 
 fn slab(flat: &mut FlatTris, corners: [Vec2; 4], col: [f32; 4]) {
+    slab_at(flat, corners, LOT_Z, col);
+}
+
+fn slab_at(flat: &mut FlatTris, corners: [Vec2; 4], z: f32, col: [f32; 4]) {
     let base = flat.positions.len() as u32;
     for v in corners {
-        flat.positions.push([v.x, v.y, LOT_Z]);
+        flat.positions.push([v.x, v.y, z]);
         flat.colors.push(col);
     }
     flat.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
@@ -180,6 +221,7 @@ pub(crate) struct YardLayerReads<'w, 's> {
             &'static SiteStagingArea,
             Option<&'static crate::strategic::ConstructionSite>,
             Option<&'static SiteAccessTrack>,
+            Option<&'static SiteFootprint>,
             Has<CorridorWorksSite>,
         ),
         (Or<(With<SiteFootprint>, With<CorridorWorksSite>)>, Without<DepotYard>),
@@ -187,6 +229,7 @@ pub(crate) struct YardLayerReads<'w, 's> {
     /// Paved once the building stands (it is an order site from then on).
     stations: Query<'w, 's, &'static StationBays, With<LogisticsOrderSite>>,
     roads: Res<'w, super::roads::PixelWorldRoadSurface>,
+    network: Option<Res<'w, CorridorNetwork>>,
     ghost: Option<Res<'w, LotPaintGhost>>,
     works_ghost: Option<Res<'w, WorksYardGhost>>,
     focus: Option<Res<'w, crate::gui::HudLogisticsFocus>>,
@@ -202,7 +245,8 @@ pub(crate) fn sync_pixel_world_yards(
     mut assets: LayerAssets,
     mut state: Local<YardLayerState>,
 ) {
-    let YardLayerReads { yards, pads, stations, roads, ghost, works_ghost, focus } = reads;
+    let YardLayerReads { yards, pads, stations, roads, network, ghost, works_ghost, focus } = reads;
+    let network = network.as_deref();
     if !pixel_world_on(&mode, &cam, &field) {
         if let Some(e) = state.entity {
             commands.entity(e).try_insert(Visibility::Hidden);
@@ -212,7 +256,10 @@ pub(crate) fn sync_pixel_world_yards(
     }
     let q = |v: f32| (v * 64.0).round() as i64 as u64;
     let selected = focus.as_deref().and_then(|f| f.tracked_entity);
-    let mut key = mix64(field.ground_revision);
+    let mut key = mix64(field.ground_revision ^ network.map_or(0, |n| n.revision) << 32);
+    for s in &roads.0 {
+        key = mix64(key ^ u64::from(s.half_width.to_bits()));
+    }
     let mut lots: Vec<(bool, &DepotYard, YardTier)> =
         yards.iter().map(|(e, l, tier)| (Some(e) == selected, l, tier.copied().unwrap_or_default())).collect();
     lots.sort_by(|a, b| a.1.lo.x.total_cmp(&b.1.lo.x).then(a.1.lo.y.total_cmp(&b.1.lo.y)));
@@ -230,12 +277,12 @@ pub(crate) fn sync_pixel_world_yards(
         key = mix64(key ^ area.tiles.first().map_or(0, |t| q(t.x as f32)));
     }
     // A finished building's pad is gone (built over / tidied); only works in progress show one.
-    let pads: Vec<(bool, &SiteStagingArea, Option<&SiteAccessTrack>)> = pads
+    let pads: Vec<(bool, &SiteStagingArea, Option<&SiteAccessTrack>, Option<&SiteFootprint>)> = pads
         .iter()
         .filter(|(_, _, site, ..)| !site.is_some_and(|s| s.phase.is_built()))
-        .map(|(e, pad, _, track, works)| (Some(e) == selected, pad, track.filter(|_| works)))
+        .map(|(e, pad, _, track, own, works)| (Some(e) == selected, pad, track.filter(|_| works), own))
         .collect();
-    for (sel, pad, track) in &pads {
+    for (sel, pad, track, _) in &pads {
         key = mix64(key ^ q(pad.centre.x) << 4 ^ q(pad.centre.y) << 28 ^ pad.tiles.len() as u64 ^ u64::from(*sel) << 60);
         for w in track.iter().flat_map(|t| &t.waypoints) {
             key = mix64(key ^ q(w.x) << 32 ^ q(w.y) ^ q(roads.half_width_at(*w)) << 16);
@@ -254,12 +301,15 @@ pub(crate) fn sync_pixel_world_yards(
     }
     state.key = Some(key);
     let mut flat = FlatTris::default();
-    for (sel, pad, track) in pads {
+    let road_half = |p: Vec2| roads.half_width_at(p);
+    for (sel, pad, track, own) in pads {
         if let Some(track) = track {
             track_tris(track, track.waypoints.first().map_or(0.0, |w| roads.half_width_at(*w)), &mut flat);
         }
-        if let Some(lot) = DepotYard::over(&pad.tiles) {
+        if let Some((lot, exit)) = pad_and_exit(pad, track, own, network) {
             yard_tris(&lot, YardTier::Gravel, sel, &mut flat);
+            let legs = exit.map(|x| yard_driveways(&lot, &x)).unwrap_or_default();
+            driveway_tris(&legs, YardTier::Gravel, road_half, &mut flat);
         }
     }
     for (station, half) in forecourts {
@@ -267,6 +317,8 @@ pub(crate) fn sync_pixel_world_yards(
     }
     for (sel, l, tier) in lots {
         yard_tris(l, tier, sel, &mut flat);
+        let legs = yard_way_out(l.lo, l.hi, &[], network).map(|x| yard_driveways(l, &x)).unwrap_or_default();
+        driveway_tris(&legs, tier, road_half, &mut flat);
     }
     if let Some((p, fits, tier)) = ghost_now {
         ghost_tris(&p, tier, fits, &mut flat);
@@ -430,7 +482,8 @@ const BIN_HEAP_M: f32 = 2.6;
 struct CrewYard {
     lot: DepotYard,
     strip: StripLayout,
-    gate: Option<Vec2>,
+    /// Where trucks cross its edge.
+    gates: Vec<Vec2>,
     /// `(cargo, units there)`, one bin each; nothing there yet is an empty bin.
     bins: Vec<(String, u32)>,
     road_crew: bool,
@@ -439,10 +492,19 @@ struct CrewYard {
 }
 
 impl CrewYard {
-    fn new(area: &SiteStagingArea, track: Option<&SiteAccessTrack>, bins: Vec<(String, u32)>, road_crew: bool) -> Option<Self> {
-        let lot = DepotYard::over(&area.tiles)?;
+    fn new(
+        area: &SiteStagingArea,
+        track: Option<&SiteAccessTrack>,
+        own: Option<&SiteFootprint>,
+        network: Option<&CorridorNetwork>,
+        bins: Vec<(String, u32)>,
+        road_crew: bool,
+    ) -> Option<Self> {
+        let (lot, exit) = pad_and_exit(area, track, own, network)?;
         let gate = track.and_then(|t| t.waypoints.get(1).copied());
-        Some(Self { strip: StripLayout::of(&lot, gate)?, lot, gate, bins, road_crew, site: None })
+        let legs = exit.map(|x| yard_driveways(&lot, &x)).unwrap_or_default();
+        let gates = legs.iter().filter(|l| l.at_yard).map(|l| l.to).chain(gate).collect();
+        Some(Self { strip: StripLayout::of(&lot, gate)?, lot, gates, bins, road_crew, site: None })
     }
 
     fn at_site(self, site: Option<SiteId>) -> Self {
@@ -535,9 +597,11 @@ pub(crate) struct YardStockReads<'w, 's> {
             &'static SiteStagingArea,
             &'static crate::strategic::ConstructionSite,
             &'static LogisticsOrderSiteId,
+            &'static SiteFootprint,
         ),
-        (With<SiteFootprint>, Without<DepotYard>, Without<CorridorWorksSite>),
+        (Without<DepotYard>, Without<CorridorWorksSite>),
     >,
+    network: Option<Res<'w, CorridorNetwork>>,
     truck_lots: Query<'w, 's, &'static DepotYard, With<TruckLot>>,
     works: Option<Res<'w, CorridorWorksBook>>,
 }
@@ -565,7 +629,8 @@ pub(crate) fn sync_pixel_world_yard_stock(
         }
         return;
     }
-    let YardStockReads { yards, snapshot, works_yards, works, site_pads, truck_lots } = reads;
+    let YardStockReads { yards, snapshot, works_yards, works, site_pads, network, truck_lots } = reads;
+    let network = network.as_deref();
     let Some(snapshot) = snapshot else { return };
     let stock_at = |id: SiteId| -> Vec<(String, u32)> {
         let site = snapshot.0.site(id);
@@ -579,15 +644,15 @@ pub(crate) fn sync_pixel_world_yard_stock(
     if let Some(works) = works {
         crews.extend(
             works_yards.iter().filter_map(|(pad, site, track, id)| {
-                Some(CrewYard::new(pad, track, works_bins(&works, *site), true)?.at_site(id.map(|id| id.0)))
+                Some(CrewYard::new(pad, track, None, network, works_bins(&works, *site), true)?.at_site(id.map(|id| id.0)))
             }),
         );
     }
-    crews.extend(site_pads.iter().filter(|(_, site, _)| !site.phase.is_built()).filter_map(|(pad, _, id)| {
+    crews.extend(site_pads.iter().filter(|(_, site, ..)| !site.phase.is_built()).filter_map(|(pad, _, id, own)| {
         let mut bins = stock_at(id.0);
         bins.sort();
         bins.truncate(MAX_PILES);
-        Some(CrewYard::new(pad, None, bins, false)?.at_site(Some(id.0)))
+        Some(CrewYard::new(pad, None, Some(own), network, bins, false)?.at_site(Some(id.0)))
     }));
     let order = |a: Vec2, b: Vec2| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y));
     crews.sort_by(|a, b| order(a.lot.lo, b.lot.lo));
@@ -602,9 +667,11 @@ pub(crate) fn sync_pixel_world_yard_stock(
     }
     let box_key = |l: &DepotYard| q(l.lo.x) ^ q(l.lo.y) << 16 ^ q(l.hi.x) << 32 ^ q(l.hi.y) << 48;
     for c in &crews {
-        let gate = c.gate.unwrap_or(Vec2::NEG_ONE);
         key = mix64(key ^ box_key(&c.lot));
-        key = mix64(key ^ q(gate.x) ^ q(gate.y) << 24 ^ (c.bins.len() as u64) << 48 ^ u64::from(c.road_crew) << 60);
+        for gate in &c.gates {
+            key = mix64(key ^ q(gate.x) ^ q(gate.y) << 24);
+        }
+        key = mix64(key ^ (c.bins.len() as u64) << 48 ^ u64::from(c.road_crew) << 60);
         key = mix64(key ^ c.site.map_or(u64::MAX, |s| u64::from(s.0)));
     }
     for l in &lots {
@@ -630,7 +697,7 @@ pub(crate) fn sync_pixel_world_yard_stock(
         }
         push_bins(&mut buf, &c.lot, &c.strip, c.bins.len(), base, upm);
         push_crew(&mut buf, &c.lot, &c.strip, c.road_crew, base, upm);
-        push_boards(&mut buf, &c.lot, c.gate, base, upm);
+        push_boards(&mut buf, &c.lot, &c.gates, base, upm);
     }
     for l in lots {
         let base = ground(l);
@@ -671,6 +738,7 @@ pub(crate) fn sync_pixel_world_yard_stock(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::construction::site_staging::YardExit;
 
     #[test]
     fn yard_draws_slab_kerb_and_two_lines_and_a_stop_line_per_bay() {
@@ -682,6 +750,31 @@ mod tests {
         assert_eq!(quads, 1 + 2 + 4 + lot.bays.len() * 3, "slab, storage strip + its line, kerb, bays");
         // Everything stays inside the yard box.
         assert!(flat.positions.iter().all(|p| p[0] >= lot.lo.x - 1e-4 && p[0] <= lot.hi.x + 1e-4 && p[1] >= lot.lo.y - 1e-4 && p[1] <= lot.hi.y + 1e-4));
+    }
+
+    /// Operator, 2026-12-31: trucks crossed bare ground between the road and the yard.
+    #[test]
+    fn a_driveway_leads_from_the_road_to_every_way_into_the_yard() {
+        let tiles: Vec<IVec2> = (0..3).flat_map(|z| (0..5).map(move |x| IVec2::new(x, 10 + z))).collect();
+        let lot = DepotYard::over(&tiles).unwrap();
+        let v = Vec2::new;
+        let half = 0.25;
+        for (gate, road) in [(v(2.5, 10.0), [v(-9.0, 9.0), v(20.0, 9.0)]), (v(0.0, 11.5), [v(-1.0, 0.0), v(-1.0, 30.0)])] {
+            let front = gate.y == lot.lo.y;
+            let exit = YardExit { way: vec![gate, if front { v(2.5, 9.0) } else { v(-1.0, 11.5) }], along: Some((road[0], road[1])), laid: false };
+            let legs = yard_driveways(&lot, &exit);
+            assert_eq!(legs.len(), 2, "one in, one out: {legs:?}");
+            assert!(legs[0].to.distance(legs[1].to) > 0.6, "apart: {legs:?}");
+            let mut flat = FlatTris::default();
+            driveway_tris(&legs, YardTier::Gravel, |_| half, &mut flat);
+            // From the edge of the road, not on it, to over the kerb.
+            let depth = |p: &[f32; 3]| if front { p[1] - 9.0 } else { p[0] + 1.0 };
+            let (near, far) = flat.positions.iter().map(depth).fold((9.0_f32, 0.0_f32), |(a, b), d| (a.min(d), b.max(d)));
+            assert!((near - half).abs() < 1e-3 && far > 1.0 && far < 1.1, "{near} {far}");
+        }
+        // A driveway that stands is a road and drawn as one.
+        let laid = YardExit { way: vec![v(5.0, 11.5), v(9.0, 11.5)], along: None, laid: true };
+        assert!(yard_driveways(&lot, &laid).iter().all(|l| l.from.x < 6.0 && !l.at_road));
     }
 
     #[test]

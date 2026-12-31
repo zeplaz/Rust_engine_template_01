@@ -13,6 +13,8 @@ use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 const EDGE: f32 = 0.05;
 /// Strip kept open either side of the middle of the way in (tile units).
 const GATE_HALF: f32 = 0.35;
+/// No barrier board stands this near a way in or out (tile units, 6.4 m).
+const GATE_CLEAR: f32 = 0.4;
 /// Width of the crew's corner (tile units, 10 m).
 const CREW_W: f32 = 0.625;
 /// Depth of the bins from the back of the yard (tile units, 5.6 m).
@@ -239,11 +241,11 @@ pub(crate) fn beacon_at(lot: &DepotYard, strip: &StripLayout) -> Option<(Vec2, f
     Some((Vec2::new(x, lot.store_lo.y) + hut, HUT_TOP_M))
 }
 
-/// Barrier boards round the yard, 8 m apart, open round the way in.
-pub(crate) fn push_boards(buf: &mut MeshBuf, lot: &DepotYard, gate: Option<Vec2>, base: f32, upm: f32) {
+/// Barrier boards round the yard, 8 m apart, open round every way in or out.
+pub(crate) fn push_boards(buf: &mut MeshBuf, lot: &DepotYard, gates: &[Vec2], base: f32, upm: f32) {
     let (lo, hi) = (lot.lo + EDGE * 0.5, lot.hi - EDGE * 0.5);
     let mut put = |at: Vec2, along_x: bool| {
-        if gate.is_none_or(|g| (at - g).abs().max_element() > 0.75) {
+        if gates.iter().all(|g| (at - *g).abs().max_element() > GATE_CLEAR) {
             Kit { buf: &mut *buf, at, base, upm }.board(along_x);
         }
     };
@@ -318,7 +320,7 @@ mod tests {
             let mut buf = MeshBuf::default();
             push_bins(&mut buf, &yard, &strip, 4, 0.0, 1.0 / 16.0);
             push_crew(&mut buf, &yard, &strip, true, 0.0, 1.0 / 16.0);
-            push_boards(&mut buf, &yard, Some(Vec2::new(10.5, 20.5)), 0.0, 1.0 / 16.0);
+            push_boards(&mut buf, &yard, &[Vec2::new(10.5, 20.5)], 0.0, 1.0 / 16.0);
             push_truck_service(&mut buf, &yard, 0.0, 1.0 / 16.0);
             let mast = mast_at(&yard, Some(&strip)).expect("a mast");
             push_mast(&mut buf, mast, 0.0, 1.0 / 16.0);
