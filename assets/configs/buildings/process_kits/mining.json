@@ -1230,7 +1230,17 @@
               0.8,
               2.2
             ],
-            "material": "weathered_steel_01"
+            "material": "weathered_steel_01",
+            "motion": {
+              "kind": "Belt",
+              "travel_m": 1.05,
+              "lift_m": 0.0,
+              "rgb": [
+                0.34,
+                0.225,
+                0.14
+              ]
+            }
           },
           {
             "shape": {
@@ -1245,7 +1255,17 @@
               1.85,
               2.2
             ],
-            "material": "weathered_steel_01"
+            "material": "weathered_steel_01",
+            "motion": {
+              "kind": "Belt",
+              "travel_m": 1.05,
+              "lift_m": 0.0,
+              "rgb": [
+                0.34,
+                0.225,
+                0.14
+              ]
+            }
           },
           {
             "shape": {
@@ -1260,7 +1280,17 @@
               2.9,
               2.2
             ],
-            "material": "weathered_steel_01"
+            "material": "weathered_steel_01",
+            "motion": {
+              "kind": "Belt",
+              "travel_m": 1.05,
+              "lift_m": 0.0,
+              "rgb": [
+                0.34,
+                0.225,
+                0.14
+              ]
+            }
           },
           {
             "shape": {
@@ -1275,7 +1305,17 @@
               3.95,
               2.2
             ],
-            "material": "weathered_steel_01"
+            "material": "weathered_steel_01",
+            "motion": {
+              "kind": "Belt",
+              "travel_m": 1.05,
+              "lift_m": 0.0,
+              "rgb": [
+                0.34,
+                0.225,
+                0.14
+              ]
+            }
           },
           {
             "shape": {
@@ -1290,7 +1330,17 @@
               5.0,
               2.2
             ],
-            "material": "weathered_steel_01"
+            "material": "weathered_steel_01",
+            "motion": {
+              "kind": "Belt",
+              "travel_m": 1.05,
+              "lift_m": 0.0,
+              "rgb": [
+                0.34,
+                0.225,
+                0.14
+              ]
+            }
           },
           {
             "shape": {
@@ -1305,7 +1355,17 @@
               6.05,
               2.2
             ],
-            "material": "weathered_steel_01"
+            "material": "weathered_steel_01",
+            "motion": {
+              "kind": "Belt",
+              "travel_m": 1.05,
+              "lift_m": 0.0,
+              "rgb": [
+                0.34,
+                0.225,
+                0.14
+              ]
+            }
           },
           {
             "shape": {
@@ -1320,7 +1380,17 @@
               7.1,
               2.2
             ],
-            "material": "weathered_steel_01"
+            "material": "weathered_steel_01",
+            "motion": {
+              "kind": "Belt",
+              "travel_m": 1.05,
+              "lift_m": 0.0,
+              "rgb": [
+                0.34,
+                0.225,
+                0.14
+              ]
+            }
           },
           {
             "shape": {
@@ -1335,7 +1405,17 @@
               8.15,
               2.2
             ],
-            "material": "weathered_steel_01"
+            "material": "weathered_steel_01",
+            "motion": {
+              "kind": "Belt",
+              "travel_m": 1.05,
+              "lift_m": 0.0,
+              "rgb": [
+                0.34,
+                0.225,
+                0.14
+              ]
+            }
           },
           {
             "shape": {
@@ -1350,7 +1430,17 @@
               9.2,
               2.2
             ],
-            "material": "weathered_steel_01"
+            "material": "weathered_steel_01",
+            "motion": {
+              "kind": "Belt",
+              "travel_m": 1.05,
+              "lift_m": 0.0,
+              "rgb": [
+                0.34,
+                0.225,
+                0.14
+              ]
+            }
           },
           {
             "shape": {
@@ -1365,7 +1455,17 @@
               10.25,
               2.2
             ],
-            "material": "weathered_steel_01"
+            "material": "weathered_steel_01",
+            "motion": {
+              "kind": "Belt",
+              "travel_m": 1.05,
+              "lift_m": 0.0,
+              "rgb": [
+                0.34,
+                0.225,
+                0.14
+              ]
+            }
           },
           {
             "shape": {
@@ -1591,6 +1691,36 @@
               1.4
             ],
             "material": "galvanized_steel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 1.9,
+                "d": 0.18,
+                "h": 0.23
+              }
+            },
+            "offset_m": [
+              2.0,
+              11.87,
+              2.24
+            ],
+            "material": "paint_machinery_green_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 1.28,
+                "d": 0.16,
+                "h": 0.19
+              }
+            },
+            "offset_m": [
+              2.0,
+              11.56,
+              1.79
+            ],
+            "material": "steel_panel_01"
           }
         ]
       },

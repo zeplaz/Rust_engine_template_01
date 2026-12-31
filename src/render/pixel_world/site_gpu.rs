@@ -26,6 +26,27 @@ pub struct GpuSiteInstance {
 }
 
 impl GpuSiteInstance {
+    /// Moving boxes are opaque. Their two alpha lanes carry signed travel and lift.
+    /// Even kinds travel on X, odd on Z. See pixel_world_site.wgsl.
+    pub(super) fn moving_box(lo: Vec3, hi: Vec3, rgb: [f32; 3], drive: super::equipment_kits::Drive, travel: Vec2, lift: f32) -> Self {
+        use super::equipment_kits::Drive;
+        let mut row = Self::open_box(lo, hi, [rgb[0], rgb[1], rgb[2], lift],
+            [rgb[0] * 0.76, rgb[1] * 0.76, rgb[2] * 0.76, 0.0]);
+        let along_z = travel.y.abs() > travel.x.abs();
+        row.origin_kind[3] = match drive {
+            Drive::Bridge => 2.0, Drive::Rope => 4.0, Drive::Suspended => 6.0, Drive::Belt => 8.0,
+        } + if along_z { 1.0 } else { 0.0 };
+        row.edge_or_side[3] = if along_z { -travel.y } else { travel.x };
+        row
+    }
+
+    pub(super) fn excursion(&self) -> Vec3 {
+        let kind = self.origin_kind[3] as u32;
+        if kind < 2 { return Vec3::ZERO; }
+        let axis = if kind % 2 == 0 { Vec3::X } else { Vec3::Z };
+        axis * self.edge_or_side[3] + Vec3::Y * self.color[3]
+    }
+
     pub fn quad(corners: [Vec3; 4], color: [f32; 4]) -> Self {
         let u = corners[1] - corners[0];
         let v = corners[3] - corners[0];
@@ -49,18 +70,80 @@ impl GpuSiteInstance {
 }
 
 /// Main-world publish of unlit geometry and independently versioned lighting.
-/// Single writer: submit_site_visibility, after mesh sync.
+/// submit_site_visibility owns geometry and light masks. advance_kit_motion
+/// fills just the working-time lane after those masks are published.
 #[derive(Resource, Clone, Debug, ExtractResource)]
 #[extract_app(bevy::render::RenderApp)]
 pub struct PixelWorldSiteGpuFrame {
     pub rows: Arc<Vec<GpuSiteInstance>>,
     pub revision: u64,
-    /// One [powered, glow eligible, reserved, reserved] per section in draw-book order.
+    /// One [powered, glow eligible, working seconds, reserved] per section in draw-book order.
     pub lights: Arc<Vec<[f32; 4]>>,
     pub light_revision: u64,
     /// [unpowered dim, powered window glow, reserved, reserved] per frame.
     pub daylight: [f32; 4],
     pub active: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct KitClocks {
+    layout: Option<u64>,
+    last: Option<f32>,
+    sites: std::collections::HashMap<Entity, (f32, Vec<usize>)>,
+}
+
+/// Only sections carrying a drive need a clock. No instance geometry is rewritten.
+pub(crate) fn advance_kit_motion(
+    book: Res<super::site_submit::PixelWorldSiteDrawBook>,
+    operating: Option<Res<crate::presentation::SiteOperatingFrame>>,
+    time: Option<Res<crate::systems::sim_control::SimVisualTime>>,
+    motion: Option<Res<crate::gui::ReducedMotionSettings>>,
+    mut frame: ResMut<PixelWorldSiteGpuFrame>,
+    mut clocks: Local<KitClocks>,
+) {
+    let now = time.as_deref().map_or(0.0, |t| t.secs);
+    let dt = clocks.last.replace(now).map_or(0.0, |last| {
+        (now - last).rem_euclid(crate::systems::sim_control::SIM_VISUAL_WRAP_S)
+    });
+    if !frame.active || frame.lights.len() != book.live.len() {
+        clocks.layout = None;
+        return;
+    }
+    if clocks.layout != Some(book.revision) {
+        for (_, indices) in clocks.sites.values_mut() {
+            indices.clear();
+        }
+        for (i, section) in book.live.iter().enumerate() {
+            if section.rows.iter().any(|r| r.origin_kind[3] >= 2.0) {
+                clocks.sites.entry(section.site).or_default().1.push(i);
+            }
+        }
+        clocks.sites.retain(|_, (_, indices)| !indices.is_empty());
+        clocks.layout = Some(book.revision);
+    }
+    if clocks.sites.is_empty() { return; }
+    if !super::motion_still(motion.as_deref()) && dt > 0.0 {
+        for row in operating.iter().flat_map(|f| &f.rows) {
+            let Some((secs, indices)) = clocks.sites.get_mut(&row.entity) else { continue };
+            if row.built && !row.incident && row.phase == crate::presentation::VisualActionPhase::Work
+                && frame.lights[indices[0]][0] > 0.0
+            {
+                if let Some(load) = row.load.filter(|v| v.is_finite() && *v > 0.0) {
+                    *secs = (*secs + dt * load.min(1.0)) % 24.0;
+                }
+            }
+        }
+    }
+    let mut changed = false;
+    for (secs, indices) in clocks.sites.values() {
+        for &i in indices {
+            if frame.lights[i][2] != *secs {
+                Arc::make_mut(&mut frame.lights)[i][2] = *secs;
+                changed = true;
+            }
+        }
+    }
+    if changed { frame.light_revision = frame.light_revision.wrapping_add(1); }
 }
 
 impl Default for PixelWorldSiteGpuFrame {
@@ -117,6 +200,78 @@ mod tests {
     #[test]
     fn site_instance_is_four_vec4_lanes() {
         assert_eq!(std::mem::size_of::<GpuSiteInstance>(), 64);
+    }
+
+    #[test]
+    fn kit_parts_move_only_while_the_plant_is_powered_and_working() {
+        use crate::presentation::{SiteOperatingFrame, SiteOperatingRow, VisualActionPhase};
+        use crate::systems::sim_control::SimVisualTime;
+        use super::super::site_submit::{PixelWorldSiteDrawBook, SiteLiveChunk};
+        let mut app = App::new();
+        let site = app.world_mut().spawn_empty().id();
+        let belt = GpuSiteInstance::moving_box(
+            Vec3::ZERO, Vec3::ONE, [0.5; 3], super::super::equipment_kits::Drive::Belt, Vec2::X, 0.0,
+        );
+        let section = SiteLiveChunk {
+            site,
+            chunk: IVec2::ZERO,
+            min: Vec3::ZERO,
+            max: Vec3::ONE,
+            rows: vec![belt].into(),
+            phase: crate::strategic::SiteConstructionPhase::Operational,
+            light_center: Vec2::ZERO,
+            vertices: 0,
+            triangles: 0,
+            roof_triangles: 0,
+        };
+        let row = SiteOperatingRow {
+            entity: site,
+            catalog_id: None,
+            package_revision: None,
+            planned_bounds: (IVec2::ZERO, UVec2::ONE),
+            phase: VisualActionPhase::Work,
+            load: Some(0.5),
+            incident: false,
+            built: true,
+            quarter_turns: 0,
+            mirror_x: false,
+            origin: Vec2::ZERO,
+            look_origin: Vec2::ZERO,
+            tiles: Vec::new(),
+            roof_m: 0.0,
+            powerhouse: false,
+            downstream: IVec2::ZERO,
+            broken: Vec::new(),
+            backup: default(),
+        };
+        app.insert_resource(PixelWorldSiteDrawBook { live: vec![section], ..default() })
+            .insert_resource(PixelWorldSiteGpuFrame { lights: Arc::new(vec![[1.0, 1.0, 0.0, 0.0]]), active: true, ..default() })
+            .insert_resource(SiteOperatingFrame { rows: vec![row], revision: 1 })
+            .init_resource::<SimVisualTime>()
+            .init_resource::<crate::gui::ReducedMotionSettings>()
+            .add_systems(Update, advance_kit_motion);
+        app.update();
+        // Seconds the parts moved over one step of the presentation clock.
+        let step = |app: &mut App| {
+            let secs = |app: &App| app.world().resource::<PixelWorldSiteGpuFrame>().lights[0][2];
+            let before = secs(app);
+            app.world_mut().resource_mut::<SimVisualTime>().secs += 2.0;
+            app.update();
+            secs(app) - before
+        };
+        assert_eq!(step(&mut app), 1.0, "half load runs at half speed");
+        app.update();
+        assert_eq!(app.world().resource::<PixelWorldSiteGpuFrame>().lights[0][2], 1.0, "a paused clock holds it");
+        app.world_mut().resource_mut::<SiteOperatingFrame>().rows[0].incident = true;
+        assert_eq!(step(&mut app), 0.0, "an incident stops it");
+        app.world_mut().resource_mut::<SiteOperatingFrame>().rows[0].incident = false;
+        app.world_mut().resource_mut::<PixelWorldSiteGpuFrame>().lights = Arc::new(vec![[0.0, 0.0, 1.0, 0.0]]);
+        assert_eq!(step(&mut app), 0.0, "without power it stands where it was");
+        app.world_mut().resource_mut::<PixelWorldSiteGpuFrame>().lights = Arc::new(vec![[1.0, 1.0, 1.0, 0.0]]);
+        app.world_mut().resource_mut::<crate::gui::ReducedMotionSettings>().enabled = true;
+        assert_eq!(step(&mut app), 0.0, "reduced motion holds it");
+        app.world_mut().resource_mut::<crate::gui::ReducedMotionSettings>().enabled = false;
+        assert_eq!(step(&mut app), 1.0, "and it goes on from there");
     }
 
     #[test]

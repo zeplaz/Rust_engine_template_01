@@ -351,21 +351,20 @@
       "engine": "machine lamp"
     },
     {
-      "x": 5,
-      "y": 5,
+      "x": 2,
+      "y": 6,
       "kind": "Roof lamp",
       "local_m": [
-        20.0,
-        22.2
+        8.0,
+        27.1
       ],
-      "height_m": 11.2,
-      "colour": "#ffc878",
+      "height_m": 5.8,
+      "colour": "#ffe2ae",
       "behaviour": "Steady",
       "pulse_hz": 0.83,
       "irregularity": 0.0,
       "active_when": "Powered",
-      "engine": "machine lamp",
-      "size": "Marker"
+      "engine": "machine lamp"
     },
     {
       "x": 5,

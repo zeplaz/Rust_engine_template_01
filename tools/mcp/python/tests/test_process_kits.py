@@ -86,6 +86,45 @@ def test_validator_catches_bad_pieces(kits, change, words):
     assert any(words in p for p in problems), problems
 
 
+@pytest.mark.parametrize("change, words", [
+    ({"kind": "Wiggle"}, "is unknown"),
+    ({"travel_m": 0.0}, "travel other than 0"),
+    ({"travel_m": 40.0}, "outside the footprint"),
+    ({"kind": "Belt"}, "cannot lift"),
+    ({"rgb": [1.0, 0.5]}, "three values"),
+    ({"rgb": None}, "needs kind"),
+])
+def test_a_moving_part_needs_a_drive_that_can_be_drawn(kits, change, words):
+    out = copy.deepcopy(kits)
+    crane = next(p for p in out["logistics"]["pieces"] if p["piece_id"] == "gantry_crane")
+    part = next(p for p in crane["primitive"]["Group"] if (p.get("motion") or {}).get("kind") == "Suspended")
+    part["motion"].update(change)
+    problems = pk.validate(out)
+    assert any("motion" in p and words in p for p in problems), problems
+
+
+def test_the_crane_load_clears_the_stacks_it_passes(kits):
+    parts = next(p for p in kits["logistics"]["pieces"] if p["piece_id"] == "gantry_crane")["primitive"]["Group"]
+    box = lambda p: pk.shape_extent(p["shape"], tuple(p["offset_m"]))
+    moving = [p for p in parts if (p.get("motion") or {}).get("kind") == "Suspended"]
+    # The lattice frame and the ladder on it are not in the load's lane.
+    fixed = [box(p) + (p["offset_m"][2],) for p in parts if not p.get("motion") and "Box" in p["shape"]]
+    hits = lambda a, b: a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+    for part in moving:
+        x0, y0, x1, y1, top = box(part)
+        base, motion = part["offset_m"][2], part["motion"]
+        assert not [f for f in fixed if hits((x0, y0, x1, y1), f) and base < f[4] and f[5] < top], "stands in a stack"
+        # Travel at full lift, then the last 52% of the lift comes back over the far stack.
+        lane = (x0, y0, x1, y1 + motion["travel_m"])
+        assert all(base + 0.48 * motion["lift_m"] >= f[4] for f in fixed if hits(lane, f) and f[5] < 6.0)
+
+
+def test_the_artist_tool_writes_motion_back_as_it_was(kits):
+    from rust_engine_mcp.equipment_variants import _ron
+    crane = next(p for p in kits["logistics"]["pieces"] if p["piece_id"] == "gantry_crane")
+    assert pk.parse_ron(_ron(crane)) == crane
+
+
 def test_a_flare_piece_must_carry_a_burning_outlet(kits):
     problems = pk.validate(_broken(
         kits, "refinery", "flare_tall",

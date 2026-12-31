@@ -27,8 +27,14 @@ fn compact_sites(@builtin(global_invocation_id) id: vec3<u32>,
     let u = row.extent.xyz;
     // Quads may have negative or oblique edges. Boxes store side colour in V.
     let v = select(vec3<f32>(0.0), row.edge_or_side.xyz, row.origin_kind.w < 0.5);
-    let center = row.origin_kind.xyz + (u + v) * 0.5;
-    let radius = (abs(u) + abs(v)) * 0.5 + vec3<f32>(0.15);
+    let kind = u32(row.origin_kind.w);
+    var sweep = vec3<f32>(0.0);
+    if kind >= 2u {
+        sweep[kind % 2u * 2u] = row.edge_or_side.w;
+        sweep.y = row.color.w;
+    }
+    let center = row.origin_kind.xyz + (u + v + sweep) * 0.5;
+    let radius = (abs(u) + abs(v) + abs(sweep)) * 0.5 + vec3<f32>(0.15);
     for (var i = 0u; i < 6u; i++) {
         let p = planes[i];
         if dot(p.xyz, center) + p.w + dot(abs(p.xyz), radius) < 0.0 { return; }

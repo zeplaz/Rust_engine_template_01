@@ -124,7 +124,8 @@ pub(crate) fn instance_bounds(row: &GpuSiteInstance) -> (Vec3, Vec3) {
         (min, max)
     } else {
         let size = Vec3::from_array([row.extent[0], row.extent[1], row.extent[2]]);
-        (origin, origin + size)
+        let sweep = row.excursion();
+        (origin + sweep.min(Vec3::ZERO), origin + size + sweep.max(Vec3::ZERO))
     }
 }
 

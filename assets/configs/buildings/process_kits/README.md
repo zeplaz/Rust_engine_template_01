@@ -39,3 +39,16 @@ Ask first: what happens here, what arrives, what leaves, and what would a worker
 - **Evidence.** Show a day sheet and a night sheet per family, plus one line per plant that says what makes it itself.
 
 Worked example: the sixteen compact industrial plants in `assets/staging/building_batch/kit_{mining,batching,assembly,logistics}`.
+
+### Moving parts
+
+A part of a `Group` can carry `motion: Some((kind: Belt, travel_m: 1.05, lift_m: 0.0, rgb: (0.34, 0.225, 0.14)))`. It is display only and travels along the piece's own +Y.
+
+| Drive | Moves |
+|---|---|
+| `Belt` | Over `travel_m` once a second, then starts again. Space the loads `travel_m` apart, so the belt never seems to jump. |
+| `Bridge` | There and back in 24 s, without lifting. |
+| `Suspended` | With the bridge, and lifted by `lift_m` before it travels. |
+| `Rope` | With the bridge. Only its lower end lifts, so it stays taut. |
+
+Parts move while the plant has power and works, at the speed of its load. They stop for an outage, an incident, a pause, or when the machine is broken or isolated, and stay parked under Reduced motion. `rgb` is the colour while the machine can move, `material` the finish when parked. The checks refuse a part that would leave the footprint. Keep lamps off moving parts, because lamps stand still. Conveyors drawn between two machines move by themselves.

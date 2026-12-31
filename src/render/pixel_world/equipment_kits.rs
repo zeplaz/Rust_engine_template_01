@@ -77,6 +77,25 @@ pub(crate) struct Part {
     /// PK-9: this part's own finish (a heater's stack); `None` = the piece body finish.
     #[serde(default)]
     pub material: Option<String>,
+    /// Optional presentation only. Travel is along kit-local +Y.
+    #[serde(default)]
+    pub motion: Option<PartMotion>,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PartMotion {
+    pub kind: Drive,
+    pub travel_m: f32,
+    pub lift_m: f32,
+    pub rgb: (f32, f32, f32),
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Drive {
+    Bridge,
+    Rope,
+    Suspended,
+    Belt,
 }
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]

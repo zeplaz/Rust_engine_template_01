@@ -43,10 +43,20 @@
             },
             "offset_m": [
               4.0,
-              9.0,
+              10.25,
               12.4
             ],
-            "material": "paint_grey_vessel_01"
+            "material": "paint_grey_vessel_01",
+            "motion": {
+              "kind": "Bridge",
+              "travel_m": 6.25,
+              "lift_m": 0.0,
+              "rgb": [
+                0.52,
+                0.59,
+                0.63
+              ]
+            }
           },
           {
             "shape": {
@@ -58,10 +68,20 @@
             },
             "offset_m": [
               4.6,
-              9.0,
+              10.25,
               11.6
             ],
-            "material": "paint_machinery_green_01"
+            "material": "paint_machinery_green_01",
+            "motion": {
+              "kind": "Bridge",
+              "travel_m": 6.25,
+              "lift_m": 0.0,
+              "rgb": [
+                0.18,
+                0.4,
+                0.26
+              ]
+            }
           },
           {
             "shape": {
@@ -73,10 +93,20 @@
             },
             "offset_m": [
               4.6,
-              8.2,
+              9.45,
               7.2
             ],
-            "material": "galvanized_steel_01"
+            "material": "galvanized_steel_01",
+            "motion": {
+              "kind": "Rope",
+              "travel_m": 6.25,
+              "lift_m": 2.4,
+              "rgb": [
+                0.12,
+                0.17,
+                0.19
+              ]
+            }
           },
           {
             "shape": {
@@ -88,10 +118,20 @@
             },
             "offset_m": [
               4.6,
-              9.8,
+              11.05,
               7.2
             ],
-            "material": "galvanized_steel_01"
+            "material": "galvanized_steel_01",
+            "motion": {
+              "kind": "Rope",
+              "travel_m": 6.25,
+              "lift_m": 2.4,
+              "rgb": [
+                0.12,
+                0.17,
+                0.19
+              ]
+            }
           },
           {
             "shape": {
@@ -103,10 +143,20 @@
             },
             "offset_m": [
               4.6,
-              9.0,
+              10.25,
               7.0
             ],
-            "material": "steel_panel_01"
+            "material": "steel_panel_01",
+            "motion": {
+              "kind": "Suspended",
+              "travel_m": 6.25,
+              "lift_m": 2.4,
+              "rgb": [
+                0.96,
+                0.58,
+                0.065
+              ]
+            }
           },
           {
             "shape": {
@@ -118,10 +168,20 @@
             },
             "offset_m": [
               4.6,
-              9.0,
+              10.25,
               4.4
             ],
-            "material": "brick_red_01"
+            "material": "brick_red_01",
+            "motion": {
+              "kind": "Suspended",
+              "travel_m": 6.25,
+              "lift_m": 2.4,
+              "rgb": [
+                0.68,
+                0.14,
+                0.055
+              ]
+            }
           },
           {
             "shape": {
@@ -133,10 +193,20 @@
             },
             "offset_m": [
               1.5,
-              8.0,
+              9.25,
               10.4
             ],
-            "material": "paint_white_vessel_01"
+            "material": "paint_white_vessel_01",
+            "motion": {
+              "kind": "Bridge",
+              "travel_m": 6.25,
+              "lift_m": 0.0,
+              "rgb": [
+                0.84,
+                0.83,
+                0.78
+              ]
+            }
           },
           {
             "shape": {
@@ -148,10 +218,345 @@
             },
             "offset_m": [
               2.13,
-              8.0,
+              9.25,
               10.7
             ],
-            "material": "glass_panel_01"
+            "material": "glass_panel_01",
+            "motion": {
+              "kind": "Bridge",
+              "travel_m": 6.25,
+              "lift_m": 0.0,
+              "rgb": [
+                0.12,
+                0.33,
+                0.41
+              ]
+            }
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.07,
+                "d": 0.06,
+                "h": 2.42
+              }
+            },
+            "offset_m": [
+              3.46,
+              7.22,
+              4.49
+            ],
+            "material": "galvanized_steel_01",
+            "motion": {
+              "kind": "Suspended",
+              "travel_m": 6.25,
+              "lift_m": 2.4,
+              "rgb": [
+                0.52,
+                0.59,
+                0.63
+              ]
+            }
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.07,
+                "d": 0.06,
+                "h": 2.42
+              }
+            },
+            "offset_m": [
+              4.2,
+              7.22,
+              4.49
+            ],
+            "material": "galvanized_steel_01",
+            "motion": {
+              "kind": "Suspended",
+              "travel_m": 6.25,
+              "lift_m": 2.4,
+              "rgb": [
+                0.52,
+                0.59,
+                0.63
+              ]
+            }
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.07,
+                "d": 0.06,
+                "h": 2.42
+              }
+            },
+            "offset_m": [
+              5.0,
+              7.22,
+              4.49
+            ],
+            "material": "galvanized_steel_01",
+            "motion": {
+              "kind": "Suspended",
+              "travel_m": 6.25,
+              "lift_m": 2.4,
+              "rgb": [
+                0.52,
+                0.59,
+                0.63
+              ]
+            }
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.07,
+                "d": 0.06,
+                "h": 2.42
+              }
+            },
+            "offset_m": [
+              5.74,
+              7.22,
+              4.49
+            ],
+            "material": "galvanized_steel_01",
+            "motion": {
+              "kind": "Suspended",
+              "travel_m": 6.25,
+              "lift_m": 2.4,
+              "rgb": [
+                0.52,
+                0.59,
+                0.63
+              ]
+            }
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.09,
+                "d": 0.22,
+                "h": 2.6
+              }
+            },
+            "offset_m": [
+              3.42,
+              7.45,
+              4.4
+            ],
+            "material": "steel_panel_01",
+            "motion": {
+              "kind": "Suspended",
+              "travel_m": 6.25,
+              "lift_m": 2.4,
+              "rgb": [
+                0.12,
+                0.17,
+                0.19
+              ]
+            }
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.09,
+                "d": 0.22,
+                "h": 2.6
+              }
+            },
+            "offset_m": [
+              3.42,
+              13.05,
+              4.4
+            ],
+            "material": "steel_panel_01",
+            "motion": {
+              "kind": "Suspended",
+              "travel_m": 6.25,
+              "lift_m": 2.4,
+              "rgb": [
+                0.12,
+                0.17,
+                0.19
+              ]
+            }
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.09,
+                "d": 0.22,
+                "h": 2.6
+              }
+            },
+            "offset_m": [
+              5.78,
+              7.45,
+              4.4
+            ],
+            "material": "steel_panel_01",
+            "motion": {
+              "kind": "Suspended",
+              "travel_m": 6.25,
+              "lift_m": 2.4,
+              "rgb": [
+                0.12,
+                0.17,
+                0.19
+              ]
+            }
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.09,
+                "d": 0.22,
+                "h": 2.6
+              }
+            },
+            "offset_m": [
+              5.78,
+              13.05,
+              4.4
+            ],
+            "material": "steel_panel_01",
+            "motion": {
+              "kind": "Suspended",
+              "travel_m": 6.25,
+              "lift_m": 2.4,
+              "rgb": [
+                0.12,
+                0.17,
+                0.19
+              ]
+            }
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.72,
+                "d": 1.48,
+                "h": 0.35
+              }
+            },
+            "offset_m": [
+              1.05,
+              10.25,
+              12.85
+            ],
+            "material": "paint_white_vessel_01",
+            "motion": {
+              "kind": "Bridge",
+              "travel_m": 6.25,
+              "lift_m": 0.0,
+              "rgb": [
+                0.96,
+                0.58,
+                0.065
+              ]
+            }
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.72,
+                "d": 1.48,
+                "h": 0.35
+              }
+            },
+            "offset_m": [
+              6.95,
+              10.25,
+              12.85
+            ],
+            "material": "paint_white_vessel_01",
+            "motion": {
+              "kind": "Bridge",
+              "travel_m": 6.25,
+              "lift_m": 0.0,
+              "rgb": [
+                0.96,
+                0.58,
+                0.065
+              ]
+            }
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.78,
+                "d": 1.35,
+                "h": 1.65
+              }
+            },
+            "offset_m": [
+              6.9,
+              20.0,
+              0.0
+            ],
+            "material": "paint_grey_vessel_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.06,
+                "d": 1.05,
+                "h": 0.11
+              }
+            },
+            "offset_m": [
+              7.31,
+              20.0,
+              0.36
+            ],
+            "material": "steel_grating_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.06,
+                "d": 1.05,
+                "h": 0.11
+              }
+            },
+            "offset_m": [
+              7.31,
+              20.0,
+              0.63
+            ],
+            "material": "steel_grating_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.06,
+                "d": 1.05,
+                "h": 0.11
+              }
+            },
+            "offset_m": [
+              7.31,
+              20.0,
+              0.9
+            ],
+            "material": "steel_grating_01"
+          },
+          {
+            "shape": {
+              "Box": {
+                "w": 0.06,
+                "d": 1.05,
+                "h": 0.11
+              }
+            },
+            "offset_m": [
+              7.31,
+              20.0,
+              1.17
+            ],
+            "material": "steel_grating_01"
           },
           {
             "shape": {
@@ -548,11 +953,11 @@
           ]
         },
         {
-          "kind": "Window",
+          "kind": "Flood",
           "local_m": [
-            2.2,
-            8.0,
-            11.2
+            7.1,
+            20.0,
+            5.8
           ]
         }
       ],

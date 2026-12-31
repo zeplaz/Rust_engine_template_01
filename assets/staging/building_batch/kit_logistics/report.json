@@ -2,7 +2,7 @@
   "rows": [
     {
       "building": "materials_import_terminal",
-      "bytes": 1426370,
+      "bytes": 1428237,
       "display_name": "Materials import terminal",
       "equipment_workers": 0,
       "game_check": "passed",

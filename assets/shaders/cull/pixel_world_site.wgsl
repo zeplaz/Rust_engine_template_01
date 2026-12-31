@@ -98,6 +98,20 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) in
         if face != 0u {
             color = inst.edge_or_side;
         }
+        let kind = u32(inst.origin_kind.w);
+        if kind >= 2u {
+            // A single clock keeps the spreader, taut cables, cab and load together.
+            let t = 1.0 - abs(2.0 * fract(state.z / 24.0) - 1.0);
+            var travel = smoothstep(0.24, 0.76, t);
+            let lift = smoothstep(0.0, 0.24, t) - 0.52 * smoothstep(0.76, 1.0, t);
+            if kind >= 8u {
+                travel = fract(state.z);
+            } else if kind >= 6u || (kind >= 4u && world.y == lo.y) {
+                world.y += inst.color.w * lift;
+            }
+            world[kind % 2u * 2u] += inst.edge_or_side.w * travel;
+            color.a = 1.0;
+        }
         color = vec4<f32>(color.rgb * light.x, color.a);
     }
     var out: VertexOut;

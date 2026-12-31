@@ -16,8 +16,8 @@ from .paths import repo_root
 MAX_BAYS = 24
 MAX_CLEARANCE_BAYS = pk.MAX_VARIANT_CLEARANCE_BAYS
 CLEARANCE_OVERRIDE = "studio_variant_clearance_bays"
-_TUPLES = {"footprint_bays", "reference_size_m", "local_m", "offset_m"}
-_OPTIONS = {"module_id", "material", "trim_material", "studio_capacity",
+_TUPLES = {"footprint_bays", "reference_size_m", "local_m", "offset_m", "rgb"}
+_OPTIONS = {"module_id", "motion", "material", "trim_material", "studio_capacity",
             "rated_capacity_per_tick", "backup", "resource_id", "capacity_per_tick", "clearance_m"}
 REPLACEMENT_REASON = "Existing kit IDs can be referenced by installed pieces, saves and recipes. Publish a new variant to replace a selected instance."
 DRAFT_USAGE_UNKNOWN = "Draft overwrite requires a complete check of installed instances and saved designs."
@@ -136,7 +136,7 @@ def _ron(value, field=""):
         contents = ", ".join(_ron(v) for v in value)
         return f"({contents})" if field in _TUPLES else f"[{contents}]"
     if field in {"damage", "mount", "facing", "axis", "direction", "fuel"} or (
-            field == "kind" and value in pk.PORT_KINDS | pk.LIGHT_KINDS):
+            field == "kind" and value in pk.PORT_KINDS | pk.LIGHT_KINDS | pk.DRIVES):
         return value
     return json.dumps(value, ensure_ascii=False, allow_nan=False)
 

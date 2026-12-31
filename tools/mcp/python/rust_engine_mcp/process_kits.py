@@ -12,6 +12,7 @@ Run ``python -m rust_engine_mcp.process_kits --write`` after editing a kit file.
 from __future__ import annotations
 
 import json
+import math
 from functools import lru_cache
 import re
 import sys
@@ -36,6 +37,8 @@ CONNECTORS = {"PipeRun", "PipeRack", "Conveyor", "RailSpur", "Cable"}
 BACKUP_FUELS = {"Diesel", "LNG", "Solar"}
 OUTLET_KINDS = {"diesel_exhaust", "gas_exhaust", "stack_smoke", "pipe_steam", "cooling_vapour", "vent_heat", "flare"}
 LIGHT_KINDS = {"Warning", "Flood", "Window", "Beacon"}
+# Drives of a moving part (equipment_kits.rs Drive). Rope and Suspended also lift.
+DRIVES = {"Bridge", "Rope", "Suspended", "Belt"}
 
 _TOKEN = re.compile(
     r"""\s*(?:
@@ -255,6 +258,29 @@ def shape_extent(shape: Any, offset: tuple[float, float, float] = (0.0, 0.0, 0.0
     raise KitError(f"unknown shape {name}")
 
 
+def motion_problem(part: dict[str, Any], span_y: float) -> str | None:
+    """Why a part's motion cannot be drawn, or None. Travel runs along the piece's +Y."""
+    motion = part.get("motion")
+    if motion is None:
+        return None
+    try:
+        kind, travel, lift, rgb = (motion[k] for k in ("kind", "travel_m", "lift_m", "rgb"))
+        if kind not in DRIVES:
+            return f"drive {kind!r} is unknown"
+        if not all(math.isfinite(v) for v in (travel, lift, *rgb)) or travel == 0 or lift < 0:
+            return "needs a travel other than 0 and a lift of 0 or more"
+        if lift and kind not in ("Rope", "Suspended"):
+            return f"a {kind} drive cannot lift"
+        if len(rgb) != 3 or not all(0 <= c <= 1 for c in rgb):
+            return "needs a colour of three values from 0 to 1"
+        _, y0, _, y1, _ = shape_extent(part["shape"], tuple(part.get("offset_m", (0.0, 0.0, 0.0))))
+    except (KitError, KeyError, TypeError):
+        return "needs kind, travel_m, lift_m and rgb"
+    if y0 + min(travel, 0) < -0.01 or y1 + max(travel, 0) > span_y + 0.01:
+        return "travels outside the footprint"
+    return None
+
+
 def finishes() -> frozenset[str]:
     """Material profiles with an albedo map: the finishes a piece may name."""
     path = repo_root() / "assets/materials/profiles/material_profiles_v1.json"
@@ -299,6 +325,10 @@ def validate(kits: dict[str, dict[str, Any]], catalog_ids: set[str] | None = Non
             span_x, span_y = w * BAY_M, d * BAY_M
             if x0 < -0.01 or y0 < -0.01 or x1 > span_x + 0.01 or y1 > span_y + 0.01:
                 errors.append(f"{pid}: primitive spills outside its {w}x{d} bay footprint")
+            for i, part in enumerate(_variant(p["primitive"])[1]):
+                problem = motion_problem(part, span_y) if isinstance(part, dict) else None
+                if problem:
+                    errors.append(f"{pid}: part {i} motion {problem}")
             if abs(top - p["game_height_m"]) > max(0.5, 0.1 * p["game_height_m"]):
                 errors.append(f"{pid}: game_height_m {p['game_height_m']} but primitive top is {top:.1f}")
             if len(p.get("reference_size_m", ())) != 3:

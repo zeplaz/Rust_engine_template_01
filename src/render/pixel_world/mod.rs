@@ -264,6 +264,7 @@ impl Plugin for PixelWorldViewPlugin {
                         layers::sync_pixel_world_sites,
                         layers::apply_site_mesh,
                         layers::submit_site_visibility,
+                        site_gpu::advance_kit_motion,
                         site_material::sync_site_finish_fade,
                     )
                         .chain()

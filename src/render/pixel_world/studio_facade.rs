@@ -80,7 +80,8 @@ pub(super) fn looks_key(pieces: &[StudioEquipmentPieceFrame]) -> u64 {
         let marks = piece.marks.iter().fold(piece.marks.len() as u64, |m, mark| {
             mix64(m ^ u64::from(mark.x_m.to_bits()) ^ u64::from(mark.y_m.to_bits()).rotate_left(21) ^ u64::from(mark.radius_m.to_bits()).rotate_left(42) ^ u64::from(mark.strength))
         });
-        mix64(h ^ step ^ (u64::from(piece.isolated) << 16) ^ marks)
+        mix64(h ^ step ^ (u64::from(piece.isolated) << 16)
+            ^ (u64::from(piece.stopped_by.is_some()) << 17) ^ marks)
     })
 }
 
@@ -931,6 +932,24 @@ impl<'a> Facade<'a> {
                 p.x as f32 + b.rect[2] / BAY_M,
                 p.y as f32 + b.rect[3] / BAY_M,
             );
+            if let (Some(rows), equipment_kits::Shape::Group(parts)) = (self.instances, &p.piece.primitive) {
+                if let Some(m) = parts.get(b.part).and_then(|part| part.motion)
+                    .filter(|_| !self.still && look.is_none_or(|l| !l.isolated && l.health > 0 && l.stopped_by.is_none()))
+                {
+                    let point = |y| {
+                        let (u, v) = equipment_kits::rotate_local(&p.piece, 0.0, y, p.turn);
+                        self.point(p.x as f32 + u / BAY_M, p.y as f32 + v / BAY_M)
+                    };
+                    let a = p3(lo.x, lo.y, base + b.z[0] * self.upm);
+                    let z = p3(hi.x, hi.y, base + b.z[1] * self.upm);
+                    rows.borrow_mut().push(GpuSiteInstance::moving_box(
+                        a.min(z), a.max(z), [m.rgb.0 * dim, m.rgb.1 * dim, m.rgb.2 * dim],
+                        m.kind, point(m.travel_m) - point(0.0), m.lift_m * self.upm,
+                    ));
+                    self.tag_instance();
+                    continue;
+                }
+            }
             let slot = equipment_kits::box_finish(&p.piece, &b, p.material.as_deref())
                 .and_then(|f| self.finishes.get(f));
             if let Some(slot) = slot {
@@ -1107,9 +1126,10 @@ impl<'a> Facade<'a> {
         }
         out
     }
-    /// One straight connector span between two bay points: a box along its dominant axis at
-    /// `lo_m..hi_m` above grade (tactical height converts through `self.upm`).
-    fn connector_span(&self, buf: &mut MeshBuf, a: Vec2, b: Vec2, half: f32, lo_m: f32, hi_m: f32, col: [f32; 3], dim: f32) {
+    /// One straight connector span between two bay points: a box along its dominant axis, `half_m`
+    /// to each side and at `lo_m..hi_m` above grade.
+    fn connector_span(&self, buf: &mut MeshBuf, a: Vec2, b: Vec2, half_m: f32, lo_m: f32, hi_m: f32, col: [f32; 3], dim: f32) {
+        let half = half_m * TILE_PER_M;
         let along_x = (b.x - a.x).abs() >= (b.y - a.y).abs();
         let (x0, y0, x1, y1) = if along_x {
             (a.x.min(b.x), a.y - half, a.x.max(b.x), a.y + half)
@@ -1134,13 +1154,14 @@ impl<'a> Facade<'a> {
                 lo = lo.min(*w);
                 hi = hi.max(*w);
             }
-            let (half, top_m) = match kind {
+            let (half_m, top_m) = match kind {
                 ConnectorKind::RailSpur => (0.4, 0.42),
                 ConnectorKind::PipeRack => (0.6, tier_h + CONNECTOR_TIER_M + 0.35),
                 ConnectorKind::Conveyor => (0.55, tier_h + 0.95),
                 ConnectorKind::PipeRun => (0.3, tier_h + 0.5),
                 ConnectorKind::Cable => (0.15, tier_h + 0.22),
             };
+            let half = half_m * TILE_PER_M;
             column(buf, lo.x - half, lo.y - half, hi.x + half, hi.y + half,
                 self.ground, self.ground + top_m * self.upm,
                 shade(steel, dim, 1.), shade(steel, dim * 0.78, 1.));
@@ -1157,10 +1178,30 @@ impl<'a> Facade<'a> {
                 ConnectorKind::Cable => self.connector_span(buf, a, b, 0.07, tier_h, tier_h + 0.22, dark, dim),
                 ConnectorKind::Conveyor => {
                     self.connector_span(buf, a, b, 0.5, tier_h, tier_h + 0.7, [0.5, 0.5, 0.47], dim);
-                    self.connector_span(buf, a, b, 0.42, tier_h + 0.7, tier_h + 0.95, [0.62, 0.63, 0.6], dim);
+                    self.connector_span(buf, a, b, 0.42, tier_h + 0.7, tier_h + 0.95, [0.16, 0.17, 0.18], dim);
+                    let blocked = c.pins.iter().flatten().any(|pin| self.looks.iter().any(|l|
+                        l.instance_id == pin.instance_id && (l.isolated || l.health == 0 || l.stopped_by.is_some())));
+                    let delta = b - a;
+                    let axis = if delta.x.abs() >= delta.y.abs() { Vec2::X } else { Vec2::Y };
+                    let length = delta.dot(axis);
+                    let count = (length.abs() / (1.2 * TILE_PER_M)).floor() as usize;
+                    if let Some(rows) = self.instances.filter(|_| !blocked && !self.still && count >= 2) {
+                        let pitch = axis * (length / count as f32);
+                        let half = (axis * 0.12 + Vec2::new(axis.y, axis.x) * 0.37) * TILE_PER_M;
+                        for i in 0..count - 1 {
+                            let center = a + pitch * (i as f32 + 0.5);
+                            let bottom = self.ground + (tier_h + 0.95) * self.upm;
+                            let lo = p3(center.x - half.x, center.y + half.y, bottom);
+                            let hi = p3(center.x + half.x, center.y - half.y, bottom + 0.09 * self.upm);
+                            rows.borrow_mut().push(GpuSiteInstance::moving_box(lo, hi,
+                                [0.65 * dim, 0.54 * dim, 0.31 * dim], equipment_kits::Drive::Belt, pitch, 0.0));
+                            self.tag_instance();
+                        }
+                    }
                     for t in [0.0, 1.0] {
                         let p = a.lerp(b, t);
-                        column(buf, p.x - 0.12, p.y - 0.12, p.x + 0.12, p.y + 0.12,
+                        let foot = 0.12 * TILE_PER_M;
+                        column(buf, p.x - foot, p.y - foot, p.x + foot, p.y + foot,
                             self.ground, self.ground + tier_h * self.upm,
                             shade(steel, dim, 1.), shade(steel, dim * 0.78, 1.));
                     }
@@ -1170,7 +1211,8 @@ impl<'a> Facade<'a> {
                     self.connector_span(buf, a, b, 0.55, tier_h + CONNECTOR_TIER_M, tier_h + CONNECTOR_TIER_M + 0.35, [0.5, 0.5, 0.47], dim);
                     for t in [0.0, 1.0] {
                         let p = a.lerp(b, t);
-                        column(buf, p.x - 0.16, p.y - 0.16, p.x + 0.16, p.y + 0.16,
+                        let foot = 0.16 * TILE_PER_M;
+                        column(buf, p.x - foot, p.y - foot, p.x + foot, p.y + foot,
                             self.ground, self.ground + (tier_h + CONNECTOR_TIER_M + 0.35) * self.upm,
                             shade(steel, dim, 1.), shade(steel, dim * 0.78, 1.));
                     }
@@ -2234,6 +2276,55 @@ mod tests {
         f.connectors = vec![serde_json::from_value(row).unwrap()];
         assert!(draw(&f, &tiles, &HashMap::new()).positions.len() > baseline);
         assert!(draw(&f, &tiles, &HashMap::from([(owner, 0.5)])).positions.is_empty());
+    }
+
+    #[test]
+    fn kit_drives_follow_orientation_and_keep_the_static_fallback() {
+        // The 2x6 crane only fits the 6x4 plan lying along x clear of its cell, where local +Y points to -x.
+        for (id, y, turn, travel, lift) in [("gantry_crane", 2, 1, Vec2::new(-6.25, 0.0), 2.4), ("mine_belt", 0, 0, Vec2::new(0.0, 1.05), 0.0)] {
+            let pkg = with_equipment(&[(id, 0, y, turn)]);
+            for turns in 0..4 {
+                let rows = std::cell::RefCell::new(Vec::new());
+                let f = facade(&pkg, turns).with_looks(&[], false).with_instances(&rows);
+                let piece = &pkg.equipment[0];
+                let floors = BayGrid::new(&pkg);
+                f.draw_piece(&mut MeshBuf::default(), piece, &floors, 1., false);
+                let delta = f.point(travel.x / BAY_M, travel.y / BAY_M) - f.point(0., 0.);
+                let expected = p3(delta.x, delta.y, lift * f.upm);
+                assert!(rows.borrow().iter().any(|r| r.excursion().distance(expected) < 1e-5), "{id} {turns}");
+                rows.borrow_mut().clear();
+                f.with_looks(&[], true).draw_piece(&mut MeshBuf::default(), piece, &floors, 1., false);
+                assert!(rows.borrow().iter().all(|r| r.origin_kind[3] < 2.0));
+                let mut fallback = MeshBuf::default();
+                facade(&pkg, turns).draw_piece(&mut fallback, piece, &floors, 1., false);
+                assert!(!fallback.positions.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn connectors_are_as_wide_as_the_studio_draws_them() {
+        let pkg = package(Vec::new());
+        let f = facade(&pkg, 0);
+        for (kind, wide_m) in [("PipeRun", 0.32), ("PipeRack", 1.1), ("Conveyor", 1.0), ("RailSpur", 1.0), ("Cable", 0.14)] {
+            let run = ConnectorRow { kind: kind.into(), tier: 0, points: vec![[1., 1.], [5., 1.]], pins: None };
+            let mut buf = MeshBuf::default();
+            f.draw_connector(&mut buf, &run, 1., false);
+            let z = || buf.positions.iter().map(|p| p[2]);
+            let width = z().fold(f32::MIN, f32::max) - z().fold(f32::MAX, f32::min);
+            assert!((width / TILE_PER_M - wide_m).abs() < 1e-3, "{kind}: {} m", width / TILE_PER_M);
+        }
+    }
+
+    #[test]
+    fn conveyor_cleats_travel_in_the_order_of_the_connector_points() {
+        let pkg = package(Vec::new());
+        let rows = std::cell::RefCell::new(Vec::new());
+        let f = facade(&pkg, 0).with_looks(&[], false).with_instances(&rows);
+        let run = ConnectorRow { kind: "Conveyor".into(), tier: 0, points: vec![[3., 1.], [1., 1.], [1., 3.]], pins: None };
+        f.draw_connector(&mut MeshBuf::default(), &run, 1., false);
+        assert!(rows.borrow().iter().any(|r| r.excursion().x < 0.0));
+        assert!(rows.borrow().iter().any(|r| r.excursion().z < 0.0));
     }
 
     #[test]
