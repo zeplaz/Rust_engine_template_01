@@ -3,7 +3,7 @@
 //! `materials_per_m`, rail `rail_materials_per_m`) plus each bridge's `materials_per_m` × length.
 //! Trucks haul the bill to a **works site** in the logistics order sim: a cleared drop-off yard
 //! beside the line, near its middle or before its bridge, clear of junctions. Lines of one owner
-//! within [`SHARED_YARD_TILES`] of an open yard use that yard instead of clearing another; it is
+//! within the search radius of an open yard use that yard instead of clearing another; it is
 //! gone when every line it serves is supplied. A side may only have a few yards open at once, so a
 //! line may wait for one ([`yard_slots`]). One-off runs bring each cargo from the owner's
 //! nearest stocked site; what has unloaded at the yard is credited to its lines oldest first, and
@@ -29,6 +29,7 @@
 //! Lines the world starts with (scenario fixtures, settlement skeletons) are not charged.
 
 pub mod road_repair;
+pub mod yard_reach;
 pub mod yard_slots;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -37,6 +38,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use self::road_repair::{is_road_repair_works, RoadRepairQueue};
+use self::yard_reach::YardSearchRow;
 use self::yard_slots::{settle_closing_yards, stalled_yards, ClosingYard, DepotSpot, YardSlot};
 use super::bridges::{BridgeBook, BridgeRecord};
 use super::corridor_network::{CorridorKind, CorridorNetwork, CorridorSegment};
@@ -62,10 +64,6 @@ use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 /// Largest single run sent to a works site (several trucks share it; keeps a source from being
 /// emptied by one order while other lines wait).
 const MAX_RUN_UNITS: u32 = 400;
-
-/// A new line this close (tiles, its own unload point to the yard's) to one of its owner's open
-/// drop-off yards is supplied from there: 768 m at 16 m a tile.
-pub const SHARED_YARD_TILES: f32 = 48.0;
 
 /// Crew time billed on the line but never hauled (same rule as facility `Labour` inputs).
 #[must_use]
@@ -181,6 +179,8 @@ pub struct CorridorWorksBook {
     closing: Vec<ClosingYard>,
     /// Yards swapped so far, to tell their names apart.
     swaps: u32,
+    /// Yards and depots set to find their work another way than the ordinary one.
+    searches: Vec<YardSearchRow>,
     /// Seconds a computer side's yard has got nothing while other lines wait.
     stalled: BTreeMap<SiteId, f32>,
 }
@@ -190,6 +190,8 @@ pub struct CorridorWorksBook {
 pub struct SavedWorks {
     pub lines: Vec<SavedLineWorks>,
     pub yards: Vec<SavedWorksYard>,
+    #[serde(default)]
+    pub searches: Vec<YardSearchRow>,
 }
 
 /// One unfinished line. The bill is kept whole: its bridges were priced at build time.
@@ -256,7 +258,7 @@ impl CorridorWorksBook {
                 }
             })
             .collect();
-        SavedWorks { lines, yards }
+        SavedWorks { lines, yards, searches: self.searches.clone() }
     }
 
     /// Replaces every bill by a loaded save's (after the network). An unfinished line the save has
@@ -294,7 +296,7 @@ impl CorridorWorksBook {
                 depots.push(spot);
             }
         }
-        *self = Self { works, revision, restored_yards: saved.yards, depots, ..Self::default() };
+        *self = Self { works, revision, restored_yards: saved.yards, searches: saved.searches, depots, ..Self::default() };
     }
 
     /// Unfinished lines supplied from `site`'s yard, oldest first.
@@ -2017,8 +2019,8 @@ mod tests {
         let at = Vec2::new(10.0, 0.0);
         book.works.insert(7, gravel_works(120.0));
         let near = |book: &CorridorWorksBook, owner, mid| book.yard_in_reach(owner, mid, &rules).map(|(at, _)| at);
-        assert_eq!(near(&book, OwnerId::PLAYER, at + Vec2::X * SHARED_YARD_TILES), Some(at));
-        assert_eq!(near(&book, OwnerId::PLAYER, at + Vec2::X * (SHARED_YARD_TILES + 1.0)), None, "too far to share");
+        assert_eq!(near(&book, OwnerId::PLAYER, at + Vec2::X * 46.0), Some(at));
+        assert_eq!(near(&book, OwnerId::PLAYER, at + Vec2::X * 47.0), None, "too far to share");
         let mid = Vec2::new(12.0, 0.0);
         assert_eq!(near(&book, OwnerId(1), mid), None, "never another faction's yard");
         book.works.get_mut(&7).unwrap().closed = true;

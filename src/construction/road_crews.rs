@@ -4,6 +4,7 @@
 //! free one is sent and follows its stage along the line. Without one a crew does it by hand, slowly.
 
 use super::*;
+use crate::construction::corridor_works::yard_reach::km_of;
 use crate::construction::corridor_works::yard_slots::RoadWorksRules;
 use crate::construction::corridor_works::{road_repair::is_road_repair_works, CorridorWorksBook};
 use crate::construction::site_staging::is_lot_works;
@@ -90,6 +91,8 @@ pub struct RoadLine {
     pub delivered: f32,
     /// No yard yet: nobody works on it.
     pub waits: bool,
+    /// From its yard to its middle (km).
+    pub carry_km: f32,
 }
 
 impl RoadLine {
@@ -137,6 +140,9 @@ pub struct RoadJob {
     /// No yard yet, so nobody works on it.
     #[serde(skip)]
     pub waits: bool,
+    /// Distance its material is carried from the yard, when far enough to slow the work (km).
+    #[serde(skip)]
+    pub far_km: Option<f32>,
     /// Tile each stage has got to.
     #[serde(skip)]
     pub front: [[i32; 2]; 2],
@@ -184,8 +190,9 @@ impl RoadJob {
         }
         let pc = |v: f32| (v * 100.0).floor();
         let hand = |stage: RoadStage| if self.by_hand[stage.slot()] { " by hand" } else { "" };
+        let far = self.far_km.filter(|_| self.laid < 1.0).map_or_else(String::new, |km| format!(" slowly, carried {km:.1} km"));
         format!(
-            "levelled {:.0}%{}, laid {:.0}%, rolled {:.0}%{}",
+            "levelled {:.0}%{}, laid {:.0}%{far}, rolled {:.0}%{}",
             pc(self.levelled),
             hand(RoadStage::Levelling),
             pc(self.laid),
@@ -209,7 +216,8 @@ impl GroundJobBook {
     }
 
     /// `secs` of work on every line, and machines sent to where they are needed.
-    pub fn build_roads(&mut self, lines: &[RoadLine], snap: &LogisticsOrdersSnapshot, speeds: &RoadCrewSpeeds, secs: f32) {
+    pub fn build_roads(&mut self, lines: &[RoadLine], snap: &LogisticsOrdersSnapshot, rules: &RoadWorksRules, secs: f32) {
+        let speeds = &rules.crews;
         let mut taken = self.machines_in_use();
         let Self { roads, outbox, manual_depots, .. } = self;
         roads.retain_mut(|job| {
@@ -231,11 +239,13 @@ impl GroundJobBook {
                 job.by_hand = [false; 2];
                 continue;
             }
+            let slower = (rules.carry_km / line.carry_km.max(1e-3)).min(1.0);
+            job.far_km = (slower < 1.0).then_some(line.carry_km);
             let length_m = line.length_tiles() * TILE_METRES_GAMEPLAY;
             let share = secs / length_m.max(1.0);
             for stage in RoadStage::ALL {
                 if stage == RoadStage::Rolling {
-                    let goal = (job.laid + speeds.lay * share).min(job.levelled).min(line.delivered);
+                    let goal = (job.laid + speeds.lay * slower * share).min(job.levelled).min(line.delivered);
                     job.laid = job.laid.max(goal);
                 }
                 run_stage(job, stage, line, snap, speeds, (secs, share), outbox);
@@ -364,14 +374,15 @@ pub fn build_roads_system(
                 points: seg.nodes.iter().map(|n| Vec2::new(n.x as f32 + 0.5, n.z as f32 + 0.5)).collect(),
                 delivered: if w.supplied() { 1.0 } else { w.delivered_ratio() },
                 waits: w.slot.waits && !w.closed,
+                carry_km: km_of(w.yard.distance(w.mid)),
             })
         })
         .collect();
     if lines.is_empty() && book.roads.is_empty() {
         return;
     }
-    let speeds = rules.map_or_else(RoadCrewSpeeds::default, |r| r.crews);
-    book.build_roads(&lines, &snapshot.0, &speeds, secs);
+    let rules = rules.map_or_else(RoadWorksRules::default, |r| *r);
+    book.build_roads(&lines, &snapshot.0, &rules, secs);
 }
 
 #[cfg(test)]
@@ -382,7 +393,7 @@ mod tests {
 
     /// 640 m of road, straight along x.
     fn line(delivered: f32) -> RoadLine {
-        RoadLine { id: 7, owner: ME, rail: false, points: vec![Vec2::new(10.5, 5.5), Vec2::new(50.5, 5.5)], delivered, waits: false }
+        RoadLine { id: 7, owner: ME, rail: false, points: vec![Vec2::new(10.5, 5.5), Vec2::new(50.5, 5.5)], delivered, waits: false, carry_km: 0.0 }
     }
 
     fn machine(id: u32, kind: MachineKind, tile: Option<[i32; 2]>) -> MachineRow {
@@ -395,7 +406,7 @@ mod tests {
     fn build(line: &RoadLine, mut snap: LogisticsOrdersSnapshot, secs: u32) -> (GroundJobBook, Option<u32>, LogisticsOrdersSnapshot) {
         let mut book = GroundJobBook::default();
         for s in 0..secs {
-            book.build_roads(std::slice::from_ref(line), &snap, &RoadCrewSpeeds::default(), 1.0);
+            book.build_roads(std::slice::from_ref(line), &snap, &RoadWorksRules::default(), 1.0);
             for order in std::mem::take(&mut book.outbox) {
                 match order {
                     LogisticsOrderCommand::SendMachine { vehicle, tile, .. } => {
@@ -414,6 +425,14 @@ mod tests {
             }
         }
         (book, None, snap)
+    }
+
+    #[test]
+    fn material_from_a_far_yard_is_laid_slowly() {
+        let laid = |carry_km| build(&RoadLine { carry_km, ..line(1.0) }, LogisticsOrdersSnapshot::default(), 60).0.roads[0].clone();
+        let (near, far) = (laid(1.5), laid(15.0));
+        assert!((far.laid * 640.0 - 0.8 * 60.0).abs() < 1.0 && near.laid > far.laid * 2.0, "{} {}", near.laid, far.laid);
+        assert!(far.label().contains("carried 15.0 km") && !near.label().contains("carried"), "{}", far.label());
     }
 
     #[test]
@@ -448,9 +467,9 @@ mod tests {
         let yard = LogisticsOrdersSnapshot { machines: vec![machine(3, MachineKind::Roller, None)], ..Default::default() };
         let (mut book, _, mut snap) = build(&line(0.5), yard, 700);
         assert_eq!(snap.machines[0].tile, None, "nothing to roll");
-        book.build_roads(&[line(1.0)], &snap, &RoadCrewSpeeds::default(), 1.0);
+        book.build_roads(&[line(1.0)], &snap, &RoadWorksRules::default(), 1.0);
         for _ in 0..40 {
-            book.build_roads(&[line(1.0)], &snap, &RoadCrewSpeeds::default(), 1.0);
+            book.build_roads(&[line(1.0)], &snap, &RoadWorksRules::default(), 1.0);
         }
         let sent = book.roads[0].sent[RoadStage::Rolling.slot()].or_else(|| {
             book.outbox.iter().rev().find_map(|o| match o {
@@ -464,7 +483,7 @@ mod tests {
         (snap.machines[0].state, snap.machines[0].tile) = (MachineState::OnSite, Some(sent.stand));
         book.roads[0].sent[1] = Some(sent);
         book.outbox.clear();
-        book.build_roads(&[], &snap, &RoadCrewSpeeds::default(), 1.0);
+        book.build_roads(&[], &snap, &RoadWorksRules::default(), 1.0);
         assert_eq!(book.outbox, [LogisticsOrderCommand::CallBackMachine { owner: ME, vehicle: VehicleId(3) }]);
         assert!(book.roads.is_empty());
     }

@@ -533,6 +533,7 @@ impl Plugin for BuildPlanningPlugin {
             .init_resource::<works_yard::WorksYardTool>()
             .init_resource::<works_yard::WorksYardGhost>()
             .add_message::<works_yard::WorksYardCommand>()
+            .add_message::<corridor_works::yard_reach::YardSearchCommand>()
             .init_resource::<corridor_grading::CorridorGradingStats>()
             .init_resource::<SiteUpgradeQueue>()
             .init_resource::<SiteUpgradeBook>()
@@ -553,6 +554,7 @@ impl Plugin for BuildPlanningPlugin {
                     bridges::bridge_fire_damage_system.after(bridges::register_bridges_system),
                     (
                         corridor_works::register_corridor_works_system,
+                        corridor_works::yard_reach::apply_yard_search_commands_system,
                         corridor_works::yard_slots::assign_works_yards_system,
                         corridor_works::sync_corridor_works_sites_system,
                         works_yard::apply_works_yard_commands_system,
