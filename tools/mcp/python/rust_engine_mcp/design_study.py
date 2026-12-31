@@ -804,6 +804,14 @@ def building_scene(s, maps, view=None, *, inspect_yard=False):
         clear = [p for p in standing if p not in features and p not in lights_at] or standing
         x, y = max(clear, key=lambda p: (heights[p], sum(view_xy(*p, turns))))
         anchor("warning", x+.5, y+.5, heights[x, y]+.35)
+    from .study_equipment import light_rows
+    try:
+        machine_lamps = light_rows(s)
+    except Exception:  # A broken kit file must not stop the preview.
+        machine_lamps = []
+    for index, (row, (mx, my), height) in enumerate(machine_lamps, len(s.lights)):
+        if (row[0], row[1]) not in broken:
+            anchor("light", mx/4, my/4, height/3, light=row, index=index, size=.05)
     frame = result.resize((640, 560), Image.Resampling.LANCZOS)
     frame.info["draft_view"] = DraftView(ox/2, oy/2, unit/2, turns, s.width, s.depth)
     if inspect_yard and yard:
@@ -838,6 +846,39 @@ def equipment_preview(s, heights, broken=(), turns=0, craters=()):
         finish = finish_for(s, x, y, pid)
         look = looks_from_craters(s, kit, craters).get((x, y, pid)) if craters else None
         out.append((far + .5, list(piece_quads(piece, x, y, turn, base, finish=finish or True, look=look))))
+    out += connector_preview(s, turns)
+    return out
+
+
+# Boxes per run kind as the game draws them: (half width, bottom, top, material), metres over the tier.
+CONNECTOR_BOXES = {
+    "PipeRun": ((.16, 0, .5, "galvanized_steel_01"),),
+    "PipeRack": ((.55, 0, .35, "steel_grating_01"), (.55, 4, 4.35, "steel_grating_01")),
+    "Conveyor": ((.5, 0, .7, "steel_grating_01"), (.42, .7, .95, "galvanized_steel_01")),
+    "RailSpur": ((.5, 0, .35, "weathered_steel_01"), (.05, .35, .42, "galvanized_steel_01")),
+    "Cable": ((.07, 0, .22, "weathered_steel_01"),),
+}
+
+
+def connector_preview(s, turns=0):
+    """(depth key, quads) per bay-long stretch of every run, so machines hide it correctly."""
+    from .study_geometry import _box
+    out = []
+    for name, tier, points, *_ in s.connectors:
+        for (ax, ay), (bx, by) in zip(points, points[1:]):
+            steps = max(1, math.ceil(math.dist((ax, ay), (bx, by))))
+            for i in range(steps):
+                x0, y0 = ax+(bx-ax)*i/steps, ay+(by-ay)*i/steps
+                x1, y1 = ax+(bx-ax)*(i+1)/steps, ay+(by-ay)*(i+1)/steps
+                quads = []
+                for half, low, high, mat in CONNECTOR_BOXES[connector_kind(name)]:
+                    along_x = abs(x1-x0) >= abs(y1-y0)
+                    hx, hy = (0, half) if along_x else (half, 0)
+                    left, right = 4*min(x0, x1)-hx, 4*max(x0, x1)+hx
+                    near, far = 4*min(y0, y1)-hy, 4*max(y0, y1)+hy
+                    quads += _box(mat, left, -far, 4*tier+low, right-left, far-near, high-low)
+                cell = (math.floor((x0+x1)/2-1e-6), math.floor((y0+y1)/2-1e-6))
+                out.append((sum(view_xy(*cell, turns)) + .5, quads))
     return out
 
 

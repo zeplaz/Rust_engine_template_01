@@ -1134,6 +1134,25 @@ def export_lights(study):
             if value != default:
                 row[name] = value if name=="size" else value/100
         out.append(row)
+    return out + _piece_light_rows(study, sum(row.get("size") != "Marker" for row in out))
+
+
+def _piece_light_rows(study, used):
+    """Lamps on the installed machines. Past the shared pool a lamp still glows but throws no light."""
+    limits = json.loads((repo_root()/"assets/configs/buildings/studio_package_limits_v1.json").read_text(encoding="utf-8"))
+    out = []
+    for light, (mx, my), height in study_equipment.light_rows(study):
+        size = light_tuning(light)[0]
+        if size != "Marker":
+            size = size if used < limits["light_pool"] else "Marker"
+            used += size != "Marker"
+        x,y,kind,colour,behaviour,chz,_,when = light[:8]
+        row = dict(x=int(mx//4),y=int(my//4),kind=kind,local_m=[round(mx,2),round(my,2)],
+                   height_m=round(min(height,40.0),2),colour=colour,behaviour=behaviour,
+                   pulse_hz=chz/100,irregularity=0.0,active_when=when,engine="machine lamp")
+        if size != "Normal":
+            row["size"] = size
+        out.append(row)
     return out
 
 

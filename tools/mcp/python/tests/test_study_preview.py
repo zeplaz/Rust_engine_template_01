@@ -363,3 +363,30 @@ def test_preview_shows_light_size_glow_and_brightness(kind):
     # A Marker throws no light, so its brightness changes nothing.
     marker = (pv.SIZE_SLOT, "Marker")
     assert frame(marker).tobytes() == frame(marker, (pv.BRIGHTNESS_SLOT, 300)).tobytes()
+
+
+def test_machine_lamps_are_exported_turn_with_the_piece_and_stay_inside_the_light_pool():
+    from rust_engine_mcp import study_equipment
+    from rust_engine_mcp.design_study import Study
+    from rust_engine_mcp.study_plan import export_lights
+
+    def lamps(turn, count=1):
+        rows = tuple((x, 0, "pan_mixer", turn) for x in range(count))
+        s = Study(width=40, depth=4, edits=((39, 3, 1),), shape="Custom", equipment=rows)
+        return [r for r in export_lights(s) if r["engine"] == "machine lamp"]
+
+    piece = study_equipment.library()[1]["pan_mixer"]
+    x, y, z = next(li for li in piece["lights"] if li["kind"] == "Flood")["local_m"]
+    assert (lamps(0)[0]["local_m"], lamps(0)[0]["height_m"]) == ([x, y], z)
+    assert lamps(2)[0]["local_m"] == pytest.approx([4 - x, 4 - y])
+    many = lamps(0, 30)
+    assert len(many) == 30 and sum(r.get("size") != "Marker" for r in many) == 24
+
+
+def test_conveyors_show_in_the_preview_where_they_were_placed():
+    from rust_engine_mcp.design_study import Study, connector_preview
+    s = Study(connectors=(("Conveyor", 0, ((1.5, 1.0), (1.5, 3.0))),))
+    corners = [v for _, quads in connector_preview(s) for _, quad in quads for v in quad]
+    assert (min(v[0] for v in corners), max(v[0] for v in corners)) == pytest.approx((5.5, 6.5))
+    assert (min(v[1] for v in corners), max(v[1] for v in corners)) == pytest.approx((-12, -4))
+    assert max(v[2] for v in corners) == pytest.approx(.95)

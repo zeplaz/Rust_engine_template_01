@@ -277,6 +277,7 @@ def _finishes(path: Path, _stamp: tuple) -> frozenset[str]:
 
 def validate(kits: dict[str, dict[str, Any]], catalog_ids: set[str] | None = None) -> list[str]:
     """Every problem in the library, as plain sentences. Empty = valid."""
+    known = finishes()  # One look at the materials folder per check, not one per part.
     errors: list[str] = []
     pieces: dict[str, dict[str, Any]] = {}
     for fam, kit in kits.items():
@@ -368,7 +369,7 @@ def validate(kits: dict[str, dict[str, Any]], catalog_ids: set[str] | None = Non
             used += [(f"part {i} material", part.get("material"))
                      for i, part in enumerate(_variant(p["primitive"])[1]) if isinstance(part, dict)]
             for where, mat in used:
-                if mat is not None and mat not in finishes():
+                if mat is not None and mat not in known:
                     errors.append(f"{pid}: {where} {mat} is not a textured material profile")
     for pid, piece in pieces.items():
         root_id = piece.get("studio_variant_of")

@@ -535,6 +535,41 @@ def summary(study, *, rows=None) -> dict[str, Any]:
 
 # ------------------------------------------------------------------ preview geometry
 
+# How a kit light burns once it is placed: (type, colour, behaviour, when, size).
+PIECE_LIGHTS = {
+    "Flood": ("Roof lamp", "#ffe2ae", "Steady", "Powered", "Normal"),
+    "Window": ("Roof lamp", "#ffc878", "Steady", "Powered", "Marker"),
+    "Beacon": ("Beacon", "#ff3a24", "Pulse", "Powered", "Marker"),
+    "Warning": ("Beacon", "#ff2919", "Blink", "Warning", "Marker"),
+}
+
+
+def light_rows(study) -> list[tuple[tuple, tuple[float, float], float]]:
+    """(authored light row, plot position in metres, height in metres) for each lamp on a placed piece."""
+    from .study_preview import HZ_SCALE, SIZE_SLOT, WARNING_BLINK_PERIOD_S, default_light, tune_light
+
+    if not study.equipment:
+        return []
+    _, pieces = library()
+    heights = study.heights()
+    bad = {(r["x"], r["y"], r["piece_id"]) for r in review(study)}
+    out = []
+    for x, y, pid, turn in study.equipment:
+        piece = pieces.get(pid)
+        if piece is None or (x, y, pid) in bad or not piece.get("lights"):
+            continue
+        base = _base_m(study, piece, x, y, turn, heights)
+        for lamp in piece["lights"]:
+            kind, colour, behaviour, when, size = PIECE_LIGHTS[lamp["kind"]]
+            lx, ly, lz = lamp["local_m"]
+            rx, ry = rotate_point(piece, lx, ly, turn)
+            chz = 50 if behaviour == "Pulse" else round(HZ_SCALE / WARNING_BLINK_PERIOD_S)
+            row = list(default_light(x, y, kind))
+            row[3:6], row[7] = (colour, behaviour, chz), when
+            out.append((tune_light(row, SIZE_SLOT, size), (BAY_M * x + rx, BAY_M * y + ry), base + lz))
+    return out
+
+
 def _cylinder(mat, cx, cy, z, r, h, taper=1.0):
     yield from _round_body(mat, cx, cy, z, r, h, taper)
 
