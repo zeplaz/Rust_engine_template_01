@@ -203,6 +203,12 @@ pub enum ScenarioStep {
         #[serde(default)]
         add_line: Option<ScenarioWorldTile>,
     },
+    /// Gives the road nearest to `at` a lamp kind, as the road card does.
+    /// Run by `run_paint_lamps_step_system`.
+    PaintLamps {
+        at: ScenarioWorldTile,
+        kind: String,
+    },
     /// DF-1 / D4 — coarse-step time skip for slow domains.
     SetTimeSkip {
         enabled: bool,

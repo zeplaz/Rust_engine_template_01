@@ -126,6 +126,8 @@ fn load_script_system(
     mut lab: ResMut<RoadLabScene>,
     launch: Option<Res<crate::engine::EngineLaunchArgs>>,
     mut host: ResMut<crate::scenario::script_host::EngineScriptHost>,
+    mut commands: Commands,
+    mut commit: MessageWriter<crate::strategic::CommitConstructionSiteEvent>,
 ) {
     if lab.script_loaded || lab.stamp == 0 {
         return;
@@ -137,6 +139,9 @@ fn load_script_system(
         .and_then(|t| ron::from_str::<crate::scenario::ScenarioFileV1>(&t).map_err(|e| e.to_string()));
     match file {
         Ok(file) => {
+            if let Some(map) = file.map.as_ref().filter(|m| !m.initial_sites.is_empty()) {
+                crate::scenario::apply_scenario_map_initial_sites(map, &mut commands, &mut commit);
+            }
             host.load_script(file);
             info!(target: "road_lab", "loaded {path}");
         }

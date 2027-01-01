@@ -400,7 +400,7 @@ mod tests {
         let line = app.world_mut().spawn((Text::new(""), OpsStripAlerts)).id();
         let zone = app.world_mut().spawn((OpsStripZone::Alerts, crate::gui::style::widgets::UiTooltip(String::new()))).id();
         app.update();
-        assert_eq!(app.world().get::<Text>(line).unwrap().0, "Truck yard full: 17 trucks wait for a free bay.");
+        assert_eq!(app.world().get::<Text>(line).unwrap().0, "Truck yard full: 17 new trucks need a bay.");
         assert_eq!(app.world().get::<crate::gui::style::widgets::UiTooltip>(zone).unwrap().0, label);
     }
 

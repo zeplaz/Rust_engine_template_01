@@ -183,9 +183,9 @@ pub fn missing_first_yard_text(trucks: u32) -> String {
 /// What the player reads while `trucks` wait because every bay is taken.
 #[must_use]
 pub fn yard_full_text(trucks: u32) -> String {
-    let (noun, verb) = if trucks == 1 { ("truck", "waits") } else { ("trucks", "wait") };
+    let (noun, verb) = if trucks == 1 { ("new truck", "needs") } else { ("new trucks", "need") };
     format!(
-        "Truck yard full: {trucks} {noun} {verb} for a free bay. \
+        "Truck yard full: {trucks} {noun} {verb} a bay. \
          Make the yard bigger with the Truck lot tool, or lay a lot against it."
     )
 }
@@ -351,7 +351,7 @@ mod tests {
         assert_eq!(trucks(&app), (1, 2), "one bay, one truck");
         let log = app.world().resource::<PlayerEventLog>();
         assert_eq!(log.rows.len(), 1, "told once");
-        assert!(log.rows[0].label.starts_with("Truck yard full: 2 trucks wait for a free bay."));
+        assert!(log.rows[0].label.starts_with("Truck yard full: 2 new trucks need a bay."));
 
         app.world_mut().get_mut::<DepotYard>(hq).expect("yard").bays = all;
         steps(&mut app, 20);

@@ -332,7 +332,7 @@ pub fn drain_script_steps(
         return;
     }
     // Yard/depot freight hauls run in `standing_haul` (LogisticsOrderRequest).
-    if matches!(host.pending_steps.front(), Some(ScenarioStep::StandingHaul { .. } | ScenarioStep::BuyMachine { .. } | ScenarioStep::YardSearch { .. })) {
+    if matches!(host.pending_steps.front(), Some(ScenarioStep::StandingHaul { .. } | ScenarioStep::BuyMachine { .. } | ScenarioStep::YardSearch { .. } | ScenarioStep::PaintLamps { .. })) {
         return;
     }
     // Research cheats run in `unlock_research` (research command queue).
@@ -385,6 +385,7 @@ pub fn drain_script_steps(
         | ScenarioStep::StandingHaul { .. }
         | ScenarioStep::BuyMachine { .. }
         | ScenarioStep::YardSearch { .. }
+        | ScenarioStep::PaintLamps { .. }
         | ScenarioStep::UnlockResearch { .. }
         | ScenarioStep::LaunchSalvo { .. }
         | ScenarioStep::TieGrids { .. }

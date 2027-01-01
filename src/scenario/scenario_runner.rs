@@ -42,7 +42,7 @@ impl Plugin for ScenarioRunnerPlugin {
                 super::place_corridor::run_clear_area_step_system,
                 super::fire_strike::run_scenario_fire_strike_system,
                 super::standing_haul::run_scenario_standing_haul_system,
-                (super::buy_machine::run_buy_machine_step_system, super::yard_search::run_yard_search_step_system),
+                (super::buy_machine::run_buy_machine_step_system, super::yard_search::run_yard_search_step_system, super::paint_lamps::run_paint_lamps_step_system),
                 super::unlock_research::run_unlock_research_step_system,
                 super::launch_salvo::run_launch_salvo_step_system,
                 super::tie_grids::run_tie_grids_step_system,

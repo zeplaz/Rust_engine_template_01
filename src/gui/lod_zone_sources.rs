@@ -47,8 +47,8 @@ pub fn world_center_from_chunk(anchor: IVec2, chunk_tiles: UVec2) -> Vec3 {
 }
 
 #[must_use]
-pub fn world_center_from_tile(tile: IVec2, chunk_tiles: UVec2) -> Vec3 {
-    world_center_from_chunk(tile, chunk_tiles)
+pub fn world_center_from_tile(tile: IVec2) -> Vec3 {
+    (tile.as_vec2() + 0.5).extend(0.0)
 }
 
 #[must_use]
@@ -100,7 +100,7 @@ pub fn objective_target_center(
 ) -> Option<Vec3> {
     match target {
         ObjectiveTargetRef::Chunk(coord) => Some(world_center_from_chunk(*coord, chunk_tiles)),
-        ObjectiveTargetRef::Tile(coord) => Some(world_center_from_tile(*coord, chunk_tiles)),
+        ObjectiveTargetRef::Tile(coord) => Some(world_center_from_tile(*coord)),
         ObjectiveTargetRef::Region(_) | ObjectiveTargetRef::Corridor(_) | ObjectiveTargetRef::Site(_) => {
             None
         }
@@ -300,6 +300,12 @@ pub fn refresh_lod_zone_registry(
 mod tests {
     use super::*;
     use crate::scenario::objectives::ScenarioObjectiveKindV1;
+
+    #[test]
+    fn a_tile_objective_lies_on_its_tile_and_not_on_a_chunk_of_that_number() {
+        let at = objective_target_center(&ObjectiveTargetRef::Tile(IVec2::new(40, 7)), UVec2::splat(32));
+        assert_eq!(at, Some(Vec3::new(40.5, 7.5, 0.0)));
+    }
 
     #[test]
     fn settlement_zone_uses_chunk_center_world_space() {
