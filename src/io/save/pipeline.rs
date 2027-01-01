@@ -193,6 +193,7 @@ pub fn build_incremental_save_manifest(
             overlays.extend(crate::io::save::build_utility_overlay_refs());
             overlays.extend(crate::io::save::build_power_damage_overlay_refs());
             overlays.push(super::grid_frequency_overlay::overlay_ref());
+            overlays.push(super::design_points_overlay::overlay_ref());
             overlays.extend(crate::io::save::build_weather_overlay_refs());
             overlays.extend(crate::io::save::build_destruction_overlay_refs());
             overlays.extend(crate::io::save::build_construction_sites_overlay_refs());
@@ -522,6 +523,18 @@ impl Plugin for WorldSaveSpinePlugin {
                         .before(flush_dirty_chunk_save_queue),
                 ),
             )
+            .add_systems(
+                Update,
+                (
+                    super::design_points_overlay::restore_on_load
+                        .after(crate::io::save::apply_play_hydrate_reset_a_system)
+                        .before(crate::io::save::apply_play_hydrate_reset_b_system),
+                    super::design_points_overlay::write_on_flush
+                        .after(crate::io::save::dirty_queue::arm_save_flush_from_requests)
+                        .after(crate::io::save::autosave::tick_world_save_autosave)
+                        .before(flush_dirty_chunk_save_queue),
+                ),
+            )
             .init_resource::<crate::io::save::ConstructionSitesHydrateState>()
             .init_resource::<crate::io::save::FacilityBuffersHydrateState>()
             .init_resource::<crate::io::save::SiteMagazineHydrateState>()
@@ -734,6 +747,7 @@ impl Plugin for WorldSaveSpinePlugin {
                         .after(crate::io::save::apply_play_hydrate_reset_a_system)
                         .before(crate::io::save::apply_play_hydrate_reset_b_system),
                     crate::io::save::clear_street_lamp_books_on_hydrate_reset
+                        .after(crate::io::save::drain_play_load_pending_system)
                         .before(crate::io::save::apply_play_hydrate_reset_b_system),
                     crate::io::save::apply_play_hydrate_reset_b_system
                         .before(crate::io::save::apply::apply_pending_save_pipeline_jobs),

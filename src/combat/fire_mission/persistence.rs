@@ -313,7 +313,8 @@ pub fn hydrate_strike_package_overlay_system(
     }
     for t in overlay.active_tasks {
         let bits = if by_number { Some(t.entity_bits) } else { assets.resolve(t.entity_bits) };
-        let Some(entity) = bits.map(Entity::from_bits) else { continue };
+        // A damaged file may hold a number no entity can have, which `from_bits` panics on.
+        let Some(entity) = bits.and_then(Entity::try_from_bits) else { continue };
         if commands.get_entity(entity).is_err() {
             continue;
         }
@@ -545,6 +546,33 @@ mod tests {
         assert_eq!(strike(&app).assigned_assets, vec![same_number.to_bits()]);
         assert!(!matches!(strike(&app).status, PackageStatus::Aborted));
         assert!(app.world().get::<ArtilleryMagazine>(same_number).expect("magazine").he >= 4, "5 saved, one may be fired");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_task_with_an_impossible_entity_number_is_skipped() {
+        let dir = bundle("zero_bits");
+        let task = ActiveMissionTask {
+            package_id: "SP-0001".into(),
+            target_id: "T-01".into(),
+            remaining_rounds_in_volley: 0,
+            locked_target_pos: Vec2::ZERO,
+            state: MissionTaskState::MovingToRange,
+            timer_sec: 0.0,
+        };
+        let mut book = StrikePackageBook::default();
+        book.insert(StrikePackage::new_draft("SP-0001", "Alpha", FireDomain::Artillery));
+        write_strike_package_overlay_full(&dir, &book, &[], &[(0, &task)], Vec::new()).expect("write");
+        // Before formations had ids, tasks were matched by entity number alone.
+        let mut old = read_strike_package_overlay(&dir).expect("read");
+        old.schema_version = 2;
+        std::fs::write(overlay_path(&dir), ron::ser::to_string(&old).expect("ron")).expect("write");
+
+        let mut app = war(&dir);
+        load(&mut app);
+        assert_eq!(strike(&app).name, "Alpha", "the rest of the file is loaded");
+        let mut tasks = app.world_mut().query::<&ActiveMissionTask>();
+        assert_eq!(tasks.iter(app.world()).count(), 0);
         let _ = std::fs::remove_dir_all(dir);
     }
 

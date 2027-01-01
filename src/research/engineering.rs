@@ -196,7 +196,7 @@ pub fn set_doctrine_table(table: EngineeringDoctrineTable) {
     *doctrine_slot().lock().unwrap_or_else(|e| e.into_inner()) = table;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum EngineeringStream {
     Civil,
     Military,
@@ -254,7 +254,7 @@ impl EngineeringStream {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum EngineeringAspect {
     Quality,
     Optimization,
@@ -304,7 +304,8 @@ impl ProductionDoctrine {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AspectTiers {
     pub quality: f32,
     pub optimization: f32,
@@ -348,20 +349,31 @@ impl AspectTiers {
     }
 }
 
-#[derive(Clone, Debug)]
+/// Saved with the game: a field missing from an older save takes the value of a fresh design.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DesignEngineeringState {
     pub design_id: String,
     pub stream: EngineeringStream,
     pub doctrine: ProductionDoctrine,
     pub aspects: AspectTiers,
     pub units_produced: u64,
+    /// Finished output not yet in a batch, always below one unit. Without it a line that makes
+    /// less than one unit per step would never record anything.
+    pub unrecorded_units: f32,
     pub scale_lines: u32,
     pub recipe_rev: u32,
     pub last_batch_quality: f32,
     pub spare_depth_01: f32,
     pub failure_bias_01: f32,
-    /// Retool cooldown steps remaining after doctrine / rev change.
+    /// Sim steps of retooling left after a doctrine change.
     pub retool_ticks_remaining: u32,
+}
+
+impl Default for DesignEngineeringState {
+    fn default() -> Self {
+        Self::new("", EngineeringStream::Civil)
+    }
 }
 
 impl DesignEngineeringState {
@@ -373,6 +385,7 @@ impl DesignEngineeringState {
             doctrine: ProductionDoctrine::Mass,
             aspects: AspectTiers::default(),
             units_produced: 0,
+            unrecorded_units: 0.0,
             scale_lines: 1,
             recipe_rev: 0,
             last_batch_quality: 0.55,
@@ -411,7 +424,7 @@ impl Default for DesignRecipe {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ProductionBatchRecord {
     pub batch_id: u64,
     pub design_id: String,
@@ -423,7 +436,11 @@ pub struct ProductionBatchRecord {
     pub sim_step: u64,
 }
 
-#[derive(Clone, Debug, Default)]
+/// Name prefix of the made-up designs that hold a whole stream's aspects. No plant builds them.
+const STREAM_DESIGN_PREFIX: &str = "__stream.";
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FactionEngineeringState {
     /// Unspent design points by stream.
     pub pool_by_stream: BTreeMap<EngineeringStream, f32>,
@@ -450,6 +467,13 @@ impl FactionEngineeringState {
         self.pool_by_stream.entry(stream).or_insert(0.0);
     }
 
+    /// The designs this faction's plants have built.
+    pub fn plant_designs(&self) -> impl Iterator<Item = &DesignEngineeringState> + '_ {
+        self.designs
+            .values()
+            .filter(|d| !d.design_id.starts_with(STREAM_DESIGN_PREFIX))
+    }
+
     #[must_use]
     pub fn pool(&self, stream: EngineeringStream) -> f32 {
         self.pool_by_stream.get(&stream).copied().unwrap_or(0.0)
@@ -469,7 +493,8 @@ impl FactionEngineeringState {
 }
 
 /// Sole engineering ledger (per faction).
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Resource, Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DesignPointBook {
     pub by_faction: BTreeMap<u8, FactionEngineeringState>,
     pub revision: u64,
@@ -483,6 +508,43 @@ impl DesignPointBook {
     #[must_use]
     pub fn faction(&self, slot: u8) -> Option<&FactionEngineeringState> {
         self.by_faction.get(&slot)
+    }
+
+    /// Make a book read from a save safe to use: a damaged figure must not reach plant output.
+    #[must_use]
+    pub fn checked_after_load(mut self) -> Self {
+        let share = |v: f32, fallback: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { fallback };
+        for fac in self.by_faction.values_mut() {
+            fac.pool_by_stream.retain(|_, points| points.is_finite() && *points >= 0.0);
+            fac.dp_income_history.retain(|points| points.is_finite());
+            for flow in fac.flow_by_stream.values_mut() {
+                flow.retain(|_, weight| weight.is_finite() && *weight >= 0.0);
+            }
+            for (id, d) in &mut fac.designs {
+                let fresh = DesignEngineeringState::new(id.clone(), d.stream);
+                for a in EngineeringAspect::ALL {
+                    let tier = share(d.aspects.get(a), 0.0);
+                    d.aspects.set(a, tier);
+                }
+                d.unrecorded_units = share(d.unrecorded_units, 0.0);
+                d.last_batch_quality = share(d.last_batch_quality, fresh.last_batch_quality);
+                d.spare_depth_01 = share(d.spare_depth_01, fresh.spare_depth_01);
+                d.failure_bias_01 = share(d.failure_bias_01, fresh.failure_bias_01);
+                d.scale_lines = d.scale_lines.max(1);
+                d.design_id = fresh.design_id;
+            }
+        }
+        self
+    }
+
+    /// Count retooling down in sim steps. Batches are the wrong clock: a slow line makes few, and
+    /// two plants of one design would finish the same retool in half the time.
+    pub fn advance_retool(&mut self, steps: u32) {
+        for fac in self.by_faction.values_mut() {
+            for d in fac.designs.values_mut() {
+                d.retool_ticks_remaining = d.retool_ticks_remaining.saturating_sub(steps);
+            }
+        }
     }
 
     pub fn earn_dp(&mut self, slot: u8, stream: EngineeringStream, amount: f32) {
@@ -501,7 +563,7 @@ impl DesignPointBook {
             .cloned()
             .unwrap_or_default();
         // Apply auto spend onto a virtual "stream aspects" held on a synthetic design key.
-        let synth = format!("__stream.{}", stream.as_str());
+        let synth = format!("{STREAM_DESIGN_PREFIX}{}", stream.as_str());
         {
             let d = fac.ensure_design(&synth, stream);
             for a in EngineeringAspect::ALL {
@@ -600,6 +662,29 @@ impl DesignPointBook {
         recipe_from_design(d)
     }
 
+    /// Add one sim step of finished output. Whole units are stamped as a batch and the fraction is
+    /// kept for the next step, so nothing a slow line makes is lost.
+    pub fn record_output(
+        &mut self,
+        slot: u8,
+        design_id: &str,
+        stream: EngineeringStream,
+        sim_step: u64,
+        amount: f32,
+    ) -> Option<ProductionBatchRecord> {
+        if !amount.is_finite() || amount <= 0.0 {
+            return None;
+        }
+        let d = self.ensure_faction(slot).ensure_design(design_id, stream);
+        let total = d.unrecorded_units + amount;
+        let units = total.floor();
+        d.unrecorded_units = total - units;
+        if units < 1.0 {
+            return None;
+        }
+        Some(self.record_production(slot, design_id, stream, sim_step, units as u32))
+    }
+
     /// Record production volume; returns stamped batch.
     pub fn record_production(
         &mut self,
@@ -624,9 +709,6 @@ impl DesignPointBook {
             d.last_batch_quality = quality;
             d.failure_bias_01 = recipe.failure_rate;
             d.spare_depth_01 = recipe.spare_availability;
-            if d.retool_ticks_remaining > 0 {
-                d.retool_ticks_remaining = d.retool_ticks_remaining.saturating_sub(1);
-            }
             (quality, recipe.failure_rate, d.recipe_rev, d.doctrine)
         };
         // Learning DP from volume (diminishing).
@@ -867,6 +949,13 @@ pub fn apply_engineering_commands_system(
     }
 }
 
+/// Runs before new commands are applied, so a doctrine set this frame gets its full retool.
+pub fn tick_engineering_retool_system(clock: Res<SimStepClock>, mut book: ResMut<DesignPointBook>) {
+    if clock.due > 0 {
+        book.advance_retool(clock.due);
+    }
+}
+
 /// Passive lab DP income scaled by research capacity.
 pub fn tick_engineering_lab_income_system(
     clock: Res<SimStepClock>,
@@ -878,11 +967,11 @@ pub fn tick_engineering_lab_income_system(
         return;
     }
     let due_f = due as f32;
-    let slots: Vec<u8> = if book.by_faction.is_empty() {
-        vec![0]
-    } else {
-        book.by_faction.keys().copied().collect()
-    };
+    let mut slots: Vec<u8> = book.by_faction.keys().copied().collect();
+    // The player's labs earn even when an AI faction got its row in the book first.
+    if !slots.contains(&0) {
+        slots.push(0);
+    }
     for slot in slots {
         let rate = capacity
             .as_ref()
@@ -912,6 +1001,35 @@ pub struct EngineeringFrame {
     pub volume_history: Vec<u64>,
     pub filter_stream: Option<EngineeringStream>,
     pub filter_design: Option<String>,
+    /// The design the window's buttons act on. Always one of [`Self::designs`], or none.
+    pub selected_design: Option<String>,
+    /// Design points one aspect step costs.
+    pub aspect_step_cost: f32,
+}
+
+impl EngineeringFrame {
+    #[must_use]
+    pub fn selected_index(&self) -> Option<usize> {
+        let id = self.selected_design.as_deref()?;
+        self.designs.iter().position(|d| d.design_id == id)
+    }
+
+    #[must_use]
+    pub fn selected_row(&self) -> Option<&EngineeringDesignRow> {
+        self.designs.get(self.selected_index()?)
+    }
+
+    /// The design after (or before) the selected one, going round at the ends.
+    #[must_use]
+    pub fn design_beside_selected(&self, forward: bool) -> Option<String> {
+        let count = self.designs.len();
+        if count == 0 {
+            return None;
+        }
+        let at = self.selected_index().unwrap_or(0);
+        let next = if forward { (at + 1) % count } else { (at + count - 1) % count };
+        Some(self.designs[next].design_id.clone())
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -952,6 +1070,8 @@ pub fn publish_engineering_frame_system(
     frame.recent_batches.clear();
     frame.dp_income_history.clear();
     frame.volume_history.clear();
+    frame.selected_design = None;
+    frame.aspect_step_cost = doctrine_table().dp_aspect_step_cost;
     let Some(fac) = book.faction(slot) else {
         return;
     };
@@ -970,10 +1090,7 @@ pub fn publish_engineering_frame_system(
             flow,
         });
     }
-    for d in fac.designs.values() {
-        if d.design_id.starts_with("__stream.") {
-            continue;
-        }
+    for d in fac.plant_designs() {
         if filter_stream.is_some_and(|s| s != d.stream) {
             continue;
         }
@@ -996,6 +1113,14 @@ pub fn publish_engineering_frame_system(
             recipe: recipe_from_design(d),
         });
     }
+    // A chosen design can drop out of the list (stream filter, another world loaded). Fall back to
+    // the first row, so the buttons never act on a design the player cannot see.
+    let selected = filter
+        .as_ref()
+        .and_then(|f| f.selected_design.clone())
+        .filter(|id| frame.designs.iter().any(|d| &d.design_id == id))
+        .or_else(|| frame.designs.first().map(|d| d.design_id.clone()));
+    frame.selected_design = selected;
     frame.recent_batches = fac.recent_batches.clone();
     if let Some(s) = filter_stream {
         frame
@@ -1015,6 +1140,8 @@ pub struct EngineeringUiFilter {
     pub faction_slot: u8,
     pub stream: Option<EngineeringStream>,
     pub design_id: Option<String>,
+    /// Design the player picked for the doctrine and aspect buttons.
+    pub selected_design: Option<String>,
     pub window_open: bool,
 }
 
@@ -1038,6 +1165,7 @@ impl Plugin for EngineeringQualityPlugin {
             .add_systems(
                 Update,
                 (
+                    tick_engineering_retool_system,
                     apply_engineering_commands_system,
                     tick_engineering_lab_income_system,
                     publish_engineering_frame_system,
@@ -1052,6 +1180,56 @@ impl Plugin for EngineeringQualityPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_below_one_unit_adds_up_to_batches() {
+        let mut book = DesignPointBook::default();
+        let batches = (1..=12)
+            .filter_map(|step| book.record_output(1, "slow_line", EngineeringStream::Military, step, 0.4))
+            .count();
+        let d = &book.faction(1).unwrap().designs["slow_line"];
+        assert_eq!((batches, d.units_produced), (4, 4), "12 x 0.4 = 4.8 units");
+        assert!((d.unrecorded_units - 0.8).abs() < 1e-3, "left over {}", d.unrecorded_units);
+    }
+
+    #[test]
+    fn retool_takes_its_steps_whatever_the_number_of_batches() {
+        let mut book = DesignPointBook::default();
+        book.set_doctrine(0, "line", EngineeringStream::Military, ProductionDoctrine::Iterate);
+        for step in 1..=5 {
+            book.record_production(0, "line", EngineeringStream::Military, step, 1);
+        }
+        let left = |book: &DesignPointBook| book.faction(0).unwrap().designs["line"].retool_ticks_remaining;
+        assert_eq!(left(&book), 20);
+        book.advance_retool(15);
+        assert_eq!(left(&book), 5);
+        book.advance_retool(15);
+        assert_eq!(left(&book), 0);
+        assert!(!book.recipe_for(0, "line").retool_active);
+    }
+
+    #[test]
+    fn frame_selects_a_listed_design_and_falls_back_when_it_is_gone() {
+        let mut book = DesignPointBook::default();
+        for id in ["mfg_a", "mfg_b"] {
+            book.record_production(0, id, EngineeringStream::Military, 1, 1);
+        }
+        let mut app = App::new();
+        app.insert_resource(book)
+            .init_resource::<EngineeringFrame>()
+            .init_resource::<EngineeringUiFilter>()
+            .add_systems(Update, publish_engineering_frame_system);
+        let mut select = |id: Option<&str>| {
+            app.world_mut().resource_mut::<EngineeringUiFilter>().selected_design = id.map(Into::into);
+            app.update();
+            app.world().resource::<EngineeringFrame>().clone()
+        };
+        assert_eq!(select(None).selected_design.as_deref(), Some("mfg_a"));
+        let second = select(Some("mfg_b"));
+        assert_eq!(second.selected_row().unwrap().design_id, "mfg_b");
+        assert_eq!(second.design_beside_selected(true).as_deref(), Some("mfg_a"));
+        assert_eq!(select(Some("not_built")).selected_design.as_deref(), Some("mfg_a"));
+    }
 
     #[test]
     fn earn_allocate_raises_stream_aspects() {

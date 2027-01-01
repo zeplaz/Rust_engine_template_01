@@ -145,7 +145,10 @@ pub fn prepare_play_load_from_disk(
     };
     settings.bundle_dir = bundle_dir.to_path_buf();
     seed.0 = manifest.world_seed;
-    let bodies = hydrate_all_manifest_chunks(bundle_dir, &manifest);
+    let bodies = hydrate_all_manifest_chunks(bundle_dir, &manifest).unwrap_or_else(|err| {
+        bevy::log::error!(target: "save::play", "play load: saved ground chunks not restored: {err}");
+        Vec::new()
+    });
     pending.jobs.clear();
     for (coord, body) in bodies {
         let Ok(body_bytes) = encode_chunk_body_ron(&body) else {

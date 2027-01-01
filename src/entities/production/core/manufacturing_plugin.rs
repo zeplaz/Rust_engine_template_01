@@ -239,6 +239,7 @@ pub fn tick_manufacturing_nodes(
     research: Option<Res<crate::research::ResearchCapabilityBook>>,
     mut design_points: Option<ResMut<crate::research::DesignPointBook>>,
     mut measurements: Option<ResMut<crate::economy::production_metrics::ManufacturingProductionMeasurements>>,
+    owners: Query<&crate::economy::logistics::orders::FactionSlot>,
     mut nodes: Query<(
         Entity,
         &mut ManufacturingNode,
@@ -248,6 +249,7 @@ pub fn tick_manufacturing_nodes(
         Option<&crate::economy::facility_inputs::FacilityInputs>,
         Option<&Operational>,
         Option<&entity_damages::BuildingDamageInfo>,
+        Option<&crate::strategic::ConstructionSite>,
     )>,
 ) {
     let mut scale = clock.due as f32;
@@ -264,12 +266,12 @@ pub fn tick_manufacturing_nodes(
         };
         scale *= tier.work_scale().max(0.25);
     }
-    let uas_yield = research
-        .as_ref()
-        .map(|b| b.yield_mul(crate::research::ids::MANUF_UAS_ASSEMBLY))
-        .unwrap_or(1.0);
-    let sim_step = clock.steps;
-    for (entity, mut node, buffers, uas_line, installed_capacity, inputs, operational, damage) in nodes.iter_mut() {
+    let first_step = clock.steps.saturating_sub(u64::from(clock.due));
+    for (entity, mut node, buffers, uas_line, installed_capacity, inputs, operational, damage, site) in nodes.iter_mut() {
+        // A plant works to its owner's designs and research. Without an owner it is the player's.
+        let slot = site
+            .and_then(|site| owners.get(site.owner).ok())
+            .map_or(0, |owner| owner.0);
         if let Some(metrics) = measurements.as_deref_mut() {
             metrics.by_entity.insert(entity, crate::economy::production_metrics::ProductionMeasurement {
                 tick: clock.steps, ticks: clock.due, ..Default::default()
@@ -287,10 +289,12 @@ pub fn tick_manufacturing_nodes(
             crate::research::EngineeringStream::from_blueprint_id(node.blueprint_id.as_str());
         let recipe = design_points
             .as_ref()
-            .map(|b| b.recipe_for(0, node.blueprint_id.as_str()))
+            .map(|b| b.recipe_for(slot, node.blueprint_id.as_str()))
             .unwrap_or_default();
         let yield_mul = if node.blueprint_id.contains("uas") {
-            uas_yield
+            research
+                .as_ref()
+                .map_or(1.0, |b| b.yield_mul_for(slot, crate::research::ids::MANUF_UAS_ASSEMBLY))
         } else {
             1.0
         } * recipe.throughput_mul
@@ -335,11 +339,12 @@ pub fn tick_manufacturing_nodes(
                 // Product identity is an alias of the same output, not a second produced quantity.
             }
         }
-        // Learning curve: stamp a batch when at least one whole unit is credited.
-        let units = kept.floor() as u32;
-        if units >= 1 {
-            if let Some(book) = design_points.as_mut() {
-                book.record_production(0, node.blueprint_id.as_str(), stream, sim_step, units);
+        // Learning curve: record step by step, so a fast game speed stamps the same batches as a
+        // slow one instead of a few big ones.
+        if let Some(book) = design_points.as_mut() {
+            let per_step = kept / clock.due as f32;
+            for step in 1..=u64::from(clock.due) {
+                book.record_output(slot, node.blueprint_id.as_str(), stream, first_step + step, per_step);
             }
         }
     }
@@ -416,6 +421,136 @@ mod tests {
             .resource_mut::<crate::systems::sim_control::SimTimeMicros>()
             .0 += crate::systems::sim_control::SIM_STEP_MICROS;
         app.update();
+    }
+
+    fn step_many(app: &mut App, steps: u64) {
+        app.world_mut()
+            .resource_mut::<crate::systems::sim_control::SimTimeMicros>()
+            .0 += steps * crate::systems::sim_control::SIM_STEP_MICROS;
+        app.update();
+    }
+
+    /// A finished plant; `slot` is its owner's faction, `None` an owner without one.
+    fn plant(app: &mut App, catalog_id: &str, slot: Option<u8>) -> Entity {
+        let owner = match slot {
+            Some(slot) => app
+                .world_mut()
+                .spawn(crate::economy::logistics::orders::FactionSlot(slot))
+                .id(),
+            None => Entity::PLACEHOLDER,
+        };
+        let (node, buffers) =
+            manufacturing_bundle_for_catalog(catalog_id, &ManufacturingBlueprintRegistry::default())
+                .expect("catalog plant");
+        app.world_mut()
+            .spawn((
+                node,
+                buffers.expect("buffers"),
+                crate::strategic::ConstructionSite {
+                    site_id: 1,
+                    owner,
+                    archetype: crate::strategic::SiteArchetype::Factory,
+                    phase: crate::strategic::SiteConstructionPhase::Operational,
+                    operational_readiness: 1.0,
+                },
+            ))
+            .id()
+    }
+
+    fn rate(app: &App, plant: Entity) -> f32 {
+        app.world().get::<ManufacturingNode>(plant).unwrap().current_throughput
+    }
+
+    #[test]
+    fn manufacturing_plant_uses_its_own_factions_doctrine_and_book() {
+        use crate::research::{DesignPointBook, EngineeringStream, ProductionDoctrine};
+
+        const BODY: &str = "mfg_missile_body_v1";
+        let mut book = DesignPointBook::default();
+        book.set_doctrine(0, BODY, EngineeringStream::Military, ProductionDoctrine::Prototype);
+        let mut app = step_app();
+        app.insert_resource(book);
+        let player = plant(&mut app, "missile_body_plant", Some(0));
+        let rival = plant(&mut app, "missile_body_plant", Some(1));
+        let ownerless = plant(&mut app, "missile_body_plant", None);
+
+        step(&mut app);
+        // Player: 1.5 x 0.45 / (1.55 x 1.25). Rival: no doctrine set, so the plain target of 1.5.
+        assert!((rate(&app, player) - 0.348).abs() < 0.01, "player {}", rate(&app, player));
+        assert!((rate(&app, rival) - 1.5).abs() < 0.01, "rival {}", rate(&app, rival));
+        assert_eq!(rate(&app, ownerless), rate(&app, player), "ownerless plants stay the player's");
+
+        for _ in 0..9 {
+            step(&mut app);
+        }
+        let made = |plant: Entity| {
+            app.world().get::<ManufacturingOutputBuffers>(plant).unwrap().get("missile_body")
+        };
+        let book = app.world().resource::<DesignPointBook>();
+        let recorded = |slot: u8| {
+            let d = &book.faction(slot).unwrap().designs[BODY];
+            d.units_produced as f32 + d.unrecorded_units
+        };
+        assert!((recorded(0) - made(player) - made(ownerless)).abs() < 0.01);
+        assert!((recorded(1) - made(rival)).abs() < 0.01);
+        assert!(book.faction(1).unwrap().recent_batches.iter().all(|b| b.faction_slot == 1));
+    }
+
+    #[test]
+    fn manufacturing_drone_plant_uses_its_own_factions_research() {
+        use crate::research::{ids::MANUF_UAS_ASSEMBLY, ResearchCapabilityBook};
+
+        let mut research = ResearchCapabilityBook::default();
+        research.set_multiplier_for(1, MANUF_UAS_ASSEMBLY, 2.0);
+        let mut app = step_app();
+        app.insert_resource(research);
+        let player = plant(&mut app, "uas_final_assembly", Some(0));
+        let rival = plant(&mut app, "uas_final_assembly", Some(1));
+        step(&mut app);
+        assert!((rate(&app, player) - 2.0).abs() < 0.01);
+        assert!((rate(&app, rival) - 4.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn manufacturing_slow_line_records_all_output_and_finishes_its_retool() {
+        use crate::research::{DesignPointBook, EngineeringStream, ProductionDoctrine};
+
+        const DRONE: &str = "mfg_uas_final_assembly_v1";
+        let mut book = DesignPointBook::default();
+        book.set_doctrine(0, DRONE, EngineeringStream::Military, ProductionDoctrine::Iterate);
+        let mut app = step_app();
+        app.insert_resource(book).add_systems(
+            Update,
+            crate::research::engineering::tick_engineering_retool_system
+                .after(SimControlSystemSet::AdvanceSimTick)
+                .before(tick_manufacturing_nodes),
+        );
+        let line = plant(&mut app, "uas_final_assembly", Some(0));
+        for _ in 0..100 {
+            step(&mut app);
+        }
+        let made = app.world().get::<ManufacturingOutputBuffers>(line).unwrap().get("drone_airframe");
+        let d = &app.world().resource::<DesignPointBook>().faction(0).unwrap().designs[DRONE];
+        assert_eq!(d.retool_ticks_remaining, 0);
+        assert!(d.units_produced > 80, "recorded {}", d.units_produced);
+        assert!((d.units_produced as f32 + d.unrecorded_units - made).abs() < 0.05, "made {made}");
+    }
+
+    #[test]
+    fn manufacturing_batches_do_not_depend_on_game_speed() {
+        use crate::research::DesignPointBook;
+
+        let batches = |frames: u32, steps_per_frame: u64| {
+            let mut app = step_app();
+            app.init_resource::<DesignPointBook>();
+            plant(&mut app, "missile_body_plant", Some(0));
+            for _ in 0..frames {
+                step_many(&mut app, steps_per_frame);
+            }
+            app.world().resource::<DesignPointBook>().faction(0).unwrap().next_batch_id
+        };
+        // At least 1.4 units a step, so each of the 12 steps stamps one batch.
+        assert_eq!((batches(12, 1), batches(1, 12)), (12, 12));
     }
 
     #[test]

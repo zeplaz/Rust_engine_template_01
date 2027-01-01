@@ -10,7 +10,7 @@ use crate::gui::hud::panel_drag::HudPanelDrag;
 use crate::gui::style::{UiPalette, UiSpacing};
 use crate::research::{
     EngineeringAspect, EngineeringCmd, EngineeringCommandQueue, EngineeringFrame,
-    EngineeringStream, EngineeringUiFilter, EngineeringWindowRequest, ProductionDoctrine,
+    EngineeringUiFilter, EngineeringWindowRequest, ProductionDoctrine,
 };
 
 #[derive(Component)]
@@ -30,12 +30,21 @@ pub struct EngineeringDoctrineButton {
     pub doctrine: ProductionDoctrine,
 }
 
+/// Spends banked design points on one aspect of the selected design.
 #[derive(Component)]
-pub struct EngineeringFlowNudge {
-    pub stream: EngineeringStream,
+pub struct EngineeringAspectButton {
     pub aspect: EngineeringAspect,
-    pub delta: f32,
 }
+
+/// Moves the selection to the next or previous design.
+#[derive(Component)]
+pub struct EngineeringDesignStepButton {
+    pub forward: bool,
+}
+
+/// Line that names the design the buttons below it act on.
+#[derive(Component)]
+pub struct EngineeringSelectedLabel;
 
 pub struct EngineeringConsolePlugin;
 
@@ -46,9 +55,11 @@ impl Plugin for EngineeringConsolePlugin {
             (
                 open_engineering_console_system,
                 engineering_close_click_system,
+                engineering_design_step_system,
                 engineering_doctrine_click_system,
-                engineering_flow_nudge_system,
+                engineering_aspect_click_system,
                 sync_engineering_console_body_system,
+                sync_engineering_selected_label_system,
                 sync_engineering_chart_bars_system,
             )
                 .chain(),
@@ -77,6 +88,9 @@ fn open_engineering_console_system(
     spawn_engineering_console(&mut commands, &palette);
 }
 
+/// Shown until a plant has finished its first unit.
+const NO_DESIGN_TEXT: &str = "No design built yet";
+
 fn spawn_engineering_console(commands: &mut Commands, look: &UiPalette) {
     let spacing = UiSpacing::default();
     commands
@@ -88,7 +102,7 @@ fn spawn_engineering_console(commands: &mut Commands, look: &UiPalette) {
                 left: Val::Px(120.0),
                 top: Val::Px(80.0),
                 width: Val::Px(520.0),
-                height: Val::Px(420.0),
+                height: Val::Px(460.0),
                 flex_direction: FlexDirection::Column,
                 border: UiRect::all(Val::Px(1.0)),
                 padding: UiRect::all(Val::Px(spacing.sm)),
@@ -169,6 +183,40 @@ fn spawn_engineering_console(commands: &mut Commands, look: &UiPalette) {
                 ..default()
             },))
             .with_children(|row| {
+                for (label, forward) in [("Previous", false), ("Next", true)] {
+                    row.spawn((
+                        Button,
+                        UiButton::new(UiButtonVariant::Normal),
+                        EngineeringDesignStepButton { forward },
+                        DeprecatedInteraction::default(),
+                        button_node(),
+                        BackgroundColor(look.bevy_button_idle()),
+                    ))
+                    .with_children(|b| {
+                        b.spawn((
+                            UiButtonLabel, Text::new(label),
+                            TextFont::from_font_size(11.0),
+                            TextColor(look.bevy_primary_text()),
+                        ));
+                    });
+                }
+                row.spawn((
+                    EngineeringSelectedLabel,
+                    Text::new(NO_DESIGN_TEXT),
+                    TextFont::from_font_size(11.0),
+                    TextColor(look.bevy_primary_text()),
+                ));
+            });
+
+            root.spawn((Node {
+                width: Val::Percent(100.0),
+                height: Val::Px(28.0),
+                flex_direction: FlexDirection::Row,
+                column_gap: Val::Px(6.0),
+                align_items: AlignItems::Center,
+                ..default()
+            },))
+            .with_children(|row| {
                 for (label, doctrine) in [
                     ("Mass", ProductionDoctrine::Mass),
                     ("Iterate", ProductionDoctrine::Iterate),
@@ -190,19 +238,15 @@ fn spawn_engineering_console(commands: &mut Commands, look: &UiPalette) {
                         ));
                     });
                 }
-                for (label, aspect, delta) in [
-                    ("+Qual", EngineeringAspect::Quality, 0.2),
-                    ("+Spare", EngineeringAspect::Spares, 0.2),
-                    ("+Std", EngineeringAspect::Standardization, 0.2),
+                for (label, aspect) in [
+                    ("+Qual", EngineeringAspect::Quality),
+                    ("+Spare", EngineeringAspect::Spares),
+                    ("+Std", EngineeringAspect::Standardization),
                 ] {
                     row.spawn((
                         Button,
                         UiButton::new(UiButtonVariant::Normal),
-                        EngineeringFlowNudge {
-                            stream: EngineeringStream::Military,
-                            aspect,
-                            delta,
-                        },
+                        EngineeringAspectButton { aspect },
                         DeprecatedInteraction::default(),
                         button_node(),
                         BackgroundColor(look.bevy_button_idle()),
@@ -236,6 +280,18 @@ fn engineering_close_click_system(
     }
 }
 
+fn engineering_design_step_system(
+    q: Query<(&DeprecatedInteraction, &EngineeringDesignStepButton), Changed<DeprecatedInteraction>>,
+    frame: Res<EngineeringFrame>,
+    mut filter: ResMut<EngineeringUiFilter>,
+) {
+    for (interaction, btn) in &q {
+        if *interaction == DeprecatedInteraction::Pressed {
+            filter.selected_design = frame.design_beside_selected(btn.forward);
+        }
+    }
+}
+
 fn engineering_doctrine_click_system(
     q: Query<(&DeprecatedInteraction, &EngineeringDoctrineButton), Changed<DeprecatedInteraction>>,
     frame: Res<EngineeringFrame>,
@@ -245,7 +301,7 @@ fn engineering_doctrine_click_system(
         if *interaction != DeprecatedInteraction::Pressed {
             continue;
         }
-        let Some(row) = frame.designs.first() else {
+        let Some(row) = frame.selected_row() else {
             continue;
         };
         queue.push(EngineeringCmd::SetDoctrine {
@@ -257,35 +313,57 @@ fn engineering_doctrine_click_system(
     }
 }
 
-fn engineering_flow_nudge_system(
-    q: Query<(&DeprecatedInteraction, &EngineeringFlowNudge), Changed<DeprecatedInteraction>>,
+fn engineering_aspect_click_system(
+    q: Query<(&DeprecatedInteraction, &EngineeringAspectButton), Changed<DeprecatedInteraction>>,
     frame: Res<EngineeringFrame>,
     mut queue: ResMut<EngineeringCommandQueue>,
 ) {
-    for (interaction, nudge) in &q {
+    for (interaction, btn) in &q {
         if *interaction != DeprecatedInteraction::Pressed {
             continue;
         }
-        let mut weights = std::collections::BTreeMap::new();
-        for a in EngineeringAspect::ALL {
-            let base = frame
-                .streams
-                .iter()
-                .find(|s| s.stream == nudge.stream)
-                .and_then(|s| s.flow.get(&a).copied())
-                .unwrap_or(0.2);
-            let v = if a == nudge.aspect {
-                base + nudge.delta
-            } else {
-                base
-            };
-            weights.insert(a, v.max(0.01));
-        }
-        queue.push(EngineeringCmd::SetFlow {
+        let Some(row) = frame.selected_row() else {
+            continue;
+        };
+        // The book refuses the step when the stream's bank is too low; the label shows both figures.
+        queue.push(EngineeringCmd::SpendAspect {
             faction_slot: frame.faction_slot,
-            stream: nudge.stream,
-            weights,
+            design_id: row.design_id.clone(),
+            stream: row.stream,
+            aspect: btn.aspect,
+            steps: 1,
         });
+    }
+}
+
+fn selected_design_text(frame: &EngineeringFrame) -> String {
+    let Some(row) = frame.selected_row() else {
+        return NO_DESIGN_TEXT.into();
+    };
+    let bank = frame
+        .streams
+        .iter()
+        .find(|s| s.stream == row.stream)
+        .map_or(0.0, |s| s.pool);
+    let retool = if row.recipe.retool_active { ", retooling" } else { "" };
+    format!(
+        "{}: {}{retool} · {bank:.1} DP, a step costs {:.1}",
+        row.design_id,
+        row.doctrine.as_str(),
+        frame.aspect_step_cost
+    )
+}
+
+fn sync_engineering_selected_label_system(
+    frame: Res<EngineeringFrame>,
+    mut q: Query<&mut Text, With<EngineeringSelectedLabel>>,
+) {
+    let Ok(mut text) = q.single_mut() else {
+        return;
+    };
+    let next = selected_design_text(&frame);
+    if text.0 != next {
+        text.0 = next;
     }
 }
 
@@ -306,9 +384,13 @@ fn sync_engineering_console_body_system(
     for s in &frame.streams {
         lines.push(format!("[{}] pool {:.1} DP", s.stream.as_str(), s.pool));
     }
-    for d in frame.designs.iter().take(6) {
+    // Six rows fit; scroll them so the selected design is always one of them.
+    let selected = frame.selected_index();
+    let first = selected.map_or(0, |at| at.saturating_sub(5));
+    for (i, d) in frame.designs.iter().enumerate().skip(first).take(6) {
+        let mark = if selected == Some(i) { "> " } else { "" };
         lines.push(format!(
-            "{} · {} · n={} q={:.2} spare={:.2} fail={:.2} thru×{:.2}",
+            "{mark}{} · {} · n={} q={:.2} spare={:.2} fail={:.2} thru×{:.2}",
             d.design_id,
             d.doctrine.as_str(),
             d.units_produced,
@@ -409,4 +491,49 @@ pub fn format_engineering_tray_overview(frame: &EngineeringFrame) -> String {
     }
     lines.push("Pop out → full Engineering window (sliders / doctrine / charts).".into());
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::research::{engineering::publish_engineering_frame_system, DesignPointBook, EngineeringStream};
+
+    #[test]
+    fn engineering_buttons_act_on_the_design_named_in_the_window() {
+        let mut book = DesignPointBook::default();
+        for id in ["mfg_a", "mfg_b"] {
+            book.record_production(0, id, EngineeringStream::Military, 1, 1);
+        }
+        let mut app = App::new();
+        app.insert_resource(book)
+            .init_resource::<EngineeringFrame>()
+            .init_resource::<EngineeringUiFilter>()
+            .init_resource::<EngineeringCommandQueue>()
+            .add_systems(
+                Update,
+                (
+                    engineering_design_step_system,
+                    publish_engineering_frame_system,
+                    engineering_doctrine_click_system,
+                    engineering_aspect_click_system,
+                )
+                    .chain(),
+            );
+        app.update();
+        assert!(selected_design_text(app.world().resource::<EngineeringFrame>()).starts_with("mfg_a: mass"));
+
+        let pressed = DeprecatedInteraction::Pressed;
+        app.world_mut().spawn((pressed, EngineeringDesignStepButton { forward: true }));
+        app.world_mut().spawn((pressed, EngineeringDoctrineButton { doctrine: ProductionDoctrine::Iterate }));
+        app.world_mut().spawn((pressed, EngineeringAspectButton { aspect: EngineeringAspect::Quality }));
+        app.update();
+        assert!(selected_design_text(app.world().resource::<EngineeringFrame>()).starts_with("mfg_b: mass"));
+        let cmds = &app.world().resource::<EngineeringCommandQueue>().cmds;
+        assert_eq!(cmds.len(), 2);
+        assert!(cmds.iter().all(|c| matches!(
+            c,
+            EngineeringCmd::SetDoctrine { design_id, .. } | EngineeringCmd::SpendAspect { design_id, .. }
+                if design_id == "mfg_b"
+        )));
+    }
 }

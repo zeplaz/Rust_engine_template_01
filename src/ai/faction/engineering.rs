@@ -1,5 +1,5 @@
 //! AI naive engineering flow + doctrine (PLAN-ENGINEERING-QUALITY-FLOWS EQ-5).
-//! Enqueues into [`EngineeringCommandQueue`] only — does not write DesignPointBook.
+//! Enqueues into [`EngineeringCommandQueue`] only — reads DesignPointBook, never writes it.
 
 use std::collections::BTreeMap;
 
@@ -7,7 +7,7 @@ use bevy::prelude::*;
 
 use super::FactionAiController;
 use crate::research::{
-    EngineeringAspect, EngineeringCmd, EngineeringCommandQueue, EngineeringStream,
+    DesignPointBook, EngineeringAspect, EngineeringCmd, EngineeringCommandQueue, EngineeringStream,
     ProductionDoctrine,
 };
 use crate::systems::sim_control::SimStepClock;
@@ -17,6 +17,7 @@ pub const AI_ENGINEERING_INTERVAL_STEPS: u64 = 60;
 pub fn ai_engineering_flow_system(
     clock: Option<Res<SimStepClock>>,
     mut queue: Option<ResMut<EngineeringCommandQueue>>,
+    book: Option<Res<DesignPointBook>>,
     controllers: Query<&FactionAiController>,
     mut last: Local<BTreeMap<u8, u64>>,
 ) {
@@ -74,12 +75,19 @@ pub fn ai_engineering_flow_system(
         } else {
             ProductionDoctrine::Prototype
         };
-        queue.push(EngineeringCmd::SetDoctrine {
-            faction_slot: slot,
-            design_id: "mfg_ai_primary".into(),
-            stream: EngineeringStream::Military,
-            doctrine,
-        });
+        // Only designs its plants have built are in the book; a new plant's design is picked up at
+        // the next review.
+        let Some(own) = book.as_ref().and_then(|b| b.faction(slot)) else {
+            continue;
+        };
+        for design in own.plant_designs().filter(|d| d.doctrine != doctrine) {
+            queue.push(EngineeringCmd::SetDoctrine {
+                faction_slot: slot,
+                design_id: design.design_id.clone(),
+                stream: design.stream,
+                doctrine,
+            });
+        }
     }
 }
 
@@ -90,9 +98,13 @@ mod tests {
 
     #[test]
     fn ai_engineering_enqueues_flow_and_doctrine() {
+        let mut book = DesignPointBook::default();
+        book.record_production(1, "mfg_missile_body_v1", EngineeringStream::Military, 1, 1);
+        book.record_production(2, "mfg_mine_unit_v1", EngineeringStream::Civil, 1, 1);
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<EngineeringCommandQueue>()
+            .insert_resource(book)
             .insert_resource(SimStepClock {
                 due: 1,
                 steps: 1,
@@ -112,6 +124,21 @@ mod tests {
         assert!(
             !q.cmds.is_empty(),
             "AI should enqueue engineering flow/doctrine cmds"
+        );
+        let set: Vec<_> = q
+            .cmds
+            .iter()
+            .filter_map(|c| match c {
+                EngineeringCmd::SetDoctrine { faction_slot, design_id, doctrine, .. } => {
+                    Some((*faction_slot, design_id.as_str(), *doctrine))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            set,
+            [(1, "mfg_missile_body_v1", ProductionDoctrine::Iterate)],
+            "doctrine goes to the designs its own plants build"
         );
     }
 }
