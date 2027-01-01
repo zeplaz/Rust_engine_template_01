@@ -19,12 +19,14 @@
 //!   cap = share the crews have finished ([`CorridorWorksCaps`], read by the corridor construction tick).
 //!
 //! Repairs of damaged roads are billed in the same book ([`road_repair`]).
+//! Work on an open road closes one lane where it is going on ([`lane_closure`]).
 //!
 //! Truck lots and yard paving are billed in the same book. Each has a works site of its own on its
 //! own ground, kept until the yard owner is done with it; called-off work sends its material back.
 //!
 //! Lines the world starts with (scenario fixtures, settlement skeletons) are not charged.
 
+pub mod lane_closure;
 pub mod road_repair;
 pub mod road_share;
 pub mod road_tip;

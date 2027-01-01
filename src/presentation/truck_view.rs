@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 
 use crate::economy::logistics::orders::fire_station::StationBays;
+use crate::economy::logistics::orders::wrecks::RoadWrecks;
 use crate::economy::logistics::orders::{
     CargoClassMask, LogisticsOrderSimRes, LogisticsSiteRegistry, MachineKind, SiteId, VehicleId, VehicleMode,
     VehiclePhase,
@@ -254,6 +255,11 @@ fn parked_pose(site_xz: Vec2, route_m: &[Vec2]) -> (Vec2, Vec2) {
     }
 }
 
+/// The same, on the lane that work on the road has closed when it stands there.
+fn standing_pose(site_xz: Vec2, route_m: &[Vec2], roads: &RoadWrecks) -> (Vec2, Vec2) {
+    roads.closed_lane(parked_xz(site_xz, route_m)).unwrap_or_else(|| parked_pose(site_xz, route_m))
+}
+
 fn phase_to_visual(phase: &VehiclePhase) -> VisualActionPhase {
     match phase {
         VehiclePhase::Idle => VisualActionPhase::Idle,
@@ -483,7 +489,7 @@ pub fn sync_truck_presentation(
                     if trip.waiting_to_pull_out() { (at + right_of(dir) * PULL_OVER_M, dir) } else { (at, dir) }
                 }).or(driven).unwrap_or_else(|| {
                     let at = standing_xz(v, &registry).unwrap_or(xz);
-                    if nav_driven { (at, Vec2::ZERO) } else { parked_pose(at, &wp.points) }
+                    if nav_driven { (at, Vec2::ZERO) } else { standing_pose(at, &wp.points, &sim.sim.road_wrecks) }
                 });
                 let along = driven.filter(|_| !confirmed.is_some_and(|t| t.waiting_to_pull_out())).is_some().then(|| {
                     let len = crate::systems::navigation::polyline_length(&wp.points);
@@ -1818,6 +1824,26 @@ mod spacing_tests {
         let lead = p.iter().find(|q| q.id.0 == 1).unwrap();
         assert!(lead.at.x.abs() < 1e-3);
         assert!(p.iter().all(|q| q.at.y.abs() < 1e-3 && q.at.x <= 1e-3));
+    }
+
+    #[test]
+    fn trucks_unloading_at_road_work_stand_on_the_closed_lane() {
+        use crate::construction::corridor_works::lane_closure::LaneClosure;
+        use crate::economy::logistics::orders::wrecks::road_narrows;
+        let work = LaneClosure { works: 1, at_m: Vec2::new(200.0, 0.0), way: Vec2::X, half_m: 16.0 };
+        let mut roads = RoadWrecks::default();
+        roads.narrows = road_narrows([].iter(), &[work], |_| Some(2), |_| true);
+        // They come from either side.
+        for from in [0.0, 400.0] {
+            let route = [Vec2::new(from, 0.0), Vec2::new(200.0, 0.0)];
+            let (at, heading) = standing_pose(route[1], &route, &roads);
+            assert_eq!((at, heading), (Vec2::new(200.0, -TRUCK_LANE_OFFSET_M), Vec2::X));
+            let mut p: Vec<Placed> = (1..=4).map(|i| Placed { heading, ..standing(i, at) }).collect();
+            space_out(&mut p, &mut StandSlots::new(), |_| true);
+            assert!(p.iter().all(|t| t.at.y <= -TRUCK_LANE_OFFSET_M + 1e-3), "the other lane is free");
+        }
+        let route = [Vec2::ZERO, Vec2::new(200.0, 0.0)];
+        assert_eq!(standing_pose(route[1], &route, &RoadWrecks::default()), parked_pose(route[1], &route));
     }
 
     #[test]

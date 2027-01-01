@@ -426,7 +426,7 @@ pub struct RoadTrip {
     pub(super) prior_driven_m: f64,
     #[serde(default)]
     pub hold_reason: Option<super::suffix::SuffixFailure>,
-    /// Waiting for its turn past a wreck on the road.
+    /// Waiting for its turn past a wreck or work on the road.
     #[serde(default)]
     pub at_wreck: bool,
 }

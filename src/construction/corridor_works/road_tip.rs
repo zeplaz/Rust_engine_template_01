@@ -4,9 +4,13 @@
 //!
 //! Trucks cannot drive on track or over a deck that is not there yet: a railway is served at one
 //! place beside it, and a line with a bridge no farther than its near bank.
+//!
+//! A repair's trucks tip on the broken road itself, and before it where it is washed out.
 
+use super::road_repair::{RoadDamageRead, RoadRepairJob};
 use super::*;
 use super::yard_slots::RoadDepot;
+use crate::economy::logistics::road_condition::WASHED_OUT_DAMAGE;
 use crate::infrastructure::RoadTier;
 
 /// The place trucks tip moves on in steps of this many tiles: every step plans their routes anew.
@@ -45,27 +49,76 @@ fn point_along(pts: &[Vec2], mut left: f32) -> Vec2 {
     pts.last().copied().unwrap_or_default()
 }
 
+fn length(pts: &[Vec2]) -> f32 {
+    pts.windows(2).map(|p| p[0].distance(p[1])).sum()
+}
+
+/// Distance of `p` from the stretch `a`-`b`.
+pub(super) fn off_stretch(a: Vec2, b: Vec2, p: Vec2) -> f32 {
+    let d = b - a;
+    p.distance(a + d * ((p - a).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0))
+}
+
+/// The points of a line from where it is started.
+pub(super) fn built_points(w: &CorridorWorks, seg: &CorridorSegment) -> Vec<Vec2> {
+    let mut pts: Vec<Vec2> = seg.nodes.iter().copied().map(centre).collect();
+    if w.slot.backwards {
+        pts.reverse();
+    }
+    pts
+}
+
+/// The place `share` of the way along `pts`, in steps, clear of both ends and not past `last`.
+pub(super) fn stepped_along(pts: &[Vec2], share: f32, last: f32) -> Vec2 {
+    let len = length(pts);
+    let last = last.min((len - TIP_CLEAR_TILES).max(len * 0.5));
+    let step = (share.clamp(0.0, 1.0) * len / TIP_STEP_TILES).floor() * TIP_STEP_TILES;
+    point_along(pts, step.max(TIP_CLEAR_TILES).min(last))
+}
+
+/// The points of a repair's broken run from the side its material comes from (`yard`), and how far
+/// along them (tiles) the first washed-out stretch begins.
+pub(super) fn run_from_yard(job: &RoadRepairJob, yard: Vec2) -> (Vec<Vec2>, f32) {
+    let ends = job.spans.iter().map(|s| (s.ends(), s.damage >= WASHED_OUT_DAMAGE));
+    let mut run: Vec<(Vec2, Vec2, bool)> = ends.map(|((a, b), broken)| (centre(a), centre(b), broken)).collect();
+    let (Some(first), Some(last)) = (run.first(), run.last()) else { return (Vec::new(), 0.0) };
+    if last.1.distance(yard) < first.0.distance(yard) {
+        run.reverse();
+        for s in &mut run {
+            *s = (s.1, s.0, s.2);
+        }
+    }
+    let sound = run.iter().take_while(|s| !s.2).map(|s| s.0.distance(s.1)).sum();
+    let pts = run.first().map(|s| s.0).into_iter().chain(run.iter().map(|s| s.1)).collect();
+    (pts, sound)
+}
+
+/// Where trucks tip for the repair `job` with the works row `w`; `dry`: crews can work on the road.
+fn repair_tip(w: &CorridorWorks, job: &RoadRepairJob, dry: bool) -> Vec2 {
+    let (pts, sound) = run_from_yard(job, w.yard);
+    let last = sound - TIP_CLEAR_TILES;
+    if !dry || last < TIP_CLEAR_TILES {
+        return w.yard;
+    }
+    stepped_along(&pts, w.delivered_ratio(), last)
+}
+
 /// Where trucks tip for `w` once `laid` (share) of it has its material.
 #[must_use]
 pub(super) fn tip_of(w: &CorridorWorks, seg: &CorridorSegment, laid: f32) -> Vec2 {
     if seg.kind.is_rail() {
         return w.mid;
     }
-    let mut pts: Vec<Vec2> = seg.nodes.iter().copied().map(centre).collect();
-    if w.slot.backwards {
-        pts.reverse();
-    }
-    let len: f32 = pts.windows(2).map(|p| p[0].distance(p[1])).sum();
-    let mut last = (len - TIP_CLEAR_TILES).max(len * 0.5);
+    let pts = built_points(w, seg);
+    let mut last = f32::INFINITY;
     if let Some(far) = w.other_bank {
         let near = along_line(&pts, w.mid);
         if near >= along_line(&pts, far) {
             return w.mid;
         }
-        last = last.min(near);
+        last = near;
     }
-    let step = (laid.clamp(0.0, 1.0) * len / TIP_STEP_TILES).floor() * TIP_STEP_TILES;
-    point_along(&pts, step.max(TIP_CLEAR_TILES).min(last))
+    stepped_along(&pts, laid, last)
 }
 
 fn joins(a: &CorridorSegment, b: &CorridorSegment) -> bool {
@@ -135,22 +188,31 @@ pub(super) fn lines_to_start(works: &BTreeMap<u32, CorridorWorks>, network: &Cor
     out
 }
 
-/// Moves each tipping place to the end of what has been laid.
+/// Moves each tipping place to the end of what has been laid or repaired.
 pub fn move_road_tips_system(
     book: Res<CorridorWorksBook>,
     crews: Option<Res<GroundJobBook>>,
     network: Res<CorridorNetwork>,
+    repairs: Option<Res<RoadRepairQueue>>,
+    roads: RoadDamageRead,
     mut sites: Query<(&CorridorWorksSite, &mut LogisticsOrderSite)>,
 ) {
-    let Some(crews) = crews else { return };
-    if !crews.is_changed() && !book.is_changed() {
+    let jobs = repairs.as_ref().map_or(&[][..], |r| r.jobs.as_slice());
+    let news = book.is_changed() || crews.as_ref().is_some_and(|c| c.is_changed());
+    // Water comes back over a road under repair without news from the works.
+    if !news && jobs.is_empty() {
         return;
     }
     for (site, mut order) in &mut sites {
-        let Some(w) = book.open_at(*site).find(|w| w.slot.tips) else { continue };
-        let Some(seg) = network.segment(w.segment_id) else { continue };
-        let laid = crews.roads.iter().find(|j| j.line == w.segment_id).map_or(0.0, |j| j.laid);
-        let at = (tip_of(w, seg, laid) * TILE_METRES_GAMEPLAY).to_array();
+        let Some(w) = book.open_at(*site).find(|w| w.slot.tips || is_road_repair_works(w.segment_id)) else { continue };
+        let tip = if let Some(job) = jobs.iter().find(|j| j.works_id == w.segment_id) {
+            repair_tip(w, job, roads.wait_on(&job.spans).is_none())
+        } else {
+            let (Some(crews), Some(seg)) = (crews.as_ref(), network.segment(w.segment_id)) else { continue };
+            let laid = crews.roads.iter().find(|j| j.line == w.segment_id).map_or(0.0, |j| j.laid);
+            tip_of(w, seg, laid)
+        };
+        let at = (tip * TILE_METRES_GAMEPLAY).to_array();
         if order.position_m != Some(at) {
             order.position_m = Some(at);
         }

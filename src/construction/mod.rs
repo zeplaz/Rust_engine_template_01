@@ -535,6 +535,7 @@ impl Plugin for BuildPlanningPlugin {
             .init_resource::<corridor_works::RoadDepotChoice>()
             .init_resource::<corridor_works::CorridorWorksBook>()
             .init_resource::<corridor_works::CorridorWorksCaps>()
+            .init_resource::<corridor_works::lane_closure::RoadLaneClosures>()
             .init_resource::<DepotGrowQueue>()
             .add_message::<corridor_works::yard_reach::YardSearchCommand>()
             .init_resource::<corridor_grading::CorridorGradingStats>()
@@ -565,6 +566,7 @@ impl Plugin for BuildPlanningPlugin {
                         corridor_works::supply_corridor_works_system,
                         corridor_works::settle_stopped_jobs_system,
                         corridor_works::publish_corridor_works_caps_system,
+                        corridor_works::lane_closure::publish_lane_closures_system,
                         corridor_works::road_tip::stock_road_depots_system,
                     )
                         .chain()

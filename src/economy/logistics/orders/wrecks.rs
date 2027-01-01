@@ -5,6 +5,9 @@
 //! gives the two directions their turns. A wreck shuts its own lane only: traffic squeezes through
 //! the other one, one direction at a time. With no lane left it goes round over open ground, very
 //! slowly; where that is closed as well the road counts as blocked, like one under rubble.
+//!
+//! Work on an open road closes a lane in the same way ([`LaneClosure`], named by construction). It
+//! never shuts the road: where no way past would be left, the lane stays open.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use super::model::{CargoClassMask, OwnerId, RoadTrip, Tick, Vehicle, VehicleId, VehicleMode};
 use super::plugin::LogisticsOrderSimRes;
+use crate::construction::corridor_works::lane_closure::{LaneClosure, RoadLaneClosures};
 use crate::construction::{CorridorKind, CorridorNetwork};
 use super::fire_station::StationBays;
 use crate::strategic::SiteFootprint;
@@ -75,7 +79,47 @@ fn right_of(dir: Vec2) -> Vec2 {
     Vec2::new(dir.y, -dir.x)
 }
 
-/// How a place with wrecks is passed.
+/// What narrows a place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum NarrowId {
+    Wreck(VehicleId),
+    /// Work on the road, by its row in the works book.
+    Works(u32),
+}
+
+/// Something that shuts a lane.
+#[derive(Clone, Copy, Debug)]
+struct Obstacle {
+    id: NarrowId,
+    /// On the road's centre line (m).
+    at: Vec2,
+    way: Vec2,
+    /// Metres to the right of `way` it lies.
+    off_m: f32,
+    /// Road it takes up before and past `at` (m).
+    half_m: f32,
+}
+
+impl Obstacle {
+    fn is_works(&self) -> bool {
+        matches!(self.id, NarrowId::Works(_))
+    }
+}
+
+impl From<&VehicleWreck> for Obstacle {
+    fn from(w: &VehicleWreck) -> Self {
+        let id = NarrowId::Wreck(w.id);
+        Self { id, at: Vec2::from(w.at_m), way: Vec2::from(w.heading), off_m: w.off_m, half_m: 0.0 }
+    }
+}
+
+impl From<&LaneClosure> for Obstacle {
+    fn from(c: &LaneClosure) -> Self {
+        Self { id: NarrowId::Works(c.works), at: c.at_m, way: c.way, off_m: LANE_M, half_m: c.half_m }
+    }
+}
+
+/// How a narrow place is passed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WreckPass {
     /// A wide road: each direction still has a lane of its own.
@@ -98,17 +142,19 @@ impl WreckPass {
     }
 }
 
-/// A stretch of road narrowed by wrecks.
+/// A stretch of road narrowed by wrecks or by work on it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RoadNarrow {
-    /// The first wreck of it.
-    pub id: VehicleId,
+    /// The first wreck of it, or the work.
+    pub id: NarrowId,
     pub at: Vec2,
     pub axis: Vec2,
     pub half_m: f64,
     pub pass: WreckPass,
     /// Metres to the right of `axis` traffic passes at. On a wide road only for the shut side.
     pub through_m: f32,
+    /// Work has closed the lane on the right of this way.
+    pub works_way: Option<Vec2>,
 }
 
 impl RoadNarrow {
@@ -117,13 +163,16 @@ impl RoadNarrow {
         (self.at / TILE_METRES_GAMEPLAY).floor().as_ivec2()
     }
 
-    /// Metres to its own right a vehicle at `at` driving `dir` keeps; `None` when it is not here.
-    fn lane_m(&self, at: Vec2, dir: Vec2) -> Option<f32> {
+    /// Metres along the road from the middle to `at`; `None` when that is not on this stretch.
+    fn along_m(&self, at: Vec2) -> Option<f64> {
         let from = at - self.at;
         let along = f64::from(from.dot(self.axis).abs());
-        if along >= self.half_m || from.dot(right_of(self.axis)).abs() > OFF_ROAD_M {
-            return None;
-        }
+        (along < self.half_m && from.dot(right_of(self.axis)).abs() <= OFF_ROAD_M).then_some(along)
+    }
+
+    /// Metres to its own right a vehicle at `at` driving `dir` keeps; `None` when it is not here.
+    fn lane_m(&self, at: Vec2, dir: Vec2) -> Option<f32> {
+        let along = self.along_m(at)?;
         let through = if dir.dot(self.axis) >= 0.0 { self.through_m } else { -self.through_m };
         if self.pass == WreckPass::Beside && through < 0.0 {
             return None;
@@ -133,57 +182,88 @@ impl RoadNarrow {
     }
 }
 
-/// The narrow places wrecks make. `lanes(at)`: lanes of the road at `at` (m), `None` off the road.
-/// `open(at)`: whether a truck can drive on the ground there.
+/// The narrow places wrecks and `closures` make. `lanes(at)`: lanes of the road at `at` (m), `None`
+/// off the road. `open(at)`: whether a truck can drive on the ground there.
 #[must_use]
 pub fn road_narrows<'a>(
     wrecks: impl Iterator<Item = &'a VehicleWreck>,
+    closures: &[LaneClosure],
     lanes: impl Fn(Vec2) -> Option<u8>,
     open: impl Fn(Vec2) -> bool,
 ) -> Vec<RoadNarrow> {
     let (on_road, beside): (Vec<_>, Vec<_>) = wrecks.partition(|w| w.off_m.abs() <= OFF_ROAD_M);
-    let mut places: Vec<Vec<&VehicleWreck>> = Vec::new();
-    for w in on_road {
-        let near = |p: &&mut Vec<&VehicleWreck>| {
-            p.iter().any(|o| Vec2::from(o.at_m).distance(Vec2::from(w.at_m)) <= SAME_PLACE_M)
+    let mut places: Vec<Vec<Obstacle>> = Vec::new();
+    // Works after the wrecks: they give way from the end of the list.
+    for o in on_road.into_iter().map(Obstacle::from).chain(closures.iter().map(Obstacle::from)) {
+        let near = |p: &&mut Vec<Obstacle>| {
+            p.iter().any(|q| q.at.distance(o.at) <= SAME_PLACE_M + q.half_m + o.half_m)
         };
         match places.iter_mut().find(near) {
-            Some(place) => place.push(w),
-            None => places.push(vec![w]),
+            Some(place) => place.push(o),
+            None => places.push(vec![o]),
         }
     }
     let mut out = Vec::new();
-    for place in places {
-        let first = place[0];
-        let at = place.iter().map(|w| Vec2::from(w.at_m)).sum::<Vec2>() / place.len() as f32;
-        let Some(lanes) = lanes(at) else { continue };
-        let axis = Vec2::from(first.heading).try_normalize().unwrap_or(Vec2::X);
-        let right = right_of(axis);
-        let spread = place.iter().map(|w| Vec2::from(w.at_m).distance(at)).fold(0.0, f32::max);
-        // Which side of the centre line each husk lies on.
-        let side = |w: &VehicleWreck| (w.place_m() - at).dot(right);
-        let shut_right = lanes < 2 || place.iter().any(|w| side(w) >= 0.0);
-        let shut_left = lanes < 2 || place.iter().any(|w| side(w) < 0.0);
-        let reach = HALF_M as f32 * 0.5 + spread;
-        let round = [1.0, -1.0].into_iter().find(|s| {
+    for mut place in places {
+        while let Some(first) = place.first().copied() {
+            let Some((narrow, lanes)) = narrow_at(&place, first, &beside, &lanes, &open) else { break };
+            // Work leaves a road of two lanes one of them, and any road a way past.
+            let gives_way = match narrow.pass {
+                WreckPass::Beside | WreckPass::Turns => false,
+                WreckPass::Round => lanes >= 2 && place.iter().all(Obstacle::is_works),
+                WreckPass::Closed => true,
+            };
+            if gives_way && place.last().is_some_and(Obstacle::is_works) {
+                place.pop();
+                continue;
+            }
+            out.push(narrow);
+            break;
+        }
+    }
+    out
+}
+
+/// How the place these obstacles lie at is passed, and the lanes of its road.
+fn narrow_at(
+    place: &[Obstacle],
+    first: Obstacle,
+    beside: &[&VehicleWreck],
+    lanes: &impl Fn(Vec2) -> Option<u8>,
+    open: &impl Fn(Vec2) -> bool,
+) -> Option<(RoadNarrow, u8)> {
+    let works = place.iter().find(|o| o.is_works());
+    // Trucks drive to the work and away from it, so its own place is the middle.
+    let at = works.map_or_else(|| place.iter().map(|o| o.at).sum::<Vec2>() / place.len() as f32, |w| w.at);
+    let lanes = lanes(at)?;
+    let axis = first.way.try_normalize().unwrap_or(Vec2::X);
+    let right = right_of(axis);
+    let spread = place.iter().map(|o| o.at.distance(at) + o.half_m).fold(0.0, f32::max);
+    // Which side of the centre line each obstacle lies on.
+    let side = |o: &Obstacle| (o.at + right_of(o.way) * o.off_m - at).dot(right);
+    let shut_right = lanes < 2 || place.iter().any(|o| side(o) >= 0.0);
+    let shut_left = lanes < 2 || place.iter().any(|o| side(o) < 0.0);
+    let reach = HALF_M as f32 * 0.5 + spread;
+    let round = || {
+        [1.0, -1.0].into_iter().find(|s| {
             let clear = |along: f32| {
                 let p = at + axis * along + right * (s * ROADSIDE_M);
                 open(p) && beside.iter().all(|w| w.place_m().distance(p) > 8.0)
             };
             [-reach, 0.0, reach].into_iter().all(clear)
-        });
-        let (pass, through_m) = if lanes >= 4 && !(shut_right && shut_left) {
-            (WreckPass::Beside, if shut_right { OFF_ROAD_M } else { -OFF_ROAD_M })
-        } else if !(shut_right && shut_left) {
-            (WreckPass::Turns, if shut_right { -LANE_M } else { LANE_M })
-        } else if let Some(s) = round {
-            (WreckPass::Round, s * ROADSIDE_M)
-        } else {
-            (WreckPass::Closed, LANE_M)
-        };
-        out.push(RoadNarrow { id: first.id, at, axis, half_m: HALF_M + f64::from(spread), pass, through_m });
-    }
-    out
+        })
+    };
+    let (pass, through_m) = if lanes >= 4 && !(shut_right && shut_left) {
+        (WreckPass::Beside, if shut_right { OFF_ROAD_M } else { -OFF_ROAD_M })
+    } else if !(shut_right && shut_left) {
+        (WreckPass::Turns, if shut_right { -LANE_M } else { LANE_M })
+    } else if let Some(s) = round() {
+        (WreckPass::Round, s * ROADSIDE_M)
+    } else {
+        (WreckPass::Closed, LANE_M)
+    };
+    let half_m = HALF_M + f64::from(spread);
+    Some((RoadNarrow { id: first.id, at, axis, half_m, pass, through_m, works_way: works.map(|w| w.way) }, lanes))
 }
 
 /// Which direction may drive into a narrow place now.
@@ -207,7 +287,7 @@ struct Ahead {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RoadWrecks {
     pub narrows: Vec<RoadNarrow>,
-    turns: BTreeMap<VehicleId, Turn>,
+    turns: BTreeMap<NarrowId, Turn>,
     /// Metres before the middle of its narrow place a truck without a turn must stop at.
     stops: BTreeMap<VehicleId, f64>,
     /// Wrecks still in a fire.
@@ -219,6 +299,14 @@ impl RoadWrecks {
     #[must_use]
     pub fn lane_m(&self, at: Vec2, dir: Vec2) -> f32 {
         self.narrows.iter().find_map(|n| n.lane_m(at, dir)).unwrap_or(LANE_M)
+    }
+
+    /// The place on the lane that work has closed beside `at` (m, on the centre line), and the way
+    /// trucks stand on it. `None` where no work is going on.
+    #[must_use]
+    pub fn closed_lane(&self, at: Vec2) -> Option<(Vec2, Vec2)> {
+        let way = self.narrows.iter().filter(|n| n.along_m(at).is_some()).find_map(|n| n.works_way)?;
+        Some((at + right_of(way) * LANE_M, way))
     }
 
     fn ahead(&self, trip: &RoadTrip) -> Option<Ahead> {
@@ -377,15 +465,17 @@ pub fn trip_way(trip: &RoadTrip) -> Option<Vec2> {
     (from..=last).chain((0..from).rev()).find_map(way)
 }
 
-/// How each place with wrecks can be passed, from the road and the ground beside it.
+/// How each place with wrecks or a closed lane can be passed, from the road and the ground beside it.
 pub fn publish_road_narrows_system(
     network: Option<Res<CorridorNetwork>>,
     ground: Option<Res<OffroadSpeedField>>,
     water: WaterTileProbe,
     buildings: Query<(&SiteFootprint, Option<&StationBays>)>,
+    closures: Option<Res<RoadLaneClosures>>,
     mut res: ResMut<LogisticsOrderSimRes>,
 ) {
-    if res.sim.wrecks.is_empty() && res.sim.road_wrecks.narrows.is_empty() {
+    let closures = closures.as_ref().map_or(&[][..], |c| c.closed.as_slice());
+    if res.sim.wrecks.is_empty() && closures.is_empty() && res.sim.road_wrecks.narrows.is_empty() {
         return;
     }
     let Some(network) = network else { return };
@@ -399,7 +489,7 @@ pub fn publish_road_narrows_system(
                 b.tiles.contains(&t) && station.is_none_or(|s| s.hall.contains(p / TILE_METRES_GAMEPLAY))
             })
     };
-    let narrows = road_narrows(res.sim.wrecks.values(), |p| lanes_at(&network, p), open);
+    let narrows = road_narrows(res.sim.wrecks.values(), closures, |p| lanes_at(&network, p), open);
     if res.sim.road_wrecks.narrows != narrows {
         res.sim.road_wrecks.narrows = narrows;
     }
@@ -442,7 +532,16 @@ mod tests {
     }
 
     fn pass(wrecks: &[VehicleWreck], lanes: u8, open: impl Fn(Vec2) -> bool) -> Vec<(WreckPass, f32)> {
-        road_narrows(wrecks.iter(), |_| Some(lanes), open).iter().map(|n| (n.pass, n.through_m)).collect()
+        pass_works(wrecks, &[], lanes, open)
+    }
+
+    fn pass_works(wrecks: &[VehicleWreck], works: &[LaneClosure], lanes: u8, open: impl Fn(Vec2) -> bool) -> Vec<(WreckPass, f32)> {
+        road_narrows(wrecks.iter(), works, |_| Some(lanes), open).iter().map(|n| (n.pass, n.through_m)).collect()
+    }
+
+    /// Work at `x` that closes the lane on the right of trucks driving east, or west.
+    fn work(id: u32, x: f32, east: bool) -> LaneClosure {
+        LaneClosure { works: id, at_m: Vec2::new(x, 0.0), way: if east { Vec2::X } else { Vec2::NEG_X }, half_m: 16.0 }
     }
 
     #[test]
@@ -462,7 +561,7 @@ mod tests {
     #[test]
     fn traffic_keeps_clear_of_the_husk_in_both_directions() {
         let husk = wreck(1, 200.0, true);
-        let roads = RoadWrecks { narrows: road_narrows([&husk].into_iter(), |_| Some(2), |_| true), ..Default::default() };
+        let roads = RoadWrecks { narrows: road_narrows([&husk].into_iter(), &[], |_| Some(2), |_| true), ..Default::default() };
         for (dir, start) in [(Vec2::X, 100.0), (Vec2::NEG_X, 300.0)] {
             let mut last = LANE_M;
             for step in 0..200 {
@@ -513,11 +612,114 @@ mod tests {
         v
     }
 
+    /// A second of driving for every truck, all at up to 15 m/s.
+    fn drive(roads: &mut RoadWrecks, tick: Tick, trucks: &mut BTreeMap<VehicleId, Vehicle>) {
+        roads.begin_tick(tick, 13.0, trucks.iter());
+        for v in trucks.values_mut() {
+            let trip = v.road_trip.as_mut().expect("driving");
+            let mut secs = 1.0_f64;
+            while secs > 1e-6 {
+                let (cap, reach) = roads.limit(v.id, trip);
+                if reach <= 0.0 {
+                    break;
+                }
+                let speed = cap.min(15.0);
+                let step = (speed * secs).min(reach).min(trip.length_m - trip.segment_offset_m);
+                if step <= 0.0 {
+                    break;
+                }
+                trip.segment_offset_m += step;
+                secs -= step / speed;
+            }
+            let k = (trip.segment_offset_m / trip.length_m) as f32;
+            trip.pose_m[0] = trip.points_m[0][0] + (trip.points_m[1][0] - trip.points_m[0][0]) * k;
+        }
+    }
+
+    fn x_of(trucks: &BTreeMap<VehicleId, Vehicle>, id: u32) -> Option<f32> {
+        Some(trucks.get(&VehicleId(id))?.road_trip.as_ref()?.pose_m[0])
+    }
+
+    fn fleet(trucks: impl IntoIterator<Item = Vehicle>) -> BTreeMap<VehicleId, Vehicle> {
+        trucks.into_iter().map(|v| (v.id, v)).collect()
+    }
+
+    /// Road work at x = 400 on a road of two lanes.
+    fn at_work() -> RoadWrecks {
+        RoadWrecks { narrows: road_narrows([].iter(), &[work(7, 400.0, true)], |_| Some(2), |_| true), ..Default::default() }
+    }
+
+    #[test]
+    fn work_closes_one_lane_and_never_the_whole_road() {
+        let (east, west) = (work(1, 200.0, true), work(2, 230.0, false));
+        let all = |_: Vec2| true;
+        assert_eq!(pass_works(&[], &[east], 2, all), [(WreckPass::Turns, -LANE_M)]);
+        assert_eq!(pass_works(&[], &[east], 4, all), [(WreckPass::Beside, OFF_ROAD_M)]);
+        assert_eq!(pass_works(&[], &[east, west], 2, all), [(WreckPass::Turns, -LANE_M)], "the second work leaves the other lane");
+        assert_eq!(pass_works(&[], &[east], 1, all), [(WreckPass::Round, ROADSIDE_M)], "a single track is passed beside it");
+        assert!(pass_works(&[], &[east], 1, |_| false).is_empty(), "no way round: it stays open");
+        let husk = [wreck(3, 210.0, false)];
+        assert_eq!(pass_works(&husk, &[east], 2, all)[0].0, WreckPass::Round);
+        assert_eq!(pass_works(&husk, &[east], 2, |_| false), pass(&husk, 2, |_| false), "only the wreck shuts a lane");
+        assert_eq!(at_work().closed_lane(Vec2::new(405.0, 0.0)), Some((Vec2::new(405.0, -LANE_M), Vec2::X)));
+        assert_eq!(at_work().closed_lane(Vec2::new(500.0, 0.0)), None);
+    }
+
+    #[test]
+    fn two_trucks_from_opposite_sides_pass_a_repair_one_after_the_other() {
+        let mut roads = at_work();
+        let half = roads.narrows[0].half_m as f32;
+        let mut trucks = fleet([truck(1, 200.0, 900.0), truck(2, 600.0, -100.0)]);
+        let mut waited = false;
+        for tick in 0..200 {
+            drive(&mut roads, tick, &mut trucks);
+            let at = [1, 2].map(|id| x_of(&trucks, id).expect("on the road"));
+            let inside = at.map(|x| (x - 400.0).abs() < half - 0.5);
+            assert!(inside != [true, true], "head on at tick {tick}: {at:?}");
+            waited |= inside[0] && at[1] > 400.0 + half;
+        }
+        assert!(waited, "the second one waited for the first");
+        assert!(x_of(&trucks, 1) > Some(500.0) && x_of(&trucks, 2) < Some(300.0), "both got through");
+    }
+
+    /// A truck that brings material stops in the middle of the closed lane to unload.
+    #[test]
+    fn a_truck_that_unloads_at_the_work_leaves_the_other_lane_to_traffic() {
+        let mut roads = at_work();
+        let mut trucks = fleet([truck(1, 200.0, 400.0), truck(2, 600.0, -100.0)]);
+        for tick in 0..200 {
+            drive(&mut roads, tick, &mut trucks);
+            if x_of(&trucks, 1).is_some_and(|x| x >= 399.9) {
+                trucks.remove(&VehicleId(1));
+            }
+        }
+        assert!(x_of(&trucks, 1).is_none(), "it got there");
+        assert!(x_of(&trucks, 2) < Some(300.0), "the other one is through");
+    }
+
+    #[test]
+    fn waiting_trucks_drive_on_when_the_work_ends() {
+        let mut roads = at_work();
+        let mut trucks = fleet([truck(1, 200.0, 900.0), truck(2, 600.0, -100.0)]);
+        let mut tick = 0;
+        while roads.limit(VehicleId(2), trucks[&VehicleId(2)].road_trip.as_ref().expect("driving")).1 > 0.0 {
+            drive(&mut roads, tick, &mut trucks);
+            tick += 1;
+            assert!(tick < 100, "never had to wait");
+        }
+        roads.narrows.clear();
+        for tick in tick..tick + 30 {
+            drive(&mut roads, tick, &mut trucks);
+        }
+        assert!(x_of(&trucks, 2) < Some(100.0), "at full speed again");
+        assert_eq!(roads, RoadWrecks::default(), "nothing of it is left");
+    }
+
     /// Two streams meet at one wreck: they pass in turns, never head on, and all get through.
     #[test]
     fn two_directions_take_turns_and_nobody_waits_for_ever() {
         for (wrecks, slow) in [(vec![wreck(90, 400.0, true)], SQUEEZE_MPS), (vec![wreck(90, 400.0, true), wreck(91, 400.0, false)], ROUND_MPS)] {
-            let mut roads = RoadWrecks { narrows: road_narrows(wrecks.iter(), |_| Some(2), |_| true), ..Default::default() };
+            let mut roads = RoadWrecks { narrows: road_narrows(wrecks.iter(), &[], |_| Some(2), |_| true), ..Default::default() };
             let mut trucks: BTreeMap<VehicleId, Vehicle> = (0..40u32)
                 .map(|k| {
                     let back = 40.0 * (k / 2) as f32;
@@ -527,26 +729,7 @@ mod tests {
                 .collect();
             let mut through = Vec::new();
             for tick in 0..2000 {
-                roads.begin_tick(tick, 13.0, trucks.iter());
-                for v in trucks.values_mut() {
-                    let trip = v.road_trip.as_mut().expect("driving");
-                    let mut secs = 1.0_f64;
-                    while secs > 1e-6 {
-                        let (cap, reach) = roads.limit(v.id, trip);
-                        if reach <= 0.0 {
-                            break;
-                        }
-                        let speed = cap.min(15.0);
-                        let step = (speed * secs).min(reach).min(trip.length_m - trip.segment_offset_m);
-                        if step <= 0.0 {
-                            break;
-                        }
-                        trip.segment_offset_m += step;
-                        secs -= step / speed;
-                    }
-                    let k = (trip.segment_offset_m / trip.length_m) as f32;
-                    trip.pose_m[0] = trip.points_m[0][0] + (trip.points_m[1][0] - trip.points_m[0][0]) * k;
-                }
+                drive(&mut roads, tick, &mut trucks);
                 let inside = |east: bool| {
                     trucks.values().any(|v| {
                         let x = v.road_trip.as_ref().expect("driving").pose_m[0];
