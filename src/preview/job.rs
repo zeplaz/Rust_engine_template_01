@@ -49,6 +49,13 @@ pub struct PreviewAssemblyJob {
     pub output: PreviewOutputSpec,
 }
 
+/// A `.png` under `root`, without steps back out of it.
+fn is_picture_inside(path: &Path, root: &Path) -> bool {
+    let steps_back = path.components().any(|c| c == std::path::Component::ParentDir);
+    let png = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"));
+    !steps_back && png && path.starts_with(root)
+}
+
 impl PreviewAssemblyJob {
     pub fn load(path: &Path, repo_root: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("read job: {e}"))?;
@@ -62,6 +69,10 @@ impl PreviewAssemblyJob {
         let snap = repo_root.join(job.assembly_snapshot.replace('\\', "/"));
         if !snap.is_file() {
             return Err(format!("assembly_snapshot missing: {}", snap.display()));
+        }
+        // The worker deletes this file before it writes the new picture.
+        if !is_picture_inside(&job.png_path(repo_root), repo_root) {
+            return Err(format!("output.png {:?} must be a .png file inside the repository", job.output.png));
         }
         Ok(job)
     }
@@ -79,5 +90,19 @@ impl PreviewAssemblyJob {
     #[must_use]
     pub fn status_path<'a>(&self, job_path: &'a Path) -> PathBuf {
         job_path.with_extension("status.json")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_outside_the_repository_is_refused() {
+        let root = std::env::temp_dir().join("preview_root");
+        let inside = |png: &str| is_picture_inside(&root.join(png), &root);
+        assert!(inside("debug_runs/preview/a.png"));
+        assert!(!inside("../a.png") && !inside("src/lib.rs"));
+        assert!(!inside(&std::env::temp_dir().join("a.png").to_string_lossy()));
     }
 }

@@ -46,6 +46,9 @@ struct MockShapeEntry {
 struct BuildingDefinitionFile {
     #[serde(default)]
     schema: Option<String>,
+    /// Only a building visual config (atlas, facings, states) has this block; a role never does.
+    #[serde(default)]
+    render_contract: Option<serde::de::IgnoredAny>,
     #[serde(default)]
     asset_name: String,
     #[serde(default)]
@@ -1019,6 +1022,12 @@ pub fn studio_variant_base_id(id: &str) -> Option<&str> {
 /// the error names the offending tile or bay coordinates. The fixed 6-tile-per-axis cap is gone
 /// (ART-TILE-LIMIT); the four-bays-per-tile invariant and the mask-vs-cells length check remain.
 fn studio_variant_mask_error(w: u32, d: u32, cells: &[u8], bays: (u32, u32)) -> Option<String> {
+    // The size comes from a package file. An empty side leaves nothing to divide by below, and a
+    // huge one overflows the tile and bay counts.
+    let countable = w.checked_mul(4).is_some() && d.checked_mul(4).is_some() && w.checked_mul(d).is_some();
+    if w == 0 || d == 0 || !countable {
+        return Some(format!("footprint {w}x{d} tiles is not a usable size"));
+    }
     if (w * 4, d * 4) != bays {
         let (bw, bd) = bays;
         let mut edges = Vec::new();
@@ -1466,6 +1475,11 @@ pub(crate) fn load_building_definitions(dir: &Path, studio_dir: &Path) -> Buildi
         if raw.schema.as_deref() == Some("studio_package_limits_v1") {
             continue;
         }
+        // Visual configs live here too. They describe drawings, not a building, and carry no
+        // `schema` name, so their required render block tells them apart.
+        if raw.render_contract.is_some() {
+            continue;
+        }
         let id = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -1863,6 +1877,14 @@ mod tests {
     }
 
     #[test]
+    fn studio_variant_mask_of_no_or_uncountable_size_is_refused() {
+        for (w, d, bays) in [(0, 0, (0, 0)), (0, 2, (0, 8)), (1 << 30, 1, (0, 4))] {
+            let why = studio_variant_mask_error(w, d, &[1], bays).expect("refused");
+            assert!(why.contains("not a usable size"), "{why}");
+        }
+    }
+
+    #[test]
     fn studio_hollow_variant_reports_its_own_mask_not_the_base_size() {
         use serde_json::json;
 
@@ -1967,6 +1989,7 @@ mod tests {
     fn governance_catches_productive_industry_without_role() {
         let raw = BuildingDefinitionFile {
             schema: None,
+            render_contract: None,
             asset_name: "Bad Mega Factory".into(),
             segment: "Industrial".into(),
             description: String::new(),
@@ -2246,6 +2269,23 @@ mod tests {
             serde_json::to_string(&profile).unwrap(),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn an_art_file_beside_the_roles_is_not_a_building() {
+        let base_dir = temp_studio_root("art-file");
+        fs::create_dir_all(&base_dir).unwrap();
+        write_role_row(&base_dir, "real_role", 40.0);
+        let art = serde_json::json!({
+            "schema_version": 1, "tile_id": "shed", "atlas_id": "shed_v2", "library_visibility": "hidden",
+            "render_contract": { "facings": 8 }, "states": ["clean_day"]
+        });
+        fs::write(base_dir.join("shed_v2.json"), art.to_string()).unwrap();
+        let registry = load_building_definitions(&base_dir, &base_dir.join("studio"));
+        fs::remove_dir_all(&base_dir).unwrap();
+        assert!(registry.get("real_role").is_some());
+        assert!(registry.get("shed_v2").is_none());
+        assert!(!registry.role_templates.contains_key("shed_v2"));
     }
 
     #[test]

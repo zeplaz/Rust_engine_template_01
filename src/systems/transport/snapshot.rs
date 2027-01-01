@@ -153,7 +153,7 @@ pub enum HydrateError {
 /// Speed (m/s) at which a road edge's travel cost equals its length (50 km/h).
 pub const ROAD_REFERENCE_SPEED_MPS: f32 = 50.0 / 3.6;
 
-/// Clears and repopulates topology, field store, and edge directory from `snapshot`. Does **not** touch cost cache or nav export (those refresh on the next transport tick).
+/// Clears and repopulates topology, field store, and edge directory from `snapshot`. A refused snapshot leaves all three as they were. Does **not** touch cost cache or nav export (those refresh on the next transport tick).
 pub fn hydrate_transport_from_snapshot(
     topology: &mut TransportTopology,
     field_store: &mut TransportFieldStore,
@@ -172,10 +172,6 @@ pub fn hydrate_transport_from_snapshot(
     let node_keys: HashSet<&str> = snap.nodes.iter().map(|n| n.key.as_str()).collect();
     let mut edge_ids: HashSet<u64> = HashSet::new();
 
-    topology.neighbors.clear();
-    field_store.by_edge.clear();
-    edge_directory.by_edge.clear();
-
     for e in &snap.edges {
         if !edge_ids.insert(e.id) {
             return Err(HydrateError::DuplicateEdgeId(e.id));
@@ -190,11 +186,16 @@ pub fn hydrate_transport_from_snapshot(
 
     for e in &snap.edges {
         for &suc in &e.successors {
-            if !snap.edges.iter().any(|x| x.id == suc) {
+            if !edge_ids.contains(&suc) {
                 return Err(HydrateError::UnknownSuccessor { from: e.id, to: suc });
             }
         }
     }
+
+    // Nothing below can fail, so the live graph is only dropped for one that replaces it.
+    topology.neighbors.clear();
+    field_store.by_edge.clear();
+    edge_directory.by_edge.clear();
 
     for e in &snap.edges {
         let tid = TransportEdgeId(e.id);
@@ -227,8 +228,8 @@ pub fn hydrate_transport_from_snapshot(
     Ok(())
 }
 
-/// Build an **R8** DTO from runtime resources (G4 save path). Returns `None` if the graph is empty
-/// or any edge lacks directory metadata.
+/// Build an **R8** DTO from runtime resources (G4 save path). Returns `None` if the graph is empty.
+/// An edge without directory metadata has no shape to save: it is left out and named in the log, and the rest stays.
 pub fn transport_network_snapshot_from_world(
     topology: &TransportTopology,
     edge_directory: &TransportEdgeDirectory,
@@ -242,11 +243,14 @@ pub fn transport_network_snapshot_from_world(
 
     let mut edges: Vec<TransportEdgeRecord> = Vec::with_capacity(ids.len());
     for id in ids {
-        let meta = edge_directory.by_edge.get(&id)?;
+        let Some(meta) = edge_directory.by_edge.get(&id) else {
+            bevy::log::error!("edge {} has no directory row and is left out of the saved network", id.0);
+            continue;
+        };
         let succ: Vec<u64> = topology
             .neighbors
             .get(&id)
-            .map(|s| s.iter().map(|x| x.0).collect())
+            .map(|s| s.iter().filter(|x| edge_directory.by_edge.contains_key(x)).map(|x| x.0).collect())
             .unwrap_or_default();
         edges.push(TransportEdgeRecord {
             id: id.0,
@@ -396,6 +400,21 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_snapshot_leaves_the_live_graph() {
+        let mut top = TransportTopology::default();
+        let mut field = TransportFieldStore::default();
+        let mut dir = TransportEdgeDirectory::default();
+        hydrate_transport_from_snapshot(&mut top, &mut field, &mut dir, &sample_snapshot()).unwrap();
+        let mut bad = sample_snapshot();
+        bad.edges[1].successors = vec![9];
+        assert_eq!(
+            hydrate_transport_from_snapshot(&mut top, &mut field, &mut dir, &bad),
+            Err(HydrateError::UnknownSuccessor { from: 1, to: 9 })
+        );
+        assert_eq!((top.neighbors.len(), field.by_edge.len(), dir.by_edge.len()), (2, 2, 2));
+    }
+
+    #[test]
     fn hydrate_then_snapshot_from_world_round_trip() {
         let mut s0 = sample_snapshot();
         migrate_transport_snapshot_to_v2(&mut s0);
@@ -406,6 +425,94 @@ mod tests {
         let s1 = transport_network_snapshot_from_world(&top, &dir).expect("snapshot_from_world");
         assert_eq!(s1.schema_version, TRANSPORT_NETWORK_SCHEMA_V2);
         assert_eq!(s1.edges.len(), s0.edges.len());
+    }
+
+    /// Loads the sample with one thing wrong in it.
+    fn refusal(spoil: impl FnOnce(&mut TransportNetworkSnapshot)) -> HydrateError {
+        let mut bad = sample_snapshot();
+        spoil(&mut bad);
+        let mut top = TransportTopology::default();
+        let mut field = TransportFieldStore::default();
+        let mut dir = TransportEdgeDirectory::default();
+        hydrate_transport_from_snapshot(&mut top, &mut field, &mut dir, &bad).expect_err("refused")
+    }
+
+    /// T1.
+    #[test]
+    fn two_edges_with_one_id_are_refused() {
+        assert_eq!(refusal(|s| s.edges[1].id = 0), HydrateError::DuplicateEdgeId(0));
+    }
+
+    /// T2.
+    #[test]
+    fn an_edge_end_that_names_no_node_is_refused() {
+        // Nodes come from the edges' own points: an end without a name or a point has none.
+        assert_eq!(refusal(|s| s.edges[0].head.clear()), HydrateError::UnknownNode(String::new()));
+        assert_eq!(refusal(|s| s.edges[1].control_points.clear()), HydrateError::UnknownNode("c".into()));
+    }
+
+    /// T3.
+    #[test]
+    fn a_successor_that_is_no_edge_is_refused() {
+        assert_eq!(refusal(|s| s.edges[0].successors.push(7)), HydrateError::UnknownSuccessor { from: 0, to: 7 });
+    }
+
+    /// T4.
+    #[test]
+    fn every_kind_of_refusal_leaves_the_old_graph_and_its_wear() {
+        let mut top = TransportTopology::default();
+        let mut field = TransportFieldStore::default();
+        let mut dir = TransportEdgeDirectory::default();
+        hydrate_transport_from_snapshot(&mut top, &mut field, &mut dir, &sample_snapshot()).unwrap();
+        field.by_edge.get_mut(&TransportEdgeId(1)).unwrap().damage = 0.4;
+        let old = transport_network_snapshot_from_world(&top, &dir);
+        let spoils: [fn(&mut TransportNetworkSnapshot); 4] = [
+            |s| s.schema_version = 99,
+            |s| s.edges[1].id = 0,
+            |s| s.edges[1].tail.clear(),
+            |s| s.edges[1].successors.push(7),
+        ];
+        for spoil in spoils {
+            let mut bad = sample_snapshot();
+            bad.edges[0].profile = "other_road".into();
+            spoil(&mut bad);
+            let why = hydrate_transport_from_snapshot(&mut top, &mut field, &mut dir, &bad).expect_err("refused");
+            assert_eq!(transport_network_snapshot_from_world(&top, &dir), old, "{why:?}");
+            assert_eq!(field.by_edge.len(), 2, "{why:?}");
+            assert_eq!(field.by_edge[&TransportEdgeId(1)].damage, 0.4, "{why:?}");
+        }
+    }
+
+    /// T12.
+    #[test]
+    fn every_edge_has_its_directory_and_field_row() {
+        let mut top = TransportTopology::default();
+        let mut field = TransportFieldStore::default();
+        let mut dir = TransportEdgeDirectory::default();
+        let mut smaller = sample_snapshot();
+        smaller.edges.remove(0);
+        // The second load has one edge less: no row of the first may stay behind.
+        for snap in [sample_snapshot(), smaller] {
+            hydrate_transport_from_snapshot(&mut top, &mut field, &mut dir, &snap).unwrap();
+            let edges: HashSet<TransportEdgeId> = snap.edges.iter().map(|e| TransportEdgeId(e.id)).collect();
+            assert_eq!(top.neighbors.keys().copied().collect::<HashSet<_>>(), edges);
+            assert_eq!(dir.by_edge.keys().copied().collect::<HashSet<_>>(), edges);
+            assert_eq!(field.by_edge.keys().copied().collect::<HashSet<_>>(), edges);
+        }
+    }
+
+    /// T12. One bad edge must not cost the player every other road.
+    #[test]
+    fn an_edge_without_a_directory_row_is_left_out_and_the_rest_is_saved() {
+        let mut top = TransportTopology::default();
+        let mut field = TransportFieldStore::default();
+        let mut dir = TransportEdgeDirectory::default();
+        hydrate_transport_from_snapshot(&mut top, &mut field, &mut dir, &sample_snapshot()).unwrap();
+        dir.by_edge.remove(&TransportEdgeId(1));
+        let saved = transport_network_snapshot_from_world(&top, &dir).expect("a saved network");
+        assert_eq!(saved.edges.iter().map(|e| e.id).collect::<Vec<_>>(), [0]);
+        // What is left loads again: nothing in it names the lost edge.
+        hydrate_transport_from_snapshot(&mut top, &mut field, &mut dir, &saved).expect("loads");
     }
 
     #[test]

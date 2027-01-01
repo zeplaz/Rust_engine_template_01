@@ -134,18 +134,14 @@ pub fn load_map_snapshot_bundle_from_ron(s: &str) -> Result<MapSnapshotLoadBundl
         }
     }
     let v1 = MapSnapshotV1::from_ron_str(s)?;
+    v1.validate()?;
+    // Walks the cells the file has, not the size it claims: a map of no width may claim any height.
     let mut road_marker_tiles = Vec::new();
-    for z in 0..v1.height {
-        for x in 0..v1.width {
-            let i = (z * v1.width + x) as usize;
-            if v1.cells.get(i).is_some_and(|c| {
-                #[allow(deprecated)]
-                {
-                    c.road
-                }
-            }) {
-                road_marker_tiles.push((x, z));
-            }
+    for (i, cell) in (0u32..).zip(&v1.cells) {
+        #[allow(deprecated)]
+        let road = cell.road;
+        if road {
+            road_marker_tiles.push((i % v1.width, i / v1.width));
         }
     }
     Ok(MapSnapshotLoadBundle {
@@ -263,6 +259,18 @@ mod tests {
         };
         let migrated = migrate_map_snapshot_v1_to_v2(snap);
         assert!(migrated.cells.iter().all(|c| !c.road));
+    }
+
+    #[test]
+    fn a_v1_map_is_checked_before_its_roads_are_read() {
+        let short = "(schema_version:1,width:3,height:3,cells:[])";
+        assert!(load_map_snapshot_bundle_from_ron(short).is_err());
+
+        let cell = |road: bool| format!("(height:0.5,terrain_family:\"Grassland\",road:{road})");
+        let cells = [false, false, false, false, false, true].map(cell).join(",");
+        let good = format!("(schema_version:1,width:3,height:2,cells:[{cells}])");
+        let map = load_map_snapshot_bundle_from_ron(&good).expect("map");
+        assert_eq!(map.road_marker_tiles, vec![(2, 1)]);
     }
 
     #[allow(deprecated)]

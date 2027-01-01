@@ -13,6 +13,7 @@
 //! [`super::task_pool::apply_stream_io_completion`] (main thread, a frame later). The only direct
 //! main-thread call is the opt-in `STREAMING_SYNC_HYDRATE` fallback in `streaming/mod.rs`.
 
+use std::io;
 use std::path::Path;
 
 use bevy::prelude::IVec2;
@@ -44,23 +45,13 @@ pub fn hydrate_stream_chunks_from_manifest(
         .collect()
 }
 
-#[must_use]
+/// Every chunk body of the save, or why one of them cannot be read.
 pub fn hydrate_all_manifest_chunks(
     bundle_dir: &Path,
     manifest: &SaveWorldManifest,
-) -> Vec<(IVec2, SavedChunkBody)> {
-    hydrate_chunk_bodies_from_manifest(bundle_dir, manifest)
-        .ok()
-        .map(|bodies| {
-            bodies
-                .into_iter()
-                .filter_map(|body| {
-                    let chunk = IVec2::new(body.chunk[0], body.chunk[1]);
-                    Some((chunk, body))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+) -> io::Result<Vec<(IVec2, SavedChunkBody)>> {
+    let bodies = hydrate_chunk_bodies_from_manifest(bundle_dir, manifest)?;
+    Ok(bodies.into_iter().map(|body| (IVec2::new(body.chunk[0], body.chunk[1]), body)).collect())
 }
 
 #[cfg(test)]
@@ -111,15 +102,8 @@ mod tests {
         assert!(diagnostics.last_failure_message.is_some());
     }
 
-    #[test]
-    fn stream_hydrate_reads_incremental_bundle_chunk() {
-        let dir = std::env::temp_dir().join(format!(
-            "wave_c_hydrate_{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+    /// Saves one grass chunk at (4, 5) into `dir`.
+    fn one_chunk_bundle(dir: &Path) -> SaveWorldManifest {
         let mut registry = crate::terrain::material::MaterialRegistry {
             schema_version: 1,
             materials: vec![MaterialDef {
@@ -149,7 +133,7 @@ mod tests {
             tags: vec![tags],
         };
         let (manifest, _) = flush_dirty_chunk_save_queue_sync(
-            &dir,
+            dir,
             7,
             &[IVec2::new(4, 5)],
             &[snapshot],
@@ -157,6 +141,32 @@ mod tests {
             &tag_registry,
         )
         .unwrap();
+        manifest
+    }
+
+    #[test]
+    fn a_save_in_a_relative_folder_loads_and_a_lost_chunk_is_an_error() {
+        // The default play slot is a relative folder too.
+        let dir = Path::new("target").join(format!("relative_save_{}", std::process::id()));
+        let manifest = one_chunk_bundle(&dir);
+        let loaded = hydrate_all_manifest_chunks(&dir, &manifest);
+        std::fs::remove_dir_all(dir.join("chunks")).unwrap();
+        let lost = hydrate_all_manifest_chunks(&dir, &manifest);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(loaded.expect("chunk body")[0].0, IVec2::new(4, 5));
+        assert!(lost.is_err());
+    }
+
+    #[test]
+    fn stream_hydrate_reads_incremental_bundle_chunk() {
+        let dir = std::env::temp_dir().join(format!(
+            "wave_c_hydrate_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let manifest = one_chunk_bundle(&dir);
         let loaded = hydrate_stream_chunks_from_manifest(&dir, &manifest, &[IVec2::new(4, 5)]);
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].1.cells[0].material_name, "grass");

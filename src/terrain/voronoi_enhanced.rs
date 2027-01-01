@@ -4,7 +4,15 @@
 //! `prompts/guides/voronoi_polygon_worlds_notes.md.md`.
 
 use bevy::prelude::*;
-use rand::Rng;
+use rand::rngs::StdRng;
+use rand::{Rng, SeedableRng};
+
+use crate::ai::faction::rng::derive_keyed_seed;
+
+/// Sites and default weights each have their own stream of the world seed, so neither moves the
+/// other or any later draw of the caller.
+const SITE_SEED_KEY: u64 = 0x5349_5445; // "SITE"
+const WEIGHT_SEED_KEY: u64 = 0x5745_4947; // "WEIG"
 
 // Assuming EntityId is defined elsewhere in the codebase
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -30,8 +38,13 @@ pub trait CalculateDistance {
     fn distance(&self, a: &VoronoiSite, b: &VoronoiSite) -> f32;
 }
 
-fn generate_sites(num_sites: u32, width: f32, height: f32) -> Vec<VoronoiSite> {
-    let mut rng = rand::thread_rng();
+fn default_weights(num_sites: u32, max: f32, seed: u64) -> Vec<f32> {
+    let mut rng = StdRng::seed_from_u64(derive_keyed_seed(seed, WEIGHT_SEED_KEY));
+    (0..num_sites).map(|_| rng.gen_range(0.0..max)).collect()
+}
+
+fn generate_sites(num_sites: u32, width: f32, height: f32, seed: u64) -> Vec<VoronoiSite> {
+    let mut rng = StdRng::seed_from_u64(derive_keyed_seed(seed, SITE_SEED_KEY));
     let mut sites = Vec::new();
 
     for i in 0..num_sites {
@@ -54,9 +67,9 @@ impl CalculateDistance for RegularVoronoi {
 }
 
 // Implementation for regular Voronoi diagram generation
-pub fn voronoi_diagram_generation(num_sites: u32, width: u32, height: u32) -> Vec<Vec<VoronoiSite>> {
+pub fn voronoi_diagram_generation(num_sites: u32, width: u32, height: u32, seed: u64) -> Vec<Vec<VoronoiSite>> {
     let regular_voronoi = RegularVoronoi;
-    let sites = generate_sites(num_sites, width as f32, height as f32);
+    let sites = generate_sites(num_sites, width as f32, height as f32, seed);
     assign_points_to_sites(&regular_voronoi, &sites, width, height)
 }
 
@@ -101,8 +114,14 @@ fn assign_points_to_sites<T: CalculateDistance>(
 }
 
 // Centroidal Voronoi implementation
-pub fn centroidal_voronoi_diagram_generation(num_sites: u32, width: u32, height: u32, iterations: u32) -> Vec<Vec<VoronoiSite>> {
-    let mut sites = generate_sites(num_sites, width as f32, height as f32);
+pub fn centroidal_voronoi_diagram_generation(
+    num_sites: u32,
+    width: u32,
+    height: u32,
+    iterations: u32,
+    seed: u64,
+) -> Vec<Vec<VoronoiSite>> {
+    let mut sites = generate_sites(num_sites, width as f32, height as f32, seed);
     let regular_voronoi = RegularVoronoi;
     
     // Lloyd's algorithm for relaxation
@@ -157,18 +176,13 @@ pub fn additively_weighted_voronoi_diagram_generation(
     num_sites: u32, 
     width: u32, 
     height: u32,
-    weights: Option<Vec<f32>>
+    weights: Option<Vec<f32>>,
+    seed: u64,
 ) -> Vec<Vec<VoronoiSite>> {
-    let sites = generate_sites(num_sites, width as f32, height as f32);
+    let sites = generate_sites(num_sites, width as f32, height as f32, seed);
     
     // Create weights if not provided
-    let site_weights = match weights {
-        Some(w) => w,
-        None => {
-            let mut rng = rand::thread_rng();
-            (0..num_sites).map(|_| rng.gen_range(0.0..10.0)).collect()
-        }
-    };
+    let site_weights = weights.unwrap_or_else(|| default_weights(num_sites, 10.0, seed));
     
     let weighted_voronoi = AdditivelyWeightedVoronoi { site_weights };
     assign_points_to_sites(&weighted_voronoi, &sites, width, height)
@@ -197,18 +211,13 @@ pub fn power_voronoi_diagram_generation(
     num_sites: u32, 
     width: u32, 
     height: u32,
-    weights: Option<Vec<f32>>
+    weights: Option<Vec<f32>>,
+    seed: u64,
 ) -> Vec<Vec<VoronoiSite>> {
-    let sites = generate_sites(num_sites, width as f32, height as f32);
+    let sites = generate_sites(num_sites, width as f32, height as f32, seed);
     
     // Create weights if not provided
-    let site_weights = match weights {
-        Some(w) => w,
-        None => {
-            let mut rng = rand::thread_rng();
-            (0..num_sites).map(|_| rng.gen_range(0.0..5.0)).collect()
-        }
-    };
+    let site_weights = weights.unwrap_or_else(|| default_weights(num_sites, 5.0, seed));
     
     let power_voronoi = PowerVoronoi { site_weights };
     assign_points_to_sites(&power_voronoi, &sites, width, height)
@@ -231,9 +240,10 @@ pub fn circular_voronoi_diagram_generation(
     num_sites: u32, 
     width: u32, 
     height: u32,
-    height_scale: f32
+    height_scale: f32,
+    seed: u64,
 ) -> Vec<Vec<VoronoiSite>> {
-    let sites = generate_sites(num_sites, width as f32, height as f32);
+    let sites = generate_sites(num_sites, width as f32, height as f32, seed);
     let circular_voronoi = CircularVoronoi { height_scale };
     assign_points_to_sites(&circular_voronoi, &sites, width, height)
 }
@@ -247,8 +257,8 @@ impl CalculateDistance for ManhattanVoronoi {
     }
 }
 
-pub fn manhattan_voronoi_diagram_generation(num_sites: u32, width: u32, height: u32) -> Vec<Vec<VoronoiSite>> {
-    let sites = generate_sites(num_sites, width as f32, height as f32);
+pub fn manhattan_voronoi_diagram_generation(num_sites: u32, width: u32, height: u32, seed: u64) -> Vec<Vec<VoronoiSite>> {
+    let sites = generate_sites(num_sites, width as f32, height as f32, seed);
     let manhattan_voronoi = ManhattanVoronoi;
     assign_points_to_sites(&manhattan_voronoi, &sites, width, height)
 }

@@ -39,8 +39,14 @@ pub fn validate_manifest(manifest: &SaveWorldManifest) -> io::Result<()> {
 }
 
 pub fn load_chunk_body_from_artifact(bundle_dir: &Path, artifact_path: &str) -> io::Result<SavedChunkBody> {
-    let path = bundle_dir.join(artifact_path);
-    let bytes = fs::read(path)?;
+    // The manifest names a chunk file together with the save folder as it was given when saving.
+    // Only the file name counts here: joining the whole path would add a relative folder twice, tie
+    // a copied save to its old place, and let a damaged manifest point outside the save.
+    let name = Path::new(artifact_path).file_name().ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidData, format!("chunk path {artifact_path:?} names no file"))
+    })?;
+    let path = bundle_dir.join("chunks").join(name);
+    let bytes = fs::read(&path).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
     let payload = unwrap_chunk_artifact_body(&bytes)?;
     let body = decode_chunk_body_ron(payload).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     if body.schema_version != crate::io::save::dto::SAVED_CHUNK_BODY_SCHEMA_VERSION {

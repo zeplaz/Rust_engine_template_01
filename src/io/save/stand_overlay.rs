@@ -130,6 +130,12 @@ fn apply_stand_row_to_components(
     if n == 0 {
         return;
     }
+    // Everything that reads a stand looks up all its lists by one cell number. A row whose lists
+    // differ in length is damaged: the chunk keeps the stand it has.
+    if [row.full_cap.len(), row.fuel_cap.len(), row.burnt_at.len()] != [n; 3] {
+        bevy::log::warn!("stand overlay: chunk {:?} has lists of different lengths, row skipped", row.chunk);
+        return;
+    }
     if stand.kind.len() != n {
         *stand = ChunkCellStand::new(n);
     }
@@ -452,6 +458,17 @@ mod tests {
         apply_stand_row_to_components(&snap.rows[0], snap.schema_version, 500.0, &mut stand, None);
         assert_eq!(stand.burnt_at, vec![12.0, NEVER_BURNT]);
         assert!(snap.age_days.is_empty());
+    }
+
+    #[test]
+    fn a_row_with_a_short_list_leaves_the_stand_as_it_was() {
+        let text = "(schema_version:2,rows:[(chunk:(0,0),kind:[3,3],full_cap:[],\
+                    fuel_cap:[0.5,0.5],burnt_at:[-1.0,-1.0],seeded:true,cleared:Some([1]))])";
+        let snap: ChunkCellStandSnapshot = ron::from_str(text).unwrap();
+        let mut stand = ChunkCellStand::new(2);
+        apply_stand_row_to_components(&snap.rows[0], snap.schema_version, 0.0, &mut stand, None);
+        assert_eq!((stand.kind.len(), stand.full_cap.len()), (2, 2));
+        assert!(!stand.seeded && !stand.is_cleared(1));
     }
 
     #[test]

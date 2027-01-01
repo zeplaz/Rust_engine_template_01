@@ -1397,18 +1397,21 @@ fn generate_regions(params: &WorldGenParams, rng: &mut StdRng) -> Vec<Vec<Vorono
         RegionMethod::Regular => voronoi_diagram_generation(
             params.num_regions, 
             params.width, 
-            params.height
+            params.height,
+            params.seed,
         ),
         RegionMethod::Manhattan => manhattan_voronoi_diagram_generation(
             params.num_regions, 
             params.width, 
-            params.height
+            params.height,
+            params.seed,
         ),
         RegionMethod::Centroidal => centroidal_voronoi_diagram_generation(
             params.num_regions, 
             params.width, 
             params.height, 
-            params.region_iterations
+            params.region_iterations,
+            params.seed,
         ),
         RegionMethod::Weighted => {
             // Generate random weights
@@ -1420,7 +1423,8 @@ fn generate_regions(params: &WorldGenParams, rng: &mut StdRng) -> Vec<Vec<Vorono
                 params.num_regions, 
                 params.width, 
                 params.height,
-                Some(weights)
+                Some(weights),
+                params.seed,
             )
         },
         RegionMethod::Power => {
@@ -1433,14 +1437,16 @@ fn generate_regions(params: &WorldGenParams, rng: &mut StdRng) -> Vec<Vec<Vorono
                 params.num_regions, 
                 params.width, 
                 params.height,
-                Some(weights)
+                Some(weights),
+                params.seed,
             )
         },
         RegionMethod::Circular => circular_voronoi_diagram_generation(
             params.num_regions, 
             params.width, 
             params.height,
-            2.0
+            2.0,
+            params.seed,
         ),
     }
 }
@@ -1823,6 +1829,41 @@ pub(crate) fn edited_world_for_tests(
     cache.apply_water_grid_with_beds(&p, &grid, Some(&channels.beds));
     channels.shape_land(&mut cache.elevation, p.elevation_range_m);
     (p, hydro, grid, cache)
+}
+
+#[cfg(test)]
+mod region_seed_tests {
+    use super::*;
+
+    #[test]
+    fn regions_follow_the_world_seed_for_every_method() {
+        for method in [
+            RegionMethod::Regular,
+            RegionMethod::Manhattan,
+            RegionMethod::Weighted,
+            RegionMethod::Centroidal,
+            RegionMethod::Circular,
+            RegionMethod::Power,
+        ] {
+            let regions = |seed: u64| -> Vec<Vec<Vec2>> {
+                let p = WorldGenParams {
+                    width: 32,
+                    height: 32,
+                    num_regions: 6,
+                    region_iterations: 2,
+                    region_method: method,
+                    seed,
+                    ..Default::default()
+                };
+                generate_regions(&p, &mut StdRng::seed_from_u64(seed))
+                    .iter()
+                    .map(|tiles| tiles.iter().map(|t| t.position).collect())
+                    .collect()
+            };
+            assert_eq!(regions(7), regions(7), "{method:?}");
+            assert_ne!(regions(7), regions(8), "{method:?}");
+        }
+    }
 }
 
 #[cfg(test)]

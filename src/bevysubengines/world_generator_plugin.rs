@@ -1,5 +1,4 @@
 use bevy::prelude::*;
-use rand::Rng;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::Write;
@@ -293,40 +292,22 @@ fn generate_world_data(params: WorldGenParams) -> WorldData {
     // Generate regions
     let regions = match params.region_method {
         RegionMethodType::Regular => voronoi_diagram_generation(
-            params.num_regions, width, height
+            params.num_regions, width, height, params.seed
         ),
         RegionMethodType::Manhattan => manhattan_voronoi_diagram_generation(
-            params.num_regions, width, height
+            params.num_regions, width, height, params.seed
         ),
         RegionMethodType::Centroidal => centroidal_voronoi_diagram_generation(
-            params.num_regions, width, height, params.region_iterations
+            params.num_regions, width, height, params.region_iterations, params.seed
         ),
-        RegionMethodType::Weighted => {
-            // Generate random weights
-            let mut rng = rand::thread_rng();
-            let weights = (0..params.num_regions)
-                .map(|_| rng.gen_range(0.0..10.0))
-                .collect::<Vec<f32>>();
-
-            additively_weighted_voronoi_diagram_generation(
-                params.num_regions, width, height,
-                Some(weights)
-            )
-        },
-        RegionMethodType::Power => {
-            // Generate random weights
-            let mut rng = rand::thread_rng();
-            let weights = (0..params.num_regions)
-                .map(|_| rng.gen_range(0.0..5.0))
-                .collect::<Vec<f32>>();
-
-            power_voronoi_diagram_generation(
-                params.num_regions, width, height,
-                Some(weights)
-            )
-        },
+        RegionMethodType::Weighted => additively_weighted_voronoi_diagram_generation(
+            params.num_regions, width, height, None, params.seed
+        ),
+        RegionMethodType::Power => power_voronoi_diagram_generation(
+            params.num_regions, width, height, None, params.seed
+        ),
         RegionMethodType::Circular => circular_voronoi_diagram_generation(
-            params.num_regions, width, height, 2.0
+            params.num_regions, width, height, 2.0, params.seed
         ),
     };
 
@@ -591,4 +572,28 @@ fn convert_biome_to_game_biome(families: &TerrainFamilyRegistry, biome: TerrainF
     families
         .biome_bucket(biome)
         .unwrap_or(BiomeBucket::Plains)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn weighted_regions_follow_the_world_seed() {
+        for region_method in [RegionMethodType::Weighted, RegionMethodType::Power] {
+            let regions = |seed: u64| {
+                let params = WorldGenParams {
+                    width: 16,
+                    height: 16,
+                    num_regions: 5,
+                    region_method,
+                    seed,
+                    ..Default::default()
+                };
+                generate_world_data(params).region_map
+            };
+            assert_eq!(regions(7), regions(7));
+            assert_ne!(regions(7), regions(8));
+        }
+    }
 }
