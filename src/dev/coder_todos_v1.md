@@ -2928,6 +2928,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/economy/logistics/orders/vehicle_flood.rs` → `pub fn flood_effect(`
 - **Hard Constraints (Bevy 0.20):** The order simulation stays the only writer of trucks. Same rule for every owner. A truck reacts only to water that is near and rising, not to the whole flood ahead of time.
 - **Acceptance & Verification Gate:** A truck does not drive into water it cannot pass; it waits before it or turns back, and says why. Trucks already caught may still be lost. Play check: break the dam and count the trucks lost.
+- **Progress 2026-12-31:** Dam run 2027-01-01 (seed 77, debug): no errors, but it ended at tick 8,718 before the dam broke, so no truck met a flood and the count of trucks lost is still untested. Needs a longer run past the breach.
 - **Progress 2026-12-31:** A truck that rising water is about to reach drives to the nearest free higher ground, waits until it is calm and goes on; its load stays booked (`flood_shelter.rs`, `flood_shelter.ron`). Same rule for every side; its card says why and where. Ten tests pass. Left: the dam run to count trucks lost (3 before), and the first-guess numbers.
 - **Found 2026-12-24 (`batch_1224o`, dam seed 77):** 23 trucks were lost to the flood after the dam broke.
 - **Evidence 2026-12-24 (repair batch, trucks and speed):** In code: a driving truck waits when water at least 0.5 m deep, or fast enough to sweep it, lies within 48 m along its route; bridge decks count as dry until water is over them. Of the 23 trucks lost in `batch_1224o`, 11 have usable tracks: they stood on or beside the valley road, 6 of them idle after their jobs ended at ticks 17,575 to 17,605. So this alone will not save most of them. Left: idle trucks must leave the road for home; check that no truck waits for good at a bridge end.
@@ -4450,6 +4451,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Design trade-off:** Agency: the player picks which roads stay lit. Room: no change. Readability: dimming streets warn of a shortage before homes go dark, and the area that wavers together shows which feed has the trouble.
 - **Review check:** Run the fixed-seed supply check in section 6. Compare feeds, LED and discharge recovery, Reduced motion and off-camera totals. Verify shared timing across windows, yards, lamps and signs.
 - **Acceptance & Verification Gate:** A shortage dims streets before homes; a protected road stays lit; the card shows kW. Cutting a line splits a town, and at night a new player points at the half with the weak supply without opening a panel.
+- **Progress 2026-12-31:** Seen in play: lamps stay off while the grid recovers and come on at full supply.
 - **Progress 2026-12-31:** Street lamps load the grid by stretch of road (`lamp_load.rs`, `lamp_power.ron`), dim and go off before homes are cut, waver when the grid is unsteady and warm up on return; steady with reduced motion. Tests pass, also that small grids keep their homes. Left: captures of a short grid, a split and a reclosed line; a button to protect a road; wavering windows.
 
 ```powershell
@@ -4517,12 +4519,13 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [PAD-BUILT-OVER] A building does not go up on a neighbour's pad
-- **Track:** B | **Wave:** 163 | **Status:** [OPEN] | **Depends On:** None
+- **Track:** B | **Wave:** 163 | **Status:** [PARTIAL] | **Depends On:** None
 - **Subsystem Scope:** `src/construction/site_staging.rs` | **Edit Scope:** `src/construction`
 - **Contract / Entry Points:** `src/construction/site_staging.rs` → `pub fn attach_site_staging_area_system(`
 - **Found (2026-12-31):** A building placed later can cover the work pad of a building that already stands, so its trucks unload inside a wall.
 - **Hard Constraints (Bevy 0.20):** Order and sites keep one writer. A finished building that no longer needs its pad gives it up; a pad in use moves or the placement says why not.
 - **Acceptance & Verification Gate:** A test places a building on a pad in use and on one no longer needed. No pad tile lies under a building afterwards, and no truck or stock is lost.
+- **Progress 2026-12-31:** A draft is ready and not applied, not compiled (`debug_runs/drafts/padover/apply.py`, local only). A finished building gives up a pad that is built over; a pad in use refuses the building and says why. Open question for the player side: this makes a building next to a site under construction wait until the neighbour is finished. The other way is to move the pad. Computer power and rail yards do not avoid pads yet.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib site_staging
