@@ -19,4 +19,22 @@
     // and never tripped ratings). /4 lands housing ~3 MW and industry ~10–20 MW so a mid
     // town can overload a distribution xfmr through the real trip path.
     consumption_units_per_mw: 4.0,
+    // GRID-VOLT: voltage as a share of its rated value (1.0 = rated).
+    voltage: (
+        // Share lost per MW and km. 10 MW over 6 km of low voltage costs 0.11, over medium 0.006.
+        // Town lines carry up to about 0.5 MW km on low and 70 MW km on medium voltage: under 0.01.
+        drop_per_mw_km: (
+            low: 0.0018,
+            medium: 0.0001,
+            high: 0.000005,
+        ),
+        // Most that a substation adds to a low voltage. It never goes above 1.0.
+        substation_lift: 0.10,
+        // Below this lamps dim and machines run slower.
+        brownout: 0.90,
+        // Below this motors stand still.
+        stop: 0.80,
+        // Share of its power a site can still use at `stop`.
+        stop_service: 0.5,
+    ),
 )

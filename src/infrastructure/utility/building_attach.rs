@@ -211,12 +211,14 @@ pub struct PowerBus {
     pub owner: Option<Entity>,
     /// Yard transfer rating (MW, from `transfer_capacity_mva`); 0 = unrated.
     pub rating_mw: f32,
+    /// Most this yard adds to a low voltage, as a share of the rated value; 0 = none.
+    pub lift: f32,
 }
 
 impl PowerBus {
     #[must_use]
     pub fn new(role: PowerBusRole, node_ids: Vec<u64>) -> Self {
-        Self { role, node_ids, owner: None, rating_mw: 0.0 }
+        Self { role, node_ids, owner: None, rating_mw: 0.0, lift: 0.0 }
     }
 
     #[must_use]
@@ -390,10 +392,14 @@ pub fn publish_power_attach_book_system(
             (Some(UtilityInfrastructureRole::Substation), Some(r)) => r.yard_mva.substation,
             _ => catalog_rating,
         };
-        if let Some(bus) = role
+        if let Some(mut bus) = role
             .filter(|_| !knocked_out && !tripped)
             .and_then(|r| power_bus_for_role(r, ids.clone()))
         {
+            // GRID-VOLT: a substation adjusts itself, a distribution transformer does not.
+            if let (Some(UtilityInfrastructureRole::Substation), Some(r)) = (role, defs.ratings.as_deref()) {
+                bus.lift = r.voltage.substation_lift;
+            }
             book.buses.push(bus.owned(entity, rating));
         }
         if !ids.is_empty() {

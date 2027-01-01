@@ -18,6 +18,9 @@
 //! `transfer_capacity_mva` for yards) so protection ([`super::trips`]) can trip what runs over.
 //! It is a readable estimate, not an AC load flow.
 //!
+//! Voltage ([`super::voltage`]) comes last: it says how much of its power a site can use. What a
+//! weak site draws, and so supply, dispatch and line loading, stays the same.
+//!
 //! [`compute_power_flow_system`] is the one writer of [`PowerFlowBook`]; facility inputs,
 //! electrical loads, protection, lights, render, UI and the dump read it.
 
@@ -38,6 +41,7 @@ use super::frequency::{GovernorInputs, GovernorState, IslandFrequency, Pass};
 use super::protection::{CutLoad, GridAction};
 use super::power_states::PowerPlantType;
 use super::ratings::PowerRatings;
+use super::voltage::{node_voltages, Feed, NodeVoltage};
 
 /// Dispatch order: lower runs first. Variable renewables are taken as available, base load
 /// follows, peaking plants fill the rest.
@@ -63,7 +67,13 @@ pub struct IslandFlow {
     pub dispatch_mw: BTreeMap<String, f32>,
     /// Demand of every load attached to the island (MW), energised or not.
     pub demand_mw: f32,
+    /// What the plants deliver (MW), also where it arrives too weak to use.
     pub served_mw: f32,
+    /// The part of `served_mw` that sites cannot use because their voltage is low.
+    pub weak_mw: f32,
+    /// Supplied sites below the brownout voltage, and the lowest voltage among them.
+    pub low_sites: usize,
+    pub lowest: Option<NodeVoltage>,
     /// Demand dropped by priority shedding (MW) and how many loads that was.
     pub shed_mw: f32,
     pub shed_loads: usize,
@@ -104,6 +114,7 @@ pub struct BuildingPowerState {
     /// Island of the building's node; `None` when it touches no graph node.
     pub island: Option<u32>,
     pub demand_mw: f32,
+    /// What the building can use (MW): less than it gets where the voltage is low.
     pub served_mw: f32,
     /// A plant (source) rather than a load.
     pub source: bool,
@@ -160,6 +171,9 @@ pub struct PowerFlowBook {
     /// Sub / xfmr yards carrying flow, by owning building, with `transfer_capacity_mva`.
     pub yard_loading: HashMap<Entity, ElementLoading>,
     pub buildings: HashMap<Entity, BuildingPowerState>,
+    /// Voltage at each node of a grid with a running plant, and at each load on one.
+    pub node_voltage: HashMap<u64, NodeVoltage>,
+    pub site_voltage: HashMap<Entity, NodeVoltage>,
 }
 
 impl PowerFlowBook {
@@ -189,6 +203,8 @@ pub struct FlowLoad {
     pub demand_mw: f32,
     /// Shedding priority: lower drops first; `None` is never shed.
     pub shed_rank: Option<u8>,
+    /// Runs machines, which stand still when the voltage is very low.
+    pub motors: bool,
 }
 
 fn finite_mw(v: f32) -> f32 {
@@ -209,6 +225,7 @@ struct LoadAt {
     demand: f32,
     live: bool,
     rank: Option<u8>,
+    motors: bool,
 }
 
 /// Pure flow pass (see module docs).
@@ -341,6 +358,7 @@ fn solve_flow(
             demand,
             live: attach.powered.contains(&node),
             rank: l.shed_rank,
+            motors: l.motors,
         });
     }
 
@@ -478,8 +496,48 @@ fn solve_flow(
             book.yard_loading.insert(owner, ElementLoading { mw, rating_mw: bus.rating_mw });
         }
     }
+    deliver_at_voltage(&mut book, &mut islands, &source_at, &load_at, utility, attach, ratings);
     book.islands = islands.into_values().collect();
     book
+}
+
+/// Publish the voltages and take off what low voltage makes useless.
+fn deliver_at_voltage(
+    book: &mut PowerFlowBook,
+    islands: &mut BTreeMap<u32, IslandFlow>,
+    source_at: &[(FlowSource, u64, u32)],
+    load_at: &[LoadAt],
+    utility: &UtilityGraph,
+    attach: &PowerAttachBook,
+    ratings: &PowerRatings,
+) {
+    let of = |e: &Entity| book.buildings.get(e).copied().unwrap_or_default();
+    let makes = source_at.iter().map(|(s, node, _)| Feed { node: *node, makes_mw: of(&s.entity).dispatched_mw, draws_mw: 0.0 });
+    let draws = load_at.iter().map(|l| Feed { node: l.node, makes_mw: 0.0, draws_mw: of(&l.entity).served_mw });
+    let feeds: Vec<Feed> = makes.chain(draws).collect();
+    book.node_voltage = node_voltages(utility, attach, &ratings.voltage, &feeds);
+    for l in load_at.iter().filter(|l| l.live) {
+        let (Some(&volts), Some(b)) = (book.node_voltage.get(&l.node), book.buildings.get_mut(&l.entity)) else {
+            continue;
+        };
+        book.site_voltage.insert(l.entity, volts);
+        let supplied = b.served_mw;
+        b.served_mw = supplied * ratings.voltage.service(volts.share, l.motors);
+        let Some(isl) = islands.get_mut(&l.island).filter(|_| supplied > 0.0) else { continue };
+        isl.weak_mw += supplied - b.served_mw;
+        if volts.share < ratings.voltage.brownout {
+            isl.low_sites += 1;
+            if isl.lowest.is_none_or(|low| volts.share < low.share) {
+                isl.lowest = Some(volts);
+            }
+        }
+    }
+}
+
+/// Sites whose work is done by machines.
+fn runs_motors(planned: Option<&PlannedSite>, membership: Option<&IndustrialSupplyChainMembership>) -> bool {
+    use crate::strategic::SiteArchetype::{Factory, FuelDepot, WaterPlant};
+    membership.is_some() || planned.is_some_and(|site| matches!(site.archetype, Factory | FuelDepot | WaterPlant))
 }
 
 /// Rebuild [`PowerFlowBook`] from plants, loads and the published attachment.
@@ -528,6 +586,7 @@ pub fn compute_power_flow_system(
             shed_rank: registry.as_deref().and_then(|r| {
                 super::systems::resolve_overload_shed_rank(r, planned, membership)
             }),
+            motors: runs_motors(planned, membership),
         })
         .collect();
     *book = solve_flow(
@@ -607,8 +666,8 @@ mod tests {
             FlowSource { entity: e[1], kind: PowerPlantType::Wind, available_mw: 100.0 },
         ];
         let loads = [
-            FlowLoad { entity: e[2], demand_mw: 150.0, shed_rank: None },
-            FlowLoad { entity: e[3], demand_mw: 150.0, shed_rank: None },
+            FlowLoad { entity: e[2], demand_mw: 150.0, shed_rank: None, motors: false },
+            FlowLoad { entity: e[3], demand_mw: 150.0, shed_rank: None, motors: false },
         ];
         (compute_power_flow(&g, &attach, &sources, &loads), e)
     }
@@ -663,8 +722,8 @@ mod tests {
             FlowSource { entity: e[1], kind: PowerPlantType::Wind, available_mw: 100.0 },
         ];
         let loads = [
-            FlowLoad { entity: e[2], demand_mw: 150.0, shed_rank: Some(0) },
-            FlowLoad { entity: e[3], demand_mw: 350.0, shed_rank: None },
+            FlowLoad { entity: e[2], demand_mw: 150.0, shed_rank: Some(0), motors: false },
+            FlowLoad { entity: e[3], demand_mw: 350.0, shed_rank: None, motors: false },
         ];
         let book = compute_power_flow(&g, &attach, &sources, &loads);
         let a = book.building(e[2]).unwrap();
@@ -674,8 +733,8 @@ mod tests {
 
         // Unranked loads are never shed: two of them share what there is.
         let loads = [
-            FlowLoad { entity: e[2], demand_mw: 300.0, shed_rank: None },
-            FlowLoad { entity: e[3], demand_mw: 500.0, shed_rank: None },
+            FlowLoad { entity: e[2], demand_mw: 300.0, shed_rank: None, motors: false },
+            FlowLoad { entity: e[3], demand_mw: 500.0, shed_rank: None, motors: false },
         ];
         let book = compute_power_flow(&g, &attach, &sources, &loads);
         assert!((book.building(e[2]).unwrap().served_ratio() - 0.5).abs() < 1e-6);
@@ -690,7 +749,7 @@ mod tests {
             FlowSource { entity: e[0], kind: PowerPlantType::Coal, available_mw: 300.0 },
             FlowSource { entity: e[1], kind: PowerPlantType::Wind, available_mw: 100.0 },
         ];
-        let loads = [FlowLoad { entity: e[2], demand_mw: 120.0, shed_rank: None }];
+        let loads = [FlowLoad { entity: e[2], demand_mw: 120.0, shed_rank: None, motors: false }];
         let book = compute_power_flow(&g, &attach, &sources, &loads);
         let isl = &book.islands[0];
         assert_eq!(isl.dispatch_mw["Wind"], 100.0);
@@ -713,7 +772,7 @@ mod tests {
         );
         attach.powered = powered_utility_node_ids_with_buses(&g, &attach.blocked_links, &attach.buses);
         let sources = [FlowSource { entity: e[0], kind: PowerPlantType::Coal, available_mw: 300.0 }];
-        let loads = [FlowLoad { entity: e[3], demand_mw: 110.0, shed_rank: None }];
+        let loads = [FlowLoad { entity: e[3], demand_mw: 110.0, shed_rank: None, motors: false }];
         let book = compute_power_flow(&g, &attach, &sources, &loads);
         let y = book.yard_loading[&yard];
         assert_eq!((y.mw, y.rating_mw), (110.0, 100.0));

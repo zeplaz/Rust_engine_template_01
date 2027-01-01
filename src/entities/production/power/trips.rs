@@ -230,7 +230,7 @@ mod tests {
                 &g,
                 &attach,
                 &[FlowSource { entity: plant, kind: PowerPlantType::Gas, available_mw: 100.0 }],
-                &[FlowLoad { entity: load, demand_mw: 30.0, shed_rank: None }],
+                &[FlowLoad { entity: load, demand_mw: 30.0, shed_rank: None, motors: false }],
             );
             let loadings: Vec<_> =
                 flow.link_loading.iter().map(|(&id, &l)| (GridElement::Line(id), l)).collect();

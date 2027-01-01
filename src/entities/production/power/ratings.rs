@@ -3,6 +3,7 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use super::voltage::VoltageRules;
 use crate::infrastructure::VoltageClass;
 
 const RATINGS_RON: &str = include_str!("../../../../assets/config/power/power_ratings.ron");
@@ -32,6 +33,8 @@ pub struct PowerRatingsFile {
     /// Catalog `power_consumption` ÷ this = MW demand.
     #[serde(default = "default_consumption_units_per_mw")]
     pub consumption_units_per_mw: f32,
+    #[serde(default)]
+    pub voltage: VoltageRules,
 }
 
 /// Sole runtime ratings table (embedded RON; defaults if parse fails).
@@ -40,6 +43,7 @@ pub struct PowerRatings {
     pub line_mw: LineRatingsMw,
     pub yard_mva: YardRatingsMva,
     pub consumption_units_per_mw: f32,
+    pub voltage: VoltageRules,
 }
 
 impl Default for PowerRatings {
@@ -64,6 +68,7 @@ impl PowerRatings {
                     substation: 120.0,
                 },
                 consumption_units_per_mw: default_consumption_units_per_mw(),
+                voltage: VoltageRules::default(),
             }
         })
     }
@@ -81,6 +86,7 @@ impl PowerRatings {
             line_mw: file.line_mw,
             yard_mva: file.yard_mva,
             consumption_units_per_mw: units,
+            voltage: file.voltage.checked(),
         })
     }
 
@@ -132,5 +138,13 @@ mod tests {
         // Housing 12 → 3 MW; steel 60 → 15 MW (PG-18 bands).
         assert!((catalog_load_mw(12.0) - 3.0).abs() < 1e-5);
         assert!((catalog_load_mw(60.0) - 15.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_ratings_file_without_voltage_numbers_still_loads() {
+        let old = "(schema_version: 1, line_mw: (low: 20.0, medium: 120.0, high: 1200.0), \
+                   yard_mva: (transformer: 10.0, substation: 120.0))";
+        assert_eq!(PowerRatings::from_ron_str(old).unwrap().voltage, VoltageRules::default());
+        assert_eq!(PowerRatings::from_embedded_ron().voltage, VoltageRules::default());
     }
 }

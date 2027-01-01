@@ -15,6 +15,7 @@ use bevy::ui::FocusPolicy;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::gui::hud::panel_drag::HudCardPlacements;
+use crate::gui::hud::power_grid_copy::{add_site_voltage, SiteSupply};
 
 use crate::economy::activation::BuildingDefinitionRef;
 use crate::economy::facility_inputs::FacilityInputs;
@@ -25,7 +26,7 @@ use crate::economy::logistics::orders::construction_demand::{
 use crate::economy::logistics::orders::plugin::{LogisticsOrderSiteId, LogisticsOrdersSnapshotRes};
 use crate::economy::shortage_hint::shortage_lines;
 use crate::economy::resource_flow::{FacilityFlowState, ResourceFlowNode};
-use crate::entities::production::power::{PowerFlowBook, PowerPlant};
+use crate::entities::production::power::{PowerFlowBook, PowerPlant, PowerRatings};
 use crate::gui::logistics_focus::HudLogisticsFocus;
 use crate::gui::style::{CmdUiMonoFont, UiPalette};
 use crate::construction::{
@@ -98,15 +99,16 @@ pub fn sync_site_shortage_system(
     }
 }
 
-/// What the focused power plant sends to the grid.
+/// What the focused power plant sends to the grid, or the voltage the focused site gets from it.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
-pub struct HudGridFeed(pub Option<GridFeed>);
+pub struct HudGridFeed(pub Option<GridFeed>, pub Option<SiteSupply>);
 
 /// Sole writer of [`HudGridFeed`].
 pub fn sync_grid_feed_system(
     focus: Res<HudLogisticsFocus>,
     flow: Option<Res<PowerFlowBook>>,
     plants: Query<&PowerPlant>,
+    ratings: Option<Res<PowerRatings>>,
     mut feed: ResMut<HudGridFeed>,
 ) {
     let next = focus.tracked_entity.and_then(|e| {
@@ -119,8 +121,14 @@ pub fn sync_grid_feed_system(
             rated_mw: plant.max_output,
         })
     });
-    if feed.0 != next {
-        feed.0 = next;
+    let supply = focus.tracked_entity.zip(flow.as_deref()).zip(ratings.as_deref()).and_then(|((e, flow), ratings)| {
+        let (voltage, site) = (*flow.site_voltage.get(&e)?, flow.building(e)?);
+        let low = voltage.share < ratings.voltage.brownout;
+        Some(SiteSupply { voltage, low, stopped: low && !site.shed && site.served_mw <= f32::EPSILON, shed: site.shed })
+    });
+    let next = HudGridFeed(next, supply);
+    if *feed != next {
+        *feed = next;
     }
 }
 
@@ -164,6 +172,7 @@ pub(crate) fn sync_facility_info_card_system(
 ) {
     let (palette, mono, placements) = style;
     let (focus, shortage, grid) = focus;
+    let supply = grid.as_ref().and_then(|g| g.1);
     let grid = grid.and_then(|g| g.0);
     let (field, flooding) = water;
     let (sites, other_sites) = sites;
@@ -184,6 +193,9 @@ pub(crate) fn sync_facility_info_card_system(
             );
             let mut lines =
                 facility_report_lines(id, site, stage, manifest, starved, node, state, inputs, grid.as_ref());
+            if let Some(supply) = supply.filter(|_| site.phase.is_built()) {
+                add_site_voltage(&mut lines, &supply);
+            }
             if let Some(works) = additions.as_ref().and_then(|book| book.works_on(entity)) {
                 let state = if works.supplied { "Building" } else { "Waiting for materials" };
                 lines.push(format!("Plot works: {state} · {}", works.piece_id));

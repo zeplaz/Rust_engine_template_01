@@ -17,6 +17,7 @@ pub mod protection;
 pub mod switches;
 pub mod systems;
 pub mod trips;
+pub mod voltage;
 
 pub use capabilities::{attach_power_plant_capabilities, ContainmentBuilding, SteamCycle, VariableRenewable};
 pub use components::*;
@@ -41,6 +42,7 @@ pub use switches::{
     apply_power_switch_requests_system, sync_trips_into_switch_book_system, PowerSwitch,
     PowerSwitchBook, PowerSwitchRequest, PowerSwitchState,
 };
+pub use voltage::NodeVoltage;
 pub use trips::{update_power_trips_system, GridElement, PowerTripBook, PowerTripEvent};
 pub use plant_definition::{CoolingIntakeSpec, NuclearFailureProfile, PlantDefinition};
 pub use plant_profile::PlantArchetype;

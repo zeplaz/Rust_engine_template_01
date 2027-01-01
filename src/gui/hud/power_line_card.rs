@@ -14,7 +14,7 @@ use bevy::ui_widgets::Button;
 
 use crate::construction::{node_metres_from_key, ActiveBuildTool, PowerLineDamageBook};
 use crate::entities::production::power::{
-    line_rating_mw, GridElement, PowerFlowBook, PowerSwitchBook, PowerSwitchRequest, PowerSwitchState,
+    GridElement, PowerFlowBook, PowerRatings, PowerSwitchBook, PowerSwitchRequest, PowerSwitchState,
     PowerTripBook,
 };
 use crate::gui::front_controls::{build_tool_blocks_front_orders, FrontMapCursor, SelectedFormation};
@@ -126,17 +126,18 @@ pub fn sync_power_line_report_system(
     switches: Option<Res<PowerSwitchBook>>,
     trips: Option<Res<PowerTripBook>>,
     damage: Option<Res<PowerLineDamageBook>>,
+    ratings: Option<Res<PowerRatings>>,
     mut report: ResMut<HudPowerLineReport>,
 ) {
     let mut next = HudPowerLineReport::default();
-    if let (Some(link), Some(graph)) = (focus.link, graph.as_deref()) {
+    if let (Some(link), Some(graph), Some(ratings)) = (focus.link, graph.as_deref(), ratings.as_deref()) {
         let edge = graph.power_edges.iter().find(|e| e.link_id == link);
         if let Some(edge) = edge {
             let length_m: f32 = edges_tiles(graph)
                 .filter(|(l, ..)| *l == link)
                 .map(|(_, a, b)| a.distance(b) * TILE_METRES_GAMEPLAY)
                 .sum();
-            let rating = line_rating_mw(edge.voltage);
+            let rating = ratings.line_mw(edge.voltage);
             let mw = flow.as_deref().and_then(|f| f.link_mw.get(&link)).copied().unwrap_or(0.0).abs();
             let grids = line_grids(flow.as_deref(), edge.from, edge.to);
             let sw = switches.as_deref().and_then(|s| s.by_link.get(&link));
@@ -166,6 +167,11 @@ pub fn sync_power_line_report_system(
                 format!("Switch: {state}"),
                 format!("Condition: {condition}"),
             ];
+            if let Some(flow) = flow.as_deref() {
+                let volts = |id: u64| flow.node_voltage.get(&id);
+                let ends = super::power_grid_copy::line_voltage(volts(edge.from), volts(edge.to), ratings.voltage.brownout);
+                next.lines.extend(ends);
+            }
             if grids.is_empty() {
                 next.lines.push("Grid: none".into());
             } else {

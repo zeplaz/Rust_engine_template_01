@@ -16,6 +16,7 @@ use crate::construction::{
     RoadSnapSettings, RoadToolPopupState, ToolContext,
 };
 use crate::engine::states::BaseState;
+use crate::gui::hud::power_far_end::{sync_power_far_end_system, SimPowerFarEndText};
 use crate::gui::hud::power_hud_icon_atlas::{PowerHudDrawnIcon, PowerHudIconId};
 use crate::gui::hud::sim_hud_copy::{
     ROAD_SHEET_BUILD, ROAD_SHEET_CANCEL, ROAD_SHEET_HINT_INPUT, ROAD_SHEET_UPGRADE,
@@ -384,6 +385,7 @@ pub fn spawn_sim_road_power_sheets_bevy(
             spawn_label_row(root, &kit, "Control points", "0", SimPowerStat(SimSheetStat::Points));
             spawn_label_row(root, &kit, "Valid segments", "0 of 0", SimPowerStat(SimSheetStat::Valid));
             spawn_label_row(root, &kit, "Est. cost", "0", SimPowerStat(SimSheetStat::Cost));
+            spawn_label_row(root, &kit, "Far end", "-", SimPowerFarEndText);
             spawn_label_row(root, &kit, "Path", "click · Enter to finish", SimPowerStat(SimSheetStat::Notes));
             root.spawn(row_node()).with_children(|row| {
                 spawn_button(
@@ -808,6 +810,7 @@ mod tests {
     fn sheet_systems_have_disjoint_queries() {
         init_ok(sync_sim_road_sheet_bevy);
         init_ok(sync_sim_power_sheet_bevy);
+        init_ok(sync_power_far_end_system);
         init_ok(sim_road_sheet_actions);
         init_ok(sim_power_sheet_actions);
     }
@@ -832,6 +835,7 @@ impl Plugin for LineToolSheetsPlugin {
                 (
                     sync_sim_road_sheet_bevy.after(drag_hud_panels_system),
                     sync_sim_power_sheet_bevy.after(drag_hud_panels_system),
+                    sync_power_far_end_system.after(sync_sim_power_sheet_bevy),
                     sim_road_sheet_actions,
                     sim_road_sheet_type_actions,
                     sync_sim_road_sheet_type_list.after(sim_road_sheet_type_actions),
