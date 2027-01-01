@@ -197,7 +197,7 @@ Earlier [access work](plan_artist_parity_v2.md#multi-sided-access-and-truck-serv
 - [Wave 160](#wave-160) - Lighting and grid: LIGHT-TOOL, GRID-ACDC
 - [Wave 161](#wave-161) - Lighting: LIGHT-LOAD
 - [Wave 162](#wave-162) - Fixes from the 2026-12-31 audits: loading, debug code, Studio times: UI-DEV-MOVE, STU-PERF, LOAD-FIX, TOOL-PATHS
-- [Wave 163](#wave-163) - Follow-ups of the 2026-12-31 audits: LOD-ZONE-UNITS, STU-GEN, INV-TESTS, HULL-POSE-GAME
+- [Wave 163](#wave-163) - Follow-ups of the 2026-12-31 audits: LOD-ZONE-UNITS, INV-TESTS, HULL-POSE-GAME
 
 ## Wave 1
 
@@ -4641,19 +4641,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib lod_zone
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
-```
-
-### [STU-GEN] Choose between generated designs, and keep their seed
-- **Track:** B | **Wave:** 163 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/render/pixel_world/equipment_kits.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/design_lab.py`
-- **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs` → `pub(crate) fn box_finish<`
-- **Found (STU-PASS-RECON, 2026-12-31):** The generator offers one design for a seed, and the seed is not saved with the draft.
-- **Hard Constraints (Bevy 0.20):** Accepting a design is one undo step. An old draft without a seed opens as today.
-- **Acceptance & Verification Gate:** At least three designs stand side by side with what differs. Accept one, save, reopen: the seed is the same and generating again gives the same design. A house and a shop are reviewed.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
 ```
 
 ### [INV-TESTS] Test the untested rules of orders, sites and transport

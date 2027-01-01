@@ -20,6 +20,7 @@ from rust_engine_mcp.surface_rules import PALETTES, generate_maps, is_library, r
 from rust_engine_mcp.studio_projects import (design_records, filter_designs, list_projects,
                                              new_project, placement_for, project_design_id,
                                              projects_root, save_project)
+from . import design_choices
 from .scrollable import ScrollableFrame
 from .shape_library import list_shapes, open_shape_editor
 from .plan_canvas import PlanCanvas, ZONE as ZONE_COLOURS, held_reasons, CONNECT
@@ -183,6 +184,8 @@ class DesignLab(tk.Frame):
                            material="Painted steel", columns=3, rows=3, stagger=0, joint=3))}
         self.history = {key: [] for key in FLOW}
         self.future = {key: [] for key in FLOW}
+        self.generated = None  # The seed the open building came from (design_choices record).
+        self.accepted = []  # Accepted designs, so Undo and Redo move the seed too.
         self.pins = {}
         self.exports = {}
         self.busy = False
@@ -1204,7 +1207,10 @@ class DesignLab(tk.Frame):
                 stored.pack(fill="x",pady=3)
                 stored.bind("<<ComboboxSelected>>",
                             lambda _e: self.flush() and self.use_shape(stored.get(),*saved[stored.get()]))
-            self.action("Generate complete design…", self.generate_design)
+            self.action("Compare generated designs…", self.compare_designs)
+            self.action("Generate from one seed…", self.generate_design)
+            if self.generated:
+                self.note(f"This design came from seed {self.generated['seed']}. The seed is saved with the draft.")
             self.action("Edit shape / save preset…",self.shape_editor)
             self.lot_fields = [self.field("Width · bays","width",(2,64)), self.field("Length · bays","depth",(2,64))]
             for widget in self.lot_fields:
@@ -1222,7 +1228,7 @@ class DesignLab(tk.Frame):
             self.note("Resize lot keeps every bay and item as Custom; new strips start empty. Shrinking over items asks "
                       "before it crops or shifts anything. Choose a shape to regenerate it. L locks the bay under the cursor "
                       "so generators keep it.")
-            self.note("Choose a seed and review the candidate before applying. Undo restores the previous design.")
+            self.note("Compare shows three designs beside each other. Using one is a single step, so Undo restores the previous design.")
             self.note("Height brush: left click adds a floor, right click removes one. Dashed lines mark 16 m. Selecting a preset replaces heights. Undo restores them.")
             self.host = self.panel
             self.panel_group("Entrance")
@@ -1710,8 +1716,10 @@ class DesignLab(tk.Frame):
         self.flush()
         source, dest = (self.future,self.history) if redo else (self.history,self.future)
         if source[self.kind]:
-            dest[self.kind].append(self.draft)
+            left = self.draft
+            dest[self.kind].append(left)
             self.drafts[self.kind] = source[self.kind].pop()
+            self.generated = design_choices.after_travel(self.accepted, left, self.draft, redo, self.generated)
             self.valid = True
             self.status.set("")
             self.rebuild()
@@ -2123,8 +2131,8 @@ class DesignLab(tk.Frame):
         seed = simpledialog.askinteger("Generate a design",
                                        "Design seed. The same seed still repeats, but a seed now lays the building on the street.",
                                        parent=self,
-                                       initialvalue=getattr(self, "design_seed", 0) + 1,
-                                       minvalue=0, maxvalue=999_999_999)
+                                       initialvalue=self.generated["seed"] if self.generated else 1,
+                                       minvalue=0, maxvalue=design_choices.MAX_SEED)
         if seed is None:
             return
         try:
@@ -2136,7 +2144,9 @@ class DesignLab(tk.Frame):
                     parent=self, default=messagebox.YES)
                 if keep is None:
                     return
-            study = study_variants.generate_design(self.draft, seed, respect_existing=keep)
+            study, record = design_choices.make(
+                self.draft, seed, record=self.generated, keep=keep,
+                kind=design_choices.building_type(self.draft, self.generated))
         except ValueError as exc:
             self.status.set(f"Generator: {exc}")
             return
@@ -2152,9 +2162,23 @@ class DesignLab(tk.Frame):
         if not messagebox.askyesno("Apply generated design?",
                                   f"Current\n{previous}\n\nSeed {seed}\n{detail}\n\n{diff}", parent=self):
             return
-        self.design_seed = seed
-        self.commit(study, True)
-        self.status.set(f"Design seed {seed} · {detail.splitlines()[0]} · Undo restores the last design")
+        self.accept_generated(study, record, detail.splitlines()[0])
+
+    def compare_designs(self):
+        """Show three generated designs side by side; the window calls ``accept_generated``."""
+        if self.flush():
+            return design_choices.DesignChoices(self)
+
+    def accept_generated(self, study, record, summary):
+        """Make a generated design the draft in one undo step, and remember its seed for saving."""
+        step = design_choices.Accepted(self.draft, study, self.generated, record)
+        self.generated = record  # Before the commit: it redraws the panel that names the seed.
+        if not self.commit(study, True):
+            self.generated = step.old
+            return False
+        self.accepted = [*self.accepted, step][-80:]
+        self.status.set(f"Design seed {record['seed']} · {summary} · Undo restores the last design")
+        return True
 
     def generate_details(self):
         if self.flush():
@@ -3100,6 +3124,8 @@ class DesignLab(tk.Frame):
                 self.exports.pop(kind,None)
             else:
                 save_project(path,kind,self.names[kind],self.drafts[kind])
+            if kind=="Building":
+                design_choices.write_record(path,self.generated)
         except (ValueError,OSError) as exc:
             messagebox.showerror("Could not save design",str(exc),parent=self)
             return False
@@ -3140,6 +3166,8 @@ class DesignLab(tk.Frame):
         self.names[kind],self.paths[kind] = name,path
         self.history[kind].clear()
         self.future[kind].clear()
+        if kind=="Building":
+            self.generated,self.accepted = design_choices.read_record(path),[]
         self.pins.pop(kind,None)
         self.exports.pop(kind,None)
         packages = path.parent/"exports"
@@ -3188,7 +3216,8 @@ class DesignLab(tk.Frame):
                 name = self.ask_name(kind)
                 if not name or not name.strip():
                     return
-                path = new_project(kind,name,study)
+                source,path = path,new_project(kind,name,study)
+                design_choices.write_record(path,design_choices.read_record(source))
             self.activate(kind,study,path,name)
         except (KeyError,TypeError,ValueError,OSError) as exc:
             messagebox.showerror("Could not open design",str(exc),parent=self)

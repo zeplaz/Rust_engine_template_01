@@ -4080,3 +4080,7 @@ Focused lib run `site_magazine magazine studio_contents storage_hit five_refiner
 ### [TRUST-TOOLS] Trace tool arguments to commands, paths and unsafe code
 - **Track:** C | **Wave:** 100 | **Status:** [DONE] | **Depends On:** None
 - **Evidence:** Read-only trace, 2026-12-31: [table](../../../src/dev/handoff/trust_tools_v1.md). No way to add a command was found and both unsafe blocks hold. Several tools could write outside their folders and three called themselves. Fixes: TOOL-PATHS.
+
+### [STU-GEN] Choose between generated designs, and keep their seed
+- **Track:** B | **Wave:** 163 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** Plan > Shape > "Compare generated designs…" shows three designs beside each other, each with a picture, its seed and a plain line on what differs from yours. Accepting one is one undo step, and Undo and Redo move the seed too. The seed is saved in project.json; a test saves, reopens and generates the same design again. Old drafts without a seed open as before. A house and a shop were reviewed in screenshots. 7 new tests and 654 Studio tests passed (1 skipped). No game code changed, so no cargo or game run. Left: houses come out at 2 to 6 storeys, more like flats (`study_variants.py`).
