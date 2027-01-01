@@ -604,7 +604,7 @@ def main() -> None:
         "--seeds",
         type=int,
         default=1,
-        help="run N seeds (default 1). Seed i>0 = sha256(base:i)→u64. Docs recommend N=3.",
+        help="run N seeds (default 1). Seed i>0 = sha256(base:i) as u64. Docs recommend N=3.",
     )
     ap.add_argument("--frame", type=int, default=1200, help="capture frame")
     ap.add_argument("--secs", type=int, default=420, help="hard time limit")
@@ -619,7 +619,7 @@ def main() -> None:
         "--view",
         default=None,
         choices=("voxel", "tactical", "topdown"),
-        help="VFX_CAPTURE_VIEW override (voxel → PixelWorld3D for weather/massing stills)",
+        help="VFX_CAPTURE_VIEW override (voxel = PixelWorld3D for weather/massing stills)",
     )
     ap.add_argument("--release", action="store_true", help="build/run release with the sim_dump feature")
     ap.add_argument("--spans", action="store_true", help="with --release: per-system frame cost in the dump (small overhead)")

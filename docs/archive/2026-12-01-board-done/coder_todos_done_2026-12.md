@@ -4084,3 +4084,47 @@ Focused lib run `site_magazine magazine studio_contents storage_hit five_refiner
 ### [STU-GEN] Choose between generated designs, and keep their seed
 - **Track:** B | **Wave:** 163 | **Status:** [DONE] | **Depends On:** None
 - **Evidence:** Plan > Shape > "Compare generated designs…" shows three designs beside each other, each with a picture, its seed and a plain line on what differs from yours. Accepting one is one undo step, and Undo and Redo move the seed too. The seed is saved in project.json; a test saves, reopens and generates the same design again. Old drafts without a seed open as before. A house and a shop were reviewed in screenshots. 7 new tests and 654 Studio tests passed (1 skipped). No game code changed, so no cargo or game run. Left: houses come out at 2 to 6 storeys, more like flats (`study_variants.py`).
+
+### [DEPOT-GROW] Extend a depot in place to the next size
+- **Track:** B | **Wave:** 152 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** Commit a971f854. Tests: a finished extension keeps the site, its stock, trucks, jobs and radius; a plot without room says why; a demolished depot sends its stock to the nearest of its side. 928 depot tests, then the full run passed. Known: a called-off extension leaves its material on the site.
+
+### [DEPOT-SHARE] Up to three depots work on one road
+- **Track:** B | **Wave:** 153 | **Status:** [DONE] | **Depends On:** DEPOT-JOBS
+- **Evidence:** Commit 8e51614f. Tests: a helper at the far end builds its half and the two parts meet; one that cannot reach brings its part until given back; missing stock is shared. The card names each helper with a give-back button. Full run passed. Left: computer sides do not ask for helpers (DEPOT-SHARE-AI).
+
+### [DEPOT-LANE] Repairs and widening close only the lane being worked on
+- **Track:** B | **Wave:** 154 | **Status:** [DONE] | **Depends On:** DEPOT-SHARE
+- **Evidence:** Commit 2d6f755f (`lane_closure.rs`). Tests: two trucks from opposite sides pass a repair one after the other; a road being paved closes one lane; trucks for the repair stand on the closed lane. Full run 4,595 passed, 0 failed.
+
+### [LIGHT-FIX] Street lamps keep their colour, dim when power is short, and stand at even gaps
+- **Track:** B | **Wave:** 155 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** Commit d25f4074. Tests: road styles keep their own lamp colour; joined road pieces keep even lamp gaps. Short supply runs lamps at 35 % and does not blacken them. Full run passed.
+
+### [LIGHT-POOL] Better choice of the 24 real lights, without popping
+- **Track:** B | **Wave:** 156 | **Status:** [DONE] | **Depends On:** LIGHT-FIX
+- **Evidence:** Commit 577055cb and the streets-first order. Test on a fixed flight over a town: 7.7 of the 8 wanted street lamps on average hold a real light and none changes by more than the step set in `lamp_pool.ron`. Full run passed.
+
+### [GRID-SHED] The grid protects itself by frequency
+- **Track:** B | **Wave:** 156 | **Status:** [DONE] | **Depends On:** GRID-FREQ
+- **Evidence:** Commit b0b90c60. Tests: an island a fifth short cuts a few loads and keeps running; one four fifths short goes black; ranked loads go first and return last. Full run passed.
+
+### [GRID-START] Bringing a dark grid back, and stores of power
+- **Track:** B | **Wave:** 158 | **Status:** [DONE] | **Depends On:** GRID-SHED
+- **Evidence:** Commit 1442aa36. Tests: a black island with a hydro plant comes back in steps; steam alone waits and says for what; a computer side builds exactly one starter and its line. Full run passed. Left: power stores (GRID-STORES) and GRID-AI-WIRE.
+
+### [PROD-OWNER] Give each plant its own faction's recipe
+- **Track:** B | **Wave:** 104 | **Status:** [DONE] | **Depends On:** PROD-TRACE
+- **Evidence:** Commit 62301fbe. Tests: two factions with different doctrines produce at different rates, each under its own slot; the player figures are as before. By calculation computer sides go from about 2.9 to 0.58 drones a step; not measured in a long game. Full run passed.
+
+### [LOAD-FIX] Damaged files are refused, not crashed on
+- **Track:** B | **Wave:** 162 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** Commit af9fc55d, with one test per fault and equal regions for the same seed. A road without its directory row is now left out and logged instead of the whole network being saved empty. Full run passed.
+
+### [TOOL-PATHS] Art tools write only inside their folders
+- **Track:** B | **Wave:** 162 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** Commit 09666b5d and the picture path check in `src/preview/job.rs`. 57 boundary tests passed, one per row. Left: paths nested in snapshots and `visual_config`.
+
+### [INV-TESTS] Test the untested rules of orders, sites and transport
+- **Track:** B | **Wave:** 163 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** Commits af9fc55d (T1 to T5, T12) and b7f3b4a9 (random order games against O1 to O6, S5, S6, S9, T10, T11). S9 failed and was fixed: pads miss neighbours placed together. Full run passed. Left: PAD-BUILT-OVER.

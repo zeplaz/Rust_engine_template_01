@@ -120,6 +120,8 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Road building stages | src/construction/road_crews.rs | RoadJob in `GroundJobBook.roads` (sole writer `build_roads_system`), RoadStage, RoadLine, RoadCrewSpeeds |
 | Road depot building | src/economy/logistics/orders/road_depot.rs | ROAD_DEPOT_CATALOG_ID, `lay_out_road_depots_system`, `tag_road_depots_as_order_sites`; look in `src/render/pixel_world/road_depot_look.rs` |
 | Depot jobs | src/construction/corridor_works/yard_reach.rs, yard_slots.rs | `YardSearchCommand` (Raise, Pause, Stop, Help); `settle_stopped_jobs_system` keeps what is laid and sends the rest back |
+| Depots that build one road together | src/construction/corridor_works/road_share.rs | Helpers bring an equal part of what is missing; one at the far end builds from there |
+| Which lane road work closes | src/construction/corridor_works/lane_closure.rs | One place, one lane on the truck's side; trucks take turns past it |
 | Depot extension | src/construction/depot_grow.rs | `DepotGrowQueue`, `GrowOffer`; plan, execute, then `remap_grown_depots_system` moves jobs and radius with the yard |
 | Depot row of the road sheet | src/gui/hud/road_depot_row.rs | RoadDepotText, RoadDepotButton |
 | Road depot sizes | src/economy/logistics/orders/road_depot.rs | DepotSize (loaders, search radius, longest road), `tag_road_depots_as_order_sites`; looks in src/render/pixel_world/road_depot_look.rs |
@@ -165,6 +167,8 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Power simulation | src/entities/production/power/systems.rs | PowerRuntimePlugin |
 | Network flow | src/entities/production/power/flow.rs | compute_power_flow_system owns PowerFlowBook, including GovernorState per plant and IslandFlow.frequency |
 | Grid frequency | src/entities/production/power/frequency.rs | prepare_governors publishes GovernorInputs after AdvanceSimTick. The flow pass advances IslandFrequency and reserve from plant limits and fixed steps. GovernorRestore accepts site-keyed requests from src/io/save/grid_frequency_overlay.rs. |
+| Grid protection and restart | src/entities/production/power/protection.rs | Load cut in steps by frequency, black islands, `starters` (plants that start alone), return by rank |
+| Detail zones of towns, missions and hubs | src/gui/lod_zone_sources.rs | Writes LodZoneRegistry, in map tiles |
 | Grid diagnostics | src/dev/sim_run_dump_power.rs, src/dev/sim_run_dump_chain.rs | power_flow islands feed chain_history.grid_islands per row. tools/sim_review/power_frequency_chart.py follows node anchors. ops_strip_chips.rs and power_line_card.rs share power_grid_copy::island_readout. |
 | Street light preferences | src/gui/options_street_lights_ui.rs | StreetLightOptionsPlugin loads StreetLightSettings. street_light_option_clicks writes user preferences to street_lights.ron. |
 | Machine lamps of a kit | tools/mcp/python/rust_engine_mcp/study_equipment.py | light_rows places the lamps of each installed piece. study_plan.export_lights adds them to the package lights within the 24-light pool. |
@@ -177,6 +181,7 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | AI answer to missing material | src/ai/faction/economy.rs | `shortages` reads demands and open road jobs (`EconomyView::works`); one site over the limit is allowed for a maker |
 | Faction start: bases, fleets, first formations | src/ai/faction/start.rs, start_ground.rs | FactionStartConfig, HqPlacement, FactionStartGround (one writer: survey_start_ground_system), StartGround, FactionHq. `NearestGoodGround` for generated worlds, `Tile` for authored maps |
 | Research | src/research/mod.rs, src/research/engineering.rs | ResearchCapabilityPlugin, ResearchCommandQueue, ResearchSystemSet. `recipe_from_design` reads `EngineeringDoctrineTable` from `assets/configs/research/engineering_doctrine_v1.ron`; the compiled-in copy is the default, and clamps stay in code. |
+| Design points and retools in a save | src/io/save/design_points_overlay.rs | By faction slot and design id |
 | Combat registration | src/combat/mod.rs | CombatPlugin |
 
 ## Player UI and presentation
@@ -253,6 +258,8 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 | Truck route progress and steering | src/systems/navigation/road_vehicles_motion.rs | TruckMotionLeg, RoadVehicleKinematics, advance_truck_draw_fraction_system |
 | Road surface, deck height and vehicle drawing | src/render/pixel_world/roads.rs | PixelWorldRoadSurface, RoadSurfaceSeg, sync_pixel_world_trucks |
 | Street lamp corridors, paint and residual fixtures | src/render/pixel_world/street_lamps.rs | StreetLampCorridorBook, StreetLampPaintBook, StreetLampResidualBook, StreetLampStrokeQueue. apply_street_lamp_residuals is the residual writer. Road card strokes and street_lamps_overlay persist paint. power_lights publishes StreetPowerLights from those books. |
+| Kinds of lamp and their shapes | src/render/pixel_world/power_lights/lamp_kinds.rs, lamp_mesh.rs | Rows of `assets/configs/lighting/lamp_kinds.ron`; a new kind needs no Rust |
+| Which lamps hold a real light | src/render/pixel_world/power_lights/lamp_pool.rs | 24 lights, street lamps first, faded in and out by the step in `lamp_pool.ron` |
 | Studio art requests | tools/mcp/python/rust_engine_mcp/art_request.py | Library queue under assets/staging/artist_studio/art_requests. CLI art-request-submit/list/claim/handoff/status. Handoff allowed at any status. |
 | Rendered road bends, junctions and deck approaches | src/render/pixel_world/road_mesh.rs | joins, push_section, push_pads called by src/render/pixel_world/layers.rs |
 | Tree appearance, species selection and noise | src/render/vegetation_species.rs | VegSpeciesTable, SpeciesDef, species_noise_seed |

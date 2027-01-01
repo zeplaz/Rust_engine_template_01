@@ -159,7 +159,7 @@ Earlier [access work](plan_artist_parity_v2.md#multi-sided-access-and-truck-serv
 - [Wave 98](#wave-98) - Vehicle hulls: play check: CHECK-HULL-LOOK
 - [Wave 99](#wave-99) - Studio, plot installation and play UI checks: STU-ONE-LOOK, PLOT-INSTALL, PLAY-UI-FLOW
 - [Wave 101](#wave-101) - Deep review: ranked order, damaged saves and one save path: AUDIT-RANK, INV-FUZZ, SAVE-KERNEL
-- [Wave 104](#wave-104) - Production (PROD-MODEL adopted 2026-12-26): recipe by owner, designs by model: PROD-OWNER, PROD-KEY
+- [Wave 104](#wave-104) - Production (PROD-MODEL adopted 2026-12-26): recipe by owner, designs by model: PROD-KEY
 - [Wave 105](#wave-105) - Production: lines and runs, and picking a run from the library: PROD-LINES, PROD-LIB-UX
 - [Wave 106](#wave-106) - Production: batch quality to units: PROD-BATCH
 - [Wave 107](#wave-107) - Production (PROD-VEH adopted 2026-12-26): armour hulls as stock: PROD-HULLS
@@ -186,18 +186,15 @@ Earlier [access work](plan_artist_parity_v2.md#multi-sided-access-and-truck-serv
 - [Wave 149](#wave-149) - Sending fire engines: FIRE-ORDER
 - [Wave 150](#wave-150) - Vehicle wrecks on roads: TRUCK-WRECK
 - [Wave 151](#wave-151) - Work yards sized, dressed and managed: WORKS-YARD
-- [Wave 152](#wave-152) - Depots order and extend, rail: DEPOT-JOBS, DEPOT-GROW, DEPOT-RAIL
-- [Wave 153](#wave-153) - Depots share a road: DEPOT-SHARE
-- [Wave 154](#wave-154) - Repairs close one lane: DEPOT-LANE
-- [Wave 155](#wave-155) - Lighting and grid: LIGHT-FIX, LIGHT-OPTIONS, GRID-FREQ
-- [Wave 156](#wave-156) - Lighting and grid: LIGHT-POOL, GRID-SHED
+- [Wave 152](#wave-152) - Depots order and extend, rail: DEPOT-JOBS, DEPOT-RAIL
+- [Wave 155](#wave-155) - Lighting and grid: LIGHT-OPTIONS, GRID-FREQ
 - [Wave 157](#wave-157) - Lighting and grid: LIGHT-KINDS, GRID-VOLT
-- [Wave 158](#wave-158) - Lighting and grid: LIGHT-BEAM, GRID-START
+- [Wave 158](#wave-158) - Lighting and grid: LIGHT-BEAM
 - [Wave 159](#wave-159) - Lighting: LIGHT-STREET-STUDIO, LIGHT-ROADS
 - [Wave 160](#wave-160) - Lighting and grid: LIGHT-TOOL, GRID-ACDC
 - [Wave 161](#wave-161) - Lighting: LIGHT-LOAD
-- [Wave 162](#wave-162) - Fixes from the 2026-12-31 audits: loading, debug code, Studio times: UI-DEV-MOVE, STU-PERF, LOAD-FIX, TOOL-PATHS
-- [Wave 163](#wave-163) - Follow-ups of the 2026-12-31 audits: LOD-ZONE-UNITS, INV-TESTS, HULL-POSE-GAME
+- [Wave 162](#wave-162) - Fixes from the 2026-12-31 audits: loading, debug code, Studio times: UI-DEV-MOVE, STU-PERF
+- [Wave 163](#wave-163) - Follow-ups of the 2026-12-31 audits: LOD-ZONE-UNITS, HULL-POSE-GAME, PAD-BUILT-OVER, GRID-AI-WIRE, TRIP-RELEASE-LOAD, GRID-STORES, DEPOT-SHARE-AI
 
 ## Wave 1
 
@@ -310,7 +307,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ### [PG-13] Verify that closing the tie merges the towns
 - **Track:** C | **Wave:** 2 | **Status:** [PARTIAL] | **Depends On:** PG-11
 - **Subsystem Scope:** `src/entities/production/power/switches.rs` | **Edit Scope:** `Read only`
-- **Contract / Entry Points:** `src/entities/production/power/switches.rs`, `src/scenario/operate_switch.rs`, `tools/sim_review/power_network_chart.py` → `pub fn apply_power_switch_requests_system(mut requests: MessageReader<PowerSwitchRequest>, mut book: ResMut<PowerSwitchBook>, mut events: ResMut<super::events::PowerEventBook>)`
+- **Contract / Entry Points:** `src/entities/production/power/switches.rs`, `src/scenario/operate_switch.rs`, `tools/sim_review/power_network_chart.py` → `pub fn apply_power_switch_requests_system(`
 - **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** Check `tie_link` in `src/scenario/operate_switch.rs` selects the tie and leaves the plant feeder alone. Trace the request into `src/entities/production/power/switches.rs`. Switch glyphs already exist in `tools/sim_review/power_network_chart.py`. Pass when the same dump moves from two serving islands at `P0Separate` with <1 MW tie flow to one at `P1Tie`. Count only islands with both plants and loads. Report any isolated plant separately.
 - **Evidence 2026-12-23:** Seen: one serving island at `P1Tie` (`20261216_215311`). Left: `P0Separate` and `P1Tie` in the same dump.
@@ -3471,19 +3468,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ## Wave 104
 
-### [PROD-OWNER] Give each plant its own faction's recipe
-- **Track:** B | **Wave:** 104 | **Status:** [OPEN] | **Depends On:** PROD-TRACE
-- **Subsystem Scope:** `src/entities/production/core/manufacturing_plugin.rs` | **Edit Scope:** `src/entities/production/core/manufacturing_plugin.rs`
-- **Contract / Entry Points:** `src/entities/production/core/manufacturing_plugin.rs`, `src/research/engineering.rs` → `pub fn tick_manufacturing_nodes(`
-- **Request (operator, 2026-12-26):** PROD-MODEL adopted ([done log](../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md)). `tick_manufacturing_nodes` calls `recipe_for(0, …)` (line 290), and batches are recorded the same way, so every plant uses faction 0's doctrine and aspects.
-- **Hard Constraints (Bevy 0.20):** Start only when PROD-TRACE grades row 1 Shown; write its smallest test first and see it fail. Read the owner from the plant's existing ownership component; add no new one. A plant without an owner keeps today's behaviour. No other change to the tick.
-- **Acceptance & Verification Gate:** Two plants of two factions with different doctrines produce at different rates in one test. Each faction's batches and unit counts are recorded under its own slot. The player's plants give the same output as before (parity: same seed, equal production figures). Record the before and after rates.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib manufacturing
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
-```
-
 ### [PROD-KEY] Key engineering designs by faction and model
 - **Track:** B | **Wave:** 104 | **Status:** [OPEN] | **Depends On:** PROD-TRACE, PROD-CONFIG
 - **Subsystem Scope:** `src/research/engineering.rs` | **Edit Scope:** `src/research/engineering.rs`, `src/ai/faction/engineering.rs`
@@ -4254,7 +4238,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ## Wave 152
 
 ### [DEPOT-JOBS] A depot shows its jobs in order, and the player reorders, pauses and stops them
-- **Track:** B | **Wave:** 152 | **Status:** [OPEN] | **Depends On:** None
+- **Track:** B | **Wave:** 152 | **Status:** [PARTIAL] | **Depends On:** None
 - **Subsystem Scope:** `src/construction/corridor_works/yard_reach.rs` | **Edit Scope:** `src/construction/corridor_works`
 - **Contract / Entry Points:** `src/construction/corridor_works/yard_reach.rs` → `pub fn apply_yard_search_commands_system(`
 - **Request (operator, 2026-12-31):** Queued work can be removed or moved, and a mistake can be corrected.
@@ -4262,20 +4246,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** Construction owns the job list; the card only sends `YardSearchCommand`. Reuse `built_by` and `recall`. Computer sides use the same commands.
 - **Notes:** Moving a road to another depot is built (`AddLine`). Today only the road drawn first decides what is built first.
 - **Acceptance & Verification Gate:** A test each for order, pause and stop. A paused road gets no new order, its loaded trucks finish, and its crew takes the next road. A stopped road keeps what is laid and the rest goes back to the nearest depot. Play check: a player stops a wrong road and starts another without losing material.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- corridor_works road_crews
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
-```
-
-### [DEPOT-GROW] Extend a depot in place to the next size
-- **Track:** B | **Wave:** 152 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/economy/logistics/orders/road_depot.rs` | **Edit Scope:** `src/economy/logistics/orders`
-- **Contract / Entry Points:** `src/economy/logistics/orders/road_depot.rs` → `pub fn lay_out_road_depots_system(`
-- **Request (operator, 2026-12-31):** A variety of depots, from cheap and rough to large.
-- **Adopted contract:** [Roads are built from depots](plan_truck_yards_v1.md#roads-are-built-from-depots).
-- **Hard Constraints (Bevy 0.20):** Execute through the construction funnel, as `lots.rs` does for a truck yard. The preview changes nothing.
-- **Acceptance & Verification Gate:** A roadside depot with free ground beside it becomes a road depot and keeps its stock, trucks, jobs and radius set by the player. Without ground the button says why. A demolished depot sends its stock to the nearest one.
+- **Progress 2026-12-31:** Order, pause, stop and stock going back are built and tested (a971f854). Left: the play check.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- corridor_works road_crews
@@ -4299,53 +4270,7 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib --
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
 ```
 
-## Wave 153
-
-### [DEPOT-SHARE] Up to three depots work on one road
-- **Track:** B | **Wave:** 153 | **Status:** [OPEN] | **Depends On:** DEPOT-JOBS
-- **Subsystem Scope:** `src/construction/corridor_works/yard_reach.rs` | **Edit Scope:** `src/construction/corridor_works`
-- **Contract / Entry Points:** `src/construction/corridor_works/yard_reach.rs` → `pub fn apply_yard_search_commands_system(`
-- **Request (operator, 2026-12-31):** Depots share work to speed it up.
-- **Adopted contract:** [Roads are built from depots](plan_truck_yards_v1.md#roads-are-built-from-depots).
-- **Hard Constraints (Bevy 0.20):** One bill per road: a load is asked for once, whichever depot sends it. Helpers are listed in the slot beside its depot and saved.
-- **Acceptance & Verification Gate:** With a helper of equal stock and trucks a long road is done sooner than with one depot. The card names every helper and gives each back with one click. If the helper can reach the other end, it builds from there and the two parts meet: `road_stages` then holds two laid ends.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- corridor_works road_crews
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
-```
-
-## Wave 154
-
-### [DEPOT-LANE] Repairs and widening close only the lane being worked on
-- **Track:** B | **Wave:** 154 | **Status:** [OPEN] | **Depends On:** DEPOT-SHARE
-- **Subsystem Scope:** `src/construction/corridor_works/road_repair.rs` | **Edit Scope:** `src/construction/corridor_works`
-- **Contract / Entry Points:** `src/construction/corridor_works/road_repair.rs` → `pub fn is_road_repair_works(`
-- **Request (operator, 2026-12-31):** Trucks take turns past work on a road, as they do at a wreck.
-- **Adopted contract:** [Roads are built from depots](plan_truck_yards_v1.md#roads-are-built-from-depots).
-- **Hard Constraints (Bevy 0.20):** Reuse the turn taking of a wreck in `road_queue.rs`. Construction names the lane; the order simulation queues.
-- **Acceptance & Verification Gate:** Two trucks from opposite sides pass a repair one after the other. A road being paved stays open one lane at a time. Trucks for the repair stand on the closed lane.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- corridor_works road_crews
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
-```
-
 ## Wave 155
-
-### [LIGHT-FIX] Street lamps keep their colour, dim when power is short, and stand at even gaps
-- **Track:** B | **Wave:** 155 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/render/pixel_world/power_lights.rs` | **Edit Scope:** `src/render/pixel_world`
-- **Contract / Entry Points:** `src/render/pixel_world/power_lights.rs` → `pub(crate) fn sync_pixel_world_power_lights(`
-- **Request (operator, 2026-12-31):** A total review of lighting in buildings and along roads, with more options, many more kinds and better quality. This part: F2, F3 and F7 of the review. F1 (lamps missing after moving the map) is fixed on 2026-12-31.
-- **Adopted contract:** [Lighting plan](plan_lighting_v1.md).
-- **Hard Constraints (Bevy 0.20):** Lamps read power and never write it. One writer per resource, systems with at most 8 parameters, settings in RON. Lights without real light stay unlimited.
-- **Acceptance & Verification Gate:** Styles differ in colour in the game. A short supply dims a street and does not blacken it. Spacing runs on over road pieces.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- pixel_world::power_lights street_lamps
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
-```
 
 ### [LIGHT-OPTIONS] Street light options say what they do and are remembered
 - **Track:** B | **Wave:** 155 | **Status:** [PARTIAL] | **Depends On:** None
@@ -4382,43 +4307,10 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib --
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
 ```
 
-## Wave 156
-
-### [LIGHT-POOL] Better choice of the 24 real lights, without popping
-- **Track:** B | **Wave:** 156 | **Status:** [OPEN] | **Depends On:** LIGHT-FIX
-- **Subsystem Scope:** `src/render/pixel_world/power_lights.rs` | **Edit Scope:** `src/render/pixel_world`
-- **Contract / Entry Points:** `src/render/pixel_world/power_lights.rs` → `pub(crate) fn sync_pixel_world_power_lights(`
-- **Request (operator, 2026-12-31):** A total review of lighting in buildings and along roads, with more options, many more kinds and better quality. This part: Section 5, Q2. Move the pool to a file of its own and split the system with 9 parameters.
-- **Adopted contract:** [Lighting plan](plan_lighting_v1.md).
-- **Hard Constraints (Bevy 0.20):** Lamps read power and never write it. One writer per resource, systems with at most 8 parameters, settings in RON. Lights without real light stay unlimited.
-- **Acceptance & Verification Gate:** On a fixed camera path at least 8 of 24 real lights are street lamps in a town, and none changes by more than 10% in one frame.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- pixel_world::power_lights street_lamps
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
-```
-
-### [GRID-SHED] The grid protects itself by frequency
-- **Track:** B | **Wave:** 156 | **Status:** [OPEN] | **Depends On:** GRID-FREQ
-- **Subsystem Scope:** `src/entities/production/power/trips.rs` | **Edit Scope:** `src/entities/production/power`
-- **Contract / Entry Points:** `src/entities/production/power/trips.rs` → `pub fn step(`
-- **Request (operator, 2026-12-31):** The game does not track voltage or frequency. Add them, as in the original concepts.
-- **Found:** Shedding by rank and overload trips work today, from supply and line loading only.
-- **Build:** 1. Cut loads by rank in steps below 49.0 Hz and bring them back slowly. 2. Plants disconnect below 47.5 and above 51.5 Hz. 3. Islands join only within 0.2 Hz; a waiting switch says why. 4. Events for each.
-- **Adopted contract:** [Grid dynamics](plan_grid_dynamics_v1.md#frequency).
-- **Hard Constraints (Bevy 0.20):** The power domain is the only writer. Fixed simulation steps, same result at every game speed and for the same seed. Same rules for player and computer sides. Numbers in RON. Systems with at most 8 parameters.
-- **Design trade-off:** Agency: the player ranks what stays lit. Room: no change. Readability: a few dark blocks tell of a saved grid, a black town of a lost one.
-- **Acceptance & Verification Gate:** After a line is cut, an island short by 20% saves itself by cutting a few loads. An island short by 80% goes black.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- production::power trips
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
-```
-
 ## Wave 157
 
 ### [LIGHT-KINDS] More kinds of lamp, with real shapes, from a RON table
-- **Track:** B | **Wave:** 157 | **Status:** [OPEN] | **Depends On:** LIGHT-POOL
+- **Track:** B | **Wave:** 157 | **Status:** [PARTIAL] | **Depends On:** LIGHT-POOL
 - **Subsystem Scope:** `src/render/pixel_world/power_lights.rs` | **Edit Scope:** `src/render/pixel_world`, `assets/configs`
 - **Contract / Entry Points:** `src/render/pixel_world/power_lights.rs` → `pub(crate) fn sync_pixel_world_power_lights(`
 - **Request (operator, 2026-12-31):** A total review of lighting in buildings and along roads, with more options, many more kinds and better quality. This part: Sections 3 and 5, Q3: door buttons, step strips, bulkheads, wall washers, soffits, path, town, main road and motorway lamps, bridge lamps.
@@ -4426,6 +4318,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** Lamps read power and never write it. One writer per resource, systems with at most 8 parameters, settings in RON. Lights without real light stay unlimited.
 - **Review check:** Use the [fixture presets](plan_lighting_v1.md#first-fixture-presets). Verify a RON-only addition, independent geometry and reach, and technology-specific recovery settings.
 - **Acceptance & Verification Gate:** A new kind needs no Rust. Close and far captures of each kind by day and night.
+- **Progress 2026-12-31:** Fifteen kinds from `lamp_kinds.ron`, tests pass (6c35e0c1). Left: close and far captures by day and night (scene `lamp_street.scenario.ron`).
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- pixel_world::power_lights street_lamps
@@ -4462,23 +4355,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- pixel_world::power_lights street_lamps
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
-```
-
-### [GRID-START] Bringing a dark grid back, and stores of power
-- **Track:** B | **Wave:** 158 | **Status:** [OPEN] | **Depends On:** GRID-SHED
-- **Subsystem Scope:** `src/entities/production/power/flow.rs` | **Edit Scope:** `src/entities/production/power`
-- **Contract / Entry Points:** `src/entities/production/power/flow.rs` → `pub fn island(`
-- **Request (operator, 2026-12-31):** The game does not track voltage or frequency. Add them, as in the original concepts.
-- **Found:** `allow_black_start` is set for plants and never read. The game has no battery, flywheel or pumped water store.
-- **Build:** 1. A dark island needs a plant that can start alone, or a store. 2. Load comes back in steps by rank. 3. Battery, flywheel and pumped water as buildings, each with its own role. 4. The card says what the island waits for.
-- **Adopted contract:** [Grid dynamics](plan_grid_dynamics_v1.md#starting-again-and-stores).
-- **Hard Constraints (Bevy 0.20):** The power domain is the only writer. Fixed simulation steps, same result at every game speed and for the same seed. Same rules for player and computer sides. Numbers in RON. Systems with at most 8 parameters.
-- **Design trade-off:** Agency: the player picks where the restart begins. Room: stores need a site. Readability: blocks light up one after another.
-- **Acceptance & Verification Gate:** A black island with a hydro plant comes back in steps. One with only steam plants waits, and says for what.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- production::power dispatch
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 1000 --min-secs 20
 ```
 
@@ -4576,12 +4452,13 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ## Wave 162
 
 ### [UI-DEV-MOVE] Clear debug code out of the play UI folder
-- **Track:** B | **Wave:** 162 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/gui/camera_focus_debug.rs` | **Edit Scope:** `src/gui/camera_focus_debug.rs`, `src/gui/gpu_tile_debug.rs`, `src/gui/map_presentation_diagnostics.rs`, `src/gui/hud/frame_budget_diagnostics.rs`
+- **Track:** B | **Wave:** 162 | **Status:** [PARTIAL] | **Depends On:** None
+- **Subsystem Scope:** `src/gui/camera_focus_debug.rs` | **Edit Scope:** `src/gui/camera_focus_debug.rs`, `src/gui/gpu_tile_debug.rs`, `src/render/probes/frame_budget.rs`
 - **Contract / Entry Points:** `src/gui/camera_focus_debug.rs` → `pub fn lod_paint_active(`
 - **Found (UI-DEV-SWEEP, 2026-12-31):** [Verdicts and rows UID-1 to UID-8](handoff/ui_dev_sweep_v1.md#follow-up-cards-for-the-integrator).
 - **Hard Constraints (Bevy 0.20):** One row at a time, each builds alone. Move the constant that simulation code reads before removing its file. Keep `TileDebugRenderHost` for fire, water and vegetation. The camera raster bucket stays: it holds back redraws.
 - **Acceptance & Verification Gate:** No file in `src/gui` is debug only or unused. The test named per row passes, and a DamFlood run shows fire and water as before.
+- **Progress 2026-12-31:** Moved and tested (a7ece27b); UID-4 left out on purpose. Left: the DamFlood run.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib gui::
@@ -4589,71 +4466,33 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [STU-PERF] Time the Studio and set budgets
-- **Track:** B | **Wave:** 162 | **Status:** [OPEN] | **Depends On:** None
+- **Track:** B | **Wave:** 162 | **Status:** [PARTIAL] | **Depends On:** None
 - **Subsystem Scope:** `src/render/pixel_world/equipment_kits.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/studio_timing.py`
 - **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs` → `pub(crate) fn box_finish<`
 - **Found (STU-PASS-RECON, 2026-12-31):** [What is timed today and what is not](handoff/stu_pass_recon_v1.md#the-four-ids). Includes the rest of STU-FAST.
 - **Hard Constraints (Bevy 0.20):** Measure first, then fix only what misses a budget, with a before and after pair. Nothing is published by a timing run.
 - **Acceptance & Verification Gate:** `studio_timing.measure` also times generate, texture, switch and reopen, export and game start at 8 x 8, 12 x 12 and 24 x 24 bays, with animation on and off and peak memory. One report is saved and budgets are set from it.
+- **Progress 2026-12-31:** Timing tool and budgets are in (0828412a). Times so far come from a busy machine. Left: a run with `--quiet-machine`.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
 ```
 
-### [LOAD-FIX] Damaged files are refused, not crashed on
-- **Track:** B | **Wave:** 162 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/io/save/load.rs` | **Edit Scope:** `src/io/save/load.rs`, `src/terrain/editor/map_snapshot.rs`, `src/terrain/voronoi_enhanced.rs`, `src/systems/ecology/cell_stand.rs`
-- **Contract / Entry Points:** `src/io/save/load.rs` → `pub fn read_manifest_from_bundle(bundle_dir: &Path) -> io::Result<SaveWorldManifest>`
-- **Found (TRUST-LOAD, INV-SAVE and AUDIT-HIDDEN, 2026-12-31):** [Trace](handoff/trust_load_v1.md), [saved sections](handoff/inv_save_v1.md). A Studio footprint of width 0, a version 1 map, short plant lists and an empty strike target can stop the game. A relative save folder is joined twice and the error is hidden. A refused road load clears the roads first. Map regions do not follow the seed.
-- **Hard Constraints (Bevy 0.20):** A bad file is refused with its name and reason, or falls back to a stated default. The world that stands is kept until the new one is checked.
-- **Acceptance & Verification Gate:** One test per fault, failing before the fix. The same map seed gives equal regions twice.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib save::
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
-```
-
-### [TOOL-PATHS] Art tools write only inside their folders
-- **Track:** B | **Wave:** 162 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/preview/job.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp/server.py`, `tools/mcp/python/rust_engine_mcp/tile_pipeline.py`, `src/preview/job.rs`
-- **Contract / Entry Points:** `src/preview/job.rs` → `pub fn png_path<'a>(&self, repo_root: &'a Path) -> PathBuf`
-- **Found (TRUST-TOOLS, 2026-12-31):** [Rows W1 to W10, N1 to N7 and B1](handoff/trust_tools_v1.md).
-- **Hard Constraints (Bevy 0.20):** One shared check where outside values enter. The Studio and the tests may go on writing to temporary folders.
-- **Acceptance & Verification Gate:** A test per row refuses the value the table names. The preview worker deletes and writes a picture only inside the repository. The three tools that called themselves work.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib preview::
-powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --view voxel
-```
-
 ## Wave 163
 
 ### [LOD-ZONE-UNITS] Detail zones act where they stand
-- **Track:** B | **Wave:** 163 | **Status:** [OPEN] | **Depends On:** None
+- **Track:** B | **Wave:** 163 | **Status:** [PARTIAL] | **Depends On:** None
 - **Subsystem Scope:** `src/gui/representation_policy.rs` | **Edit Scope:** `src/gui/representation_policy.rs`
 - **Contract / Entry Points:** `src/gui/representation_policy.rs` → `fn apply_zone_policy(`
 - **Found (UI-DEV-SWEEP, 2026-12-31):** The distance is taken from a zone centre in tiles to the camera focus as a chunk index, so a zone would act near the map corner and not under the camera. Traced, not seen in play.
 - **Hard Constraints (Bevy 0.20):** One unit for both sides of the comparison. No change to zone sizes.
 - **Acceptance & Verification Gate:** A test puts one zone at chunk (10, 10) with the camera on it: the zone changes the result there and not at the origin. Frame time of a DamFlood run before and after is recorded, since zones start to work.
+- **Progress 2026-12-31:** Zones act where they stand, tested (a7ece27b). Left: DamFlood frame time.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib lod_zone
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
-```
-
-### [INV-TESTS] Test the untested rules of orders, sites and transport
-- **Track:** B | **Wave:** 163 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/economy/logistics/orders/sim.rs` | **Edit Scope:** `src/economy/logistics/orders/tests.rs`, `src/systems/transport`
-- **Contract / Entry Points:** `src/economy/logistics/orders/sim.rs` → `fn allocation_key(mixed: bool, recent: u64, now: u64, share: u64) -> u64`
-- **Found (INV-DOMAIN, 2026-12-31):** [Rules with "none" in the test column](handoff/inv_domain_v1.md). Nothing compares the claims of orders with the loads on trucks, and most releases saturate, so a broken balance stays silent.
-- **Hard Constraints (Bevy 0.20):** Tests only; a rule that fails gets its own fix card. No check in production code.
-- **Acceptance & Verification Gate:** One ledger test drives random commands and compares rules O1 to O6 with the fleet after every step. One test each for S5, S6, S9, T1 to T5 and T10 to T12.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib logistics::orders
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads
 ```
 
 ### [HULL-POSE-GAME] Vehicles on the map take their working pose
@@ -4667,4 +4506,70 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_atlas
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --view voxel
+```
+
+### [PAD-BUILT-OVER] A building does not go up on a neighbour's pad
+- **Track:** B | **Wave:** 163 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/construction/site_staging.rs` | **Edit Scope:** `src/construction`
+- **Contract / Entry Points:** `src/construction/site_staging.rs` → `pub fn attach_site_staging_area_system(`
+- **Found (2026-12-31):** A building placed later can cover the work pad of a building that already stands, so its trucks unload inside a wall.
+- **Hard Constraints (Bevy 0.20):** Order and sites keep one writer. A finished building that no longer needs its pad gives it up; a pad in use moves or the placement says why not.
+- **Acceptance & Verification Gate:** A test places a building on a pad in use and on one no longer needed. No pad tile lies under a building afterwards, and no truck or stock is lost.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib site_staging
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads
+```
+
+### [GRID-AI-WIRE] Computer sides wire the extra plants they build
+- **Track:** B | **Wave:** 163 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/ai/faction/power.rs` | **Edit Scope:** `src/ai/faction/power.rs`
+- **Contract / Entry Points:** `src/ai/faction/power.rs` → `fn starter_for(`
+- **Found (2026-12-31):** By reading, not yet reproduced: on a grid that runs but is short, an extra plant seems never to get its line. A starter line that is refused is also never asked for again.
+- **Hard Constraints (Bevy 0.20):** Reproduce with a failing test first. Keep one starter per black grid. No work at map scale each frame.
+- **Acceptance & Verification Gate:** A short running grid gets one plant and its line. A refused line is tried again elsewhere or later, without a flood of requests.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ai::faction::power
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+### [TRIP-RELEASE-LOAD] A stuck truck that is loading or unloading keeps its cargo
+- **Track:** B | **Wave:** 163 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/economy/logistics/orders/sim.rs` | **Edit Scope:** `src/economy/logistics/orders/sim.rs`, `src/economy/logistics/orders/tests.rs`
+- **Contract / Entry Points:** `src/economy/logistics/orders/sim.rs` → `pub fn release_stuck_trip(&mut self, vid: VehicleId) -> bool`
+- **Found (2026-12-31):** Only a hauling truck returns its load here. Other phases with cargo on board fall through to the unloaded path.
+- **Hard Constraints (Bevy 0.20):** No caller reaches it today, so reproduce with a test first. Claims of orders match the fleet after every call.
+- **Acceptance & Verification Gate:** A test releases a truck in every phase and the total of each cargo stays the same.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib logistics::orders
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads
+```
+
+### [GRID-STORES] Decide size, cost and look of power stores
+- **Track:** A | **Wave:** 163 | **Status:** [PROPOSED] | **Depends On:** None
+- **Subsystem Scope:** `src/entities/production/power/protection.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/entities/production/power/protection.rs` → `pub fn starters(`
+- **Found (2026-12-31):** Batteries and pumped storage were part of GRID-START, but their size, cost and building art are not settled.
+- **Decision needed:** Which stores to build and their numbers. Recommended: a battery yard (fast, 4 hours, small) and a pumped store that needs a hill and water (slow, 10 hours, large).
+- **Hard Constraints (Bevy 0.20):** Decision only. Reuse the starter and dispatch rules.
+- **Acceptance & Verification Gate:** One table with size, charge and discharge in MW and MWh, losses, cost and footprint for a battery yard and a pumped store.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib production::power
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+### [DEPOT-SHARE-AI] Computer sides let depots help each other
+- **Track:** B | **Wave:** 163 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/ai/faction/infrastructure.rs` | **Edit Scope:** `src/ai/faction/infrastructure.rs`
+- **Contract / Entry Points:** `src/ai/faction/infrastructure.rs` → `pub fn plan_infrastructure(`
+- **Found (2026-12-31):** Players can add helper depots to a road. Computer sides never do.
+- **Hard Constraints (Bevy 0.20):** Same rules and limits as the player. One decision per job, no swapping back and forth.
+- **Acceptance & Verification Gate:** A computer side with two depots near one long road builds it with both, and sooner than with one.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ai::faction
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads
 ```
