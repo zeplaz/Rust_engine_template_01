@@ -1,0 +1,195 @@
+// Sizes and kinds of lamp. A new kind needs only a row here: the game draws it, lists it on the
+// road card (Road kinds) and saves it by its id. The four plain road styles (gravel, paved,
+// concrete, motorway) are not here; they stay in street_lamp_styles_v1.json.
+//
+// Every kind is checked when the game starts; a bad row stops it and is named.
+(
+    // Bulb, halo and ground pool are in tiles, range in display units (1 = 16 m).
+    sizes: (
+        // Glows only, so there can be any number of them.
+        marker: (bulb_half: 0.015, halo_r: 0.09, pool_r: 0.2, lumens: 0.0, range: 0.0),
+        small: (bulb_half: 0.04, halo_r: 0.24, pool_r: 0.55, lumens: 1800.0, range: 1.6),
+        normal: (bulb_half: 0.06, halo_r: 0.36, pool_r: 1.0, lumens: 3000.0, range: 2.2),
+        large: (bulb_half: 0.12, halo_r: 0.72, pool_r: 1.4, lumens: 3500.0, range: 2.6),
+        flood: (bulb_half: 0.18, halo_r: 1.08, pool_r: 2.2, lumens: 6000.0, range: 3.6),
+    ),
+    // How each technology comes back after an outage (seconds to full light) and how much an
+    // unsteady grid shows in it (0 to 1). For the grid effects of LIGHT-LOAD.
+    technologies: (
+        led: (warm_up_s: 0.0, flicker: 0.25),
+        discharge: (warm_up_s: 6.0, flicker: 1.0),
+    ),
+    // Shapes are in metres: (out, up, along). Out points over the road or off the wall. `at` is the
+    // middle of a part's underside. Road shapes stand on the ground, Wall shapes hang round their
+    // mounting point with the wall at out = 0.
+    // size sets light, reach and glow; brightness, reach and glow are factors on it.
+    // beam: way (out, up) and half angle in degrees. Without one a road lamp shines all round.
+    // heads (Road): where the light comes from, under the housing.
+    kinds: [
+        (
+            id: "path", name: "Path", size: Small, technology: Led,
+            beam: Some((out: 0.0, up: -1.0, half_angle_deg: 75.0)),
+            mount: Road(spacing_m: 24.0, on_from_night: 0.25, colour: "#ffbe6e", heads: [(0.0, 3.8, 0.0)]),
+            parts: [
+                Round(at: (0.0, 0.0, 0.0), across: 0.2, tall: 3.9, finish: Steel),
+                Round(at: (0.0, 3.88, 0.0), across: 0.44, tall: 0.08, finish: Lit),
+                Round(at: (0.0, 3.96, 0.0), across: 0.36, tall: 0.14, finish: Steel),
+            ],
+        ),
+        (
+            id: "town", name: "Town", size: Normal, technology: Led,
+            beam: Some((out: 0.15, up: -1.0, half_angle_deg: 72.0)),
+            mount: Road(spacing_m: 30.0, on_from_night: 0.25, colour: "#ffbe6e", heads: [(0.8, 5.72, 0.0)]),
+            parts: [
+                Box(at: (0.0, 0.0, 0.0), size: (0.22, 6.0, 0.22), finish: Steel),
+                Box(at: (0.4, 5.9, 0.0), size: (0.8, 0.1, 0.1), finish: Steel),
+                Box(at: (0.8, 5.76, 0.0), size: (0.54, 0.06, 0.28), finish: Lit),
+                Box(at: (0.8, 5.82, 0.0), size: (0.48, 0.12, 0.22), finish: Steel),
+            ],
+        ),
+        (
+            id: "slab", name: "Concrete slab", size: Normal, technology: Led,
+            beam: Some((out: 0.3, up: -1.0, half_angle_deg: 70.0)),
+            mount: Road(spacing_m: 26.0, on_from_night: 0.25, colour: "#ffd08c", heads: [(0.6, 4.05, 0.0)]),
+            parts: [
+                Box(at: (0.0, 0.0, 0.0), size: (0.28, 4.2, 0.9), finish: Concrete),
+                Box(at: (0.5, 4.2, 0.0), size: (1.3, 0.32, 0.9), finish: Concrete),
+                Box(at: (0.65, 4.12, 0.0), size: (1.05, 0.08, 1.0), finish: Lit),
+            ],
+        ),
+        (
+            id: "main_road", name: "Main road", size: Normal, technology: Discharge, brightness: 1.25, reach: 1.15,
+            beam: Some((out: 0.15, up: -1.0, half_angle_deg: 72.0)),
+            mount: Road(spacing_m: 32.0, on_from_night: 0.24, colour: "#ffd08c", heads: [(1.6, 7.72, 0.0)]),
+            parts: [
+                Box(at: (0.0, 0.0, 0.0), size: (0.36, 3.0, 0.36), finish: Steel),
+                Box(at: (0.0, 3.0, 0.0), size: (0.24, 5.0, 0.24), finish: Steel),
+                Box(at: (0.8, 7.9, 0.0), size: (1.6, 0.12, 0.12), finish: Steel),
+                Box(at: (1.6, 7.76, 0.0), size: (0.76, 0.07, 0.34), finish: Lit),
+                Box(at: (1.6, 7.83, 0.0), size: (0.68, 0.14, 0.28), finish: Steel),
+            ],
+        ),
+        (
+            id: "junction", name: "Junction", size: Large, technology: Led, brightness: 1.3, glow: 0.55,
+            beam: Some((out: 0.0, up: -1.0, half_angle_deg: 78.0)),
+            mount: Road(
+                spacing_m: 40.0, on_from_night: 0.22, colour: "#fff0d6",
+                heads: [(1.1, 9.7, 0.0), (-1.1, 9.7, 0.0), (0.0, 9.7, 1.1), (0.0, 9.7, -1.1)],
+            ),
+            parts: [
+                Box(at: (0.0, 0.0, 0.0), size: (0.5, 1.2, 0.5), finish: Concrete),
+                Round(at: (0.0, 1.2, 0.0), across: 0.32, tall: 8.8, finish: Steel),
+                Box(at: (0.0, 9.84, 0.0), size: (2.6, 0.14, 0.3), finish: Steel),
+                Box(at: (0.0, 9.84, 0.0), size: (0.3, 0.14, 2.6), finish: Steel),
+                Box(at: (1.1, 9.76, 0.0), size: (0.5, 0.08, 0.38), finish: Lit),
+                Box(at: (-1.1, 9.76, 0.0), size: (0.5, 0.08, 0.38), finish: Lit),
+                Box(at: (0.0, 9.76, 1.1), size: (0.38, 0.08, 0.5), finish: Lit),
+                Box(at: (0.0, 9.76, -1.1), size: (0.38, 0.08, 0.5), finish: Lit),
+            ],
+        ),
+        (
+            id: "motorway_twin", name: "Twin arm", size: Large, technology: Discharge, brightness: 1.4, reach: 1.15, glow: 0.7,
+            beam: Some((out: 0.0, up: -1.0, half_angle_deg: 76.0)),
+            mount: Road(
+                spacing_m: 36.0, on_from_night: 0.22, colour: "#fff0d6", middle: true,
+                heads: [(2.4, 11.7, 0.0), (-2.4, 11.7, 0.0)],
+            ),
+            parts: [
+                Box(at: (0.0, 0.0, 0.0), size: (0.5, 4.0, 0.5), finish: Steel),
+                Box(at: (0.0, 4.0, 0.0), size: (0.34, 8.0, 0.34), finish: Steel),
+                Box(at: (0.0, 11.9, 0.0), size: (4.8, 0.14, 0.14), finish: Steel),
+                Box(at: (2.4, 11.74, 0.0), size: (0.95, 0.08, 0.44), finish: Lit),
+                Box(at: (2.4, 11.82, 0.0), size: (0.85, 0.16, 0.36), finish: Steel),
+                Box(at: (-2.4, 11.74, 0.0), size: (0.95, 0.08, 0.44), finish: Lit),
+                Box(at: (-2.4, 11.82, 0.0), size: (0.85, 0.16, 0.36), finish: Steel),
+            ],
+        ),
+        (
+            id: "high_mast", name: "High mast", size: Flood, technology: Discharge, brightness: 1.5, reach: 1.25, glow: 0.45,
+            beam: Some((out: 0.1, up: -1.0, half_angle_deg: 78.0)),
+            mount: Road(
+                spacing_m: 90.0, on_from_night: 0.2, colour: "#fff0d6",
+                heads: [(1.4, 18.9, 0.0), (-0.7, 18.9, 1.2), (-0.7, 18.9, -1.2)],
+            ),
+            parts: [
+                Round(at: (0.0, 0.0, 0.0), across: 1.1, tall: 1.0, finish: Concrete),
+                Round(at: (0.0, 1.0, 0.0), across: 0.7, tall: 9.0, finish: Steel),
+                Round(at: (0.0, 10.0, 0.0), across: 0.45, tall: 10.0, finish: Steel),
+                Round(at: (0.0, 18.96, 0.0), across: 3.2, tall: 0.16, finish: Lit),
+                Round(at: (0.0, 19.12, 0.0), across: 2.8, tall: 0.24, finish: Dark),
+            ],
+        ),
+        (
+            id: "bollard", name: "Bollard", size: Marker, technology: Led, glow: 1.4, reach: 1.5,
+            mount: Road(spacing_m: 12.0, on_from_night: 0.25, colour: "#ffd08c", heads: [(0.0, 0.75, 0.0)]),
+            parts: [
+                Box(at: (0.0, 0.0, 0.0), size: (0.4, 0.75, 0.4), finish: Concrete),
+                Box(at: (0.0, 0.75, 0.0), size: (0.46, 0.1, 0.46), finish: Lit),
+                Box(at: (0.0, 0.85, 0.0), size: (0.4, 0.15, 0.4), finish: Concrete),
+            ],
+        ),
+        (
+            id: "bridge_parapet", name: "Bridge rail", size: Small, technology: Led,
+            beam: Some((out: 1.0, up: -0.5, half_angle_deg: 65.0)),
+            mount: Road(spacing_m: 20.0, on_from_night: 0.25, colour: "#ffd08c", heads: [(0.35, 0.8, 0.0)]),
+            parts: [
+                Box(at: (0.0, 0.0, 0.0), size: (0.3, 1.0, 1.6), finish: Concrete),
+                Box(at: (0.15, 0.75, 0.0), size: (0.06, 0.1, 0.32), finish: Lit),
+            ],
+        ),
+        // Wall kinds: a Studio light names one in its "fixture" field and keeps its own colour.
+        (
+            id: "door_button", name: "Door button", size: Marker, technology: Led,
+            mount: Wall,
+            parts: [
+                Box(at: (0.005, -0.07, 0.0), size: (0.01, 0.14, 0.14), finish: Dark),
+                Box(at: (0.01, -0.045, 0.0), size: (0.02, 0.09, 0.09), finish: Lit),
+            ],
+        ),
+        (
+            id: "step_strip", name: "Step strip", size: Marker, technology: Led,
+            mount: Wall,
+            parts: [
+                Box(at: (0.01, 0.0, 0.0), size: (0.02, 0.025, 0.9), finish: Lit),
+            ],
+        ),
+        (
+            id: "bulkhead", name: "Bulkhead", size: Small, technology: Led,
+            beam: Some((out: 1.0, up: -0.6, half_angle_deg: 72.0)),
+            mount: Wall,
+            parts: [
+                Box(at: (0.02, -0.17, 0.0), size: (0.04, 0.34, 0.22), finish: Dark),
+                Box(at: (0.07, -0.15, 0.0), size: (0.06, 0.3, 0.18), finish: Lit),
+                Box(at: (0.11, -0.15, 0.0), size: (0.02, 0.3, 0.02), finish: Steel),
+                Box(at: (0.11, -0.07, 0.0), size: (0.02, 0.02, 0.2), finish: Steel),
+                Box(at: (0.11, 0.05, 0.0), size: (0.02, 0.02, 0.2), finish: Steel),
+            ],
+        ),
+        (
+            id: "wall_washer", name: "Wall washer", size: Normal, technology: Led,
+            beam: Some((out: 0.15, up: 1.0, half_angle_deg: 22.0)),
+            mount: Wall,
+            parts: [
+                Box(at: (0.2, -0.08, 0.0), size: (0.17, 0.08, 0.68), finish: Concrete),
+                Box(at: (0.2, 0.0, 0.0), size: (0.09, 0.02, 0.6), finish: Lit),
+            ],
+        ),
+        (
+            id: "soffit_panel", name: "Soffit panel", size: Normal, technology: Led,
+            beam: Some((out: 0.2, up: -1.0, half_angle_deg: 78.0)),
+            mount: Wall,
+            parts: [
+                Box(at: (0.4, 0.0, 0.0), size: (0.34, 0.05, 0.64), finish: Steel),
+                Box(at: (0.4, -0.02, 0.0), size: (0.3, 0.02, 0.6), finish: Lit),
+            ],
+        ),
+        (
+            id: "bridge_pier", name: "Pier light", size: Marker, technology: Led, glow: 1.5,
+            mount: Wall,
+            parts: [
+                Box(at: (0.1, 0.06, 0.0), size: (0.2, 0.04, 0.2), finish: Dark),
+                Round(at: (0.1, -0.06, 0.0), across: 0.12, tall: 0.12, finish: Lit),
+            ],
+        ),
+    ],
+)

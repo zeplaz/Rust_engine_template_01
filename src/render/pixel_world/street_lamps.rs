@@ -11,6 +11,7 @@ use std::path::Path;
 use bevy::prelude::*;
 
 use super::layers::mix64;
+use super::power_lights::lamp_kinds::{lamp_table, LampKind, LampMount};
 use super::roads::{PixelWorldRoadSurface, RoadSurfaceSeg};
 use crate::construction::find_edge_id_for_segment;
 use crate::economy::logistics::road_condition::RoadConditionBook;
@@ -21,6 +22,9 @@ use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 /// Shared style pack read by the engine and the Artist Studio preview.
 pub const STYLE_PACK_PATH: &str = "assets/config/infrastructure/street_lamp_styles_v1.json";
+
+/// The plain road styles, from light to heavy. Each is the default of its road tier.
+pub(crate) const TIER_STYLES: [&str; 4] = ["gravel", "paved", "concrete", "motorway"];
 
 /// Damage at which a still-open road starts losing lamps.
 pub const LAMP_DAMAGE_DARK: f32 = 0.3;
@@ -70,9 +74,34 @@ pub struct StreetLampStyle {
     pub spacing_m: f32,
     pub on_from_night: f32,
     pub colour: [f32; 4],
+    /// Shape and light from the lamp table; `None` is a plain post with a bulb.
+    pub kind: Option<&'static LampKind>,
 }
 
 impl StreetLampStyle {
+    /// Style of a road kind; `None` for one that hangs on a wall.
+    #[must_use]
+    pub fn of_kind(kind: &'static LampKind) -> Option<Self> {
+        let LampMount::Road { spacing_m, on_from_night, colour, .. } = &kind.mount else {
+            return None;
+        };
+        Some(Self {
+            id: kind.id.clone(),
+            pole_h_m: kind.height_m(),
+            bulb_half: kind.size.measures().bulb_half,
+            spacing_m: *spacing_m,
+            on_from_night: *on_from_night,
+            colour: parse_hex_colour(colour)?,
+            kind: Some(kind),
+        })
+    }
+
+    /// Name the player reads.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        self.kind.map_or(self.id.as_str(), |k| k.name.as_str())
+    }
+
     #[must_use]
     pub fn for_tier(tier: RoadTier) -> Self {
         match tier {
@@ -83,6 +112,7 @@ impl StreetLampStyle {
                 spacing_m: 36.0,
                 on_from_night: 0.22,
                 colour: [1.0, 0.95, 0.78, 1.0],
+                kind: None,
             },
             RoadTier::Concrete => Self {
                 id: "concrete".into(),
@@ -91,6 +121,7 @@ impl StreetLampStyle {
                 spacing_m: 28.0,
                 on_from_night: 0.25,
                 colour: [1.0, 0.88, 0.63, 1.0],
+                kind: None,
             },
             RoadTier::Paved => Self {
                 id: "paved".into(),
@@ -99,6 +130,7 @@ impl StreetLampStyle {
                 spacing_m: 30.0,
                 on_from_night: 0.25,
                 colour: [1.0, 0.82, 0.48, 1.0],
+                kind: None,
             },
             _ => Self {
                 id: "gravel".into(),
@@ -107,6 +139,7 @@ impl StreetLampStyle {
                 spacing_m: 40.0,
                 on_from_night: 0.30,
                 colour: [0.94, 0.76, 0.35, 1.0],
+                kind: None,
             },
         }
     }
@@ -125,23 +158,30 @@ impl Default for StreetLampStyleBook {
             let style = StreetLampStyle::for_tier(tier);
             by_id.insert(style.id.clone(), style);
         }
+        for style in lamp_table().kinds.iter().filter_map(StreetLampStyle::of_kind) {
+            by_id.insert(style.id.clone(), style);
+        }
         Self { by_id }
     }
 }
 
 impl StreetLampStyleBook {
+    /// The style of that name. A name the game does not know (from a save with other kinds) gives
+    /// the plain style of the road's tier; the save keeps the name.
     #[must_use]
     pub fn style(&self, id: &str, tier: RoadTier) -> StreetLampStyle {
         self.by_id.get(id).cloned().unwrap_or_else(|| StreetLampStyle::for_tier(tier))
     }
 
-    /// Every style for a picker: the road-tier styles from light to heavy, then pack extras by id.
+    /// Every style for a picker: the road-tier styles from light to heavy, the kinds in the order
+    /// of their table, then pack extras by id.
     #[must_use]
     pub fn ordered(&self) -> Vec<&StreetLampStyle> {
-        const TIERS: [&str; 4] = ["gravel", "paved", "concrete", "motorway"];
-        let mut out: Vec<&StreetLampStyle> = TIERS.iter().filter_map(|id| self.by_id.get(*id)).collect();
-        let mut extra: Vec<&StreetLampStyle> = self.by_id.values().filter(|s| !TIERS.contains(&s.id.as_str())).collect();
-        extra.sort_by(|a, b| a.id.cmp(&b.id));
+        let kinds = &lamp_table().kinds;
+        let mut out: Vec<&StreetLampStyle> = TIER_STYLES.iter().filter_map(|id| self.by_id.get(*id)).collect();
+        let mut extra: Vec<&StreetLampStyle> = self.by_id.values().filter(|s| !TIER_STYLES.contains(&s.id.as_str())).collect();
+        let place = |s: &StreetLampStyle| kinds.iter().position(|k| k.id == s.id).unwrap_or(kinds.len());
+        extra.sort_by(|a, b| place(a).cmp(&place(b)).then_with(|| a.id.cmp(&b.id)));
         out.extend(extra);
         out
     }
@@ -226,7 +266,7 @@ fn tile_of(t: IVec2) -> BuildSiteTile {
     BuildSiteTile { x: t.x.max(0) as u32, z: t.y.max(0) as u32 }
 }
 
-fn parse_hex_colour(hex: &str) -> Option<[f32; 4]> {
+pub(crate) fn parse_hex_colour(hex: &str) -> Option<[f32; 4]> {
     let h = hex.trim().trim_start_matches('#');
     if h.len() != 6 {
         return None;
@@ -472,6 +512,12 @@ pub(crate) fn drain_street_lamp_strokes(
 }
 
 
+/// Name the player reads for the style `id`.
+#[must_use]
+pub fn lamp_style_name(id: &str) -> &str {
+    lamp_table().kind(id).map_or(id, |k| k.name.as_str())
+}
+
 /// Player-facing lamp read for one committed stretch.
 #[must_use]
 pub fn lamp_run_label(
@@ -498,7 +544,7 @@ pub fn lamp_run_label(
         return "Lamps: damaged, every other post dark".into();
     }
     match paint.and_then(|p| p.style.as_deref()) {
-        Some(style) => format!("Lamps: {style} style"),
+        Some(style) => format!("Lamps: {} style", lamp_style_name(style)),
         None => "Lamps: standing".into(),
     }
 }
@@ -674,7 +720,7 @@ mod tests {
     fn picker_lists_tier_styles_light_to_heavy() {
         let book = StreetLampStyleBook::default();
         let ids: Vec<&str> = book.ordered().iter().map(|s| s.id.as_str()).collect();
-        assert_eq!(ids, ["gravel", "paved", "concrete", "motorway"]);
+        assert_eq!(ids[..4], ["gravel", "paved", "concrete", "motorway"]);
     }
 
     #[test]

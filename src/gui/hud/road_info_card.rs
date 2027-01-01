@@ -23,6 +23,7 @@ use crate::economy::logistics::orders::model::OwnerId;
 use crate::economy::logistics::orders::plugin::LogisticsOrdersSnapshotRes;
 use crate::economy::shortage_hint::shortage_lines;
 use crate::gui::DeprecatedInteraction;
+use crate::render::pixel_world::power_lights::lamp_kinds::{LampFinish, LampKind};
 use crate::render::pixel_world::street_lamps::{
     lamp_run_label, StreetLampCorridorBook, StreetLampPaintBook, StreetLampResidualBook, StreetLampStroke,
     StreetLampStrokeQueue, StreetLampStyle, StreetLampStyleBook,
@@ -490,6 +491,48 @@ fn srgba(c: [f32; 4]) -> Color {
     Color::srgba(c[0], c[1], c[2], c[3])
 }
 
+/// Night plate a lamp is drawn on (px).
+const LAMP_PLATE: Vec2 = Vec2::new(40.0, 60.0);
+
+/// Draw a lamp kind from the side, as large as the plate allows but never over 6 px per metre.
+fn spawn_kind_drawing(plate: &mut ChildSpawnerCommands<'_>, kind: &LampKind, colour: [f32; 4]) {
+    const GROUND: f32 = 3.0;
+    let reach = kind.parts.iter().map(|p| p.bounds()).fold(0.1_f32, |m, (lo, hi)| m.max(hi.x).max(-lo.x));
+    let scale = ((LAMP_PLATE.y - GROUND - 6.0) / kind.height_m().max(0.1)).min((LAMP_PLATE.x - 4.0) * 0.5 / reach).min(6.0);
+    let mut rect = |left: f32, bottom: f32, size: Vec2, fill: Color| {
+        plate.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(left),
+                bottom: Val::Px(bottom),
+                width: Val::Px(size.x),
+                height: Val::Px(size.y),
+                ..default()
+            },
+            BackgroundColor(fill),
+        ));
+    };
+    rect(0.0, 0.0, Vec2::new(LAMP_PLATE.x, GROUND), Color::srgb(0.25, 0.25, 0.27));
+    for part in &kind.parts {
+        let (lo, hi) = part.bounds();
+        let lit = part.finish() == LampFinish::Lit;
+        // Thin parts stay visible, the light most of all.
+        let size = (Vec2::new(hi.x - lo.x, hi.y - lo.y) * scale).max(Vec2::splat(if lit { 2.0 } else { 1.5 }));
+        let left = LAMP_PLATE.x * 0.5 + (lo.x + hi.x) * 0.5 * scale - size.x * 0.5;
+        let bottom = GROUND + lo.y * scale;
+        if lit {
+            let glow = size + Vec2::splat(6.0);
+            rect(left - 3.0, bottom - 3.0, glow, srgba([colour[0], colour[1], colour[2], 0.25]));
+        }
+        let fill = match part.finish() {
+            LampFinish::Lit => srgba(colour),
+            LampFinish::Concrete => Color::srgb(0.66, 0.65, 0.62),
+            LampFinish::Steel | LampFinish::Dark => Color::srgb(0.55, 0.56, 0.58),
+        };
+        rect(left, bottom, size, fill);
+    }
+}
+
 /// Spawn one style swatch: a small drawing of the lamp (pole to scale, bulb in its colour).
 fn spawn_style_swatch(parent: &mut ChildSpawnerCommands<'_>, kit: &UiKit, style: &StreetLampStyle) {
     // 6 px per metre of pole, so a motorway mast stands visibly taller than a gravel post.
@@ -502,7 +545,7 @@ fn spawn_style_swatch(parent: &mut ChildSpawnerCommands<'_>, kit: &UiKit, style:
             RoadLampStyleSwatch(style.id.clone()),
             UiTooltip(format!(
                 "{} lamps: {:.1} m posts every {:.0} m, on from {:.0}% night",
-                style.id,
+                style.label(),
                 style.pole_h_m,
                 style.spacing_m,
                 style.on_from_night * 100.0
@@ -521,8 +564,8 @@ fn spawn_style_swatch(parent: &mut ChildSpawnerCommands<'_>, kit: &UiKit, style:
             // Night-sky plate with the lamp standing on it.
             sw.spawn((
                 Node {
-                    width: Val::Px(40.0),
-                    height: Val::Px(60.0),
+                    width: Val::Px(LAMP_PLATE.x),
+                    height: Val::Px(LAMP_PLATE.y),
                     flex_direction: FlexDirection::Column,
                     justify_content: JustifyContent::FlexEnd,
                     align_items: AlignItems::Center,
@@ -531,6 +574,10 @@ fn spawn_style_swatch(parent: &mut ChildSpawnerCommands<'_>, kit: &UiKit, style:
                 BackgroundColor(kit.palette.bevy_bg_deep()),
             ))
             .with_children(|plate| {
+                if let Some(kind) = style.kind {
+                    spawn_kind_drawing(plate, kind, style.colour);
+                    return;
+                }
                 // Glow, bulb, arm-less post, ground strip.
                 plate.spawn((
                     Node { width: Val::Px(bulb_px * 3.0), height: Val::Px(bulb_px * 1.5), ..default() },
@@ -549,7 +596,7 @@ fn spawn_style_swatch(parent: &mut ChildSpawnerCommands<'_>, kit: &UiKit, style:
                     BackgroundColor(Color::srgb(0.25, 0.25, 0.27)),
                 ));
             });
-            sw.spawn((UiButtonLabel, Text::new(style.id.clone()), kit.text_font(FONT_SMALL), TextColor(kit.palette.bevy_primary_text())));
+            sw.spawn((UiButtonLabel, Text::new(style.label()), kit.text_font(FONT_SMALL), TextColor(kit.palette.bevy_primary_text())));
             sw.spawn((
                 Text::new(format!("{:.0} m · /{:.0} m", style.pole_h_m, style.spacing_m)),
                 kit.text_font(FONT_SMALL),

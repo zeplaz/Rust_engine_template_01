@@ -63,7 +63,8 @@ impl Default for LampPool {
 }
 
 fn is_street(a: &LampAnchor) -> bool {
-    !a.building && !a.warning && a.authored.is_none() && a.facing.is_none()
+    // A road kind may aim its light; of the others only windows and wall lamps face a way.
+    !a.building && !a.warning && a.authored.is_none() && (a.facing.is_none() || a.kind.is_some())
 }
 
 fn is_aimed(a: &LampAnchor) -> bool {
@@ -251,12 +252,16 @@ impl Held {
                 (a.tint.map_or(Color::srgb(1.0, 0.82, 0.55), |c| Color::linear_rgba(c[0], c[1], c[2], 1.0)), lumens, range)
             }
         };
+        let cone = a.kind.and_then(|k| k.beam).map_or((0.5, 1.3), |b| {
+            let outer = b.half_angle_deg.to_radians();
+            (outer * 0.5, outer)
+        });
         let aim = a.authored.and_then(|light| light.aim).map(|aim| (aim.direction(turned), 0.0, std::f32::consts::FRAC_PI_4));
         Thrown {
             intensity: lumens * self.shown * night_k,
             colour,
             range,
-            beam: aim.or(a.facing.map(|out| (out, 0.5, 1.3))),
+            beam: aim.or(a.facing.map(|out| (out, cone.0, cone.1))),
         }
     }
 }
@@ -303,6 +308,7 @@ mod tests {
             facing: building.then_some(Vec3::Z),
             authored: None,
             tint: None,
+            kind: None,
         }
     }
 
@@ -361,6 +367,17 @@ mod tests {
         assert_eq!(held(&pool).len(), LAMP_LIGHT_POOL);
         let score_of = |level: f32, seen: bool| score(&LampAnchor { level, ..lamp(3.0, 0.0, false) }, Vec3::ZERO, |_| seen);
         assert!(score_of(1.0, true) > score_of(0.35, true) && score_of(1.0, true) > score_of(1.0, false));
+    }
+
+    #[test]
+    fn a_road_kind_keeps_the_streets_share_and_throws_its_own_beam() {
+        let kind = lamp_table().kind("main_road").expect("main road lamp");
+        let beam = kind.beam.expect("aimed");
+        let a = LampAnchor { kind: Some(kind), size: kind.size, facing: Some(Vec3::NEG_Y), ..lamp(0.0, 0.0, false) };
+        assert!(is_street(&a) && !is_street(&LampAnchor { kind: None, ..a }));
+        let thrown = Held { key: key_of(&a), lamp: a, shown: 1.0, leaving: false }.light(0.0, 0.0, true, 1.0);
+        assert_eq!(thrown.intensity, kind.size.measures().lumens * kind.brightness);
+        assert_eq!(thrown.beam.map(|b| b.2), Some(beam.half_angle_deg.to_radians()));
     }
 
     #[test]
