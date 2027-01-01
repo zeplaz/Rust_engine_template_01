@@ -877,6 +877,35 @@ mod tests {
         assert!(!seg.charged && !net.awaits_works(id));
     }
 
+    /// T5 of `src/dev/handoff/inv_domain_v1.md`, for baked graphs. A loaded file is not checked for it.
+    #[test]
+    fn every_successor_shares_a_node_with_its_edge() {
+        let rail = || CorridorKind::Rail { profile: "standard_gauge_freight".into() };
+        let motorway = CorridorKind::Road { tier: RoadTier::Motorway, lanes: 4 };
+        let mut net = CorridorNetwork::default();
+        let first = net.add_segment(gravel(), t(0, 20), t(40, 20)).unwrap();
+        net.add_segment(gravel(), t(20, 0), t(20, 40));
+        net.add_segment(motorway, t(0, 30), t(40, 30));
+        net.add_segment(rail(), t(10, 0), t(10, 40));
+        net.add_segment(rail(), t(10, 24), t(40, 24));
+        net.add_segment(road(RoadTier::Paved), t(13, 20), t(50, 20));
+        net.add_segment(gravel(), t(30, 20), t(30, 10));
+        for removed in [None, Some(first)] {
+            if let Some(id) = removed {
+                net.remove_segment(id);
+            }
+            let snap = net.bake_snapshot(0.0);
+            assert!(snap.edges.iter().any(|e| e.successors.len() > 2), "there are junctions");
+            for e in &snap.edges {
+                for &s in &e.successors {
+                    let next = snap.edges.iter().find(|o| o.id == s).expect("a successor is an edge");
+                    let shared = [&next.head, &next.tail].into_iter().any(|n| *n == e.head || *n == e.tail);
+                    assert!(shared, "{} - {} leads to {} - {}", e.head, e.tail, next.head, next.tail);
+                }
+            }
+        }
+    }
+
     #[test]
     fn undo_removes_only_its_own_line() {
         let mut net = CorridorNetwork::default();

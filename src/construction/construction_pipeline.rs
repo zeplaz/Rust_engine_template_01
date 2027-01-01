@@ -741,6 +741,44 @@ mod tests {
         assert_eq!(phase(&world, t(0, 60), t(8, 60)), ConstructionPhase::Completed);
     }
 
+    /// Damages one of four roads, takes up the one before it, then joins a side road to its middle.
+    /// Returns the damage on all sections but the two halves of the damaged road.
+    fn damage_after_a_removal_and_a_split() -> [f32; 3] {
+        let t = |x, z| BuildSiteTile { x, z };
+        let gravel = || CorridorKind::Road { tier: RoadTier::Gravel, lanes: 2 };
+        let mut net = CorridorNetwork::default();
+        net.add_segment(gravel(), t(0, 0), t(8, 0));
+        let before = net.add_segment(gravel(), t(0, 20), t(8, 20)).unwrap();
+        net.add_segment(gravel(), t(0, 40), t(8, 40));
+        net.add_segment(gravel(), t(0, 60), t(8, 60));
+        let mut world = World::new();
+        world.insert_resource(net);
+        world.init_resource::<TransportTopology>();
+        world.init_resource::<TransportFieldStore>();
+        world.init_resource::<TransportEdgeDirectory>();
+        world.init_resource::<CorridorConstructionBook>();
+        world.run_system_once(rebuild).unwrap();
+        let edge = |world: &World, a, b| {
+            find_edge_id_for_segment(world.resource::<TransportEdgeDirectory>(), a, b).expect("section has an edge")
+        };
+        let hit = edge(&world, t(0, 40), t(8, 40));
+        world.resource_mut::<TransportFieldStore>().by_edge.get_mut(&hit).expect("field row").damage = 0.5;
+
+        world.resource_mut::<CorridorNetwork>().remove_segment(before);
+        world.run_system_once(rebuild).unwrap();
+        world.resource_mut::<CorridorNetwork>().add_segment(gravel(), t(4, 40), t(4, 48));
+        world.run_system_once(rebuild).unwrap();
+        let damage = |a, b| world.resource::<TransportFieldStore>().by_edge[&edge(&world, a, b)].damage;
+        [damage(t(0, 0), t(8, 0)), damage(t(0, 60), t(8, 60)), damage(t(4, 40), t(4, 48))]
+    }
+
+    /// T10 of `src/dev/handoff/inv_domain_v1.md`: edge ids shift, the damage must not go to another road.
+    /// This pressure fades in seconds; lasting damage is in `RoadConditionBook`, which follows its road.
+    #[test]
+    fn road_damage_never_moves_to_another_road() {
+        assert_eq!(damage_after_a_removal_and_a_split(), [0.0; 3]);
+    }
+
     #[test]
     fn road_segment_validation_rejects_identical_tiles() {
         let tile = BuildSiteTile { x: 2, z: 3 };

@@ -1085,6 +1085,10 @@ impl LogisticsOrderSim {
                 if !self.sites.contains_key(&home) {
                     return CommandOutcome::Rejected(format!("train home {} unknown", home.0));
                 }
+                // Everything `AddTrain` refuses is checked here first: after the debit it is too late.
+                if wagons == 0 || wagon_capacity == 0 || !(speed_mps > 0.0) {
+                    return CommandOutcome::Rejected("train needs wagons and speed".into());
+                }
                 if let Some((cargo, need)) = cost.iter().find(|(cargo, need)| self.stock.get(home, cargo).available() < *need) {
                     return CommandOutcome::Rejected(format!("yard {} lacks {} {} to build a train", home.0, need, cargo.0));
                 }

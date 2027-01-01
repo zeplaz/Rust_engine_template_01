@@ -279,6 +279,7 @@ pub fn track_tiles(from: Vec2, to: Vec2) -> Vec<IVec2> {
 pub fn attach_site_staging_area_system(
     mut commands: Commands,
     sites: Query<(Entity, &SiteFootprint, Option<&SiteEntrances>), Without<SiteStagingArea>>,
+    (footprints, pads): (Query<&SiteFootprint>, Query<&SiteStagingArea>),
     water: WaterTileProbe,
     network: Option<Res<CorridorNetwork>>,
 ) {
@@ -286,6 +287,8 @@ pub fn attach_site_staging_area_system(
         return;
     }
     let roads = network.as_deref().map(road_tiles).unwrap_or_default();
+    // Ground of buildings and pads. Only worked out when a site needs a pad.
+    let mut taken: Option<std::collections::HashSet<IVec2>> = None;
     for (e, fp, entrances) in &sites {
         if entrances.and_then(SiteEntrances::authored_access).is_some() {
             continue;
@@ -293,7 +296,15 @@ pub fn attach_site_staging_area_system(
         let centre = fp.tiles.iter().fold(Vec2::ZERO, |a, t| a + t.as_vec2()) / fp.tiles.len().max(1) as f32;
         let toward = network.as_deref().and_then(|n| nearest_road_node(n, centre));
         let unusable = |t: IVec2| t.x < 0 || t.y < 0 || roads.contains(&t) || water.is_water(t.x, t.y);
-        if let Some(area) = choose_staging_area(&fp.tiles, toward, unusable) {
+        let taken = taken.get_or_insert_with(|| {
+            let built = footprints.iter().flat_map(|f| &f.tiles);
+            built.chain(pads.iter().flat_map(|p| &p.tiles)).copied().collect()
+        });
+        // Hemmed in on every side, a shared pad is better than none.
+        let area = choose_staging_area(&fp.tiles, toward, |t| unusable(t) || taken.contains(&t))
+            .or_else(|| choose_staging_area(&fp.tiles, toward, unusable));
+        if let Some(area) = area {
+            taken.extend(area.tiles.iter().copied());
             commands.entity(e).try_insert((area, SiteAccessTrack::default()));
         }
     }
@@ -2080,6 +2091,157 @@ mod tests {
         assert!(yard.tiles.iter().all(|t| !road(*t)), "yard clear of roads: {:?}", yard.tiles);
         assert!(yard.tiles.iter().all(|t| (*t - depot).abs().max_element() >= 2), "yard off the junction");
         assert!(yard.centre.distance(depot.as_vec2() + Vec2::splat(0.5)) <= 5.0, "yard beside the depot");
+    }
+
+    fn is_filled_box(tiles: &[IVec2]) -> bool {
+        let Some(lo) = tiles.iter().copied().reduce(IVec2::min) else { return false };
+        let size = tiles.iter().copied().fold(lo, IVec2::max) - lo + IVec2::ONE;
+        let own: std::collections::HashSet<_> = tiles.iter().collect();
+        own.len() == tiles.len() && tiles.len() as i32 == size.x * size.y
+    }
+
+    /// Number of yards, after checking that each one's box and bays lie on exactly its own tiles.
+    fn yards_on_their_ground(app: &mut App) -> usize {
+        let world = app.world_mut();
+        let mut yards = world.query::<(&DepotYard, Option<&SiteStagingArea>)>();
+        let mut n = 0;
+        for (yard, area) in yards.iter(world) {
+            let area = area.expect("a yard has its tiles");
+            assert!(is_filled_box(&area.tiles), "{:?}", area.tiles);
+            assert_eq!(DepotYard::over(&area.tiles).as_ref(), Some(yard));
+            n += 1;
+        }
+        n
+    }
+
+    /// S5 of `src/dev/handoff/inv_domain_v1.md`, for every writer in this file: yard laid by itself,
+    /// first yard by hand, grown yard, truck lot, and yards put back by a load.
+    #[test]
+    fn a_yard_and_its_tiles_are_the_same_ground_whoever_lays_it() {
+        use super::super::bridges::BridgeBook;
+        use super::super::corridor_works::{register_corridor_works_system, CorridorWorksBook};
+        use crate::economy::logistics::orders::{HandLaidFirstYard, LogisticsOrderSite, OwnerId, SiteRole};
+        let mut app = App::new();
+        app.insert_resource(flat_water())
+            .init_resource::<CorridorNetwork>()
+            .init_resource::<BridgeBook>()
+            .init_resource::<CorridorWorksBook>()
+            .init_resource::<LotPlanQueue>()
+            .init_resource::<SavedYardQueue>()
+            .add_message::<super::super::corridor_link::CorridorLinkCommand>()
+            .add_systems(
+                Update,
+                (
+                    restore_saved_yards_system,
+                    attach_depot_yard_system,
+                    lay_lot_plans_system,
+                    register_corridor_works_system,
+                )
+                    .chain(),
+            );
+        let depot = |name: &str, tile: f32| LogisticsOrderSite {
+            name: name.into(),
+            owner: OwnerId::PLAYER,
+            role: SiteRole::Depot,
+            position_m: Some([(tile + 0.5) * 16.0; 2]),
+        };
+        let hq = app.world_mut().spawn(depot("HQ", 20.0)).id();
+        app.world_mut().spawn((depot("HQ 2", 45.0), HandLaidFirstYard { needed: true }));
+        app.update();
+        assert_eq!(yards_on_their_ground(&mut app), 1, "the first depot's own");
+
+        let plan = |lo: IVec2, hi: IVec2| LotPlan { lo, hi, owner_slot: 0 };
+        let ask = |app: &mut App, plans: Vec<LotPlan>| app.world_mut().resource_mut::<LotPlanQueue>().pending = plans;
+        ask(&mut app, vec![plan(IVec2::new(49, 45), IVec2::new(53, 48))]);
+        app.update();
+        assert_eq!(yards_on_their_ground(&mut app), 2, "and one laid by hand");
+
+        let (lo, hi) = yard_box(app.world().get::<DepotYard>(hq).expect("yard"));
+        let row = plan(IVec2::new(lo.x, hi.y), hi + IVec2::Y);
+        ask(&mut app, vec![row, plan(IVec2::new(5, 50), IVec2::new(8, 52))]);
+        app.update();
+        assert_eq!(app.world().resource::<LotPlanQueue>().waiting.len(), 2, "both are billed");
+        for works in app.world_mut().resource_mut::<CorridorWorksBook>().works.values_mut() {
+            works.closed = true;
+        }
+        app.update();
+        assert_eq!(yards_on_their_ground(&mut app), 3, "a truck lot is new");
+        assert_eq!(yard_box(app.world().get::<DepotYard>(hq).expect("yard")), (lo, hi + IVec2::Y), "the yard grew");
+
+        app.insert_resource(SavedYardQueue {
+            lots: Some(vec![(plan(IVec2::new(30, 50), IVec2::new(33, 53)), YardTier::Gravel)]),
+            waiting: Vec::new(),
+            yards: vec![DepotYardPlan {
+                owner_slot: 0,
+                depot: "HQ".into(),
+                depot_tile: IVec2::new(20, 20),
+                lo,
+                hi,
+                tier: YardTier::Gravel,
+            }],
+        });
+        app.update();
+        assert_eq!(yards_on_their_ground(&mut app), 2, "the saved lot and yard; the other depot waits again");
+        assert_eq!(yard_box(app.world().get::<DepotYard>(hq).expect("yard")), (lo, hi));
+    }
+
+    /// S6: bays are laid over the outer box, so ground with a hole or a notch would give bays on
+    /// tiles the yard does not own.
+    #[test]
+    fn a_yard_is_one_filled_box_however_broken_the_ground() {
+        assert!(!is_filled_box(&[IVec2::ZERO, IVec2::X, IVec2::Y]), "an L is no yard");
+        let depot = IVec2::new(50, 50);
+        for gap in 2..12 {
+            let bad = |t: IVec2| (t.x * 7 + t.y * 3).rem_euclid(gap * 5) == 0;
+            for (_, area) in ranked_depot_yards(depot, bad, |_| 0.0) {
+                assert!(is_filled_box(&area.tiles) && !area.tiles.iter().any(|t| bad(*t)), "{:?}", area.tiles);
+            }
+            if let Some(area) = choose_staging_area(&rect(10, 10, gap, 4), None, bad) {
+                assert!(is_filled_box(&area.tiles), "{:?}", area.tiles);
+            }
+        }
+        let yard = LotPlan::between(IVec2::new(4, 9), IVec2::new(1, 7), 0);
+        let row = LotPlan::between(IVec2::new(1, 10), IVec2::new(4, 11), 0);
+        let (lo, hi) = grown_box((yard.lo, yard.hi), &row).expect("squares off");
+        assert!([yard, row, LotPlan { lo, hi, owner_slot: 0 }].iter().all(|p| is_filled_box(&p.tiles())));
+    }
+
+    /// S9 (H2): pads keep off buildings and other pads while a side is free.
+    #[test]
+    fn pads_of_close_buildings_miss_the_buildings_and_each_other() {
+        // Neighbour to the east, on the side of the road; then two buildings that both want the
+        // gap between them, with water before and behind.
+        let cases = [((10, 15), ((40, 0), (40, 60)), false), ((10, 17), ((15, 30), (15, 60)), true)];
+        for ((first, second), road, river) in cases {
+            let mut water = flat_water();
+            if river {
+                for (i, d) in water.depth_m.iter_mut().enumerate() {
+                    if !(10..14).contains(&(i / 64)) {
+                        *d = 5.0;
+                    }
+                }
+            }
+            let mut app = App::new();
+            app.insert_resource(water)
+                .init_resource::<CorridorNetwork>()
+                .add_systems(Update, attach_site_staging_area_system);
+            add_road(&mut app, road.0, road.1);
+            let building = |x| SiteFootprint { tiles: rect(x, 10, 4, 4), layer: crate::strategic::LayerType::Surface };
+            app.world_mut().spawn(building(first));
+            app.world_mut().spawn(building(second));
+            app.update();
+            let world = app.world_mut();
+            let mut sites = world.query::<(&SiteFootprint, &SiteStagingArea)>();
+            let mut seen = std::collections::HashSet::new();
+            let mut n = 0;
+            for (footprint, pad) in sites.iter(world) {
+                n += 1;
+                for t in footprint.tiles.iter().chain(&pad.tiles) {
+                    assert!(seen.insert(*t), "{t} is taken twice; pad {:?}, river {river}", pad.tiles);
+                }
+            }
+            assert_eq!(n, 2, "each building has a pad");
+        }
     }
 
     #[test]

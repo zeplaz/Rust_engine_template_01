@@ -2934,6 +2934,26 @@ fn rd7_a_yard_builds_a_train_from_its_stock() {
     }
 }
 
+#[test]
+fn a_refused_train_takes_nothing_from_the_yard() {
+    let mut sim = LogisticsOrderSim::new(cfg());
+    ok(sim.apply(LogisticsOrderCommand::RegisterSite { site: SiteId(1), name: "Yard".into() }));
+    let steel = CargoKind::new("Steel");
+    ok(sim.apply(LogisticsOrderCommand::SetStock { site: SiteId(1), cargo: steel.clone(), on_hand: 50 }));
+    for (wagons, wagon_capacity, speed_mps) in [(0, 50, 20.0), (4, 0, 20.0), (4, 50, 0.0)] {
+        let out = sim.apply(LogisticsOrderCommand::BuildTrain {
+            owner: OwnerId::PLAYER,
+            home: SiteId(1),
+            wagons,
+            wagon_capacity,
+            speed_mps,
+            cost: vec![(steel.clone(), 30)],
+        });
+        assert!(matches!(out, CommandOutcome::Rejected(_)), "{out:?}");
+        assert_eq!(sim.stock.get(SiteId(1), &steel).on_hand, 50);
+    }
+}
+
 /// Stuck-truck ladder, top rungs: a retimed trip keeps its driven share; a recalled truck drops
 /// its haul back at the source, stands where it is (no jump home), and the order re-issues the
 /// trip and completes.
@@ -4474,6 +4494,510 @@ fn hostility_calls_off_an_unloaded_pickup_and_releases_its_claims() {
     assert_eq!(sim.stock.get(DEPOT, &cement()), StockEntry { on_hand: 50, ..StockEntry::default() });
     assert_eq!(sim.stock.get(SITE, &cement()), StockEntry::default());
     assert_eq!(sim.orders[&id].status, OrderStatus::Waiting(WaitReason::HostileSite));
+}
+
+/// Rules O1 to O6 of `src/dev/handoff/inv_domain_v1.md`: what stock and orders claim, against the
+/// fleet itself, after every step of long random games.
+mod ledger {
+    use std::collections::{BTreeSet, VecDeque};
+
+    use rand::rngs::StdRng;
+    use rand::{Rng, SeedableRng};
+
+    use super::super::vehicle_flood::FloodEffect;
+    use super::*;
+    use LogisticsOrderCommand as C;
+
+    const ENEMY: OwnerId = OwnerId(2);
+    const TRAIL: usize = 14;
+
+    type Goods = BTreeMap<CargoKind, i64>;
+
+    fn add(goods: &mut Goods, cargo: &CargoKind, n: i64) {
+        *goods.entry(cargo.clone()).or_default() += n;
+    }
+
+    fn pick<T: Copy>(rng: &mut StdRng, from: &[T]) -> Option<T> {
+        (!from.is_empty()).then(|| from[rng.gen_range(0..from.len())])
+    }
+
+    fn accepted(out: &CommandOutcome) -> bool {
+        !matches!(out, CommandOutcome::Rejected(_) | CommandOutcome::Refused(_))
+    }
+
+    /// Everything on the ground and on board.
+    fn goods(sim: &LogisticsOrderSim) -> Goods {
+        let mut out = Goods::new();
+        for ((_, cargo), e) in &sim.stock.entries {
+            add(&mut out, cargo, i64::from(e.on_hand));
+        }
+        for v in sim.vehicles.values().filter(|v| v.phase.is_loaded()) {
+            if let Some(a) = &v.assignment {
+                add(&mut out, &a.cargo, i64::from(a.load));
+            }
+        }
+        out
+    }
+
+    /// Rules O1 to O4 and O6 as they stand now: the first one broken, if any.
+    fn broken_claim(sim: &LogisticsOrderSim) -> Option<String> {
+        let mut reserved: BTreeMap<(SiteId, CargoKind), u32> = BTreeMap::new();
+        let mut inbound = reserved.clone();
+        let mut on_order: BTreeMap<OrderId, (u32, u32)> = BTreeMap::new();
+        for v in sim.vehicles.values() {
+            let Some(a) = &v.assignment else { continue };
+            if !v.phase.is_loaded() {
+                *reserved.entry((a.source, a.cargo.clone())).or_default() += a.load;
+            }
+            *inbound.entry((a.sink, a.cargo.clone())).or_default() += a.load;
+            let held = on_order.entry(a.order).or_default();
+            *held = (held.0 + a.load, held.1 + 1);
+            match sim.orders.get(&a.order) {
+                None => return Some(format!("O6: vehicle {} serves order {}, which is gone", v.id.0, a.order.0)),
+                Some(o) if o.status.is_terminal() => {
+                    return Some(format!("O6: vehicle {} serves order {}, which is {:?}", v.id.0, o.id.0, o.status));
+                }
+                Some(_) => {}
+            }
+        }
+        // A removed site has no stock row; a load booked to one is stranded until it is turned.
+        let rows: BTreeSet<&(SiteId, CargoKind)> = sim
+            .stock
+            .entries
+            .keys()
+            .chain(reserved.keys())
+            .chain(inbound.keys())
+            .filter(|(site, _)| sim.sites.contains_key(site))
+            .collect();
+        for row in rows {
+            let e = sim.stock.get(row.0, &row.1);
+            for (rule, booked, fleet) in
+                [("O1: reserved_out", e.reserved_out, &reserved), ("O2: inbound", e.inbound, &inbound)]
+            {
+                let held = fleet.get(row).copied().unwrap_or(0);
+                if booked != held {
+                    return Some(format!("{rule} of {} at site {} is {booked}, the fleet has {held}", row.1 .0, row.0 .0));
+                }
+            }
+        }
+        for o in sim.orders.values() {
+            let (load, trips) = on_order.get(&o.id).copied().unwrap_or_default();
+            if o.stats.in_flight != load {
+                return Some(format!("O3: in_flight of order {} is {}, the fleet has {load}", o.id.0, o.stats.in_flight));
+            }
+            if o.stats.trips_in_flight != trips {
+                return Some(format!("O4: trips_in_flight of order {} is {}, the fleet has {trips}", o.id.0, o.stats.trips_in_flight));
+            }
+        }
+        None
+    }
+
+    struct Game {
+        seed: u64,
+        step: u32,
+        rng: StdRng,
+        sim: LogisticsOrderSim,
+        travel: RoadAndRail,
+        hostile: BTreeSet<SiteId>,
+        next_site: u32,
+        /// Last steps, equal ones in a row counted together.
+        trail: VecDeque<(String, u32)>,
+        seen: BTreeSet<&'static str>,
+        told: bool,
+    }
+
+    /// A panic inside the sim says nothing about how the game got there.
+    impl Drop for Game {
+        fn drop(&mut self) {
+            if std::thread::panicking() && !self.told {
+                eprintln!("the sim panicked{}", self.story());
+            }
+        }
+    }
+
+    impl Game {
+        fn new(seed: u64) -> Self {
+            let mut game = Self {
+                seed,
+                step: 0,
+                rng: StdRng::seed_from_u64(seed),
+                sim: LogisticsOrderSim::new(SimConfig { keep_finished_ticks: 100, ..cfg() }),
+                travel: RoadAndRail { road: Distances::default(), rail: BTreeMap::new() },
+                hostile: BTreeSet::new(),
+                next_site: 1,
+                trail: VecDeque::new(),
+                seen: BTreeSet::new(),
+                told: false,
+            };
+            for _ in 0..5 {
+                game.add_site();
+            }
+            game
+        }
+
+        fn note(&mut self, text: String) {
+            match self.trail.back_mut() {
+                Some((last, n)) if *last == text => *n += 1,
+                _ => self.trail.push_back((text, 1)),
+            }
+            if self.trail.len() > TRAIL {
+                self.trail.pop_front();
+            }
+        }
+
+        fn story(&self) -> String {
+            let mut out = format!(" at step {} of seed {}, last commands:", self.step, self.seed);
+            for (text, n) in &self.trail {
+                out += &format!("\n  {n} x {text}");
+            }
+            out += "\nfleet on a job:";
+            for v in self.sim.vehicles.values() {
+                if let Some(a) = &v.assignment {
+                    out += &format!(
+                        "\n  vehicle {} order {} {} -> {} {} {} {:?}",
+                        v.id.0, a.order.0, a.source.0, a.sink.0, a.load, a.cargo.0, v.phase
+                    );
+                }
+            }
+            out
+        }
+
+        fn send(&mut self, cmd: C) -> bool {
+            self.note(format!("{cmd:?}"));
+            accepted(&self.sim.apply(cmd))
+        }
+
+        fn site(&mut self) -> SiteId {
+            let sites: Vec<SiteId> = self.sim.sites.keys().copied().collect();
+            pick(&mut self.rng, &sites).expect("a few sites always stand")
+        }
+
+        fn live_order(&mut self) -> OrderId {
+            let live: Vec<OrderId> =
+                self.sim.orders.values().filter(|o| !o.status.is_terminal()).map(|o| o.id).collect();
+            pick(&mut self.rng, &live).unwrap_or(OrderId(0))
+        }
+
+        fn vehicle(&mut self, fits: impl Fn(&LogisticsOrderSim, &Vehicle) -> bool) -> Option<VehicleId> {
+            let ids: Vec<VehicleId> =
+                self.sim.vehicles.values().filter(|v| fits(&self.sim, v)).map(|v| v.id).collect();
+            pick(&mut self.rng, &ids)
+        }
+
+        fn priority(&mut self) -> Priority {
+            Priority::ALL[self.rng.gen_range(0..Priority::ALL.len())]
+        }
+
+        /// A new id each time, as in the game, joined to the standing sites.
+        fn add_site(&mut self) {
+            let id = SiteId(self.next_site);
+            self.next_site += 1;
+            let others: Vec<SiteId> = self.sim.sites.keys().copied().collect();
+            for other in others {
+                let metres = self.rng.gen_range(50.0f32..400.0);
+                let rail = self.rng.gen_bool(0.6);
+                for pair in [(id, other), (other, id)] {
+                    self.travel.road.0.insert(pair, metres);
+                    if rail {
+                        self.travel.rail.insert(pair, metres);
+                    }
+                }
+            }
+            self.send(C::RegisterSite { site: id, name: format!("site {}", id.0) });
+            self.publish_access();
+        }
+
+        fn publish_access(&mut self) {
+            let hostile = &self.hostile;
+            let sites = || self.sim.sites.keys().copied();
+            let access = SiteAccess {
+                holders: sites().map(|s| (s, if hostile.contains(&s) { ENEMY } else { OwnerId::PLAYER })).collect(),
+                hostile: [(OwnerId::PLAYER, ENEMY), (OwnerId(1), ENEMY)].into(),
+                depots: sites().filter(|s| s.0 % 2 == 1).collect(),
+            };
+            self.sim.set_site_access(access);
+        }
+
+        /// One step. Returns the goods it brought into the world (below zero: took out of it).
+        fn play(&mut self) -> Goods {
+            let mut outside = Goods::new();
+            if self.rng.gen_bool(0.75) {
+                let drawn = |sim: &LogisticsOrderSim, sign: i64, out: &mut Goods| {
+                    for d in sim.demands.values() {
+                        add(out, &d.cargo, sign * d.consumed_total as i64);
+                    }
+                };
+                drawn(&self.sim, 1, &mut outside);
+                self.note("tick".into());
+                self.sim.tick(&self.travel);
+                drawn(&self.sim, -1, &mut outside);
+                return outside;
+            }
+            let (site, other) = (self.site(), self.site());
+            let cargo = CargoKind::new(["Cement", "ammo", "Steel", "Diesel", "Machinery"][self.rng.gen_range(0..5)]);
+            let steel = CargoKind::new("Steel");
+            let owner = OwnerId(u8::from(self.rng.gen_bool(0.2)));
+            let on_hand = self.sim.stock.get(site, &cargo).on_hand;
+            let amount = self.rng.gen_range(1..60u32);
+            let speed_mps = 10.0;
+            let vehicle_cap = self.rng.gen_bool(0.3).then_some(2);
+            let priority = self.priority();
+            let few_orders = self.sim.orders.values().filter(|o| !o.status.is_terminal()).count() < 20;
+            let few_vehicles = self.sim.vehicles.len() < 26;
+            match self.rng.gen_range(0..100) {
+                0..=9 if few_orders => {
+                    let quantity = amount * 2;
+                    self.send(C::CreateOneOffRun { owner, source: site, sink: other, cargo, quantity, priority, vehicle_cap });
+                }
+                10..=15 if few_orders => {
+                    self.send(C::CreateStandingLine { owner, source: site, sink: other, cargo, priority, vehicle_cap });
+                }
+                16..=20 => {
+                    // A depot's demand is drawn by the sim, a front's is not.
+                    let consumer = if self.rng.gen_bool(0.7) { ConsumerKind::Depot } else { ConsumerKind::Front };
+                    self.send(C::PublishDemand {
+                        site,
+                        cargo,
+                        consumer,
+                        buffer_target: amount + 20,
+                        reorder_point: amount,
+                        draw_rate_per_min: amount,
+                        priority,
+                    });
+                }
+                21 => {
+                    self.send(C::RetractDemand { site, cargo });
+                }
+                22..=33 => {
+                    if self.send(C::AddStock { site, cargo: cargo.clone(), amount }) {
+                        add(&mut outside, &cargo, i64::from(amount));
+                    }
+                }
+                34..=36 => {
+                    if self.send(C::SetStock { site, cargo: cargo.clone(), on_hand: amount }) {
+                        add(&mut outside, &cargo, i64::from(amount) - i64::from(on_hand));
+                    }
+                }
+                37..=41 => {
+                    if self.send(C::ConsumeStock { site, cargo: cargo.clone(), amount }) {
+                        add(&mut outside, &cargo, -i64::from(amount.min(on_hand)));
+                    }
+                }
+                42..=44 => {
+                    self.send(C::ReturnStock { from: site, to: other });
+                }
+                45..=48 => {
+                    let order = self.live_order();
+                    self.send(C::Cancel { order });
+                }
+                49..=51 => {
+                    let order = self.live_order();
+                    self.send(C::Pause { order });
+                }
+                52..=56 => {
+                    let order = self.live_order();
+                    self.send(C::Resume { order });
+                }
+                57..=58 => {
+                    let order = self.live_order();
+                    self.send(C::SetPriority { order, priority });
+                }
+                59 => {
+                    let priority = self.rng.gen_range(SITE_PRIORITY_MIN..=SITE_PRIORITY_MAX);
+                    self.send(C::SetSitePriority { site, priority });
+                }
+                60..=69 if few_vehicles => {
+                    let class_mask = if self.rng.gen_bool(0.7) { CargoClassMask::FREIGHT } else { CargoClassMask::TANKER };
+                    let capacity_units = self.rng.gen_range(5..30);
+                    self.send(C::AddVehicle { owner, home: site, class_mask, capacity_units, speed_mps });
+                }
+                70..=72 if few_vehicles => {
+                    self.send(C::AddTrain { owner, home: site, wagons: 2, wagon_capacity: 10, speed_mps });
+                }
+                73..=74 if few_vehicles => {
+                    let cost = vec![(steel.clone(), 10)];
+                    if self.send(C::BuildTrain { owner, home: site, wagons: 2, wagon_capacity: 10, speed_mps, cost }) {
+                        add(&mut outside, &steel, -10);
+                    }
+                }
+                75..=77 if few_vehicles => {
+                    let (class_mask, cost) = (CargoClassMask::FREIGHT, vec![(steel.clone(), 5)]);
+                    if self.send(C::BuildVehicle { owner, home: site, class_mask, capacity_units: 12, speed_mps, cost }) {
+                        add(&mut outside, &steel, -5);
+                    }
+                }
+                78 if few_vehicles => {
+                    let kind = MachineKind::Loader;
+                    self.sim.yard_bays.insert(site, 100);
+                    let price = self.sim.machine_specs.get(kind).price.clone();
+                    if self.send(C::BuyMachine { owner, home: site, kind }) {
+                        for (tag, n) in price {
+                            add(&mut outside, &CargoKind::new(tag), -i64::from(n));
+                        }
+                    }
+                }
+                79 => {
+                    if let Some(vehicle) = self.vehicle(|_, v| v.mode.is_machine()) {
+                        let owner = self.sim.vehicles[&vehicle].owner;
+                        if self.rng.gen_bool(0.5) {
+                            self.send(C::SendMachine { owner, vehicle, tile: [3, 4] });
+                        } else {
+                            self.send(C::CallBackMachine { owner, vehicle });
+                        }
+                    }
+                }
+                80..=81 if self.sim.sites.len() > 4 => {
+                    for ((s, cargo), e) in &self.sim.stock.entries {
+                        if *s == site {
+                            add(&mut outside, cargo, -i64::from(e.on_hand));
+                        }
+                    }
+                    self.hostile.remove(&site);
+                    assert!(self.send(C::RemoveSite { site }), "{}", self.story());
+                    self.publish_access();
+                }
+                82..=85 if self.sim.sites.len() < 8 => self.add_site(),
+                86..=87 => {
+                    // At most one hostile site at a time, or nothing would drive.
+                    let was_hostile = !self.hostile.is_empty();
+                    self.hostile.clear();
+                    if !was_hostile {
+                        self.hostile.insert(site);
+                    }
+                    self.note(format!("hostile sites {:?}", self.hostile));
+                    self.publish_access();
+                }
+                88..=89 => {
+                    if let Some(vid) = self.vehicle(|_, _| true) {
+                        self.note(format!("blast takes vehicle {}", vid.0));
+                        self.sim.apply_vehicle_blast_losses(&[vid]);
+                    }
+                }
+                90..=91 => {
+                    if let Some(vid) = self.vehicle(|_, _| true) {
+                        let effect = if self.rng.gen_bool(0.5) { FloodEffect::Swept } else { FloodEffect::Wear(0.05) };
+                        self.note(format!("flood on vehicle {}: {effect:?}", vid.0));
+                        self.sim.apply_vehicle_flood(&[(vid, effect)], 10.0);
+                    }
+                }
+                92..=93 => {
+                    if let Some(vid) = self.vehicle(|_, _| true) {
+                        let heat = self.rng.gen_range(0.1f32..1.0);
+                        self.note(format!("fire on vehicle {}: {heat}", vid.0));
+                        self.sim.apply_vehicle_fire_hits(&[(vid, heat)], 1.0);
+                    }
+                }
+                94..=95 => {
+                    // The trucks `truck_stuck_watchdog_system` may recall.
+                    let stuck = |sim: &LogisticsOrderSim, v: &Vehicle| {
+                        !v.mode.is_rail() && v.driving().is_some() && !sim.truck_stopped(v.id) && !sim.load_stranded(v.id)
+                    };
+                    if let Some(vid) = self.vehicle(stuck) {
+                        self.note(format!("vehicle {} recalled as stuck", vid.0));
+                        let _ = self.sim.turn_back(vid) || self.sim.release_stuck_trip(vid);
+                    }
+                }
+                96 => {
+                    self.note(format!("reservations of {} at site {} cut to {on_hand}", cargo.0, site.0));
+                    self.sim.trim_unpicked_reservations(site, &cargo, on_hand);
+                }
+                97 => {
+                    if let Some(vid) = self.vehicle(|_, v| !v.mode.is_rail()) {
+                        self.note(format!("vehicle {} loses its engine", vid.0));
+                        self.sim.apply_truck_part_hits(&[(vid, TruckPart::Engine)]);
+                    }
+                }
+                98..=99 if site != other => {
+                    let open = self.rng.gen_bool(0.6);
+                    self.note(format!("road and rail {} - {} open: {open}", site.0, other.0));
+                    for pair in [(site, other), (other, site)] {
+                        if open {
+                            self.travel.road.0.insert(pair, 150.0);
+                            self.travel.rail.insert(pair, 150.0);
+                        } else {
+                            self.travel.road.0.remove(&pair);
+                            self.travel.rail.remove(&pair);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            outside
+        }
+
+        /// O5: what was there, plus what came in, less what orders wrote off, is there now.
+        fn turn(&mut self) {
+            self.step += 1;
+            let mut want = goods(&self.sim);
+            let lost: BTreeMap<OrderId, u32> = self.sim.orders.values().map(|o| (o.id, o.stats.lost)).collect();
+            for (cargo, n) in self.play() {
+                add(&mut want, &cargo, n);
+            }
+            for o in self.sim.orders.values() {
+                let before = lost.get(&o.id).copied().unwrap_or(0);
+                add(&mut want, &o.cargo, i64::from(before) - i64::from(o.stats.lost));
+            }
+            let have = goods(&self.sim);
+            let count = |goods: &Goods, cargo: &CargoKind| goods.get(cargo).copied().unwrap_or(0);
+            let missing = want.keys().chain(have.keys()).find(|c| count(&want, c) != count(&have, c)).map(|c| {
+                format!("O5: {} units of {} on the ground and on board, expected {}", count(&have, c), c.0, count(&want, c))
+            });
+            if let Some(rule) = broken_claim(&self.sim).or(missing) {
+                self.told = true;
+                panic!("{rule}{}", self.story());
+            }
+            self.look();
+        }
+
+        /// Notes what the game has covered.
+        fn look(&mut self) {
+            for v in self.sim.vehicles.values().filter(|v| v.phase.is_loaded()) {
+                if v.mode.is_rail() {
+                    self.seen.insert("a loaded train");
+                }
+                if v.assignment.as_ref().is_some_and(|a| a.source == a.sink) {
+                    self.seen.insert("a load on its way back");
+                }
+            }
+            for o in self.sim.orders.values() {
+                if o.stats.delivered > 0 {
+                    self.seen.insert("a delivery");
+                }
+                if o.stats.lost > 0 {
+                    self.seen.insert("a lost load");
+                }
+                match o.status {
+                    OrderStatus::Completed => self.seen.insert("a completed order"),
+                    OrderStatus::Cancelled => self.seen.insert("a cancelled order"),
+                    OrderStatus::Failed(_) => self.seen.insert("a failed order"),
+                    _ => false,
+                };
+            }
+        }
+    }
+
+    #[test]
+    fn claims_match_the_fleet_after_every_step_of_random_games() {
+        let mut seen = BTreeSet::new();
+        for seed in 1..=3 {
+            let mut game = Game::new(seed);
+            for _ in 0..5000 {
+                game.turn();
+            }
+            seen.append(&mut game.seen);
+        }
+        for what in [
+            "a delivery",
+            "a lost load",
+            "a loaded train",
+            "a load on its way back",
+            "a completed order",
+            "a cancelled order",
+            "a failed order",
+        ] {
+            assert!(seen.contains(what), "the games never had {what}");
+        }
+    }
 }
 
 /// Two yards 3 km apart on one single track cut into three blocks.
