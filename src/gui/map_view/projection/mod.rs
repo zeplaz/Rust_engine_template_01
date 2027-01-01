@@ -13,7 +13,7 @@ use crate::gui::editor::world_preview::{
 };
 use crate::render::MinimapRenderTargetRegistry;
 use crate::gui::view_representation_snapshot::ViewRepresentationSnapshot;
-use crate::gui::{MapPresentationDiagnostics, MinimapShellState};
+use crate::gui::MinimapShellState;
 use crate::render::{
     ResolvedViewports, SharedOverlayFieldBuffers, TileWorldFallbackRasterDirty,
     TileWorldFallbackState,
@@ -64,7 +64,6 @@ pub fn sync_resolved_map_view_frames(
     overlay: Option<Res<SharedOverlayFieldBuffers>>,
     snapshot: Res<ViewRepresentationSnapshot>,
     mut frames: ResMut<ResolvedMapViewFrames>,
-    mut map_pres: Option<ResMut<MapPresentationDiagnostics>>,
     update_attrib: Option<ResMut<crate::render::FrameUpdateAttrib>>,
 ) {
     let t0 = std::time::Instant::now();
@@ -144,10 +143,6 @@ pub fn sync_resolved_map_view_frames(
         world_bounds,
     };
 
-    if let Some(map_pres) = map_pres.as_mut() {
-        map_pres.world_preview.viewport_extent = frames.world_preview.viewport_extent;
-        map_pres.minimap.viewport_extent = frames.minimap.viewport_extent;
-    }
 
     crate::render::record_viewport_sync_ms(
         update_attrib,

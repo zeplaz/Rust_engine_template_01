@@ -1,12 +1,10 @@
 //! Per-consumer map presentation state (layers, overlays, follow, bookmarks).
 
-mod display_transform;
 pub mod map_interaction;
 mod stability;
 
 use bevy::prelude::*;
 
-pub use display_transform::MapDisplayTransform;
 pub use map_interaction::{
     advance_map_view_presentation_interactions, sync_map_view_interaction_targets,
     MapViewPresentationInteractions, SmoothedMapInteraction,

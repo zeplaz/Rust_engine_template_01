@@ -10,12 +10,10 @@ mod minimap_viewport_frame;
 pub mod tactical;
 mod map_zoom_coherence;
 mod sim_map_projection;
-mod vfx_fire_test_focus;
 mod map_view;
-mod map_presentation_diagnostics;
 mod map_presentation_fit;
 mod map_view_projection;
-mod lod_zone_authoring;
+mod lod_zone_sources;
 mod world_representation;
 mod representation_governance;
 mod representation_policy;
@@ -83,9 +81,6 @@ pub mod editor;
 // Public exports
 pub use app_shell::{AppShellPlugin, LoadStubPath};
 pub use crate::construction::BuildPlanningPlugin;
-pub use vfx_fire_test_focus::{
-    publish_vfx_fire_test_region, VfxFireTestFocusPlugin, VfxFireTestRegion,
-};
 pub use fire_control::FireControlUiPlugin;
 pub use front_controls::{
     FrontControlsPlugin, FrontControlsSet, FrontDragBox, FrontMapCursor, FrontOrderFeedback, FrontOverlaySettings,
@@ -103,17 +98,13 @@ pub use minimap_viewport_frame::{
     clamp_tactical_viewport_frame_rect, paint_tactical_viewport_frame_on_minimap,
     tactical_visible_world_rect, world_tile_to_minimap_screen,
 };
-pub use map_presentation_diagnostics::{
-    sync_map_fit_transform_components, MapPresentationConsumerDiagnostics, MapPresentationDiagnostics,
-};
 pub use map_presentation_fit::{
-    compute_map_fit_strict, default_fit_mode_for, fit_viewport_to_map, map_fit_rect,
+    compute_map_fit_strict, fit_viewport_to_map, map_fit_rect,
     map_fit_zoom_for_panel, MapAspectMode, MapDisplayResult, MapFitMode, MAP_PANEL_INSET_PX,
 };
 pub use map_view::{
     clear_active_map_view_input_before_map_widgets, map_toolbar, map_toolbar_minimap_zoom,
-    MapToolbarConfig, ActiveMapViewInput, MapDisplayTransform, MapFitValidation,
-    MapFitValidationLog, MapShellPointerGate,
+    MapToolbarConfig, ActiveMapViewInput, MapShellPointerGate,
     MapViewInstanceId, MapViewInstances, MapViewInteractionByView, MapViewPlugin, MapViewState,
     resolve_minimap_texture_source, resolve_world_preview_texture_source,
     MinimapInteractionBuffer,
@@ -200,7 +191,7 @@ pub use sim_map_projection::{
 pub use camera_focus_debug::{
     camera_focus_debug_env_armed, camera_focus_lod_paint_active,
     enforce_camera_focus_lod_off_in_simulation, fire_chunk_coords_above_visual_eps,
-    CameraFocusDebug, CameraFocusDebugPlugin, DEBUG_CHUNK_SPACING_WORLD,
+    CameraFocusDebug, CameraFocusDebugPlugin,
 };
 pub use gpu_tile_debug::{
     build_tile_debug_instances, GpuTileDebugPlugin,

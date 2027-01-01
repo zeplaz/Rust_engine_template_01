@@ -490,29 +490,26 @@ pub fn build_representation_result(
     inputs: &RepresentationInputs,
 ) -> RepresentationResult {
     let mut result = RepresentationResult::from_frame_and_inputs(frame, inputs.stamp, inputs);
-    apply_zone_policy(frame, &inputs.zones, &mut result);
+    apply_zone_policy(frame, inputs, &mut result);
     result
 }
 
 fn apply_zone_policy(
     frame: &WorldRepresentationFrame,
-    zones: &LodZoneRegistry,
+    inputs: &RepresentationInputs,
     result: &mut RepresentationResult,
 ) {
-    if zones.zones.is_empty() {
+    let zones = &inputs.zones.zones;
+    if zones.is_empty() {
         return;
     }
-    let focus = frame.focus_chunk;
     let mut overlay_weight = 1.0f32;
     let mut cadence_scale = 1.0f32;
     let mut gpu_boost = 0.0f32;
     let mut compute_boost = 0.0f32;
     let mut band_steps = 0u8;
-    for zone in &zones.zones {
-        let dx = zone.center.x - focus.x as f32;
-        let dy = zone.center.y - focus.y as f32;
-        let dist = (dx * dx + dy * dy).sqrt();
-        if dist > zone.radius {
+    for zone in zones {
+        if frame.focus_tiles.distance(zone.center.truncate()) > zone.radius {
             continue;
         }
         overlay_weight = overlay_weight.max(zone.priority);
@@ -545,7 +542,7 @@ fn apply_zone_policy(
         result.world_lod_band = step_world_lod_toward_tactical(result.world_lod_band);
     }
     if band_steps > 0 {
-        refresh_representation_result_from_lod_band(result);
+        refresh_representation_result_from_lod_band(result, inputs);
     }
     result.overlay_policy.overlay_hz_scale = (result.overlay_policy.overlay_hz_scale
         * overlay_weight.sqrt()
@@ -576,7 +573,10 @@ fn step_world_lod_toward_tactical(band: WorldLodBand) -> WorldLodBand {
     }
 }
 
-fn refresh_representation_result_from_lod_band(result: &mut RepresentationResult) {
+fn refresh_representation_result_from_lod_band(
+    result: &mut RepresentationResult,
+    inputs: &RepresentationInputs,
+) {
     let band = result.world_lod_band;
     result.active_band = representation_band_from_world_lod(band);
     result.visibility = super::world_representation::visibility_for_band(band);
@@ -586,19 +586,9 @@ fn refresh_representation_result_from_lod_band(result: &mut RepresentationResult
     result.overlay_policy.chunk_heat_bin = resolution.chunk_heat_bin.max(1);
     result.gpu_budget = gpu_budget_from(&resolution, &result.extract_plan);
     result.compute_budget =
-        compute_budget_from(&resolution, &result.visibility, &ComputeBudgetInputs::default());
-    result.overlay_matrix = overlay_matrix_from(&result.overlay_policy, &OverlayPolicyInputs::default());
-    result.preview_policy = preview_policy_from(result.active_band, &RepresentationInputs {
-        camera: CameraVisualState::default(),
-        zones: LodZoneRegistry::default(),
-        budgets: RepresentationBudgets::default(),
-        cadence: VisualCadence::from(&VisualBudgetSettings::default()),
-        stamp: result.stamp,
-        overlay_policy: OverlayPolicyInputs::default(),
-        compute_budget: ComputeBudgetInputs::default(),
-        viewport_px: UVec2::ONE,
-        world_view_bounds: WorldViewBounds::default(),
-    });
+        compute_budget_from(&resolution, &result.visibility, &inputs.compute_budget);
+    result.overlay_matrix = overlay_matrix_from(&result.overlay_policy, &inputs.overlay_policy);
+    result.preview_policy = preview_policy_from(result.active_band, inputs);
     result.particle_policy = particle_policy_from(&result.gpu_budget, result.active_band);
 }
 
@@ -730,6 +720,33 @@ mod tests {
         assert!(result.extract_plan.fire_instances);
         assert!(result.gpu_budget.active_capacity > 0);
         assert!(result.compute_budget.heat_diffusion);
+    }
+
+    #[test]
+    fn lod_zone_keeps_the_logistics_and_construction_overlays() {
+        let zones = LodZoneRegistry {
+            zones: vec![OperationalLodZone {
+                zone_id: 1,
+                class: LodZoneClass::Mission,
+                center: Vec3::ZERO,
+                radius: 48.0,
+                band: WorldLodBand::Operational,
+                priority: 0.9,
+                source: LodZoneSource::Settlement,
+            }],
+        };
+        let mut inputs = build_representation_inputs(
+            &CameraVisualState::default(),
+            &zones,
+            &VisualBudgetSettings::default(),
+            &VisualCadence::from(&VisualBudgetSettings::default()),
+            SimStepStamp::new(1, 0),
+        );
+        inputs.overlay_policy.logistics = true;
+        inputs.overlay_policy.construction_phase = true;
+        let result = build_representation_result(&WorldRepresentationFrame::default(), &inputs);
+        assert!(result.overlay_matrix.logistics);
+        assert!(result.overlay_matrix.construction_phase);
     }
 
     #[test]

@@ -2,7 +2,6 @@
 
 mod backend;
 mod consumers;
-mod debug;
 mod plugin;
 mod presentation;
 mod projection;
@@ -17,11 +16,10 @@ pub use backend::{
     resolve_world_preview_texture_source, MapTextureSource,
 };
 pub use consumers::{minimap, world_preview};
-pub use debug::{MapFitConsumerTag, MapFitValidation, MapFitValidationLog};
 pub use plugin::MapViewPlugin;
 pub use presentation::{
     clear_active_map_view_input_before_map_widgets, sync_shell_layout_drag_gate, ActiveMapViewInput,
-    MapDisplayTransform, MapShellPointerGate, MapViewInstanceId, MapViewPresentationInteractions,
+    MapShellPointerGate, MapViewInstanceId, MapViewPresentationInteractions,
     MapViewPresentationState, MapViewPresentationStates, MapViewReadyStates,
     MapViewInteractionByView, MinimapInteractionBuffer, SmoothedMapInteraction,
     ViewHandle, WorldPreviewInteractionBuffer,

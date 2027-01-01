@@ -227,7 +227,7 @@ impl Plugin for EnginePlugin {
         if test_mode {
             // Seeds, proof boards, FULL_APP readiness — never mixed into the product plugin body.
             app.add_plugins(TestHarnessPlugin);
-            app.add_plugins(crate::gui::VfxFireTestFocusPlugin);
+            app.add_plugins(crate::engine::vfx_fire_test_focus::VfxFireTestFocusPlugin);
         }
         init_preview_render_contract_resources(app);
         app.configure_sets(

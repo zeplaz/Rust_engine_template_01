@@ -31,7 +31,7 @@ use crate::engine::{ActiveTestScene, BaseState, EngineLaunchArgs, TestScene};
 use crate::gui::{MapViewInstances, MapViewPresentationStates};
 use crate::gui::{MapCameraDesired, MapCameraDesiredRes, MapViewInstanceId, MinimapShellState};
 use crate::render::MinimapRenderTargetRegistry;
-use crate::gui::hud::frame_budget_diagnostics::{FrameBudgetBucket, FrameBudgetDiagnostics, FrameBudgetTimer};
+use crate::render::probes::frame_budget::{FrameBudgetBucket, FrameBudgetDiagnostics, FrameBudgetTimer};
 use crate::gui::MainWorldCamera;
 use crate::gui::editor::world_preview::layers::PreviewLayers;
 use crate::gui::preview_partial_min_interval_from_hz;

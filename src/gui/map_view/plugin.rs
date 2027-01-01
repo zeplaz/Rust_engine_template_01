@@ -4,12 +4,11 @@ use bevy::prelude::*;
 
 use crate::gui::ViewRepresentationSystemSet;
 
-use super::debug::{validate_map_fit_system, MapFitConsumerTag, MapFitValidationLog};
 use super::presentation::{
     clear_active_map_view_input_before_map_widgets, commit_map_view_interaction_system,
     commit_map_view_viewport_suggestions, sync_map_view_interaction_targets,
     advance_map_view_presentation_interactions, update_minimap_view, update_world_preview_view,
-    ActiveMapViewInput, MapDisplayTransform, MapShellPointerGate, MapViewInstanceId,
+    ActiveMapViewInput, MapShellPointerGate,
     MapViewInteractionByView, MapViewPresentationInteractions, MapViewPresentationStates,
     MapViewReadyStates, MapViewViewportSuggestions,
 };
@@ -31,9 +30,6 @@ impl Plugin for MapViewPlugin {
             .init_resource::<MapShellPointerGate>()
             .init_resource::<MapViewInteractionByView>()
             .init_resource::<ActiveMapViewInput>()
-            .init_resource::<crate::gui::MapPresentationDiagnostics>()
-            .init_resource::<MapFitValidationLog>()
-            .add_systems(Startup, spawn_map_fit_validate_entities)
             .add_systems(
                 Update,
                 sync_resolved_map_view_frames
@@ -73,23 +69,10 @@ impl Plugin for MapViewPlugin {
                 Update,
                 (
                     clear_active_map_view_input_before_map_widgets,
-                    crate::gui::sync_map_fit_transform_components,
-                    validate_map_fit_system.after(crate::gui::sync_map_fit_transform_components),
                     super::presentation::sync_shell_layout_drag_gate_from_bevy
                         .run_if(in_state(crate::engine::states::BaseState::Simulation)),
                 )
                     .chain(),
             );
     }
-}
-
-fn spawn_map_fit_validate_entities(mut commands: Commands) {
-    commands.spawn((
-        MapFitConsumerTag(MapViewInstanceId::Minimap),
-        MapDisplayTransform::default(),
-    ));
-    commands.spawn((
-        MapFitConsumerTag(MapViewInstanceId::WorldPreview),
-        MapDisplayTransform::default(),
-    ));
 }

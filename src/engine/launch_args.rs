@@ -165,7 +165,7 @@ impl TestScene {
         matches!(self, Self::PlayQuad)
     }
 
-    /// Harness one-shot camera focus onto the seeded burn cluster ([`crate::gui::VfxFireTestRegion`]).
+    /// Harness one-shot camera focus onto the seeded burn cluster ([`crate::engine::vfx_fire_test_focus::VfxFireTestRegion`]).
     /// PlayQuad keeps its whole-map fit so all four quadrants stay visible on entry.
     #[must_use]
     pub const fn arms_fire_camera_focus(self) -> bool {

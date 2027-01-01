@@ -78,7 +78,7 @@ impl FrameWallClock {
     }
 }
 
-/// Sub-update CPU timings (preview / fire / streaming / map fit). Reset each frame in [`reset_frame_perf_counters`].
+/// Sub-update CPU timings (preview / fire / streaming). Reset each frame in [`reset_frame_perf_counters`].
 ///
 /// These explain otherwise-unattributed `cpu_pre_egui` without disturbing schedule-level [`FrameStallWatch`] checkpoints.
 #[derive(Resource, Clone, Debug, Default)]
@@ -89,10 +89,8 @@ pub struct FrameUpdateAttrib {
     /// include Clusters/ProjectGpu/particles or unrelated Update work scheduled between fire sets.
     pub fire_pipeline_ms: f32,
     pub streaming_reconstruct_ms: f32,
-    pub map_fit_validate_ms: f32,
     pub tile_storage_apply_ms: f32,
     pub viewport_sync_ms: f32,
-    pub map_fit_sync_ms: f32,
     pub hud_egui_ms: f32,
     pub world_gen_ui_ms: f32,
     // PERF-INSTR-VFX-001: fire-pipeline constituent sub-timers (subdivide `fire_pipeline_ms`).
@@ -334,10 +332,8 @@ impl FrameUpdateAttrib {
             + self.preview_gpu_present_ms
             + self.fire_pipeline_ms
             + self.streaming_reconstruct_ms
-            + self.map_fit_validate_ms
             + self.tile_storage_apply_ms
             + self.viewport_sync_ms
-            + self.map_fit_sync_ms
             + self.hud_egui_ms
             + self.world_gen_ui_ms
     }
@@ -370,10 +366,6 @@ pub fn record_tile_storage_apply_ms(
 
 pub fn record_viewport_sync_ms(attrib: Option<ResMut<FrameUpdateAttrib>>, ms: f32) {
     record_attrib_ms(attrib, ms, |a, v| a.viewport_sync_ms = v, "viewport_sync");
-}
-
-pub fn record_map_fit_sync_ms(attrib: Option<ResMut<FrameUpdateAttrib>>, ms: f32) {
-    record_attrib_ms(attrib, ms, |a, v| a.map_fit_sync_ms = v, "map_fit_sync");
 }
 
 /// Scoped timings accumulated each frame; emitted by [`emit_frame_perf_summary`].
@@ -663,7 +655,7 @@ pub fn emit_frame_perf_summary(
     };
 
     let mut line = format!(
-        "PERF wall={:.2} instr={:.2} gap={:.2} | cpu_pre_egui={:.2} cpu_egui={:.2} cpu_post_egui={:.2} gpu_gap={:.2} | spine={:.2} world_repr={:.2} graph={:.2} merge={:.2} atm={:.2} readiness={:.2} raster={:.2}{} | upd_attrib sum={:.2} pv_cpu={:.2} pv_gpu={:.2} fire={:.2} stream={:.2} map_fit={:.2} hud={:.2} wgen={:.2} | fire_sub build_view={:.2} project={:.2} particles={:.2}",
+        "PERF wall={:.2} instr={:.2} gap={:.2} | cpu_pre_egui={:.2} cpu_egui={:.2} cpu_post_egui={:.2} gpu_gap={:.2} | spine={:.2} world_repr={:.2} graph={:.2} merge={:.2} atm={:.2} readiness={:.2} raster={:.2}{} | upd_attrib sum={:.2} pv_cpu={:.2} pv_gpu={:.2} fire={:.2} stream={:.2} hud={:.2} wgen={:.2} | fire_sub build_view={:.2} project={:.2} particles={:.2}",
         wall_ms,
         instrumented,
         gap_ms,
@@ -684,7 +676,6 @@ pub fn emit_frame_perf_summary(
         attrib_snap.preview_gpu_present_ms,
         attrib_snap.fire_pipeline_ms,
         attrib_snap.streaming_reconstruct_ms,
-        attrib_snap.map_fit_validate_ms,
         attrib_snap.hud_egui_ms,
         attrib_snap.world_gen_ui_ms,
         attrib_snap.fire_build_view_ms,
@@ -792,7 +783,7 @@ pub fn emit_frame_perf_summary(
         let egui_ms = wall.cpu_egui_ms;
         info!(
             target: "perf",
-            "PERF frame={:.1}ms update={:.1}ms egui={:.1}ms preview={:.1}ms streaming={:.1}ms tile_apply={:.1}ms viewport={:.1}ms map_fit={:.1}ms repr={:.1}ms raster={:.1}ms",
+            "PERF frame={:.1}ms update={:.1}ms egui={:.1}ms preview={:.1}ms streaming={:.1}ms tile_apply={:.1}ms viewport={:.1}ms repr={:.1}ms raster={:.1}ms",
             wall_ms,
             update_ms,
             egui_ms,
@@ -800,7 +791,6 @@ pub fn emit_frame_perf_summary(
             streaming_ms,
             attrib_snap.tile_storage_apply_ms,
             attrib_snap.viewport_sync_ms,
-            attrib_snap.map_fit_sync_ms,
             repr_ms,
             raster_ms,
         );
@@ -833,10 +823,8 @@ pub fn emit_frame_perf_summary(
             ("preview_gpu", attrib_snap.preview_gpu_present_ms),
             ("streaming_apply", attrib_snap.streaming_reconstruct_ms),
             ("fire_pipeline", attrib_snap.fire_pipeline_ms),
-            ("map_fit", attrib_snap.map_fit_validate_ms),
             ("tile_apply", attrib_snap.tile_storage_apply_ms),
             ("viewport_sync", attrib_snap.viewport_sync_ms),
-            ("map_fit_sync", attrib_snap.map_fit_sync_ms),
             ("world_repr", perf.world_repr_ms),
             ("readiness", perf.readiness_ms),
         ]
@@ -889,10 +877,8 @@ mod tests {
             preview_gpu_present_ms: 2.0,
             fire_pipeline_ms: 3.0,
             streaming_reconstruct_ms: 4.0,
-            map_fit_validate_ms: 5.0,
             tile_storage_apply_ms: 1.0,
             viewport_sync_ms: 0.5,
-            map_fit_sync_ms: 0.5,
             hud_egui_ms: 6.0,
             world_gen_ui_ms: 7.0,
             // Fire sub-spans are slices of `fire_pipeline_ms` and intentionally excluded from the sum.
@@ -900,7 +886,7 @@ mod tests {
             fire_project_ms: 1.0,
             fire_particles_ms: 0.5,
         };
-        assert!((a.attrib_sum_ms() - 30.0).abs() < f32::EPSILON);
+        assert!((a.attrib_sum_ms() - 24.5).abs() < f32::EPSILON);
     }
 }
 

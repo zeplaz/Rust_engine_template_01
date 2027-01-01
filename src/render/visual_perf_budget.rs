@@ -4,7 +4,7 @@
 
 use bevy::prelude::*;
 
-use crate::gui::hud::frame_budget_diagnostics::{FrameBudgetBucket, FrameBudgetDiagnostics};
+use crate::render::probes::frame_budget::{FrameBudgetBucket, FrameBudgetDiagnostics};
 use crate::gui::VisualBudgetSettings;
 
 /// EMA / frame thresholds for zoom dirty deferral (**PERF-VIS-002-P2B**).
@@ -362,7 +362,7 @@ mod tests {
 
     #[test]
     fn perf_vis_002_p2b_spike_feedback_latches_on_hot_raster() {
-        use crate::gui::hud::frame_budget_diagnostics::FrameBudgetDiagnostics;
+        use crate::render::probes::frame_budget::FrameBudgetDiagnostics;
 
         let mut feedback = TileRasterSpikeFeedback::default();
         let mut budget = FrameBudgetDiagnostics::default();

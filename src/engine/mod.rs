@@ -12,6 +12,8 @@ pub mod states;
 pub mod play_scenario;
 /// CLI/menu test worlds — import `engine::test_harness::*` internally; not re-exported at `engine::*` root.
 pub mod test_harness;
+/// One-shot camera focus for `--test` scenes.
+pub mod vfx_fire_test_focus;
 mod transitions;
 mod sets;
 

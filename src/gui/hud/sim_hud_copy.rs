@@ -108,9 +108,6 @@ pub const POWER_HEAVY: &str = "ϟ heavy";
 pub const POWER_GRID: &str = "■ grid";
 
 pub const TRAY_BUILD_TAB: &str = "Build";
-pub const TRAY_LEGEND_TITLE: &str = "Site stub";
-pub const TRAY_LEGEND_FOOTPRINT: &str = "Green — building footprint";
-pub const TRAY_LEGEND_YARD: &str = "Dashed — yard / rail / park";
 pub const TRAY_STAGING_TITLE: &str = "Staged placement";
 pub const TRAY_STAGING_EMPTY: &str = "○ No staged placements";
 pub const TRAY_QUEUE_TITLE: &str = "Pending queue";

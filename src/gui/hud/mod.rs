@@ -8,7 +8,6 @@ pub mod shell_diagnostics;
 pub mod shell_persistence;
 pub mod layout_store;
 pub mod pending_hud_layout_commit;
-pub mod frame_budget_diagnostics;
 pub mod hud_ui_scale;
 pub mod hud_chrome;
 pub mod sim_play_bevy_chrome;
@@ -43,7 +42,6 @@ pub mod icon_atlas;
 pub mod power_hud_icon_atlas;
 pub mod plant_focus_card;
 pub mod dam_ops_card;
-pub mod debug_cursor_readout;
 pub mod minimap_window;
 pub mod minimap_markers;
 pub mod build_rail;
@@ -160,7 +158,7 @@ pub use shell_framework::{
     HudDockRegistry, HudWidgetDockState, HudWidgetId, ProductShellRegistry, ProductShellWidgetId,
     ShellWidgetRuntime,
 };
-pub use frame_budget_diagnostics::{
+pub use crate::render::probes::frame_budget::{
     finalize_frame_budget_diagnostics, FrameBudgetAnomalyKind, FrameBudgetAnomalyReport,
     FrameBudgetBucket, FrameBudgetBucketStats, FrameBudgetDiagnostics, FrameBudgetTimer,
     Stage6VirtualizationBudget, FRAME_HISTORY_LEN, RESIDENCY_CHURN_BOOTSTRAP_FRAMES,

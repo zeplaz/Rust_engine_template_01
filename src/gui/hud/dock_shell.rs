@@ -126,7 +126,7 @@ impl Plugin for HudDockShellPlugin {
             .init_resource::<HudLayoutStore>()
             .init_resource::<ProductShellDiagnostics>()
             .init_resource::<super::viewport_rect_sanity::ViewportRectSanity>()
-            .init_resource::<super::frame_budget_diagnostics::FrameBudgetDiagnostics>()
+            .init_resource::<crate::render::probes::frame_budget::FrameBudgetDiagnostics>()
             .init_resource::<super::pending_hud_layout_commit::PendingHudLayoutCommit>()
             .add_plugins(super::hud_ui_scale::HudUiScalePlugin)
             .add_systems(
@@ -148,8 +148,6 @@ impl Plugin for HudDockShellPlugin {
                 )
                     .run_if(in_simulation_or_editor),
             );
-        // UI-5: floating `cursor -` readout removed from play chrome (AGENTS play UI only).
-        // Pure helper + unit tests remain in `debug_cursor_readout.rs` for playtest tooling.
     }
 }
 

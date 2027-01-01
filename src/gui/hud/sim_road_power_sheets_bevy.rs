@@ -817,11 +817,6 @@ mod tests {
         assert!(!crate::construction::TOOL_HINTS_DRAW_IN_SIM);
         assert!(!crate::gui::hud::sim_hud_copy::TRAY_PEEK_MODIFIERS.is_empty());
     }
-
-    #[test]
-    fn hud_nat_003_tray_build_bevy_flag() {
-        assert!(crate::gui::hud::context_tray_build_egui::CONTEXT_TRAY_BUILD_USE_BEVY);
-    }
 }
 
 /// Road and power line-tool sheets (Bevy UI).

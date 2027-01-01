@@ -11,7 +11,7 @@ use super::representation_policy::{
 };
 use super::view_representation::{CameraVisualState, VisualBudgetSettings, VisualCadence};
 use crate::compute::AgentFrame;
-use crate::gui::lod_zone_authoring::refresh_lod_zone_registry;
+use crate::gui::lod_zone_sources::refresh_lod_zone_registry;
 use crate::gui::tactical::map_camera::{
     in_simulation_or_editor_map, map_zoom_alpha, MapCameraDesiredRes, MapCameraSystemSet,
 };
@@ -235,6 +235,8 @@ pub struct WorldRepresentationFrame {
     pub resolution: WorldResolutionPolicy,
     pub zoom: f32,
     pub focus_chunk: IVec2,
+    /// Camera focus in map tiles, the unit of [`OperationalLodZone::center`] and its radius.
+    pub focus_tiles: Vec2,
     pub interest_radius_chunks: i32,
     pub sim_step_stamp: SimStepStamp,
     pub gameplay_importance: f32,
@@ -256,6 +258,7 @@ impl Default for WorldRepresentationFrame {
             resolution: WorldResolutionPolicy::default(),
             zoom: 1.0,
             focus_chunk: IVec2::ZERO,
+            focus_tiles: Vec2::ZERO,
             interest_radius_chunks: 8,
             sim_step_stamp: SimStepStamp::default(),
             gameplay_importance: 0.0,
@@ -466,6 +469,7 @@ impl WorldLodPolicyEngine {
             resolution: self.compute_resolution(band),
             zoom: 1.0,
             focus_chunk: IVec2::ZERO,
+            focus_tiles: Vec2::ZERO,
             interest_radius_chunks: 8,
             sim_step_stamp: SimStepStamp::default(),
             gameplay_importance: 0.0,
@@ -989,6 +993,7 @@ pub fn compute_world_representation_frame(
 
     next.zoom = zoom;
     next.focus_chunk = focus_chunk;
+    next.focus_tiles = translation;
     next.interest_radius_chunks = interest_radius_chunks;
     next.gameplay_importance = gameplay.gameplay_importance;
 
@@ -1450,6 +1455,70 @@ mod tests {
         assert!(signals.combat_intensity > 0.4);
         assert!(signals.ai_density > 0.0);
         assert!(signals.gameplay_importance > 0.4);
+    }
+
+    fn frame_with_camera_at(tile: Vec2) -> WorldRepresentationFrame {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        world.insert_resource(Time::<()>::default());
+        world.insert_resource(WorldChunkLayoutCache {
+            tiles_per_chunk: UVec2::splat(32),
+            ..Default::default()
+        });
+        let mut desired = MapCameraDesiredRes::default();
+        desired.0.translation = tile.extend(0.0);
+        world.insert_resource(desired);
+        world.init_resource::<SimTick>();
+        world.init_resource::<SimTimeMicros>();
+        world.init_resource::<FireSimulationSnapshot>();
+        world.init_resource::<AgentFrame>();
+        world.init_resource::<TacticalLodBubbleRegistry>();
+        world.init_resource::<GlobalLodState>();
+        world.init_resource::<LodZoneRegistry>();
+        world.init_resource::<WorldRepresentationResolver>();
+        world.init_resource::<WorldLodPolicyEngine>();
+        world.init_resource::<WorldRepresentationFrame>();
+        world.init_resource::<WorldLodMap>();
+        world
+            .run_system_once(compute_world_representation_frame)
+            .expect("world representation frame");
+        *world.resource::<WorldRepresentationFrame>()
+    }
+
+    #[test]
+    fn lod_zone_acts_under_the_camera_and_not_at_the_map_corner() {
+        // Centre of chunk (10, 10) with chunks of 32 tiles.
+        let centre = Vec2::splat(336.0);
+        let zones = LodZoneRegistry {
+            zones: vec![OperationalLodZone {
+                zone_id: 1,
+                class: LodZoneClass::Mission,
+                center: centre.extend(0.0),
+                radius: 48.0,
+                band: WorldLodBand::Operational,
+                priority: 0.9,
+                source: LodZoneSource::Settlement,
+            }],
+        };
+        let zone_changes_result = |camera: Vec2| {
+            let frame = frame_with_camera_at(camera);
+            let result = |zones: &LodZoneRegistry| {
+                let inputs = build_representation_inputs(
+                    &CameraVisualState::default(),
+                    zones,
+                    &VisualBudgetSettings::default(),
+                    &VisualCadence::from(&VisualBudgetSettings::default()),
+                    SimStepStamp::new(1, 0),
+                );
+                build_representation_result(&frame, &inputs)
+            };
+            result(&zones) != result(&LodZoneRegistry::default())
+        };
+        assert_eq!(frame_with_camera_at(centre).focus_chunk, IVec2::splat(10));
+        assert!(zone_changes_result(centre));
+        assert!(!zone_changes_result(Vec2::ZERO));
+        // Tile (10, 10) has the zone's chunk numbers but stands at the map corner.
+        assert!(!zone_changes_result(Vec2::splat(10.0)));
     }
 
     #[test]

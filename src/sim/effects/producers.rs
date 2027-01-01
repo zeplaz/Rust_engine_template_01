@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 
 use crate::entities::production::power::GridOverloadEvent;
-use crate::gui::DEBUG_CHUNK_SPACING_WORLD;
 use crate::systems::sim_control::{SimControlState, SimTick};
 use crate::systems::weather::ChunkWeather;
 use crate::terrain::generation::{Chunk, ChunkCellMatrix};
@@ -15,6 +14,8 @@ use super::queue::SimEffectQueue;
 
 const LIGHTNING_STRIKE_THRESHOLD: f32 = 0.68;
 const LIGHTNING_SALT: u32 = 0x4C47_0001;
+/// Tiles along one chunk edge, for the chunk that an overloaded grid node stands in.
+const OVERLOAD_CHUNK_TILES: f32 = 32.0;
 
 #[derive(Resource, Debug, Default)]
 pub struct LightningRiskLatch {
@@ -106,12 +107,11 @@ pub fn enqueue_grid_overload_sim_effects(
     if !sim.should_tick() {
         return;
     }
-    let spacing = DEBUG_CHUNK_SPACING_WORLD;
     for ev in reader.read() {
         let Ok(tf) = hosts.get(ev.grid_entity) else {
             continue;
         };
-        let chunk = world_xz_to_chunk(tf.translation.x, tf.translation.z, spacing);
+        let chunk = world_xz_to_chunk(tf.translation.x, tf.translation.z, OVERLOAD_CHUNK_TILES);
         let ratio = (ev.total_load / ev.total_capacity.max(f32::EPSILON)).clamp(1.0, 2.5);
         let spark = (ratio * 0.22).clamp(0.15, 0.72);
         queue.push(SimEffectEvent {

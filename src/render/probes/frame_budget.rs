@@ -8,11 +8,10 @@ use bevy::prelude::*;
 use crate::io::streaming::ChunkResidencyTable;
 use crate::render::{GpuRepresentationMetrics, Stage6VirtualizationFrame};
 
-use super::layout_store::HudLayoutStore;
-use super::pending_hud_layout_commit::PendingHudLayoutCommit;
-use super::shell_diagnostics::ProductShellDiagnostics;
-use super::shell_framework::ProductShellWidgetId;
-use super::viewport_rect_sanity::ViewportRectSanity;
+use crate::gui::hud::{
+    HudLayoutStore, PendingHudLayoutCommit, ProductShellDiagnostics, ProductShellWidgetId,
+    ViewportRectSanity,
+};
 
 pub const FRAME_HISTORY_LEN: usize = 120;
 const UPLOAD_STORM_BYTES: u64 = 256 * 1024;
@@ -291,7 +290,7 @@ impl FrameBudgetDiagnostics {
         };
         self.last_anomaly = Some(report);
         warn!(
-            target: "proc_A_dine01::gui::hud::frame_budget",
+            target: "proc_A_dine01::render::probes::frame_budget",
             "frame budget anomaly {:?}: {}",
             kind,
             detail
@@ -484,7 +483,7 @@ pub fn finalize_frame_budget_diagnostics(
     budget.drag_mutation_source = pending_layout.top_drag_mutation_offender();
     if pending_layout.drag_active && pending_layout.drag_mutation_attempts_frame > 0 {
         warn!(
-            target: "proc_A_dine01::gui::hud::frame_budget",
+            target: "proc_A_dine01::render::probes::frame_budget",
             "drag-frame layout mutation attempts={} top offender {}",
             pending_layout.drag_mutation_attempts_frame,
             budget

@@ -4,7 +4,6 @@ use bevy::math::{UVec2, Vec2};
 
 use crate::gui::editor::world_preview::layers::PreviewLayers;
 use crate::gui::map_view::MapViewState as EditorViewport;
-use crate::gui::map_view::MapViewInstanceId;
 
 /// How a map texture is fitted into an egui panel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -37,14 +36,6 @@ impl MapFitMode {
             Self::Stretch => "Stretch",
             Self::PixelPerfect => "PixelPerfect",
         }
-    }
-}
-
-#[must_use]
-pub const fn default_fit_mode_for(id: MapViewInstanceId) -> MapFitMode {
-    match id {
-        MapViewInstanceId::Minimap => MapFitMode::Cover,
-        _ => MapFitMode::Contain,
     }
 }
 

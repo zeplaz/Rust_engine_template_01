@@ -16,7 +16,7 @@ use crate::engine::{AppState, WorldGenState};
 use crate::gui::hud::{HudDockRegistry, HudWidgetId};
 use crate::gui::{
     CameraVisualState, MainWorldCameraOrthoTrace,
-    MapCameraDesiredRes, MapPresentationDiagnostics, MapViewInstanceId, RepresentationBand,
+    MapCameraDesiredRes, RepresentationBand,
     RepresentationResult, ResolvedMapViewFrames, SimulationMapViewport, SimulationMapViewportDebug,
     SimulationMapViewportTrace,
 };
@@ -160,7 +160,6 @@ pub(crate) struct VisualDiagCtx<'w, 's> {
     gpu_metrics: Option<Res<'w, GpuRepresentationMetrics>>,
     perf: Option<Res<'w, FramePerf>>,
     wall: Option<Res<'w, FrameWallClock>>,
-    map_pres: Option<Res<'w, MapPresentationDiagnostics>>,
     map_frames: Option<Res<'w, ResolvedMapViewFrames>>,
 }
 
@@ -272,25 +271,9 @@ fn log_visual_diag_snapshot(frame: u64, periodic: bool, ctx: &VisualDiagCtx) {
             world_preview_proj_rev = frames.world_preview.projection_revision,
             minimap_proj_rev = frames.minimap.projection_revision,
             sim_map_proj_rev = frames.simulation_map.projection_revision,
+            wp_viewport = ?frames.world_preview.viewport_extent,
+            mm_viewport = ?frames.minimap.viewport_extent,
             "VISUAL_DIAG map_view_frames"
-        );
-    }
-
-    if let Some(pres) = ctx.map_pres.as_ref() {
-        let wp = pres.slot(MapViewInstanceId::WorldPreview);
-        let mm = pres.slot(MapViewInstanceId::Minimap);
-        info!(
-            target: VISUAL_DIAG_TARGET,
-            frame,
-            wp_fit = ?wp.fit_mode,
-            wp_viewport = ?wp.viewport_extent,
-            wp_fit_scale = wp.fit_scale,
-            wp_expected_fit_scale = wp.expected_fit_scale,
-            wp_zoom = wp.camera_zoom,
-            mm_fit = ?mm.fit_mode,
-            mm_viewport = ?mm.viewport_extent,
-            mm_fit_scale = mm.fit_scale,
-            "VISUAL_DIAG map_presentation"
         );
     }
 

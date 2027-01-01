@@ -20,7 +20,7 @@ use crate::strategic::BuildSiteTile;
 // @orchestrator-status: ACTIVE — VSS-001 trip: $ref:src/dev/TRIP_VSS_TEST_HARNESS.md
 // @orchestrator-owner: @coder
 // Harness seeds are NOT product fire proof — scenario/save parity required (VSS-T2).
-use crate::gui::VfxFireTestRegion;
+use crate::engine::vfx_fire_test_focus::{publish_vfx_fire_test_region, VfxFireTestRegion};
 use crate::render::TileWorldFallbackRasterDirty;
 use crate::engine::debug_maneuver::{
     DebugManeuver, FrameLayoutDebugSession, UnittestWorldFixture,
@@ -1936,7 +1936,7 @@ fn seed_dam_flood_play_props_once(
     mut harness: ResMut<TestWorldHarness>,
     mut commands: Commands,
     balance: Option<Res<crate::combat::balance::FrontBalance>>,
-    mut region: Option<ResMut<crate::gui::VfxFireTestRegion>>,
+    mut region: Option<ResMut<VfxFireTestRegion>>,
     valley: Option<Res<crate::scenario::dam_flood::DamFloodValleyAuthorLatch>>,
     grid: Option<Res<crate::terrain::generation::water_class::WorldWaterGrid>>,
     loaded_map: Option<Res<crate::scenario::LoadedScenarioMap>>,
@@ -2321,7 +2321,7 @@ fn publish_vfx_fire_test_region_after_defaults(
     if region.is_valid() {
         return;
     }
-    crate::gui::publish_vfx_fire_test_region(params.as_ref(), &fire_q, region.as_mut());
+    publish_vfx_fire_test_region(params.as_ref(), &fire_q, region.as_mut());
 }
 
 pub(crate) fn chunk_center_world_tiles(chunk: &Chunk, matrix: &ChunkCellMatrix) -> Vec2 {

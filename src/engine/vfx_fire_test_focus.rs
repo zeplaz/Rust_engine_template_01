@@ -12,8 +12,9 @@ use crate::gui::tactical::map_camera::{
     in_simulation_or_editor_map, map_camera_desired_fit_tile_aabb, MainWorldCamera,
     MapCameraDesired, MapCameraDesiredRes, MapCameraSystemSet,
 };
-use crate::gui::view_authority::commit_map_camera_pose_to_view_authority;
-use crate::gui::{SimulationMapTexture, SimulationMapViewport};
+use crate::gui::{
+    commit_map_camera_pose_to_view_authority, SimulationMapTexture, SimulationMapViewport,
+};
 use crate::render::{
     FIRE_SPARK_FULL_SCATTER_PX_PER_TILE, FIRE_SPARK_OPERATIONAL_PLAY_PX_PER_TILE,
 };

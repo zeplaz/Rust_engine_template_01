@@ -70,8 +70,6 @@ pub struct UxFrameSpikeGuard {
     pub last_frame_ms: f32,
     pub spike_active: bool,
     pub suppress_preview_this_frame: bool,
-    /// Map-fit validation, entity scans, and other optional diagnostics.
-    pub suppress_optional_diagnostics: bool,
     /// Consecutive over-budget frames before throttling preview (reduces flicker).
     pub spike_enter_frames: u8,
     pub(crate) spike_over_budget_streak: u8,
@@ -84,7 +82,6 @@ impl Default for UxFrameSpikeGuard {
             last_frame_ms: 0.0,
             spike_active: false,
             suppress_preview_this_frame: false,
-            suppress_optional_diagnostics: false,
             spike_enter_frames: 2,
             spike_over_budget_streak: 0,
         }

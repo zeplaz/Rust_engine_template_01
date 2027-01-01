@@ -9,7 +9,7 @@ use crate::engine::states::{
 };
 use crate::gui::editor::world_gen_ui::WorldGenUiState;
 use crate::gui::editor::world_preview::WorldPreviewUiState;
-use crate::gui::hud::frame_budget_diagnostics::FrameBudgetDiagnostics;
+use crate::render::probes::frame_budget::FrameBudgetDiagnostics;
 use crate::render::{FramePerf, FrameUpdateAttrib};
 use crate::gui::PauseMenuPendingAction;
 use crate::terrain::generation::world_generator_enhanced::WorldGenJobSlot;
@@ -458,7 +458,6 @@ fn ux_frame_spike_watchdog(
     let was_spike = guard.spike_active;
     guard.last_frame_ms = shell_ms;
     guard.suppress_preview_this_frame = false;
-    guard.suppress_optional_diagnostics = false;
 
     // CPU spine green — do not latch spike on GPU/present stalls (Bevy delta cap ≈ 250ms).
     if accounted_ms < 20.0 {
@@ -479,7 +478,6 @@ fn ux_frame_spike_watchdog(
     UX_SPIKE_ACTIVE.store(guard.spike_active, Ordering::Relaxed);
     if guard.spike_active {
         guard.suppress_preview_this_frame = true;
-        guard.suppress_optional_diagnostics = true;
         if !was_spike {
             // State change only; the slow frames themselves are reported by `frame_hitch`.
             debug!(

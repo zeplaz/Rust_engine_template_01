@@ -276,7 +276,7 @@ pub use super::probes::frame_perf::{
     attrib_preview_gpu_present_before, attrib_streaming_reconstruct_after,
     attrib_streaming_reconstruct_before, emit_frame_perf_summary, frame_perf_verbose,
     intra_update_stall_log, log_perf_phase, minimap_size_trace_enabled, record_frame_perf_ms,
-    record_map_fit_sync_ms, record_tile_storage_apply_ms, record_viewport_sync_ms,
+    record_tile_storage_apply_ms, record_viewport_sync_ms,
     reset_frame_perf_counters, scoped_ms, trace_minimap_size_writer,
     timed, timed_opt, FramePerf, FramePerfPlugin, FramePerfSlot, FrameUpdateAttrib, FrameWallClock,
     PerfScope,
