@@ -31,7 +31,7 @@ pytest.importorskip("PIL")
 # not a render-farm round trip. The browser/three.js path is exercised instead.
 os.environ.setdefault("RUST_ENGINE_BEVY_PREVIEW", "0")
 
-pytestmark = pytest.mark.aps_gui
+pytestmark = [pytest.mark.aps_gui, pytest.mark.usefixtures("private_assemblies")]
 
 
 def _make_assembly_panel(gui_panel_host):

@@ -264,7 +264,10 @@ def test_plot_slot_layout_uses_rotated_footprint_and_clearance():
     slots = gt.expected_plot_slots((4, 3), 1, clearance=2)
     assert [name for name, _ in slots] == ["built", "served", "under construction", "idle", "brownout"]
     assert [origin for _, origin in slots] == gt.plot_slots((3, 4), clearance=2)[1:]
-    assert gt.expected_plot_slots((63, 63), 0) == []
+    # A large design gets a larger pad, up to the game's limit.
+    assert gt.pad_side((63, 63)) == 224
+    assert len(gt.expected_plot_slots((63, 63), 0)) == 5
+    assert gt.expected_plot_slots((100, 100), 0) == []
 
 
 def test_profile_uses_base_package_but_checks_variant_identity(tmp_path):
@@ -374,6 +377,7 @@ def test_plot_diagnostics_reads_power_and_strike_lines():
     assert gt.plot_diagnostics(text) == {
         "power": {"served": "On", "brownout": "Short"},
         "strike": {"warhead": "medium", "slot": 5, "label": "brownout", "radius_m": 40.0},
+        "grid": {},
     }
 
 

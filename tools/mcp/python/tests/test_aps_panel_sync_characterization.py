@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-pytestmark = pytest.mark.aps_gui
+pytestmark = [pytest.mark.aps_gui, pytest.mark.usefixtures("private_assemblies")]
 
 
 def _generate_victorian_snapshot(aps_app) -> None:

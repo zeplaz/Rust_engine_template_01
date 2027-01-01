@@ -219,6 +219,7 @@ def test_footprint_and_part_list_work_from_the_keyboard(shown):
     grid, picked = app.assembly.footprint_canvas, []
     grid._on_cell_select, before = (lambda *cell: picked.append(cell)), grid._on_cell_select
     grid.set_cells([{"x": x, "y": 0, "floor": 0, "token": "W"} for x in range(3)])
+    grid._selected = None  # The shared app may still hold a cell that an earlier test picked.
     assert str(grid.canvas.cget("takefocus")) == "1" and int(grid.canvas.cget("highlightthickness")) >= 2
     key(grid.canvas, "<Right>")
     key(grid.canvas, "<Right>")

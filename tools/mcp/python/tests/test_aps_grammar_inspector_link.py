@@ -32,6 +32,7 @@ def test_long_hall_rule_highlights_footprint_cells(gui_panel_host) -> None:
         district_style="industrial_west",
         seed=42,
         source_tier="production",
+        write=False,
     )
     panel._load_snapshot_into_ui(snap)
     gui_panel_host.winfo_toplevel().update_idletasks()
@@ -60,6 +61,7 @@ def test_write_aps_grammar_p3_witness(gui_panel_host) -> None:
         district_style="industrial_west",
         seed=42,
         source_tier="production",
+        write=False,
     )
     panel._load_snapshot_into_ui(snap)
     count = panel.footprint_canvas.highlight_for_rule("long_hall")

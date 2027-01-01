@@ -5,7 +5,7 @@
     seed: 16005,
     proportions: (
         length_m: 6.000,
-        width_m: 2.500,
+        width_m: 2.650,
         height_m: 3.100,
         length_class: "medium",
         width_class: "standard",
@@ -21,7 +21,6 @@
             (size_m: (1.500, 0.180, 1.550), center_m: (-0.650, 2.950, 0.000), color_slot: trim),
             (size_m: (0.180, 0.700, 0.180), center_m: (-2.400, 2.500, 0.450), color_slot: trim),
         ]),
-        // The steel drum in its frame; it hides the front axle.
         (name: "drum", pivot_m: (1.550, 0.800, 0.000), rest_deg: 0.000, range_deg: (0.000, 0.000), parts: [
             (size_m: (1.600, 0.660, 2.200), center_m: (1.550, 0.800, 0.000), color_slot: cargo),
             (size_m: (1.360, 1.100, 2.200), center_m: (1.550, 0.800, 0.000), color_slot: cargo),

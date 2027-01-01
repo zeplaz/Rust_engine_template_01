@@ -1214,7 +1214,8 @@ def generate_assembly_snapshot(
         out_dir.mkdir(parents=True, exist_ok=True)
         out_path = out_dir / f"{assembly_id}.json"
         out_path.write_text(json.dumps(snapshot, indent=2) + "\n", encoding="utf-8")
-        snapshot["written_path"] = str(out_path.relative_to(repo_root())).replace("\\", "/")
+        inside = out_path.is_relative_to(repo_root())
+        snapshot["written_path"] = (out_path.relative_to(repo_root()) if inside else out_path).as_posix()
 
     return snapshot
 

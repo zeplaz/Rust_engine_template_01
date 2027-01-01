@@ -5,8 +5,8 @@
     seed: 12005,
     proportions: (
         length_m: 5.500,
-        width_m: 2.400,
-        height_m: 2.200,
+        width_m: 2.600,
+        height_m: 2.550,
         length_class: "medium",
         width_class: "standard",
         height_class: "low",

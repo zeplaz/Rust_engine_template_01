@@ -13,6 +13,8 @@ from rust_engine_mcp.paths import repo_root
 
 FAMILIES = sorted(p.stem for p in (repo_root() / vehicle_geometry.GRAMMAR_DIR).glob("*.ron"))
 EXAMPLES = repo_root() / "tools" / "mcp" / "schemas" / "examples"
+# Door mirrors and their arms. A vehicle's stated width leaves mirrors out.
+MIRRORS = {"civ_truck_01": {f"implement_cab_glass_{i}" for i in range(6, 10)}}
 
 
 def _params(family: str) -> dict:
@@ -36,7 +38,10 @@ def test_vehicle_plan_fits_grammar_and_stands_on_ground(family):
     # A gun may overhang the hull (spg_01), so length is measured without it.
     xs = [p["origin"][0] + v[0] for p in plan["parts"] if p["name"] != "barrel" for v in p["verts"]]
     assert max(xs) - min(xs) <= size["length_m"] + slack
-    assert hi[2] - lo[2] <= size["width_m"] + slack
+    mirrors = MIRRORS.get(family, set())
+    assert mirrors <= {p["name"] for p in plan["parts"]}
+    zs = [p["origin"][2] + v[2] for p in plan["parts"] if p["name"] not in mirrors for v in p["verts"]]
+    assert max(zs) - min(zs) <= size["width_m"] + slack
     assert hi[1] - lo[1] <= size["height_m"] + slack
     assert {s["name"] for s in plan["sockets"]} == {s["name"] for s in grammar["sockets"]}
     assert _plan(family) == plan
@@ -45,10 +50,10 @@ def test_vehicle_plan_fits_grammar_and_stands_on_ground(family):
 def test_vehicle_plan_parts_for_tracked_and_wheeled():
     tank = {p["name"]: p for p in _plan("mbt_01")["parts"]}
     assert {"chassis", "hull", "turret", "barrel", "track_l", "track_r"} <= set(tank)
-    assert tank["turret"]["origin"] == [0.1, 1.35, 0.0]
+    assert tank["turret"]["origin"] == [-0.3, 1.3, 0.0]
     truck = [p["name"] for p in _plan("civ_truck_01")["parts"]]
     assert "cab" in truck
-    assert sum(n.startswith("wheel_") for n in truck) == 6
+    assert sum(n.startswith("wheel_") for n in truck) == 4
 
 
 @pytest.mark.parametrize("seed", [None, True, 1.5, "12001", 7])

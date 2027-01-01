@@ -101,6 +101,14 @@ def aps_app(_aps_app_session):
 
 
 @pytest.fixture
+def private_assemblies(tmp_path, monkeypatch):
+    """Generated assembly snapshots go to a private folder, not to assets/staging."""
+    from rust_engine_mcp import assembly
+
+    monkeypatch.setattr(assembly, "SNAPSHOT_STAGING", str(tmp_path / "assemblies"))
+
+
+@pytest.fixture
 def tk_root(aps_app):
     """Alias — all GUI tests share the one session app (avoids second Tk / pyimage bugs)."""
     return aps_app
