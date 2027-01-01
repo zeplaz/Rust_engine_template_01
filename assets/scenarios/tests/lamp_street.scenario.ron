@@ -44,6 +44,7 @@
         prebuilt_power_grid: true,
     )),
     steps: [
+        SetSimSpeed(speed: 200.0),
         SetTimeOfDay(secs: 43200),
         PlaceCorridor(kind: "gravel", points: [(tile_x: 148, tile_z: 84), (tile_x: 174, tile_z: 84)]),
         PlaceCorridor(kind: "paved", points: [(tile_x: 148, tile_z: 89), (tile_x: 174, tile_z: 89)]),
@@ -57,8 +58,6 @@
         // Country: a T-junction and one house by the road.
         PlaceCorridor(kind: "paved", points: [(tile_x: 176, tile_z: 149), (tile_x: 234, tile_z: 149)]),
         PlaceCorridor(kind: "gravel", points: [(tile_x: 212, tile_z: 149), (tile_x: 212, tile_z: 172)]),
-        // Crews lay the streets and the grid starts in the meantime; each lamp step waits for its road.
-        SetSimSpeed(speed: 50.0),
         PaintLamps(at: (tile_x: 160, tile_z: 84), kind: "path"),
         PaintLamps(at: (tile_x: 160, tile_z: 89), kind: "town"),
         PaintLamps(at: (tile_x: 160, tile_z: 94), kind: "slab"),
@@ -68,10 +67,12 @@
         PaintLamps(at: (tile_x: 160, tile_z: 114), kind: "high_mast"),
         PaintLamps(at: (tile_x: 160, tile_z: 119), kind: "bollard"),
         PaintLamps(at: (tile_x: 160, tile_z: 124), kind: "bridge_parapet"),
+        // About two hours: crews lay the streets and the grid starts.
+        WaitUntilTick(tick: 700),
         MarkStage(name: "Roads built"),
         SetTimeOfDay(secs: 43200),
-        SetSimSpeed(speed: 1.0),
-        SimAdvance(ticks: 400),
+        SetSimSpeed(speed: 5.0),
+        WaitUntilTick(tick: 705),
         SetTimeOfDay(secs: 79200),
         MarkStage(name: "Night"),
         Log(message: "lamp street: night"),

@@ -4132,3 +4132,7 @@ Focused lib run `site_magazine magazine studio_contents storage_hit five_refiner
 ### [TRIP-RELEASE-LOAD] A stuck truck that is loading or unloading keeps its cargo
 - **Track:** B | **Wave:** 163 | **Status:** [DONE] | **Depends On:** None
 - **Evidence:** Loaded trucks that were unloading were given up as if empty. Any phase with cargo on board now returns its load. Test `a_released_trip_keeps_every_unit_of_cargo_in_every_phase` covers all four phases.
+
+### [GRID-AI-WIRE] Computer sides wire the extra plants they build
+- **Track:** B | **Wave:** 163 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** The bug was real: a new plant waits in standby off the grid, was never offered a line, and another was built instead. An idle own plant now gets its line first, and a line that did not help is asked for again after 1,200 steps. Test `a_short_running_grid_gets_one_extra_plant_and_its_line`; 408 AI and power tests passed. Left: a refused line is retried later, not elsewhere.

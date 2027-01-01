@@ -194,7 +194,7 @@ Earlier [access work](plan_artist_parity_v2.md#multi-sided-access-and-truck-serv
 - [Wave 160](#wave-160) - Lighting and grid: LIGHT-TOOL, GRID-ACDC
 - [Wave 161](#wave-161) - Lighting: LIGHT-LOAD
 - [Wave 162](#wave-162) - Fixes from the 2026-12-31 audits: loading, debug code, Studio times: UI-DEV-MOVE, STU-PERF
-- [Wave 163](#wave-163) - Follow-ups of the 2026-12-31 audits: LOD-ZONE-UNITS, HULL-POSE-GAME, PAD-BUILT-OVER, GRID-AI-WIRE, GRID-STORES, DEPOT-SHARE-AI
+- [Wave 163](#wave-163) - Follow-ups of the 2026-12-31 audits: LOD-ZONE-UNITS, HULL-POSE-GAME, PAD-BUILT-OVER, GRID-STORES, DEPOT-SHARE-AI
 
 ## Wave 1
 
@@ -4319,6 +4319,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** Lamps read power and never write it. One writer per resource, systems with at most 8 parameters, settings in RON. Lights without real light stay unlimited.
 - **Review check:** Use the [fixture presets](plan_lighting_v1.md#first-fixture-presets). Verify a RON-only addition, independent geometry and reach, and technology-specific recovery settings.
 - **Acceptance & Verification Gate:** A new kind needs no Rust. Close and far captures of each kind by day and night.
+- **Progress 2026-12-31:** Far night capture of nine kinds taken (lamp street scene). Left: close captures.
 - **Progress 2026-12-31:** Fifteen kinds from `lamp_kinds.ron`, tests pass (6c35e0c1). Left: close and far captures by day and night (scene `lamp_street.scenario.ron`).
 
 ```powershell
@@ -4390,6 +4391,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** Same rule for player and computer sides. Lamps read power and never write it; the power domain adds their load in LIGHT-LOAD. One writer per resource, systems with at most 8 parameters, settings in RON.
 - **Design trade-off:** Agency: a good start that can be changed lamp by lamp. Room: lit streets show where the town ends. Readability: a lone lamp in the country marks a junction or a drive.
 - **Acceptance & Verification Gate:** At night a new player sees a dark street in a lit town, finds the cause on the road card, runs a power line and sees the lamps come on. A house built on a country road gets one lamp at its drive.
+- **Progress 2026-12-31:** Seen in play (lamp street scene, 2027-01-01): at 87 % supply the streets stay dark, at 100 % they come on, each road with its own kind and only on finished road.
 - **Progress 2026-12-31:** Town streets are lit in full; country roads get single lamps at junctions, drives, crossings and long bridges (`road_lamps.rs`, `road_lamps.ron`; a town is three buildings within 160 m). The road card has Whole road, Key points and Gap, and names why lamps are dark. Full run 4,623 passed. Left: the night look in play.
 
 ```powershell
@@ -4525,19 +4527,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib site_staging
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads
-```
-
-### [GRID-AI-WIRE] Computer sides wire the extra plants they build
-- **Track:** B | **Wave:** 163 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/ai/faction/power.rs` | **Edit Scope:** `src/ai/faction/power.rs`
-- **Contract / Entry Points:** `src/ai/faction/power.rs` → `fn starter_for(`
-- **Found (2026-12-31):** By reading, not yet reproduced: on a grid that runs but is short, an extra plant seems never to get its line. A starter line that is refused is also never asked for again.
-- **Hard Constraints (Bevy 0.20):** Reproduce with a failing test first. Keep one starter per black grid. No work at map scale each frame.
-- **Acceptance & Verification Gate:** A short running grid gets one plant and its line. A refused line is tried again elsewhere or later, without a flood of requests.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ai::faction::power
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
 ```
 
 ### [GRID-STORES] Decide size, cost and look of power stores

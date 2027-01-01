@@ -10,6 +10,8 @@
 //!    which is another plant or a line to an own grid with power to spare.
 //!    An own grid that is black and waits for a starter goes first: it gets one plant that can
 //!    start alone, or a line from one, or from a live own grid ([`starter_for`]).
+//!    A finished plant that stands off the short grid gets its line before another is built
+//!    ([`extra_plant_line`]).
 //! 4. Close own tripped/open switches that should conduct (not normally-open ties).
 //! 5. Otherwise the next step of [`plan_power_hookup`]: a transformer beside an unwired load, the
 //!    substation that feeds it, the MV and HV feeders, or the LV drop to the load.
@@ -60,6 +62,8 @@ pub const AI_SERVED_TARGET: f32 = 0.8;
 /// recloses a shot or two, then locks out). Without it a yard overloaded 29.5 / 10 MW was
 /// reclosed 72 times in one run and blacked its town out on every trip (12-10 run).
 pub const AI_RECLOSE_SHOTS: u8 = 2;
+/// Sim steps before a line between two own sites that did not help is asked for again.
+pub const AI_LINE_RETRY_STEPS: u64 = 10 * AI_POWER_INTERVAL_STEPS;
 
 /// One power decision.
 #[derive(Clone, Debug, PartialEq)]
@@ -355,7 +359,7 @@ fn spare_lines(view: &HookupView, flow: &PowerFlowBook, island_of: &HashMap<u64,
     out
 }
 
-/// How a black grid gets its starter.
+/// How a grid gets its starter, or the line of an extra plant.
 #[derive(Debug, PartialEq)]
 enum Starter {
     /// None is there yet.
@@ -395,12 +399,48 @@ fn starter_for(
             idle.push((id, plant.max_output));
         }
     }
+    tie_idle(view, island_of, black, idle)
+}
+
+/// A finished plant that waits off the running but `short` grid is tied in before another one is
+/// built: off a grid it stays in standby at 0 MW, so [`spare_lines`] never offers it.
+/// `hauling`: own power lines still wait for material.
+fn extra_plant_line(
+    view: &HookupView,
+    flow: &PowerFlowBook,
+    island_of: &HashMap<u64, u32>,
+    short: u32,
+    own: &[(u64, Option<&PowerPlant>)],
+    hauling: bool,
+) -> Starter {
+    use OperationalStatus::{Operational, Standby, StartingUp};
+    let mut idle = Vec::new();
+    for &(id, plant) in own.iter().filter(|(id, _)| view.plants.iter().any(|p| p.id == *id)) {
+        let Some(plant) = plant else { return Starter::OnItsWay };
+        let at = island_of.get(&id);
+        let feeds = at == Some(&short)
+            || at.and_then(|&i| flow.island(i)).is_some_and(|i| i.demand_mw > f32::EPSILON);
+        let runs = plant.fuel_cover > f32::EPSILON && matches!(plant.status, Operational | Standby | StartingUp);
+        if feeds || !runs {
+            continue;
+        }
+        if !view.tied_plants.contains(&id) {
+            idle.push((id, plant.max_output));
+        } else if hauling {
+            return Starter::OnItsWay;
+        }
+    }
+    tie_idle(view, island_of, short, idle)
+}
+
+/// The cheapest line that ties one of the `idle` plants (site id, MW) to `grid`.
+fn tie_idle(view: &HookupView, island_of: &HashMap<u64, u32>, grid: u32, idle: Vec<(u64, f32)>) -> Starter {
     if idle.is_empty() {
         return Starter::Build;
     }
     let ties = idle.into_iter().filter_map(|(id, mw)| {
         let from = view.plants.iter().find(|p| p.id == id)?;
-        let to = landing(view, island_of, black, from.centre())?;
+        let to = landing(view, island_of, grid, from.centre())?;
         let line = view.tie_line(from, &to);
         Some(SpareLine { from: id, to: to.id, mw, units: line.material_units(), line })
     });
@@ -437,8 +477,9 @@ pub struct PlantSpotMemory {
     pub blocked: BTreeMap<(u8, &'static str), u32>,
     /// Last reason logged per slot (log once per change).
     said: BTreeMap<u8, PlantBlock>,
-    /// Lines between own grids already asked for, `(slot, from site, to site)`: never twice.
-    lines_asked: BTreeSet<(u8, u64, u64)>,
+    /// Step at which a line between own sites was last asked for, by `(slot, from site, to site)`:
+    /// not again within [`AI_LINE_RETRY_STEPS`].
+    lines_asked: BTreeMap<(u8, u64, u64), u64>,
     /// Each slot's latest choice of source, with its reason (dump, AI explanation).
     pub choice: BTreeMap<u8, SourceChoice>,
     /// Sim step of each slot's latest choice.
@@ -684,8 +725,8 @@ impl AiSupplyInputs<'_, '_> {
             .collect()
     }
 
-    /// `owner`'s finished plants that can start a black grid, for [`starter_for`].
-    fn own_starters(&self, owner: Entity) -> Vec<(u64, Option<&PowerPlant>)> {
+    /// `owner`'s finished plants, of the kinds in `only` if given, by site id.
+    fn own_plants(&self, owner: Entity, only: Option<&[PowerPlantType]>) -> Vec<(u64, Option<&PowerPlant>)> {
         let kind = |planned: &PlannedSite| {
             let row = self.registry.as_deref()?.get(planned.catalog_id.as_deref()?)?;
             Some(self.plant_defs.as_deref()?.get(row.plant_definition_id.as_deref()?)?.plant_type)
@@ -693,7 +734,7 @@ impl AiSupplyInputs<'_, '_> {
         let mut own: Vec<_> = self
             .operational(owner)
             .into_iter()
-            .filter(|(_, planned, _)| kind(planned).is_some_and(|k| starters().contains(&k)))
+            .filter(|(_, planned, _)| kind(planned).is_some_and(|k| only.is_none_or(|o| o.contains(&k))))
             .map(|(_, planned, plant)| (planned.site_id.0, plant))
             .collect();
         own.sort_unstable_by_key(|(id, _)| *id);
@@ -853,37 +894,47 @@ pub fn ai_power_grid_system(
         let black = grid.and_then(|(f, g)| black_island(f, g, c.slot));
         let mut short = black.or_else(|| grid.and_then(|(f, g)| short_island(f, g, c.slot)));
         let mut lines = Vec::new();
-        // An own starter only needs its line: no other plant is offered.
-        let mut tie_starter = false;
+        // An own idle plant only needs its line: no other plant is offered.
+        let mut tie_only = false;
         if let (Some((island, _)), Some(flow)) = (short, ctx.flow.as_deref()) {
             let islands = ctx.supply.islands(flow, owner);
             lines = spare_lines(&view, flow, &islands, island);
-            let mut starter_coming = false;
-            if black.is_some() {
+            let own = ctx.supply.own_plants(owner, black.map(|_| starters()));
+            let from_own = if black.is_some() {
                 // Only a live grid can start another one.
                 lines.retain(|l| {
                     islands.get(&l.from).and_then(|&i| flow.island(i)).is_some_and(|i| i.frequency.hz > 0.0)
                 });
-                match starter_for(&view, flow, &islands, island, &ctx.supply.own_starters(owner)) {
-                    Starter::Build => {}
-                    Starter::Tie(line) => {
-                        lines = vec![line];
-                        tie_starter = true;
-                    }
-                    Starter::OnItsWay | Starter::NoLanding => starter_coming = true,
+                starter_for(&view, flow, &islands, island, &own)
+            } else {
+                let hauling = ctx.supply.works.as_deref().is_some_and(|w| {
+                    w.works.values().any(|w| w.owner.0 == c.slot && !w.closed && !w.supplied())
+                });
+                extra_plant_line(&view, flow, &islands, island, &own, hauling)
+            };
+            let mut plant_coming = false;
+            match from_own {
+                Starter::Build => {}
+                Starter::Tie(line) => {
+                    lines = vec![line];
+                    tie_only = true;
                 }
+                Starter::OnItsWay | Starter::NoLanding => plant_coming = true,
             }
             let tie_open = ctx
                 .supply
                 .works
                 .as_deref()
                 .is_some_and(|w| lines.iter().any(|l| line_in_works(w, &l.line, c.slot)));
-            if tie_open || starter_coming || ctx.supply.plant_starting(owner, &islands, island) {
+            if tie_open || plant_coming || ctx.supply.plant_starting(owner, &islands, island) {
                 short = None; // that supply is on its way
             }
-            lines.retain(|l| !spots.lines_asked.contains(&(c.slot, l.from, l.to)));
-            if tie_starter && lines.is_empty() {
-                short = None; // its line is already asked for
+            lines.retain(|l| {
+                let asked = spots.lines_asked.get(&(c.slot, l.from, l.to));
+                asked.is_none_or(|s| clock.steps.wrapping_sub(*s) >= AI_LINE_RETRY_STEPS)
+            });
+            if tie_only && lines.is_empty() {
+                short = None; // its line was asked for a short while ago
             }
         }
         let road_revision = ctx.corridors.as_ref().map_or(0, |n| n.revision);
@@ -893,7 +944,7 @@ pub fn ai_power_grid_system(
             && plants_any_phase <= view.plants.len()
             && !view.loads.is_empty();
         let (plants, roads) = if picks {
-            let plants = if tie_starter {
+            let plants = if tie_only {
                 Vec::new()
             } else {
                 ctx.supply.plant_options(c.slot, black.map(|_| starters()))
@@ -966,7 +1017,7 @@ pub fn ai_power_grid_system(
                     }
                     PowerSource::OwnGrid { from, to, line } => {
                         let Some(requests) = ctx.lines.as_deref_mut() else { continue };
-                        spots.lines_asked.insert((c.slot, *from, *to));
+                        spots.lines_asked.insert((c.slot, *from, *to), clock.steps);
                         let (_, reqs) = hookup_commands(
                             std::slice::from_ref(line),
                             owner,
@@ -1362,6 +1413,44 @@ mod tests {
         assert_eq!(plants[0].0, "solar_field_pv", "nobody here makes coal or gas");
         let choice = &app.world().resource::<PlantSpotMemory>().choice[&1];
         assert_eq!(choice.reason, SourceReason::NoFuelNeeded);
+    }
+
+    #[test]
+    fn a_short_running_grid_gets_one_extra_plant_and_its_line() {
+        let (mut app, ai) = coal_town(Default::default());
+        let (plants, _) = orders(&mut app, 1);
+        let (id, origin) = plants[0].clone();
+        let extra = town_site(&mut app, ai, 3, &id, origin);
+        assert_eq!(orders(&mut app, 2), (Vec::new(), 0), "it is being fitted");
+
+        // Finished, it waits in standby on a grid of its own: its line, not another plant.
+        app.world_mut().entity_mut(extra).insert(runtime(PowerPlantType::Solar, OperationalStatus::Standby, 0.0));
+        app.world_mut().resource_mut::<PowerAttachBook>().attach.insert(extra, vec![3]);
+        let retry = (AI_LINE_RETRY_STEPS / AI_POWER_INTERVAL_STEPS) as u32;
+        assert_eq!(orders(&mut app, retry), (Vec::new(), 1), "asked for once");
+        // Nothing was laid, so the line was refused: again after a while.
+        assert_eq!(orders(&mut app, retry), (Vec::new(), 1), "and once more later");
+
+        // Tied in, it starts up.
+        app.world_mut().resource_mut::<PowerFlowBook>().island_of_node.insert(3, 0);
+        assert_eq!(orders(&mut app, 2), (Vec::new(), 0));
+    }
+
+    #[test]
+    fn an_extra_plant_whose_line_is_being_hauled_is_waited_for() {
+        let at = |id: u64, x: f32| GridSite { id, lo: Vec2::new(x, 0.0), hi: Vec2::new(x + 64.0, 64.0) };
+        let flow = PowerFlowBook {
+            islands: vec![IslandFlow { id: 0, demand_mw: 20.0, served_mw: 5.0, ..Default::default() }],
+            ..Default::default()
+        };
+        let view = HookupView { plants: vec![at(1, 0.0), at(2, 800.0)], tied_plants: vec![1, 2], ..Default::default() };
+        let coal = runtime(PowerPlantType::Coal, OperationalStatus::Operational, 5.0);
+        let solar = runtime(PowerPlantType::Solar, OperationalStatus::Standby, 0.0);
+        let own = [(1, Some(&coal)), (2, Some(&solar))];
+        let islands = [(1, 0)].into_iter().collect();
+        let line = |hauling| extra_plant_line(&view, &flow, &islands, 0, &own, hauling);
+        assert_eq!(line(true), Starter::OnItsWay);
+        assert_eq!(line(false), Starter::Build, "a cut line does not stop new supply");
     }
 
     #[test]
