@@ -139,6 +139,8 @@ pub enum BuildTool {
     Firebreak,
     /// Truck lot: drag a box, laid as a yard extension or a standalone lot (TY-2).
     Lot,
+    /// Put street lamps up, take them down, move them (`gui::hud::lamp_tool`).
+    Lamps,
     /// Drag a box: crews fell what grows there and trucks take the wood to a depot.
     ClearLand,
     /// Drag a box: a bulldozer or front loader works the ground.
@@ -161,6 +163,7 @@ impl BuildTool {
             Self::PowerLine(_) => "power_line",
             Self::Firebreak => "firebreak",
             Self::Lot => "lot",
+            Self::Lamps => "lamps",
             Self::ClearLand => "clear_land",
             Self::LandWork(_) => "land_work",
             Self::FireCall => "fire_call",
@@ -190,7 +193,7 @@ impl BuildTool {
                 | BuildingArchetypeId::Dam => ToolContext::Utilities,
             },
             Self::Defense(_) | Self::Demolish => ToolContext::Military,
-            Self::Road(_) | Self::Lot => ToolContext::Roads,
+            Self::Road(_) | Self::Lot | Self::Lamps => ToolContext::Roads,
             Self::Rail(_) => ToolContext::Rail,
             Self::PowerLine(_) => ToolContext::Utilities,
             Self::Firebreak | Self::ClearLand | Self::LandWork(_) => ToolContext::Ecology,

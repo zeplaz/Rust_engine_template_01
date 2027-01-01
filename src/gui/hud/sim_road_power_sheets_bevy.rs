@@ -80,7 +80,7 @@ pub struct SimRoadSheetTypesToggle;
 pub struct SimRoadSheetTypeList;
 
 /// Line types the sheet lists (same set the build catalog offered).
-const LINE_TYPES: [(BuildTool, &str); 7] = [
+const LINE_TYPES: [(BuildTool, &str); 8] = [
     (BuildTool::Road(crate::infrastructure::RoadTier::Dirt), "Dirt road · 35 km/h"),
     (BuildTool::Road(crate::infrastructure::RoadTier::Gravel), "Gravel road · 55 km/h"),
     (BuildTool::Road(crate::infrastructure::RoadTier::Paved), "Paved road · 80 km/h"),
@@ -88,6 +88,7 @@ const LINE_TYPES: [(BuildTool, &str); 7] = [
     (BuildTool::Road(crate::infrastructure::RoadTier::Motorway), "Motorway · 110 km/h, ramps only"),
     (BuildTool::Rail(RailType::Standard), "Railway · standard gauge"),
     (BuildTool::Lot, "Truck lot · drag a box"),
+    (BuildTool::Lamps, "Street lamps · add, remove, move"),
 ];
 
 /// Clicks on the line-type list and its fold toggle.

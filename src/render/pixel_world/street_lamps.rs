@@ -18,7 +18,7 @@ use super::roads::{PixelWorldRoadSurface, RoadSurfaceSeg};
 use crate::construction::find_edge_id_for_segment;
 use crate::economy::logistics::road_condition::RoadConditionBook;
 pub use crate::infrastructure::road_lamps::{
-    StreetLampPaintBook, StreetLampResidualOps, StreetLampRunPaint, StreetLampStroke, StreetLampStrokeQueue,
+    hour_in_window, StreetLampPaintBook, StreetLampResidualOps, StreetLampRunPaint, StreetLampStroke, StreetLampStrokeQueue,
 };
 use crate::infrastructure::RoadTier;
 use crate::strategic::BuildSiteTile;
@@ -273,20 +273,6 @@ pub fn load_style_pack(path: &Path) -> StreetLampStyleBook {
 
 pub(crate) fn load_street_lamp_styles(mut book: ResMut<StreetLampStyleBook>) {
     *book = load_style_pack(Path::new(STYLE_PACK_PATH));
-}
-
-/// True when `hour` sits in `[start, end)` on a 24 h clock, wrapping midnight.
-#[must_use]
-pub fn hour_in_window(hour: u8, window: (u8, u8)) -> bool {
-    let (start, end) = (window.0 % 24, window.1 % 24);
-    if start == end {
-        return true;
-    }
-    if start < end {
-        hour >= start && hour < end
-    } else {
-        hour >= start || hour < end
-    }
 }
 
 /// Fixture and whether the lamp is allowed to light, before the grid feed.

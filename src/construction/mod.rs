@@ -396,15 +396,15 @@ pub use utilities_menu::{
 };
 pub use utility_infrastructure_role::UtilityInfrastructureRole;
 pub use visual_authority::{
-    ConstructionVisualRequests, FootprintTileColorKind, FootprintTileRequest, PathLineRequest,
-    VisualPathKind, ZoneTileRequest, sync_zone_visual_requests,
+    ConstructionVisualRequests, FootprintTileColorKind, FootprintTileRequest, PathLineRequest, PathLook,
+    VisualPathKind, ZoneTileRequest, clear_construction_visual_requests, sync_zone_visual_requests,
 };
 pub use zones::{
     admin_zone_drag_input_system, sync_active_zone_from_tool, zone_paint_input_system,
     ActiveZonePaint,
 };
 
-pub use history::ConstructionHistory;
+pub use history::{ConstructionAction, ConstructionActionKind, ConstructionHistory};
 pub use path_feedback::ConstructionPathFeedback;
 pub use place_feedback::{
     place_feedback_complete_count, place_feedback_start_count,

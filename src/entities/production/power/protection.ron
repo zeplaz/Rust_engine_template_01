@@ -24,6 +24,12 @@
     back_dip_hz: 0.2,
     // Headroom kept free while loads come back, as a share of capacity.
     back_reserve: 0.02,
+    // Street lamps give way first: below lamps_dim_hz they dim, dark after lamps_dim_s (s). From
+    // lamps_back_hz on they come back over lamps_back_s (s) while the plants have headroom.
+    lamps_dim_hz: 49.6,
+    lamps_dim_s: 2.0,
+    lamps_back_hz: 49.8,
+    lamps_back_s: 10.0,
     // Two live islands may join when they are this close.
     join_hz: 0.2,
 )

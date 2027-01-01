@@ -9,6 +9,7 @@ use std::path::Path;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::construction::{ConstructionAction, ConstructionHistory};
 use crate::infrastructure::road_lamps::{HandLamp, RoadLampCoverage};
 use crate::io::save::manifest::OverlaySnapshotRef;
 use crate::render::pixel_world::street_lamps::{StreetLampPaintBook, StreetLampResidualBook, StreetLampRunPaint};
@@ -44,6 +45,9 @@ pub struct SavedStreetLampPaint {
     /// Tiles at its two ends; `edge` is only for rows without them.
     #[serde(default)]
     pub ends: Option<([i32; 2], [i32; 2])>,
+    /// Stays lit in a shortage.
+    #[serde(default)]
+    pub protected: bool,
 }
 
 impl SavedStreetLampPaint {
@@ -58,6 +62,7 @@ impl SavedStreetLampPaint {
             hours: row.hours,
             coverage: row.coverage,
             ends: row.ends.map(|(a, b)| (a.to_array(), b.to_array())),
+            protected: row.protected,
         }
     }
 
@@ -77,6 +82,7 @@ impl SavedStreetLampPaint {
             hours: self.hours,
             coverage: self.coverage.or(lit_whole.then_some(RoadLampCoverage::Full)),
             ends: self.ends.map(|(a, b)| (IVec2::from_array(a), IVec2::from_array(b))),
+            protected: self.protected,
         }
     }
 }
@@ -199,9 +205,16 @@ pub fn clear_street_lamp_books_on_hydrate_reset(
     mut state: ResMut<StreetLampsHydrateState>,
     paint: Option<ResMut<StreetLampPaintBook>>,
     residual: Option<ResMut<StreetLampResidualBook>>,
+    history: Option<ResMut<ConstructionHistory>>,
 ) {
     if !flag.0 {
         return;
+    }
+    // Lamp steps of the last game mean nothing in this one.
+    if let Some(mut history) = history {
+        let other = |a: &ConstructionAction| !matches!(a, ConstructionAction::Lamps(_));
+        history.undo_stack.retain(other);
+        history.redo_stack.retain(other);
     }
     *state = StreetLampsHydrateState::default();
     if let Some(mut paint) = paint {
@@ -239,7 +252,7 @@ mod tests {
     fn a_lamp_taken_away_and_a_chosen_road_are_the_same_after_a_load() {
         use crate::systems::transport::{TransportEdgeDirectory, TransportEdgeId, TransportEdgeMeta};
         let ends = (IVec2::new(0, 3), IVec2::new(8, 3));
-        let chosen = StreetLampRunPaint { coverage: Some(RoadLampCoverage::Full), ends: Some(ends), ..default() };
+        let chosen = StreetLampRunPaint { coverage: Some(RoadLampCoverage::Full), ends: Some(ends), protected: true, ..default() };
         let mut paint = StreetLampPaintBook::default();
         paint.by_edge.insert(4, chosen.clone());
         paint.cleared.push(Vec2::new(2.5, 3.5));

@@ -6,6 +6,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use crate::economy::activation::BuildingDefinitionRef;
+use crate::infrastructure::road_lamps::{LampChange, StreetLampStroke, StreetLampStrokeQueue};
 use crate::strategic::{
     BuildSiteTile, ChunkStrategicOverlay,
     CommitConstructionSiteEvent, ConstructionSite, CorridorConstructionBook, NetworkDirtyMask,
@@ -29,6 +30,7 @@ pub enum ConstructionActionKind {
     Rail,
     Site,
     Zone,
+    Lamps,
 }
 
 #[derive(Clone, Debug)]
@@ -53,6 +55,8 @@ pub enum ConstructionAction {
     },
     /// Sites removed by demolish — undo restores via [`CommitConstructionSiteEvent`].
     DemolishedSites(Vec<CommitConstructionSiteEvent>),
+    /// Street lamps a player changed in one go.
+    Lamps(Box<LampChange>),
 }
 
 /// Sites committed this frame — resolved to [`ConstructionAction::Site`] after spawn.
@@ -191,6 +195,7 @@ pub fn construction_undo_input_system(
     entities: UndoEntityQueries,
     works: Res<CorridorWorksBook>,
     bridges: Res<BridgeBook>,
+    mut lamps: Option<ResMut<StreetLampStrokeQueue>>,
 ) {
     let UndoHistoryState {
         mut history,
@@ -283,6 +288,11 @@ pub fn construction_undo_input_system(
                     site_events.write(ev.clone());
                 }
             }
+            ConstructionAction::Lamps(change) => {
+                if let Some(lamps) = lamps.as_mut() {
+                    lamps.push(StreetLampStroke::PutBack(Box::new(change.before)));
+                }
+            }
         }
     }
 }
@@ -310,6 +320,7 @@ pub fn construction_redo_input_system(
     mut commands: Commands,
     mut queue: ResMut<ConstructionPlanQueue>,
     hist: RedoHistoryState,
+    mut lamps: Option<ResMut<StreetLampStrokeQueue>>,
 ) {
     let RedoHistoryState { mut history, sites } = hist;
 
@@ -355,6 +366,12 @@ pub fn construction_redo_input_system(
                         super::destruction::DestroyCause::PlayerDemolish,
                     );
                 }
+            }
+            ConstructionAction::Lamps(change) => {
+                if let Some(lamps) = lamps.as_mut() {
+                    lamps.push(StreetLampStroke::PutBack(Box::new(change.after.clone())));
+                }
+                history.undo_stack.push(ConstructionAction::Lamps(change));
             }
             // Site/zone redo needs spawn replay (undo despawn only); demolish redo above.
             action @ (ConstructionAction::Site { .. } | ConstructionAction::Zones { .. }) => {
@@ -475,6 +492,45 @@ mod tests {
         record_road_execution(&mut history, 3, kind, (t(0), t(4)), vec![], vec![], None, None, group);
         assert_eq!(history.undo_stack.len(), 1);
         assert_eq!(history.redo_stack.len(), 1, "the other line can still be redone");
+    }
+
+    #[test]
+    fn a_lamp_edit_is_undone_and_done_again_in_one_step() {
+        use crate::infrastructure::road_lamps::{HandLamp, RoadLampsPlugin, StreetLampPaintBook};
+        let mut app = App::new();
+        app.add_plugins(RoadLampsPlugin)
+            .init_resource::<ConstructionHistory>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ConstructionPlanQueue>()
+            .init_resource::<CorridorNetwork>()
+            .init_resource::<TransportTopology>()
+            .init_resource::<TransportFieldStore>()
+            .init_resource::<TransportEdgeDirectory>()
+            .init_resource::<CorridorConstructionBook>()
+            .init_resource::<SiteConstructionBook>()
+            .init_resource::<CorridorWorksBook>()
+            .init_resource::<BridgeBook>()
+            .add_message::<CommitConstructionSiteEvent>()
+            .add_systems(Update, (construction_undo_input_system, construction_redo_input_system).chain());
+        let lamp = |x: f32| HandLamp { at: [x, 0.5], right: false };
+        let mut queue = app.world_mut().resource_mut::<StreetLampStrokeQueue>();
+        queue.push(StreetLampStroke::AddLamp(lamp(2.0)));
+        queue.push(StreetLampStroke::AddLamp(lamp(4.0)));
+        queue.push(StreetLampStroke::RemoveLamp { at: Vec2::new(9.0, 0.5) });
+        app.update();
+        let steps = |app: &App| {
+            let (history, paint) = (app.world().resource::<ConstructionHistory>(), app.world().resource::<StreetLampPaintBook>());
+            (history.undo_stack.len(), history.redo_stack.len(), paint.hand.len(), paint.cleared.len())
+        };
+        assert_eq!(steps(&app), (1, 0, 2, 1));
+        for (key, want) in [(KeyCode::KeyZ, (0, 1, 0, 0)), (KeyCode::KeyY, (1, 0, 2, 1))] {
+            let mut keys = ButtonInput::<KeyCode>::default();
+            keys.press(KeyCode::ControlLeft);
+            keys.press(key);
+            app.insert_resource(keys);
+            app.update();
+            assert_eq!(steps(&app), want, "{key:?}");
+        }
     }
 
     #[test]

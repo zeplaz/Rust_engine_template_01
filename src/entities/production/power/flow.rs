@@ -18,6 +18,9 @@
 //! `transfer_capacity_mva` for yards) so protection ([`super::trips`]) can trip what runs over.
 //! It is a readable estimate, not an AC load flow.
 //!
+//! Street lamps ([`super::lamp_load`]) are a load on their grid point, not on a site. Short of supply
+//! they dim and go off before anything is shed.
+//!
 //! Voltage ([`super::voltage`]) comes last: it says how much of its power a site can use. What a
 //! weak site draws, and so supply, dispatch and line loading, stays the same.
 //!
@@ -26,6 +29,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use crate::construction::BuildingDefinitionRegistry;
@@ -38,6 +42,7 @@ use crate::strategic::PlannedSite;
 
 use super::components::{ElectricalComponent, PowerPlant};
 use super::frequency::{GovernorInputs, GovernorState, IslandFrequency, Pass};
+use super::lamp_load::{LampMw, StreetLampLoads};
 use super::protection::{CutLoad, GridAction};
 use super::power_states::PowerPlantType;
 use super::ratings::PowerRatings;
@@ -65,7 +70,8 @@ pub struct IslandFlow {
     pub supply_mw: BTreeMap<String, f32>,
     /// Generation actually dispatched by source type (MW, merit order); sums to `served_mw`.
     pub dispatch_mw: BTreeMap<String, f32>,
-    /// Demand of every load attached to the island (MW), energised or not.
+    /// Demand of every load attached to the island (MW), energised or not, and of its lamps as far
+    /// as they are turned up.
     pub demand_mw: f32,
     /// What the plants deliver (MW), also where it arrives too weak to use.
     pub served_mw: f32,
@@ -79,6 +85,10 @@ pub struct IslandFlow {
     pub shed_loads: usize,
     pub plants: usize,
     pub loads: usize,
+    /// What its street lamps draw (MW), a part of `served_mw`.
+    pub lamps_mw: f32,
+    /// Share of what is switched on that the plants cover (0..1).
+    pub supplied: f32,
 }
 
 impl IslandFlow {
@@ -174,6 +184,8 @@ pub struct PowerFlowBook {
     /// Voltage at each node of a grid with a running plant, and at each load on one.
     pub node_voltage: HashMap<u64, NodeVoltage>,
     pub site_voltage: HashMap<Entity, NodeVoltage>,
+    /// What street lamps draw at each node (MW).
+    pub lamp_mw: BTreeMap<u64, f32>,
 }
 
 impl PowerFlowBook {
@@ -248,7 +260,7 @@ pub fn compute_power_flow_with_ratings(
     loads: &[FlowLoad],
     ratings: &PowerRatings,
 ) -> PowerFlowBook {
-    solve_flow(utility, attach, sources, loads, ratings, None)
+    solve_flow(utility, attach, sources, loads, &BTreeMap::new(), ratings, None)
 }
 
 fn solve_flow(
@@ -256,6 +268,7 @@ fn solve_flow(
     attach: &PowerAttachBook,
     sources: &[FlowSource],
     loads: &[FlowLoad],
+    lamps: &BTreeMap<u64, LampMw>,
     ratings: &PowerRatings,
     dynamics: Option<(&GovernorInputs, &PowerFlowBook)>,
 ) -> PowerFlowBook {
@@ -362,6 +375,14 @@ fn solve_flow(
         });
     }
 
+    // Lamps burn on live islands only.
+    let lamp_at: Vec<(u64, u32, LampMw)> = lamps
+        .iter()
+        .filter(|(node, _)| attach.powered.contains(*node))
+        .filter_map(|(node, mw)| Some((*node, *book.island_of_node.get(node)?, *mw)))
+        .filter(|(_, island, _)| islands.contains_key(island))
+        .collect();
+
     // The governor and the delivery pass must use the same merit order.
     source_at.sort_by_key(|(s, _, _)| (merit_rank(s.kind), s.entity.to_bits()));
     // Per island: shed by rank until supply covers live demand, then ration the rest.
@@ -373,7 +394,14 @@ fn solve_flow(
             load_at.iter().filter(|l| l.island == isl.id && l.live && l.demand > 0.0).collect();
         // Cutting order: lowest rank first, unranked last, the newer building first.
         live.sort_by_key(|l| (l.rank.is_none(), l.rank, std::cmp::Reverse(l.entity.index().index())));
-        let mut demand: f32 = live.iter().map(|l| l.demand).sum();
+        let mut lamps = LampMw::default();
+        lamp_at.iter().filter(|(_, island, _)| *island == isl.id).for_each(|(.., mw)| lamps.add(*mw));
+        let mut demand: f32 = live.iter().map(|l| l.demand).sum::<f32>() + lamps.drawn(1.0);
+        if demand > supply && dynamics.is_none() && lamps.plain > 0.0 {
+            let on = (1.0 - (demand - supply) / lamps.plain).max(0.0);
+            isl.frequency.lamps_on = on;
+            demand -= lamps.plain * (1.0 - on);
+        }
         // The dynamic grid cuts by frequency instead, see `protection`.
         if demand > supply && dynamics.is_none() {
             for l in live.iter().filter(|l| l.rank.is_some()) {
@@ -394,9 +422,9 @@ fn solve_flow(
                     cut: inputs.cut_before(l.entity, &previous.cuts),
                 })
                 .collect();
-            let pass = Pass { previous: &previous.governors, next: &mut book.governors, actions: &mut book.actions };
+            let pass = Pass { previous: &previous.governors, next: &mut book.governors, actions: &mut book.actions, lamps };
             isl.frequency = inputs.advance(isl.id, &mut loads, &mut source_at, pass);
-            demand = super::protection::drawn_mw(&loads);
+            demand = super::protection::drawn_mw(&loads) + lamps.drawn(isl.frequency.lamps_on);
             book.cuts.extend(loads.iter().filter(|l| l.cut > 0.0).map(|l| (l.entity, l.cut)));
             cuts.extend(loads.iter().map(|l| (l.entity, l.cut)));
             isl.frequency.generation_mw
@@ -406,6 +434,7 @@ fn solve_flow(
             supply
         };
         let s = if demand <= f32::EPSILON { 0.0 } else { (generation / demand).min(1.0) };
+        isl.supplied = if demand <= f32::EPSILON { 1.0 } else { s };
         share.insert(isl.id, s);
     }
 
@@ -426,6 +455,16 @@ fn solve_flow(
             isl.shed_mw += l.demand * cut;
             isl.shed_loads += usize::from(cut > 0.0);
         }
+    }
+
+    for (node, id, mw) in &lamp_at {
+        let isl = islands.get_mut(id).expect("lamps on a listed island");
+        let asked = mw.drawn(isl.frequency.lamps_on);
+        let drawn = asked * isl.supplied;
+        isl.demand_mw += asked;
+        isl.served_mw += drawn;
+        isl.lamps_mw += drawn;
+        book.lamp_mw.insert(*node, drawn);
     }
 
     // Merit-order dispatch of each island's served MW.
@@ -463,12 +502,11 @@ fn solve_flow(
         }
     }
     let mut bus_mw: HashMap<usize, f32> = HashMap::new();
-    for l in &load_at {
-        let served = book.buildings.get(&l.entity).map_or(0.0, |b| b.served_mw);
-        if served <= 0.0 {
-            continue;
-        }
-        let mut at = l.node;
+    let at_sites = load_at.iter().map(|l| (l.node, book.buildings.get(&l.entity).map_or(0.0, |b| b.served_mw)));
+    let at_lamps = book.lamp_mw.iter().map(|(node, mw)| (*node, *mw));
+    let draws: Vec<(u64, f32)> = at_sites.chain(at_lamps).filter(|(_, mw)| *mw > 0.0).collect();
+    for (node, served) in draws {
+        let mut at = node;
         let mut last_bus = None;
         while let Some(&(up, hop)) = parent.get(&at) {
             match hop {
@@ -514,7 +552,8 @@ fn deliver_at_voltage(
     let of = |e: &Entity| book.buildings.get(e).copied().unwrap_or_default();
     let makes = source_at.iter().map(|(s, node, _)| Feed { node: *node, makes_mw: of(&s.entity).dispatched_mw, draws_mw: 0.0 });
     let draws = load_at.iter().map(|l| Feed { node: l.node, makes_mw: 0.0, draws_mw: of(&l.entity).served_mw });
-    let feeds: Vec<Feed> = makes.chain(draws).collect();
+    let lamps = book.lamp_mw.iter().map(|(node, mw)| Feed { node: *node, makes_mw: 0.0, draws_mw: *mw });
+    let feeds: Vec<Feed> = makes.chain(draws).chain(lamps).collect();
     book.node_voltage = node_voltages(utility, attach, &ratings.voltage, &feeds);
     for l in load_at.iter().filter(|l| l.live) {
         let (Some(&volts), Some(b)) = (book.node_voltage.get(&l.node), book.buildings.get_mut(&l.entity)) else {
@@ -540,11 +579,18 @@ fn runs_motors(planned: Option<&PlannedSite>, membership: Option<&IndustrialSupp
     membership.is_some() || planned.is_some_and(|site| matches!(site.archetype, Factory | FuelDepot | WaterPlant))
 }
 
+/// The published grid (one domain: power utility).
+#[derive(SystemParam)]
+pub struct PublishedGrid<'w> {
+    utility: Option<Res<'w, UtilityGraph>>,
+    attach: Option<Res<'w, PowerAttachBook>>,
+}
+
 /// Rebuild [`PowerFlowBook`] from plants, loads and the published attachment.
 #[allow(clippy::type_complexity)]
 pub fn compute_power_flow_system(
-    utility: Option<Res<UtilityGraph>>,
-    attach: Option<Res<PowerAttachBook>>,
+    grid: PublishedGrid,
+    lamps: Option<Res<StreetLampLoads>>,
     registry: Option<Res<BuildingDefinitionRegistry>>,
     ratings: Option<Res<PowerRatings>>,
     plants: Query<(Entity, &PowerPlant)>,
@@ -561,7 +607,7 @@ pub fn compute_power_flow_system(
     mut book: ResMut<PowerFlowBook>,
     governors: Option<Res<GovernorInputs>>,
 ) {
-    let (Some(utility), Some(attach)) = (utility, attach) else {
+    let (Some(utility), Some(attach)) = (grid.utility, grid.attach) else {
         *book = PowerFlowBook::default();
         return;
     };
@@ -589,8 +635,10 @@ pub fn compute_power_flow_system(
             motors: runs_motors(planned, membership),
         })
         .collect();
+    let dark = BTreeMap::new();
+    let lamps = lamps.as_deref().map_or(&dark, |l| &l.burning);
     *book = solve_flow(
-        &utility, &attach, &sources, &demand, &ratings,
+        &utility, &attach, &sources, &demand, lamps, &ratings,
         governors.as_deref().map(|inputs| (inputs, &*book)),
     );
 }
@@ -740,6 +788,27 @@ mod tests {
         assert!((book.building(e[2]).unwrap().served_ratio() - 0.5).abs() < 1e-6);
         assert!((book.building(e[3]).unwrap().served_ratio() - 0.5).abs() < 1e-6);
         assert_eq!(book.islands[0].shed_loads, 0);
+    }
+
+    #[test]
+    fn lamps_load_the_grid_and_go_dark_before_a_building_is_shed() {
+        let (g, attach, e) = setup(&[]);
+        let sources = [FlowSource { entity: e[0], kind: PowerPlantType::Coal, available_mw: 300.0 }];
+        let lamps = |plain, protected| BTreeMap::from([(id(&g, "pwr_10_10"), LampMw { plain, protected })]);
+        let run = |demand_mw: f32, lamps: BTreeMap<u64, LampMw>| {
+            let loads = [FlowLoad { entity: e[2], demand_mw, shed_rank: Some(0), motors: false }];
+            let book = solve_flow(&g, &attach, &sources, &loads, &lamps, &PowerRatings::default(), None);
+            (book.islands[0].clone(), book.building(e[2]).unwrap().served_mw, book.link_mw.get(&3).copied().unwrap_or(0.0))
+        };
+        let (isl, _, line) = run(200.0, lamps(20.0, 0.0));
+        assert_eq!((isl.lamps_mw, isl.served_mw, line), (20.0, 220.0, 20.0));
+        let (isl, homes, _) = run(290.0, lamps(20.0, 0.0));
+        assert!((isl.frequency.lamps_on - 0.5).abs() < 1e-4 && (homes - 290.0).abs() < 1e-2);
+        assert!(isl.served_share() > 0.999, "dimmed lamps are no shortage");
+        let (isl, homes, _) = run(300.0, lamps(20.0, 0.0));
+        assert!(isl.lamps_mw < 1e-3 && (homes - 300.0).abs() < 1e-2);
+        let (isl, homes, _) = run(290.0, lamps(0.0, 20.0));
+        assert_eq!((isl.lamps_mw, homes), (20.0, 0.0), "the player put these lamps first");
     }
 
     #[test]

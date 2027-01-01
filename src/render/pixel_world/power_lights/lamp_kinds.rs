@@ -75,7 +75,7 @@ pub struct LampSizes {
     pub flood: LampMeasures,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
 pub enum LampTechnology {
     Led,
     Discharge,

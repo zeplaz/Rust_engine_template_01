@@ -1,0 +1,14 @@
+// How steady a grid counts as, for the lamps and signs that show it.
+(
+    // Off 50 Hz by less than hz_calm is calm, by hz_worst as unsteady as it gets.
+    hz_calm: 0.15,
+    hz_worst: 1.0,
+    // Load of the fullest line as a share of its rating.
+    load_calm: 0.95,
+    load_worst: 1.25,
+    // A change of the served share counts this many times over, and is forgotten in jump_fade_s (s).
+    jump_gain: 4.0,
+    jump_fade_s: 20.0,
+    // Seconds of simulation for which a part that got its power back is told apart.
+    back_s: 120.0,
+)

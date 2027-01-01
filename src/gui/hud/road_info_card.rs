@@ -26,7 +26,8 @@ use crate::gui::DeprecatedInteraction;
 use crate::infrastructure::road_lamps::{road_lamp_rules, tier_takes_lamps, RoadLampCoverage, RoadLampPlan};
 use crate::infrastructure::RoadTier;
 use crate::render::pixel_world::power_lights::lamp_kinds::{LampFinish, LampKind};
-use crate::render::pixel_world::power_lights::{PowerLightState, StreetLightKind, StreetPowerLight, StreetPowerLights};
+use crate::render::pixel_world::power_lights::{PowerLightState, StreetLightKind, StreetPowerLight};
+use crate::render::pixel_world::power_lights::lamp_supply::StreetLampReads;
 use crate::render::pixel_world::street_lamps::{
     lamp_cause, lamp_run_label, StreetLampCorridorBook, StreetLampPaintBook, StreetLampResidualBook, StreetLampStroke,
     StreetLampStrokeQueue, StreetLampStyle, StreetLampStyleBook,
@@ -201,7 +202,7 @@ pub fn sync_road_lamp_report_system(
     paint: Option<Res<StreetLampPaintBook>>,
     residual: Option<Res<StreetLampResidualBook>>,
     plan: Option<Res<RoadLampPlan>>,
-    lamps: Option<Res<StreetPowerLights>>,
+    lamps: StreetLampReads,
     mut report: ResMut<HudRoadLampReport>,
 ) {
     let next = focus
@@ -221,7 +222,7 @@ pub fn sync_road_lamp_report_system(
             let removed = paint_row.is_some_and(|p| p.removed);
             let coverage = paint_row.and_then(|p| p.coverage);
             let here: Vec<&StreetPowerLight> =
-                lamps.as_deref().map_or_else(Vec::new, |l| l.lights.iter().filter(|l| l.kind == StreetLightKind::Road && l.edge == edge.0).collect());
+                lamps.lights().iter().filter(|l| l.kind == StreetLightKind::Road && l.edge == edge.0).collect();
             let middle = (a.as_vec2() + b.as_vec2()) * 0.5 + Vec2::splat(0.5);
             let street = coverage.map_or_else(
                 || here.iter().any(|l| l.in_row) || plan.as_deref().is_some_and(|p| p.in_town(middle)),
@@ -235,7 +236,7 @@ pub fn sync_road_lamp_report_system(
                     line = "Lamps: none".into();
                 }
                 let feeds: Vec<PowerLightState> = here.iter().map(|l| l.feed).collect();
-                line = format!("{line}\n{}", lamp_cause(&feeds, street));
+                line = format!("{line}\n{}", lamps.supply_text(edge.0, &here, lamp_cause(&feeds, street)));
             }
             if let Some(gap) = gap_m {
                 line.push_str(&format!("\nGap: {gap} m"));

@@ -1,0 +1,25 @@
+// What a street lamp takes from the grid. One row per style: the four plain road styles, then the
+// kinds of lamp_kinds.ron. A style without a row counts as the plain style of its road.
+//
+// watts per lamp. gap_m (metres between lamps) and on_from_night (0 day .. 1 midnight) repeat what
+// street_lamp_styles_v1.json and lamp_kinds.ron say, as the power side does not read the drawing
+// side; a test keeps them the same.
+(
+    // A lamp takes power from the nearest grid point or building within this distance (m).
+    reach_m: 96.0,
+    styles: [
+        (id: "gravel", watts: 100.0, gap_m: 40.0, on_from_night: 0.30),
+        (id: "paved", watts: 100.0, gap_m: 30.0, on_from_night: 0.25),
+        (id: "concrete", watts: 100.0, gap_m: 28.0, on_from_night: 0.25),
+        (id: "motorway", watts: 250.0, gap_m: 36.0, on_from_night: 0.22),
+        (id: "path", watts: 100.0, gap_m: 24.0, on_from_night: 0.25),
+        (id: "town", watts: 100.0, gap_m: 30.0, on_from_night: 0.25),
+        (id: "slab", watts: 100.0, gap_m: 26.0, on_from_night: 0.25),
+        (id: "main_road", watts: 100.0, gap_m: 32.0, on_from_night: 0.24),
+        (id: "junction", watts: 250.0, gap_m: 40.0, on_from_night: 0.22),
+        (id: "motorway_twin", watts: 250.0, gap_m: 36.0, on_from_night: 0.22),
+        (id: "high_mast", watts: 250.0, gap_m: 90.0, on_from_night: 0.20),
+        (id: "bollard", watts: 100.0, gap_m: 12.0, on_from_night: 0.25),
+        (id: "bridge_parapet", watts: 100.0, gap_m: 20.0, on_from_night: 0.25),
+    ],
+)

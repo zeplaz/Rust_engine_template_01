@@ -1,5 +1,6 @@
 //! GRID-SHED: how an island saves itself by frequency.
 //!
+//! - Street lamps dim and go off before any load is cut, and come back last. Protected ones stay.
 //! - Below `cut_hz` loads are cut in steps, lowest rank first, until supply holds. Unranked loads
 //!   (towns, essential plants) go last and share what is left equally, so a town goes partly dark.
 //! - Outside the plant band for the delay, plants leave the grid and wait before they run up again.
@@ -15,6 +16,7 @@ use std::sync::LazyLock;
 use bevy::prelude::Entity;
 use serde::{Deserialize, Serialize};
 
+use super::lamp_load::LampMw;
 use super::power_states::PowerPlantType;
 
 #[derive(Deserialize)]
@@ -35,6 +37,10 @@ pub(super) struct Tuning {
     back_step: f32,
     back_dip_hz: f32,
     back_reserve: f32,
+    lamps_dim_hz: f32,
+    lamps_dim_s: f32,
+    lamps_back_hz: f32,
+    lamps_back_s: f32,
     join_hz: f32,
 }
 
@@ -64,6 +70,8 @@ pub struct RelayState {
     pub wait_s: f32,
     /// The plant had no output to give, so it does not hold the grid up.
     pub idle: bool,
+    /// How far street lamps are turned down: 0 = full, 1 = off.
+    pub lamps_off: f32,
 }
 
 impl RelayState {
@@ -75,6 +83,7 @@ impl RelayState {
             steady_s: self.steady_s.min(other.steady_s),
             wait_s: 0.0,
             idle: false,
+            lamps_off: self.lamps_off.max(other.lamps_off),
         }
     }
 }
@@ -140,9 +149,11 @@ fn give_back_mw(loads: &mut [CutLoad], mut mw: f32) {
 }
 
 /// An island's state after one step of the governor.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct Island {
     pub id: u32,
+    /// What its street lamps ask for.
+    pub lamps: LampMw,
     pub hz: f32,
     pub generation: f32,
     pub capacity: f32,
@@ -171,14 +182,17 @@ pub(super) fn step(
 ) -> PlantTrip {
     let t = &*TUNING;
     let total: f32 = loads.iter().map(|l| l.demand).sum();
-    let drawn = drawn_mw(loads);
+    let drawn = drawn_mw(loads) + island.lamps.drawn(1.0 - relay.lamps_off);
     // Capped so a long quiet spell and a saved one read the same.
     relay.steady_s = (relay.steady_s + dt).min(t.back_every_s);
     // Tolerances: a clock that sums steps of 0.2 s must not wait one step more.
     let due = |clock: f32, limit: f32| clock >= limit - 1e-3;
     let missing = drawn - island.generation;
     if island.hz < t.cut_hz && missing > 0.0 {
-        if due(relay.steady_s, t.cut_every_s) && drawn > f32::EPSILON {
+        if island.lamps.plain > 0.0 && relay.lamps_off < 1.0 {
+            // One step to see whether the lamps alone were enough.
+            relay.lamps_off = 1.0;
+        } else if due(relay.steady_s, t.cut_every_s) && drawn > f32::EPSILON {
             let first = due(relay.steady_s, t.back_every_s);
             let mw = (missing + t.back_reserve * total).min(t.cut_step * total);
             cut_mw(loads, mw);
@@ -200,6 +214,15 @@ pub(super) fn step(
             }
         }
     }
+    relay.lamps_off = if loads.iter().any(|l| l.cut > 0.0) {
+        1.0
+    } else if island.hz < t.lamps_dim_hz {
+        (relay.lamps_off + dt / t.lamps_dim_s).min(1.0)
+    } else if island.hz >= t.lamps_back_hz && drawn < island.capacity * (1.0 - t.back_reserve) {
+        (relay.lamps_off - dt / t.lamps_back_s).max(0.0)
+    } else {
+        relay.lamps_off
+    };
     relay.low_s = if island.hz <= t.plant_low_hz { relay.low_s + dt } else { 0.0 };
     relay.high_s = if island.hz >= t.plant_high_hz { relay.high_s + dt } else { 0.0 };
     if due(relay.low_s, t.low_delay_s) {

@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use super::lamp_load::LampMw;
 use super::protection::{drawn_mw, starters, CutLoad, GridAction, Island, PlantTrip, RelayState, READY_S};
 use super::{ElectricalComponent, FlowSource, PlantDefinitionRegistry, PowerPlant};
 use crate::systems::sim_control::{SimControlState, SimStepClock};
@@ -40,6 +41,8 @@ pub struct IslandFrequency {
     pub stored_mw_s: f32,
     /// Set while the island is black.
     pub restart: Option<Restart>,
+    /// Share of their power that plain street lamps are allowed (0..1).
+    pub lamps_on: f32,
 }
 
 impl Default for IslandFrequency {
@@ -50,6 +53,7 @@ impl Default for IslandFrequency {
             generation_mw: 0.0,
             stored_mw_s: 0.0,
             restart: None,
+            lamps_on: 1.0,
         }
     }
 }
@@ -197,6 +201,8 @@ pub(super) struct Pass<'a> {
     pub previous: &'a HashMap<Entity, GovernorState>,
     pub next: &'a mut HashMap<Entity, GovernorState>,
     pub actions: &'a mut Vec<GridAction>,
+    /// What the island's street lamps ask for.
+    pub lamps: LampMw,
 }
 
 impl GovernorInputs {
@@ -232,7 +238,8 @@ impl GovernorInputs {
         let mut anchor = None;
         let mut weighted_error = 0.0;
         let mut weight = 0.0;
-        let demand = drawn_mw(loads);
+        let demand = drawn_mw(loads) + pass.lamps.drawn(1.0);
+        let from = Island { id: island, lamps: pass.lamps, ..Default::default() };
         let mut tripped = false;
         for (source, _, _) in sources.iter_mut().filter(|(_, _, id)| *id == island) {
             let cap = source.available_mw;
@@ -281,12 +288,13 @@ impl GovernorInputs {
             state.hz = 0.0;
         }
         for _ in 0..self.due {
-            self.advance_step(island, loads, &mut units, &mut state, &mut relay, pass.actions);
+            self.advance_step(from, loads, &mut units, &mut state, &mut relay, pass.actions);
         }
         if units.iter().all(|u| u.relay.wait_s > 0.0) && (tripped || !units.is_empty()) {
             let first = units.iter().filter(|u| starters().contains(&u.source.kind)).map(|u| u.relay.wait_s);
             state.restart = Some(first.min_by(f32::total_cmp).map_or(Restart::NeedsStarter, Restart::In));
         }
+        state.lamps_on = if state.hz > 0.0 { 1.0 - relay.lamps_off } else { 0.0 };
         capacity = 0.0;
         for u in units {
             let running = u.relay.wait_s <= 0.0;
@@ -305,7 +313,7 @@ impl GovernorInputs {
 
     fn advance_step(
         &self,
-        island: u32,
+        island: Island,
         loads: &mut [CutLoad],
         units: &mut [Unit],
         state: &mut IslandFrequency,
@@ -326,12 +334,12 @@ impl GovernorInputs {
                 if state.hz <= 0.0 {
                     // The first plant back starts an empty grid.
                     state.hz = nominal;
-                    *relay = RelayState::default();
+                    *relay = RelayState { lamps_off: 1.0, ..Default::default() };
                 }
                 actions.push(GridAction::PlantBack { plant: u.source.entity });
             }
         }
-        let mut now = Island { id: island, hz: state.hz, generation: 0.0, capacity: 0.0, stored_mw_s: 0.0, ramp_mw_s: 0.0 };
+        let mut now = Island { hz: state.hz, ..island };
         for u in units.iter().filter(|u| u.relay.wait_s <= 0.0) {
             now.capacity += u.capacity;
             now.stored_mw_s += u.limits.stored_mw_s;
@@ -342,7 +350,7 @@ impl GovernorInputs {
             loads.iter_mut().for_each(|l| l.cut = 1.0);
             return;
         }
-        let demand = drawn_mw(loads);
+        let demand = drawn_mw(loads) + island.lamps.drawn(1.0 - relay.lamps_off);
         // An inverter-only island has no kinetic energy to replenish.
         let error = if now.stored_mw_s > 0.0 { (nominal - state.hz) / nominal } else { 0.0 };
         let mut target = demand * (1.0 + TUNING.response_gain * error).max(0.0);
@@ -387,7 +395,7 @@ impl GovernorInputs {
         if units.iter().all(|u| u.relay.wait_s > 0.0) {
             state.hz = 0.0;
             loads.iter_mut().for_each(|l| l.cut = 1.0);
-            actions.push(GridAction::Black { island });
+            actions.push(GridAction::Black { island: island.id });
         }
     }
 }
@@ -450,7 +458,7 @@ mod tests {
                 0,
             )];
             let mut next = HashMap::new();
-            let pass = Pass { previous: &previous, next: &mut next, actions: &mut Vec::new() };
+            let pass = Pass { previous: &previous, next: &mut next, actions: &mut Vec::new(), lamps: LampMw::default() };
             let f = inputs.advance(0, &mut loads, &mut sources, pass);
             assert!((f.reserve_mw + f.generation_mw - 150.0).abs() < 1e-4);
             assert_eq!(sources[0].0.available_mw, next[&entity].output_mw);
@@ -526,7 +534,7 @@ mod tests {
         });
         let mut next = HashMap::new();
         let mut loads = [CutLoad { entity: Entity::from_bits(99), demand: 10.0, ranked: false, cut: 0.0 }];
-        let pass = Pass { previous: &previous, next: &mut next, actions: &mut Vec::new() };
+        let pass = Pass { previous: &previous, next: &mut next, actions: &mut Vec::new(), lamps: LampMw::default() };
         let state = inputs.advance(0, &mut loads, &mut sources, pass);
         assert_eq!(next[&slow].output_mw, 1.0);
         assert_eq!(next[&fast].output_mw, 9.0);
@@ -549,7 +557,7 @@ mod tests {
         for _ in 0..steps / batch {
             let mut next = HashMap::new();
             let mut sources = [(FlowSource { entity: plant, kind: PowerPlantType::Gas, available_mw: rating }, 1, 0)];
-            let pass = Pass { previous: &previous, next: &mut next, actions: &mut actions };
+            let pass = Pass { previous: &previous, next: &mut next, actions: &mut actions, lamps: LampMw::default() };
             let f = inputs.advance(0, &mut loads, &mut sources, pass);
             rows.push((f.hz, drawn_mw(&loads)));
             previous = next;
@@ -615,7 +623,7 @@ mod tests {
                     (FlowSource { entity: plant(i), kind, available_mw: available(i, pass * batch) }, 1, 0)
                 })
                 .collect();
-            let pass = Pass { previous: &previous, next: &mut next, actions: &mut actions };
+            let pass = Pass { previous: &previous, next: &mut next, actions: &mut actions, lamps: LampMw::default() };
             let f = inputs.advance(0, &mut loads, &mut sources, pass);
             rows.push((f, loads.iter().map(|l| l.demand * (1.0 - l.cut)).collect()));
             previous = next;
@@ -679,7 +687,7 @@ mod tests {
         let coal = |entity| (FlowSource { entity, kind: PowerPlantType::Coal, available_mw: 50.0 }, 1, 0);
         let run = |previous: &HashMap<Entity, GovernorState>, mut sources: Vec<(FlowSource, u64, u32)>| {
             let mut loads = [CutLoad { entity: Entity::from_bits(20), demand: 10.0, ranked: false, cut: 0.0 }];
-            let pass = Pass { previous, next: &mut HashMap::new(), actions: &mut Vec::new() };
+            let pass = Pass { previous, next: &mut HashMap::new(), actions: &mut Vec::new(), lamps: LampMw::default() };
             inputs.advance(0, &mut loads, &mut sources, pass)
         };
         // Under construction until now: known to the grid, without output.
@@ -706,11 +714,56 @@ mod tests {
             let mut sources = [(FlowSource { entity: plant, kind: PowerPlantType::Coal, available_mw: 100.0 }, 1, 0)];
             let previous = HashMap::from([(plant, at(50.0, 100.0))]);
             let (mut next, mut actions) = (HashMap::new(), Vec::new());
-            let f = inputs.advance(0, &mut loads, &mut sources, Pass { previous: &previous, next: &mut next, actions: &mut actions });
+            let f = inputs.advance(0, &mut loads, &mut sources, Pass { previous: &previous, next: &mut next, actions: &mut actions, lamps: LampMw::default() });
             assert!((f.hz - 50.0).abs() < 0.5, "{}", f.hz);
             (f, actions)
         };
         assert!(actions.is_empty(), "{actions:?}");
+    }
+
+    /// A 10 MW plant with homes of `homes` MW, and lamps that come on after the first step. Returns
+    /// frequency, homes served and the share the lamps get, by pass.
+    fn dusk(homes: f32, lamps: LampMw, stored_mw_s: f32, batch: u32) -> Vec<(f32, f32, f32)> {
+        let plant = Entity::from_bits(10);
+        let limits = Limits { stored_mw_s, up_mw_s: 0.2, down_mw_s: 0.2 };
+        let inputs = GovernorInputs { due: batch, step_s: 0.2, limits: HashMap::from([(plant, limits)]), ..Default::default() };
+        let mut loads = [CutLoad { entity: Entity::from_bits(20), demand: homes, ranked: true, cut: 0.0 }];
+        let mut previous = HashMap::from([(plant, at(50.0, homes))]);
+        (0..4000 / batch)
+            .map(|_| {
+                let mut next = HashMap::new();
+                let mut sources = [(FlowSource { entity: plant, kind: PowerPlantType::Gas, available_mw: 10.0 }, 1, 0)];
+                let pass = Pass { previous: &previous, next: &mut next, actions: &mut Vec::new(), lamps };
+                let f = inputs.advance(0, &mut loads, &mut sources, pass);
+                previous = next;
+                (f.hz, drawn_mw(&loads), f.lamps_on)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn lamps_coming_on_never_cost_a_small_grid_its_homes() {
+        let lamps = LampMw { plain: 0.3, protected: 0.0 };
+        // With and without rotating mass, at the limit of the plant and just below it.
+        for (homes, stored) in [(10.0, 40.0), (10.0, 0.0), (9.8, 40.0), (9.8, 0.0), (5.0, 40.0)] {
+            for batch in [1, 8] {
+                let rows = dusk(homes, lamps, stored, batch);
+                assert!(rows.iter().all(|r| r.1 == homes), "{homes} MW, {stored} MWs: homes were cut");
+                let (hz, _, on) = *rows.last().unwrap();
+                assert!(hz > 49.5, "{homes} MW, {stored} MWs: {hz} Hz");
+                assert_eq!(on == 1.0, homes == 5.0, "{homes} MW, {stored} MWs: lamps at {on}");
+                // Settled: the lamps do not go up and down for ever.
+                let late = &rows[rows.len() * 3 / 4..];
+                assert!(late.iter().all(|r| (r.2 - on).abs() < 0.05), "{homes} MW, {stored} MWs");
+            }
+        }
+    }
+
+    #[test]
+    fn protected_lamps_stay_on_and_the_homes_give_way() {
+        let rows = dusk(10.0, LampMw { plain: 0.0, protected: 0.3 }, 40.0, 1);
+        let (hz, homes, _) = *rows.last().unwrap();
+        assert!(hz > 49.5 && homes < 10.0 && homes > 8.0, "{hz} Hz, {homes} MW");
     }
 
     #[test]

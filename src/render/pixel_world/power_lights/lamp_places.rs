@@ -71,6 +71,74 @@ fn near(spots: &GridFeedIndex, p: Vec2, tiles: f32) -> bool {
     spots.nearest(p).is_some_and(|(metres, _)| metres < tiles * TILE_METRES_GAMEPLAY - 1e-3)
 }
 
+/// Foot of a lamp at `at` on the middle of its road.
+pub(crate) fn lamp_foot(seg: &RoadSurfaceSeg, at: Vec2, right: bool) -> Vec2 {
+    let left = (seg.b - seg.a).normalize_or_zero().perp();
+    let side = if right { -left } else { left };
+    at + side * (seg.half_width + KERB_TILES)
+}
+
+/// How the lamps of a stretch stand and burn.
+pub(super) fn lamp_run(
+    corridor: &StreetLampCorridor,
+    paint: &StreetLampPaintBook,
+    styles: &StreetLampStyleBook,
+    own_spacing_m: Option<f32>,
+) -> LampRun {
+    let paint = paint.by_edge.get(&corridor.edge);
+    let style = styles.style(paint.and_then(|p| p.style.as_deref()).unwrap_or(""), corridor.seg.tier);
+    LampRun {
+        spacing: spacing_tiles(&style, paint, own_spacing_m),
+        colour: style.colour,
+        on_from_night: paint.and_then(|p| p.on_from_night).unwrap_or(style.on_from_night),
+        hours: paint.and_then(|p| p.hours),
+    }
+}
+
+/// What lamps are laid from, besides the players' choices.
+pub(crate) struct LampBooks<'a> {
+    pub plan: &'a RoadLampPlan,
+    pub styles: &'a StreetLampStyleBook,
+    pub residual: Option<&'a StreetLampResidualBook>,
+    pub own_spacing_m: Option<f32>,
+}
+
+/// A lamp as it stands, for the lamp tool.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LampSpot {
+    /// Its stretch, in the corridor rows.
+    pub row: usize,
+    /// On the middle of the road.
+    pub at: Vec2,
+    pub foot: Vec2,
+    /// Right of the road as it was laid.
+    pub right: bool,
+    /// Radius of its light on the ground (tiles).
+    pub pool_r: f32,
+}
+
+/// The lamps the view draws for these choices.
+pub(crate) fn lamp_spots(rows: &[StreetLampCorridor], paint: &StreetLampPaintBook, books: LampBooks) -> Vec<LampSpot> {
+    let places = lay_lamps(rows, paint, books.plan, |c| lamp_run(c, paint, books.styles, books.own_spacing_m));
+    places
+        .into_iter()
+        .filter_map(|place| {
+            let corridor = &rows[place.row];
+            let seg = &corridor.seg;
+            let own = paint.by_edge.get(&corridor.edge);
+            let burnt = books.residual.is_some_and(|r| r.burnt.get(&corridor.edge) == Some(&true));
+            if !fixture_for_lamp(corridor, own, burnt, place.index).drawn() {
+                return None;
+            }
+            let style = books.styles.style(lamp_style_id(own.and_then(|p| p.style.as_deref()), seg.tier, place.key), seg.tier);
+            let foot = place.foot.unwrap_or_else(|| lamp_foot(seg, place.at, false));
+            let pool_r = style.kind.map_or(LampSize::Normal.measures().pool_r, |k| k.size.measures().pool_r * k.reach);
+            let right = (seg.b - seg.a).perp().dot(foot - place.at) < 0.0;
+            Some(LampSpot { row: place.row, at: place.at, foot, right, pool_r })
+        })
+        .collect()
+}
+
 pub(super) fn lay_lamps(
     rows: &[StreetLampCorridor],
     paint: &StreetLampPaintBook,
@@ -86,10 +154,7 @@ pub(super) fn lay_lamps(
     let mut out = Vec::new();
     for lamp in &paint.hand {
         if let Some((row, at)) = roads.find(lamp.place(), false) {
-            let seg = &rows[row].seg;
-            let left = (seg.b - seg.a).normalize_or_zero().perp();
-            let side = if lamp.right { -left } else { left };
-            let foot = Some(at + side * (seg.half_width + KERB_TILES));
+            let foot = Some(lamp_foot(&rows[row].seg, at, lamp.right));
             out.push(LampPlace { row, at, index: SINGLE_LAMP, foot, key: None });
         }
     }
@@ -123,18 +188,6 @@ pub(super) fn lay_lamps(
         }
     }
     out
-}
-
-/// Style of a lamp: what the player chose for the road, else the kind for its place, else (an empty
-/// name) the road's own.
-pub(super) fn lamp_style_id(painted: Option<&str>, tier: RoadTier, key: Option<KeyPlace>) -> &str {
-    let rules = road_lamp_rules();
-    painted.unwrap_or(match key {
-        // The tall junction mast would dwarf a gravel road.
-        Some(KeyPlace::Junction) if tier != RoadTier::Gravel => &rules.junction_kind,
-        Some(KeyPlace::Bridge) => &rules.bridge_kind,
-        _ => "",
-    })
 }
 
 #[cfg(test)]

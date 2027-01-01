@@ -110,6 +110,7 @@ pub(super) fn push_road_lamp(
             authored: None,
             tint: look.glow,
             kind: Some(kind),
+            group: None,
         });
     }
 }

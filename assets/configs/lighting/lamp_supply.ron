@@ -1,0 +1,33 @@
+// How lamps show the state of the grid. A look only: nothing here changes what they draw.
+// How strongly a lamp flickers, and how long it warms up, belongs to its technology
+// (lamp_kinds.ron). With Reduced motion on, every lamp holds its steady level.
+(
+    // The plain road styles and entrance lamps.
+    plain_technology: Discharge,
+    // Light left just before a lamp goes off, and the supply share below which it does.
+    dimmest: 0.30,
+    off_below: 0.04,
+    // Voltage as a share of the rated one: full light down to full_volts, then volts_cost of the
+    // light is lost per unit, so 0.80 gives 0.55.
+    full_volts: 0.95,
+    volts_cost: 3.0,
+    // Seconds from dark to full light that a change of the steady level takes at the quickest.
+    follow_s: 1.0,
+    // Waver: it turns this many times a second, and two turns make one flash.
+    turns_per_s: 2.5,
+    // Most light it takes away, and how unsteady a dimmed lamp counts as at least.
+    depth: 0.6,
+    brownout_waver: 0.25,
+    // One dip when an island splits or merges, and the shortest time between two (s).
+    dip_s: 0.6,
+    dip_to: 0.35,
+    dip_every_s: 1.5,
+    // Light after an outage: (seconds, share of full).
+    stutter: [(0.0, 0.0), (0.2, 0.8), (0.5, 0.15), (0.9, 0.9), (1.2, 0.45), (1.7, 1.0)],
+    // A discharge lamp starts at this share of its light and warms up from there.
+    cold: 0.35,
+    // Lamps of one feed follow each other within this time (s).
+    lag_s: 0.12,
+    // Colour a dimmed lamp goes towards: linear factors on red, green and blue.
+    warm: (1.0, 0.72, 0.42),
+)

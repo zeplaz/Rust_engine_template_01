@@ -208,6 +208,7 @@ fn tool_summary(tool: &ActiveBuildTool) -> String {
         BuildTool::PowerLine(v) => format!("Power line - {v:?}"),
         BuildTool::Firebreak => "Firebreak".to_string(),
         BuildTool::Lot => "Truck lot".to_string(),
+        BuildTool::Lamps => "Street lamps".to_string(),
         BuildTool::ClearLand => "Clear area".to_string(),
         BuildTool::LandWork(t) => t.label().to_string(),
         BuildTool::FireCall => "Send fire engines".to_string(),

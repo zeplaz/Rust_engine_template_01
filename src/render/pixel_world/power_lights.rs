@@ -36,8 +36,9 @@
 
 pub mod lamp_kinds;
 mod lamp_mesh;
-mod lamp_places;
+pub(crate) mod lamp_places;
 pub mod lamp_pool;
+pub mod lamp_supply;
 
 use std::collections::HashMap;
 
@@ -46,7 +47,8 @@ use bevy::prelude::*;
 
 pub use lamp_kinds::{lamp_table, LampKind, LampMeasures, LampSize};
 use lamp_mesh::{push_road_lamp, push_shape, LampFrame};
-use lamp_places::{lamp_style_id, lay_lamps, KERB_TILES, SINGLE_LAMP};
+use lamp_supply::{GroupBufs, LampGroup, LampGroupMesh, LampShine};
+use lamp_places::{lamp_run, lay_lamps, KERB_TILES, SINGLE_LAMP};
 use super::yard_lights::{animate_yard_beacons, beacon_tint, sync_yard_lights, YardBeaconMaterials, YardLampAnchors, YardLightPlaces};
 use super::camera::PixelWorldCameraFrame;
 use super::field::PixelWorldTerrainField;
@@ -69,9 +71,10 @@ use crate::economy::logistics::orders::{LogisticsOrderSiteId, LogisticsOrdersSna
 use crate::construction::SiteStageProgress;
 use crate::economy::facility_inputs::{FacilityInputs, PowerState};
 use crate::gui::{ReducedMotionSettings, StreetLightSettings, WorldPresentationMode};
-use crate::infrastructure::road_lamps::{close_street_gaps, RoadLampPlan, RoadLampSet};
+use crate::infrastructure::road_lamps::{close_street_gaps, lamp_style_id, RoadLampPlan, RoadLampSet};
 use crate::infrastructure::utility::utility_node_cell;
 use crate::entities::production::power::flow::{BuildingPowerState, PowerFlowBook};
+use crate::entities::production::power::supply::{GridSupplyBook, NodeSupply};
 use crate::infrastructure::{PowerAttachBook, RoadTier, UtilityConnection, UtilityGraph, UtilityNetworkKind};
 use crate::strategic::{ConstructionSite, PlannedSite, SiteArchetype, SiteConstructionPhase, SiteFootprint, SitePackagePin};
 use crate::render::weather_vfx::cloud_sheets::soft_puff_image;
@@ -365,7 +368,7 @@ impl FeedSupply {
 /// Grid points (tile XY + supply) bucketed for the nearest-feed lookup.
 #[derive(Default)]
 pub struct GridFeedIndex {
-    buckets: HashMap<IVec2, Vec<(Vec2, FeedSupply)>>,
+    buckets: HashMap<IVec2, Vec<(Vec2, FeedSupply, Option<NodeSupply>)>>,
 }
 
 impl GridFeedIndex {
@@ -376,26 +379,35 @@ impl GridFeedIndex {
     }
 
     pub fn push(&mut self, tile: Vec2, supply: FeedSupply) {
-        self.buckets.entry(Self::bucket(tile)).or_default().push((tile, supply));
+        self.push_fed(tile, supply, None);
+    }
+
+    fn push_fed(&mut self, tile: Vec2, supply: FeedSupply, node: Option<NodeSupply>) {
+        self.buckets.entry(Self::bucket(tile)).or_default().push((tile, supply, node));
     }
 
     /// Nearest grid point to `tile`: `(distance m, supply)`, within reach only.
     #[must_use]
     pub fn nearest(&self, tile: Vec2) -> Option<(f32, FeedSupply)> {
+        self.nearest_fed(tile).map(|(d, supply, _)| (d, supply))
+    }
+
+    /// As [`Self::nearest`], with the state of the grid there.
+    fn nearest_fed(&self, tile: Vec2) -> Option<(f32, FeedSupply, Option<NodeSupply>)> {
         let b = Self::bucket(tile);
-        let mut best: Option<(f32, FeedSupply)> = None;
+        let mut best: Option<(f32, FeedSupply, Option<NodeSupply>)> = None;
         for dy in -1..=1 {
             for dx in -1..=1 {
-                for &(p, supply) in self.buckets.get(&(b + IVec2::new(dx, dy))).into_iter().flatten() {
+                for &(p, supply, node) in self.buckets.get(&(b + IVec2::new(dx, dy))).into_iter().flatten() {
                     let d = (p - tile).length() * TILE_METRES_GAMEPLAY;
                     // Ties go to the stronger feed (a lamp between two feeds stays as lit as it can).
-                    if best.is_none_or(|(bd, bs)| d < bd - 1e-3 || (d < bd + 1e-3 && supply > bs)) {
-                        best = Some((d, supply));
+                    if best.is_none_or(|(bd, bs, _)| d < bd - 1e-3 || (d < bd + 1e-3 && supply > bs)) {
+                        best = Some((d, supply, node));
                     }
                 }
             }
         }
-        best.filter(|(d, _)| *d <= STREET_LIGHT_GRID_REACH_M)
+        best.filter(|(d, ..)| *d <= STREET_LIGHT_GRID_REACH_M)
     }
 }
 
@@ -491,6 +503,8 @@ pub struct StreetPowerLight {
     pub colour: [f32; 4],
     /// Kind it is drawn as; `None` is a plain post with a bulb.
     pub lamp: Option<&'static LampKind>,
+    /// Lamps it dims and wavers with; `None` without a live grid.
+    pub group: Option<LampGroup>,
 }
 
 /// Street + entrance lamps (sole writer: [`publish_street_power_lights`]).
@@ -630,6 +644,7 @@ pub(crate) fn publish_street_power_lights(
     graph: Option<Res<UtilityGraph>>,
     attach: Option<Res<PowerAttachBook>>,
     buildings: Res<BuildingPowerLights>,
+    supply: Option<Res<GridSupplyBook>>,
     mut out: ResMut<StreetPowerLights>,
     mut last_key: Local<Option<u64>>,
 ) {
@@ -640,6 +655,7 @@ pub(crate) fn publish_street_power_lights(
     let key = mix64(
         powered_key(attach.as_deref(), graph.as_deref())
             ^ buildings.revision.rotate_left(7)
+            ^ supply.as_ref().map_or(0, |s| s.layout).rotate_left(51)
             ^ reads.plan.revision.rotate_left(37)
             ^ u64::from(settings.enabled) << 1
             ^ u64::from(settings.at_entrances) << 2
@@ -664,25 +680,21 @@ pub(crate) fn publish_street_power_lights(
             for n in &g.nodes {
                 if let Some(cell) = utility_node_cell(&n.key) {
                     let tile = (cell.as_vec2() + Vec2::splat(0.5)) / TILE_METRES_GAMEPLAY;
-                    feeds.push(tile, if b.powered.contains(&n.id) { FeedSupply::Live } else { FeedSupply::Dead });
+                    let node = supply.as_ref().and_then(|s| s.nodes.get(&n.id)).copied();
+                    // A black island still has its lines; what it lacks is a running plant.
+                    let live = b.powered.contains(&n.id) && (supply.is_none() || node.is_some());
+                    feeds.push_fed(tile, if live { FeedSupply::Live } else { FeedSupply::Dead }, node.filter(|_| live));
                 }
             }
         }
-        // A connected consumer is itself on the grid; a short one dims the street, a cut-off one
-        // marks a dead feed.
+        // A connected consumer is itself on the grid. Its street takes from the grid there, whether
+        // or not the building is served; without a grid, the building's own state says.
+        let site_supply = |entity: Entity| supply.as_ref().and_then(|s| s.sites.get(&entity)).copied();
         for l in &buildings.lights {
-            feeds.push(l.centre, FeedSupply::of_building(l.state));
+            let node = site_supply(l.entity);
+            feeds.push_fed(l.centre, if node.is_some() { FeedSupply::Live } else { FeedSupply::of_building(l.state) }, node);
         }
-        let run_of = |corridor: &StreetLampCorridor| {
-            let paint = reads.paint.by_edge.get(&corridor.edge);
-            let style = reads.styles.style(paint.and_then(|p| p.style.as_deref()).unwrap_or(""), corridor.seg.tier);
-            LampRun {
-                spacing: spacing_tiles(&style, paint, settings.own_spacing_m),
-                colour: style.colour,
-                on_from_night: paint.and_then(|p| p.on_from_night).unwrap_or(style.on_from_night),
-                hours: paint.and_then(|p| p.hours),
-            }
-        };
+        let run_of = |corridor: &StreetLampCorridor| lamp_run(corridor, &reads.paint, &reads.styles, settings.own_spacing_m);
         for place in lay_lamps(&reads.corridors.rows, &reads.paint, &reads.plan, run_of) {
             if lights.len() >= STREET_LIGHT_CAP {
                 break;
@@ -700,7 +712,9 @@ pub(crate) fn publish_street_power_lights(
                 continue;
             }
             let on_from_night = paint.and_then(|p| p.on_from_night).unwrap_or(style.on_from_night);
-            let feed = street_light_state(feeds.nearest(p));
+            let near = feeds.nearest_fed(p);
+            let feed = street_light_state(near.map(|(d, supply, _)| (d, supply)));
+            let protected = paint.is_some_and(|p| p.protected);
             let mut state = feed;
             if lamp_forced_dark(corridor, fixture, index, night, hour, on_from_night, paint.and_then(|p| p.hours)) {
                 state = PowerLightState::Dark;
@@ -719,6 +733,7 @@ pub(crate) fn publish_street_power_lights(
                 bulb_half: style.bulb_half,
                 colour: style.colour,
                 lamp: style.kind,
+                group: near.and_then(|n| n.2).map(|node| LampGroup::street(node, style.kind, protected)),
             });
         }
         if settings.at_entrances {
@@ -743,6 +758,7 @@ pub(crate) fn publish_street_power_lights(
                     bulb_half: 0.06,
                     colour: LAMP_WARM,
                     lamp: None,
+                    group: site_supply(b.entity).map(LampGroup::building),
                 });
             }
         }
@@ -835,6 +851,8 @@ pub struct LampAnchor {
     tint: Option<[f32; 4]>,
     /// Kind it is drawn as; `None` for the plain lamps, windows and signs.
     kind: Option<&'static LampKind>,
+    /// Lamps it dims and wavers with.
+    group: Option<LampGroup>,
 }
 
 /// Bays are a quarter tile, so a wall stands this far (tiles) from its bay centre.
@@ -976,21 +994,30 @@ fn authored_lamp_on(
     }
 }
 
+/// Most times a second a Studio light may blink: below three flashes, which can harm.
+const MOST_BLINKS_HZ: f32 = 2.5;
+
 impl AuthoredLight {
+    /// It shows the state of the grid. A light that blinks by itself, or warns, does not.
+    fn follows_grid(&self) -> bool {
+        self.behaviour == LightBehaviour::Steady && self.irregularity <= 0.0 && self.active_when != LightWhen::Warning && !self.yard_beacon
+    }
+
     /// Output share at `seconds`. A resting lamp holds its full supplied output: no blink, pulse
     /// or flicker, while off, short and powered still read apart.
     fn level(self, seconds: f32, still: bool) -> f32 {
         if still {
             return authored_lamp_on(self.state, self.active_when, LightBehaviour::Steady, 0.0);
         }
-        let cycle = seconds * self.hz;
+        let cycle = seconds * self.hz.min(MOST_BLINKS_HZ);
         let sample = |step: f32, salt: u64| {
             (mix64(self.seed ^ step as u64 ^ salt) >> 40) as f32 / 16_777_215.0
         };
         let jitter = self.irregularity;
         let (phase, peak) = match self.behaviour {
             LightBehaviour::Steady | LightBehaviour::Flicker => {
-                let step = (seconds * 12.0).floor();
+                // Two steps make one flash at most.
+                let step = (seconds * 2.0 * MOST_BLINKS_HZ).floor();
                 let amount = if self.behaviour == LightBehaviour::Flicker { jitter.max(0.5) } else { jitter };
                 let dip = sample(step, 0) < 0.25 * amount;
                 (cycle, 1.0 - f32::from(u8::from(dip)) * 0.7 * amount * sample(step, 7))
@@ -1021,12 +1048,13 @@ impl LightAim {
 struct AuthoredLightGlow {
     light: AuthoredLight,
     at: Vec3,
+    group: Option<LampGroup>,
 }
 
 impl LampAnchor {
     /// The lamps on a yard's lighting mast: their own generator, so no town power needed.
     pub(super) fn yard_mast(pos: Vec3) -> Self {
-        Self { pos, building: false, warning: false, size: LampSize::Flood, level: 1.0, facing: None, authored: None, tint: None, kind: None }
+        Self { pos, building: false, warning: false, size: LampSize::Flood, level: 1.0, facing: None, authored: None, tint: None, kind: None, group: None }
     }
 
     /// The light a working yard's beacon throws as it turns.
@@ -1076,6 +1104,9 @@ const GLOW_LIFT: f32 = 0.25;
 #[derive(Resource, Debug, Default, Clone)]
 pub struct PowerLampAnchors {
     pub lit: Vec<LampAnchor>,
+    /// Lamps that change with the grid, in groups that shine alike.
+    pub feeds: Vec<LampGroupMesh>,
+    pub groups: Vec<LampGroup>,
 }
 
 /// Materials of the lamp layer: lit posts, unlit bulbs, additive glow, additive blinking warning.
@@ -1218,7 +1249,7 @@ fn push_lamp(
     // Street styles set the bulb, and the halo goes with it.
     push_shine(out, centre, base, half * (m.halo_r / m.bulb_half), pool_r, [g[0], g[1], g[2]]);
     if size.throws_light() {
-        anchors.push(LampAnchor { pos: centre, building, warning: look.blink, size, level, facing: None, authored: None, tint: look.glow, kind: None });
+        anchors.push(LampAnchor { pos: centre, building, warning: look.blink, size, level, facing: None, authored: None, tint: look.glow, kind: None, group: None });
     }
 }
 
@@ -1268,7 +1299,7 @@ fn push_station_signs(bufs: &mut LampBufs, lit: &mut Vec<LampAnchor>, l: &Buildi
             aim: None,
             trim: LightTrim::PLAIN,
         };
-        lit.push(LampAnchor { pos: pos + p3(out.x, out.y, 0.0) * 0.25, building: true, warning: false, size: LampSize::Small, level: share, facing: None, authored: Some(light), tint: None, kind: None });
+        lit.push(LampAnchor { pos: pos + p3(out.x, out.y, 0.0) * 0.25, building: true, warning: false, size: LampSize::Small, level: share, facing: None, authored: Some(light), tint: None, kind: None, group: None });
     }
 }
 
@@ -1318,7 +1349,7 @@ fn push_tower_lights(bufs: &mut LampBufs, l: &BuildingPowerLight, ground: f32, u
         aim: Some(BEACON_AIM),
         trim: LightTrim::PLAIN,
     };
-    Some((at, LampAnchor { pos: at, building: true, warning: false, size: LampSize::Large, level: share, facing: None, authored: Some(light), tint: None, kind: None }))
+    Some((at, LampAnchor { pos: at, building: true, warning: false, size: LampSize::Large, level: share, facing: None, authored: Some(light), tint: None, kind: None, group: None }))
 }
 
 /// The lamp itself: two bright faces and two dark ones, so its turning shows by day as well.
@@ -1387,6 +1418,7 @@ pub(crate) struct PowerLampBooks<'w> {
     buildings: Res<'w, BuildingPowerLights>,
     street: Res<'w, StreetPowerLights>,
     packages: Option<Res<'w, StudioPackageBook>>,
+    supply: Option<Res<'w, GridSupplyBook>>,
 }
 
 /// Wall side (local bays) and height (m) of a wall lamp or sign. Same rule as the Studio
@@ -1461,6 +1493,7 @@ fn package_lamps(
                 }),
                 tint: None,
                 kind,
+                group: None,
             })
         }).collect()
 }
@@ -1539,6 +1572,7 @@ fn package_window_lights(
                     authored: None,
                     tint: None,
                     kind: None,
+                    group: None,
                 });
             }
         }
@@ -1566,8 +1600,8 @@ pub(crate) fn sync_pixel_world_power_lights(
         for e in state.entity.iter().flatten() {
             commands.entity(*e).try_insert(Visibility::Hidden);
         }
-        if !anchors.lit.is_empty() {
-            anchors.lit.clear();
+        if !anchors.lit.is_empty() || !anchors.groups.is_empty() {
+            *anchors = PowerLampAnchors::default();
         }
         state.key = None;
         clear_authored_glow(&mut commands, &mut state.authored_glow);
@@ -1586,7 +1620,7 @@ pub(crate) fn sync_pixel_world_power_lights(
     } else {
         [cull.min, cull.max].into_iter().flat_map(|p| p.to_array()).fold(0, |k, v| mix64(k ^ v as i64 as u64))
     };
-    let key = mix64(seen ^ state.ground_rev ^ books.buildings.revision.rotate_left(21) ^ books.street.revision.rotate_left(42));
+    let key = mix64(seen ^ state.ground_rev ^ books.buildings.revision.rotate_left(21) ^ books.street.revision.rotate_left(42) ^ books.supply.as_ref().map_or(0, |s| s.layout).rotate_left(11));
     if state.key == Some(key) && !books.packages.as_ref().is_some_and(|p| p.is_changed()) {
         return;
     }
@@ -1600,7 +1634,12 @@ pub(crate) fn sync_pixel_world_power_lights(
         warning: MeshBuf::default(),
     };
     let mut lit = Vec::new();
+    let mut by_group = GroupBufs::default();
+    // From which anchor on they belong to which group.
+    let mut marks: Vec<(usize, Option<LampGroup>)> = Vec::new();
     for l in &books.buildings.lights {
+        let group = books.supply.as_ref().and_then(|s| s.sites.get(&l.entity)).copied().map(LampGroup::building);
+        marks.push((lit.len(), group));
         let Ok((planned, site, fp, stage)) = sites.get(l.entity) else {
             continue;
         };
@@ -1640,7 +1679,7 @@ pub(crate) fn sync_pixel_world_power_lights(
                 let mut glow = MeshBuf::default();
                 push_glow_disc(&mut glow, Vec3::ZERO, Vec3::X, Vec3::Y, fixture.halo_r() * authored.trim.glow, [rgb.red, rgb.green, rgb.blue, 0.9]);
                 state.authored_glow.push(commands.spawn((
-                    AuthoredLightGlow { light: authored, at: fixture.pos },
+                    AuthoredLightGlow { light: authored, at: fixture.pos, group: group.filter(|_| authored.follows_grid()) },
                     Mesh3d(meshes.add(glow.into_mesh())),
                     MeshMaterial3d(materials.glow.clone()),
                     Transform::from_translation(fixture.pos),
@@ -1696,7 +1735,10 @@ pub(crate) fn sync_pixel_world_power_lights(
         if l.broken_roof.contains(&l.centre.floor().as_ivec2()) {
             continue;
         }
-        push_lamp(&mut bufs, &mut lit, l.centre, roof, 0.18, LampSize::Large.measures().bulb_half, lamp_look(true, l.state), LampSize::Large, true, [0.30, 0.30, 0.32, 1.0], 1.0);
+        // The red warning lamp does not waver.
+        by_group.with(group.filter(|_| l.state == PowerLightState::Powered), &mut bufs, |bufs| {
+            push_lamp(bufs, &mut lit, l.centre, roof, 0.18, LampSize::Large.measures().bulb_half, lamp_look(true, l.state), LampSize::Large, true, [0.30, 0.30, 0.32, 1.0], 1.0);
+        });
     }
     for l in &books.street.lights {
         if !l.fixture.drawn() {
@@ -1746,14 +1788,24 @@ pub(crate) fn sync_pixel_world_power_lights(
         };
         let look = if l.fixture.can_light() { street_lamp_look(false, l.state, l.colour) } else { lamp_look(false, PowerLightState::Dark) };
         let level = if l.state == PowerLightState::Short { 0.35 } else { 1.0 };
+        // A dark lamp stays in the common mesh.
+        let group = l.group.filter(|_| look.glow.is_some());
+        marks.push((lit.len(), group));
         if let Some(kind) = l.lamp {
             let frame = LampFrame { at: p3(at.x, at.y, base), out, units_per_metre: field.units_per_metre };
-            push_road_lamp(&mut bufs, &mut lit, kind, &frame, l.fixture, look, level);
+            by_group.with(group, &mut bufs, |bufs| push_road_lamp(bufs, &mut lit, kind, &frame, l.fixture, look, level));
             continue;
         }
-        push_lamp(&mut bufs, &mut lit, at, base, h, half, look, LampSize::Normal, false, pole, level);
+        by_group.with(group, &mut bufs, |bufs| push_lamp(bufs, &mut lit, at, base, h, half, look, LampSize::Normal, false, pole, level));
     }
-    anchors.lit = lit;
+    let ends = marks.iter().skip(1).map(|m| m.0).chain([lit.len()]).collect::<Vec<_>>();
+    for (&(from, group), to) in marks.iter().zip(ends) {
+        for lamp in &mut lit[from..to] {
+            lamp.group = group.filter(|_| !lamp.warning && lamp.authored.is_none_or(|a| a.follows_grid()));
+        }
+    }
+    let groups: std::collections::HashSet<LampGroup> = marks.iter().filter_map(|m| m.1).collect();
+    *anchors = PowerLampAnchors { lit, feeds: by_group.into_meshes(&mut meshes), groups: groups.into_iter().collect() };
 
     let LampBufs { posts, bulbs, glow, warning } = bufs;
     for (i, (pass, buf)) in PASSES.into_iter().zip([posts, bulbs, glow, warning]).enumerate() {
@@ -1819,12 +1871,13 @@ fn animate_authored_light_glow(
     clock: Res<LampClock>,
     motion: Option<Res<ReducedMotionSettings>>,
     cam: Res<PixelWorldCameraFrame>,
+    shine: Res<LampShine>,
     mut fixtures: Query<(&AuthoredLightGlow, &mut Transform, &mut Visibility)>,
 ) {
     let seconds = clock.secs;
     let still = motion_still(motion.as_deref());
     for (fixture, mut transform, mut visible) in &mut fixtures {
-        let level = fixture.light.level(seconds, still);
+        let level = fixture.light.level(seconds, still) * shine.at(fixture.group, fixture.at);
         let visibility = if level > 0.01 { Visibility::Inherited } else { Visibility::Hidden };
         visible.set_if_neq(visibility);
         transform.set_if_neq(Transform {
@@ -1845,6 +1898,7 @@ impl Plugin for PowerLightsPlugin {
             .init_resource::<PowerLampAnchors>()
             .init_resource::<PowerLampMaterials>()
             .init_resource::<LampClock>()
+            .init_resource::<LampShine>()
             .init_resource::<lamp_pool::LampPool>()
             .init_resource::<YardLightPlaces>()
             .init_resource::<YardLampAnchors>()
@@ -1863,8 +1917,9 @@ impl Plugin for PowerLightsPlugin {
                     publish_street_power_lights.after(apply_street_lamp_residuals),
                     sync_pixel_world_power_lights,
                     advance_lamp_clock,
+                    lamp_supply::run_lamp_shine,
                     sync_yard_lights.after(super::yards::sync_pixel_world_yard_stock),
-                    (animate_power_lamp_materials, animate_yard_beacons, animate_authored_light_glow, turn_beacons, (lamp_pool::choose_pool_lamps, lamp_pool::drive_pool_lights).chain()),
+                    (animate_power_lamp_materials, lamp_supply::draw_lamp_groups, animate_yard_beacons, animate_authored_light_glow, turn_beacons, (lamp_pool::choose_pool_lamps, lamp_pool::drive_pool_lights).chain()),
                 )
                     .chain()
                     .in_set(super::PixelWorldViewSet::Layers)

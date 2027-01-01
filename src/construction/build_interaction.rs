@@ -183,6 +183,7 @@ pub fn build_pick_ghost_tile_system(
             | BuildTool::PowerLine(_)
             | BuildTool::Firebreak
             | BuildTool::Lot
+            | BuildTool::Lamps
             | BuildTool::ClearLand
             | BuildTool::LandWork(_)
             | BuildTool::FireCall
@@ -1062,7 +1063,7 @@ pub fn build_confirm_site_system(
     if matches!(
         commit.tool.tool,
         BuildTool::Road(_) | BuildTool::Rail(_) | BuildTool::PowerLine(_) | BuildTool::Firebreak | BuildTool::Lot | BuildTool::ClearLand
-            | BuildTool::LandWork(_) | BuildTool::FireCall
+            | BuildTool::LandWork(_) | BuildTool::FireCall | BuildTool::Lamps
     ) {
         return;
     }

@@ -18,6 +18,7 @@ pub mod site_map_pick;
 pub mod repair_card_section;
 pub mod repair_window;
 pub mod emergency_panel;
+pub mod lamp_tool;
 pub mod road_info_card;
 pub mod power_line_card;
 pub mod ruin_card;
@@ -140,7 +141,7 @@ impl bevy::prelude::Plugin for SimHudPlugin {
             sim_play_bevy_chrome::SimPlayChromePlugin,
             plant_focus_card::PlantFocusCardPlugin,
         ))
-        .add_plugins((plot_editor::PlotEditorPlugin, emergency_panel::EmergencyPanelPlugin))
+        .add_plugins((plot_editor::PlotEditorPlugin, emergency_panel::EmergencyPanelPlugin, lamp_tool::LampToolPlugin))
         // Nested: Bevy Plugin tuple cap is 15.
         .add_plugins((
             AirDefenseHudPlugin,

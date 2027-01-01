@@ -8,12 +8,14 @@ pub mod frequency;
 #[cfg(test)]
 mod sample_grid_tests;
 pub mod grid_topology;
+pub mod lamp_load;
 pub mod plant_definition;
 pub mod plant_profile;
 pub mod plant_registry;
 pub mod power_states;
 pub mod ratings;
 pub mod protection;
+pub mod supply;
 pub mod switches;
 pub mod systems;
 pub mod trips;

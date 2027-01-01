@@ -173,6 +173,7 @@ pub(crate) fn drive_pool_lights(
     pool: Res<LampPool>,
     night: Option<Res<crate::render::PowerNightDistrictPresentation>>,
     clock: Res<LampClock>,
+    shine: Res<LampShine>,
     motion: Option<Res<ReducedMotionSettings>>,
     mut slots: Query<(Entity, &PowerLampLightSlot, Option<&mut PointLight>, Option<&mut SpotLight>, &mut Transform, &mut Visibility)>,
 ) {
@@ -199,7 +200,8 @@ pub(crate) fn drive_pool_lights(
             vis.set_if_neq(Visibility::Hidden);
             continue;
         };
-        let light = held.light(clock.secs, turned, still, night_k);
+        let mut light = held.light(clock.secs, turned, still, night_k);
+        light.intensity *= shine.at(held.lamp.group, held.lamp.pos);
         let at = Transform { translation: held.lamp.pos - Vec3::Y * 0.02, ..default() };
         let shadow_maps_enabled = usize::from(slot.0) < LAMP_SHADOWED_LIGHTS;
         let place = light.beam.map_or(at, |(direction, ..)| at.looking_to(direction, Vec3::Y));
@@ -309,6 +311,7 @@ mod tests {
             authored: None,
             tint: None,
             kind: None,
+            group: None,
         }
     }
 

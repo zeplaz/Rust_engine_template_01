@@ -38,6 +38,24 @@ impl Plugin for PowerRuntimePlugin {
             .init_resource::<super::switches::PowerSwitchBook>()
             .init_resource::<super::events::PowerEventBook>()
             .init_resource::<super::dispatch::PlantStartBook>()
+            .init_resource::<super::lamp_load::LampFeeds>()
+            .init_resource::<super::lamp_load::StreetLampLoads>()
+            .init_resource::<super::supply::GridSupplyBook>()
+            .add_systems(
+                Update,
+                (
+                    (
+                        super::lamp_load::publish_lamp_feeds,
+                        super::lamp_load::plan_lamp_loads,
+                        super::lamp_load::switch_lamp_loads,
+                    )
+                        .chain()
+                        .after(crate::systems::sim_control::SimControlSystemSet::AdvanceSimTick)
+                        .after(crate::infrastructure::publish_power_attach_book_system)
+                        .before(super::flow::compute_power_flow_system),
+                    super::supply::publish_grid_supply.after(super::flow::compute_power_flow_system),
+                ),
+            )
             .add_message::<super::trips::PowerTripEvent>()
             .add_message::<super::switches::PowerSwitchRequest>()
             .add_systems(

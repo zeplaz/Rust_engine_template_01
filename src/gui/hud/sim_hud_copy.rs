@@ -140,6 +140,7 @@ pub fn tray_tool_hints(tool: BuildTool, locked: bool, bindings: &InputBindings) 
         BuildTool::Zone(_) | BuildTool::Lot | BuildTool::Firebreak | BuildTool::ClearLand | BuildTool::LandWork(_) => {
             Some("Drag or click the map · Esc cancel".into())
         }
+        BuildTool::Lamps => Some("Click a road or drag along it · Esc cancel".into()),
         BuildTool::FireCall => Some("Click where the engines go · Esc cancel".into()),
         BuildTool::None => None,
     }
@@ -335,6 +336,7 @@ pub fn active_place_subject(tool: &ActiveBuildTool) -> Option<String> {
         BuildTool::PowerLine(_) => Some("Power line".to_string()),
         BuildTool::Firebreak => Some("Firebreak".to_string()),
         BuildTool::Lot => Some("Truck lot".to_string()),
+        BuildTool::Lamps => Some("Street lamps".to_string()),
         BuildTool::ClearLand => Some(PICKER_ROW_CLEAR_AREA.to_string()),
         BuildTool::LandWork(t) => Some(t.label().to_string()),
         BuildTool::FireCall => Some("Fire engines".to_string()),

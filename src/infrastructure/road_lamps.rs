@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::construction::bridges::BridgeBook;
 use crate::construction::corridor_network::CorridorNetwork;
+use crate::construction::{ConstructionAction, ConstructionActionKind, ConstructionHistory};
 use crate::construction::driveway::{archetype_takes_driveway, DRIVEWAY_TOUCH_TILES};
 use crate::economy::logistics::level_crossings::LevelCrossingBook;
 use crate::economy::logistics::road_condition::{lies_along, parse_tile};
@@ -102,6 +103,8 @@ pub struct StreetLampRunPaint {
     pub coverage: Option<RoadLampCoverage>,
     /// Where the stretch lies: edge numbers are given out anew when roads change.
     pub ends: Option<RoadEnds>,
+    /// Its lamps stay lit in a shortage, at the cost of homes and works.
+    pub protected: bool,
 }
 
 /// What players changed (sole writer in play: [`drain_street_lamp_strokes`]; a load fills it).
@@ -116,12 +119,48 @@ pub struct StreetLampPaintBook {
     pub revision: u64,
 }
 
+/// Everything players chose, as one undo puts it back.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LampChoices {
+    pub by_edge: HashMap<u64, StreetLampRunPaint>,
+    pub waiting: Vec<StreetLampRunPaint>,
+    pub hand: Vec<HandLamp>,
+    pub cleared: Vec<Vec2>,
+}
+
+/// One edit: the choices before and after it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LampChange {
+    pub before: LampChoices,
+    pub after: LampChoices,
+}
+
 fn ends_at(directory: &TransportEdgeDirectory, edge: u64) -> Option<RoadEnds> {
     let meta = directory.by_edge.get(&TransportEdgeId(edge))?;
     Some((parse_tile(&meta.head_key)?, parse_tile(&meta.tail_key)?))
 }
 
 impl StreetLampPaintBook {
+    #[must_use]
+    pub fn choices(&self) -> LampChoices {
+        LampChoices {
+            by_edge: self.by_edge.clone(),
+            waiting: self.waiting.clone(),
+            hand: self.hand.clone(),
+            cleared: self.cleared.clone(),
+        }
+    }
+
+    /// The book as it would be after `strokes`.
+    #[must_use]
+    pub fn with(&self, strokes: &[StreetLampStroke], directory: Option<&TransportEdgeDirectory>) -> Self {
+        let mut out = self.clone();
+        for stroke in strokes {
+            out.apply_stroke(stroke.clone(), directory);
+        }
+        out
+    }
+
     /// Moves each choice to the edge now lying where it was made. A split road keeps it on both
     /// pieces. `true` when something moved.
     pub fn follow_roads(&mut self, directory: &TransportEdgeDirectory) -> bool {
@@ -193,6 +232,7 @@ impl StreetLampPaintBook {
             StreetLampStroke::SetCoverage { edge, coverage } => self.by_edge.entry(edge).or_default().coverage = coverage,
             StreetLampStroke::SetSpacing { edge, spacing_m } => self.by_edge.entry(edge).or_default().spacing_m = spacing_m,
             StreetLampStroke::SetHours { edge, hours } => self.by_edge.entry(edge).or_default().hours = hours,
+            StreetLampStroke::SetProtected { edge, protected } => self.by_edge.entry(edge).or_default().protected = protected,
             StreetLampStroke::RemoveRun { edge } => self.by_edge.entry(edge).or_default().removed = true,
             StreetLampStroke::RestoreRun { edge } => {
                 let row = self.by_edge.entry(edge).or_default();
@@ -215,6 +255,10 @@ impl StreetLampPaintBook {
             StreetLampStroke::MoveLamp { from, to } => {
                 self.take_away(from);
                 self.hand.push(to);
+            }
+            StreetLampStroke::PutBack(was) => {
+                let LampChoices { by_edge, waiting, hand, cleared } = *was;
+                (self.by_edge, self.waiting, self.hand, self.cleared) = (by_edge, waiting, hand, cleared);
             }
             StreetLampStroke::Relight { .. } | StreetLampStroke::RelightAll => {}
         }
@@ -240,10 +284,14 @@ pub enum StreetLampStroke {
     RestoreRun { edge: u64 },
     Punch { edge: u64, index: u16 },
     SetHours { edge: u64, hours: Option<(u8, u8)> },
+    /// Keep its lamps lit in a shortage.
+    SetProtected { edge: u64, protected: bool },
     AddLamp(HandLamp),
     /// One lamp, by its place on the middle of the road.
     RemoveLamp { at: Vec2 },
     MoveLamp { from: Vec2, to: HandLamp },
+    /// Undo and redo: every choice as it was.
+    PutBack(Box<LampChoices>),
     Relight { edge: u64 },
     RelightAll,
 }
@@ -260,12 +308,14 @@ impl StreetLampStrokeQueue {
     }
 }
 
-/// Applies the strokes, and keeps every choice on its road when roads change.
+/// Applies the strokes, and keeps every choice on its road when roads change. What a player asks
+/// for in one go is one step for undo.
 pub(crate) fn drain_street_lamp_strokes(
     directory: Option<Res<TransportEdgeDirectory>>,
     mut queue: ResMut<StreetLampStrokeQueue>,
     mut paint: ResMut<StreetLampPaintBook>,
     mut ops: ResMut<StreetLampResidualOps>,
+    history: Option<ResMut<ConstructionHistory>>,
 ) {
     if !ops.relight.is_empty() || ops.relight_all {
         *ops = StreetLampResidualOps::default();
@@ -274,6 +324,8 @@ pub(crate) fn drain_street_lamp_strokes(
     let roads_moved = paint.is_changed() || directory.as_ref().is_some_and(|d| d.is_changed());
     let mut changed = roads_moved && roads.is_some_and(|d| paint.bypass_change_detection().follow_roads(d));
     if !queue.strokes.is_empty() {
+        let undoing = queue.strokes.iter().any(|s| matches!(s, StreetLampStroke::PutBack(_)));
+        let before = paint.choices();
         for stroke in std::mem::take(&mut queue.strokes) {
             match stroke {
                 StreetLampStroke::Relight { edge } => ops.relight.push(edge),
@@ -288,9 +340,40 @@ pub(crate) fn drain_street_lamp_strokes(
         if let Some(d) = roads {
             paint.bypass_change_detection().follow_roads(d);
         }
+        let after = paint.choices();
+        if let Some(mut history) = history.filter(|_| !undoing && before != after) {
+            history.push(ConstructionAction::Lamps(Box::new(LampChange { before, after })), ConstructionActionKind::Lamps);
+        }
     }
     if changed {
         paint.revision = paint.revision.wrapping_add(1);
+    }
+}
+
+/// Style of a lamp: what the player chose for the road, else the kind for its place, else (an empty
+/// name) the road's own.
+#[must_use]
+pub fn lamp_style_id(painted: Option<&str>, tier: RoadTier, key: Option<KeyPlace>) -> &str {
+    let rules = road_lamp_rules();
+    painted.unwrap_or(match key {
+        // The tall junction mast would dwarf a gravel road.
+        Some(KeyPlace::Junction) if tier != RoadTier::Gravel => &rules.junction_kind,
+        Some(KeyPlace::Bridge) => &rules.bridge_kind,
+        _ => "",
+    })
+}
+
+/// True when `hour` sits in `[start, end)` on a 24 h clock, wrapping midnight.
+#[must_use]
+pub fn hour_in_window(hour: u8, window: (u8, u8)) -> bool {
+    let (start, end) = (window.0 % 24, window.1 % 24);
+    if start == end {
+        return true;
+    }
+    if start < end {
+        hour >= start && hour < end
+    } else {
+        hour >= start || hour < end
     }
 }
 
@@ -581,7 +664,7 @@ impl Plugin for RoadLampsPlugin {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::construction::corridor_network::CorridorKind;
     use crate::systems::transport::TransportEdgeMeta;
@@ -604,7 +687,7 @@ mod tests {
         key_lamps(network, inputs, &town_tiles(&inputs.buildings, rules), rules)
     }
 
-    fn directory(edges: &[(u64, (i32, i32), (i32, i32))]) -> TransportEdgeDirectory {
+    pub(crate) fn directory(edges: &[(u64, (i32, i32), (i32, i32))]) -> TransportEdgeDirectory {
         let mut out = TransportEdgeDirectory::default();
         for (id, a, b) in edges {
             let key = |p: &(i32, i32)| format!("t{}_{}", p.0, p.1);
