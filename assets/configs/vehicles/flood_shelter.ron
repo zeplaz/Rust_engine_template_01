@@ -1,0 +1,20 @@
+// When trucks leave for higher ground before a flood, and when they come back. Same for every side.
+// First pass, not confirmed (ticket TRUCK-FLOOD).
+(
+    // How often the drivers look at the water (sim seconds).
+    sample_s: 1.0,
+    // Only water this close to the truck counts (m).
+    near_m: 96.0,
+    // Rising: this much deeper (m) within this time (sim seconds).
+    rise_m: 0.1,
+    rise_window_s: 20.0,
+    // A truck leaves when the rising water stands less than this below it (m), and looks for
+    // ground at least this far above the water.
+    freeboard_m: 0.5,
+    // How far it drives for higher ground (m).
+    search_m: 480.0,
+    // It goes on when no water near it, or near where it left, has risen for this long (sim seconds).
+    calm_s: 120.0,
+    // It goes on after this long even if water is still rising somewhere near (sim seconds).
+    stay_max_s: 900.0,
+)

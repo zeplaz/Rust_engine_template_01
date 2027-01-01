@@ -411,7 +411,7 @@ pub fn held_claim_line(load: u32, loaded: bool) -> String {
 
 /// Remaining ticks until this busy vehicle finishes unloading.
 fn vehicle_eta(sim: &LogisticsOrderSim, v: &Vehicle, travel: &dyn TravelModel) -> Option<u32> {
-    if v.unknown_legacy_held || sim.load_stranded(v.id) || v.road_trip.as_ref().is_some_and(|t| t.is_held()) {
+    if v.unknown_legacy_held || v.shelter_stop().is_some() || sim.load_stranded(v.id) || v.road_trip.as_ref().is_some_and(|t| t.is_held()) {
         return None;
     }
     let a = v.assignment.as_ref()?;

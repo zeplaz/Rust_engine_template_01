@@ -5,6 +5,7 @@
 //! a section that falls takes the trucks on it along. On a washed-out road there is no footing, so
 //! half the current is enough. A worn truck drives slower until it has stood at a stop for a while.
 //! A driver stops short of water too deep or fast to drive through, and goes on when it falls.
+//! One that rising water is about to reach leaves for higher ground ([`super::sim::flood_shelter`]).
 //!
 //! Only real positions count (a managed trip's confirmed pose, or where the truck parked): a trip
 //! without a planned road has no place on the map, so it cannot drown in a river it never touched.
@@ -22,7 +23,7 @@ use crate::systems::water::{WaterTileProbe, FLOOD_ROUTE_DEPTH_M};
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 /// Water shallower than this (m) does nothing: it stays under the axles.
-const WADE_M: f32 = 0.4;
+pub(super) const WADE_M: f32 = 0.4;
 /// Still water this deep (m) floats or drowns a truck outright.
 const DROWN_M: f32 = 2.0;
 /// Depth × current (m²/s) that pushes a truck off a sound road. Heavy vehicles lose their footing at
@@ -70,7 +71,7 @@ pub fn worn_speed_mul(wear: f32) -> f32 {
 }
 
 /// Where a truck really is (m), or `None` when nothing proves it.
-fn real_position_m(v: &Vehicle, registry: &LogisticsSiteRegistry) -> Option<Vec2> {
+pub(super) fn real_position_m(v: &Vehicle, registry: &LogisticsSiteRegistry) -> Option<Vec2> {
     if v.unknown_legacy_held || v.mode.is_rail() {
         return None;
     }
@@ -83,7 +84,7 @@ fn real_position_m(v: &Vehicle, registry: &LogisticsSiteRegistry) -> Option<Vec2
 }
 
 /// The stretch a truck is on (tile units), and the road it belongs to.
-fn stretch(trip: &RoadTrip) -> Option<(Vec2, Vec2, Option<&RoadSpan>)> {
+pub(super) fn stretch(trip: &RoadTrip) -> Option<(Vec2, Vec2, Option<&RoadSpan>)> {
     let ends = trip.points_m.get(trip.segment..trip.segment + 2)?;
     let tile = |p: [f32; 2]| Vec2::from(p) / TILE_METRES_GAMEPLAY;
     Some((tile(ends[0]), tile(ends[1]), trip.provenance.get(trip.segment)))
@@ -91,7 +92,7 @@ fn stretch(trip: &RoadTrip) -> Option<(Vec2, Vec2, Option<&RoadSpan>)> {
 
 /// Water at `at` (tile units) no driver takes a truck into: as deep as what closes a road, or fast
 /// enough to sweep it off. A standing deck lifts the road above it; a fallen one is no road.
-fn cannot_pass(at: Vec2, stretch: Option<(Vec2, Vec2)>, water: &WaterTileProbe, bridges: Option<&BridgeBook>) -> bool {
+pub(super) fn cannot_pass(at: Vec2, stretch: Option<(Vec2, Vec2)>, water: &WaterTileProbe, bridges: Option<&BridgeBook>) -> bool {
     let tile = at.floor().as_ivec2();
     let deck = bridges.and_then(|book| match stretch {
         Some((a, b)) => book.deck_under(at, a, b),
@@ -109,24 +110,20 @@ fn cannot_pass(at: Vec2, stretch: Option<(Vec2, Vec2)>, water: &WaterTileProbe, 
     depth >= FLOOD_ROUTE_DEPTH_M || flood_effect(depth, current, true) == FloodEffect::Swept
 }
 
-/// Whether a driving truck should wait: such water lies within [`LOOK_M`] along its road. A truck
-/// already standing in it is not held, so it may still get out.
-fn water_ahead(trip: &RoadTrip, water: &WaterTileProbe, bridges: Option<&BridgeBook>) -> bool {
+/// The first answer `at` gives on the next `look_m` metres of a truck's road. It is asked every
+/// [`LOOK_STEP_M`] with the place and the stretch it is on (tile units).
+pub(super) fn look_along<T>(trip: &RoadTrip, look_m: f32, mut at: impl FnMut(Vec2, (Vec2, Vec2)) -> Option<T>) -> Option<T> {
     let tile = |p: Vec2| p / TILE_METRES_GAMEPLAY;
     let mut from = Vec2::from(trip.confirmed_pose_m());
-    let here = stretch(trip).map(|(a, b, _)| (a, b));
-    if cannot_pass(tile(from), here, water, bridges) {
-        return false;
-    }
-    let mut left = LOOK_M;
+    let mut left = look_m;
     for ends in trip.points_m.windows(2).skip(trip.segment) {
         let (a, to) = (Vec2::from(ends[0]), Vec2::from(ends[1]));
         let len = from.distance(to).min(left);
         let dir = (to - from).normalize_or_zero();
         for step in 1..=(len / LOOK_STEP_M).ceil() as u32 {
             let p = from + dir * (step as f32 * LOOK_STEP_M).min(len);
-            if cannot_pass(tile(p), Some((tile(a), tile(to))), water, bridges) {
-                return true;
+            if let Some(answer) = at(tile(p), (tile(a), tile(to))) {
+                return Some(answer);
             }
         }
         left -= len;
@@ -135,7 +132,16 @@ fn water_ahead(trip: &RoadTrip, water: &WaterTileProbe, bridges: Option<&BridgeB
         }
         from = to;
     }
-    false
+    None
+}
+
+/// Whether a driving truck should wait: such water lies within [`LOOK_M`] along its road. A truck
+/// already standing in it is not held, so it may still get out.
+fn water_ahead(trip: &RoadTrip, water: &WaterTileProbe, bridges: Option<&BridgeBook>) -> bool {
+    let at = Vec2::from(trip.confirmed_pose_m()) / TILE_METRES_GAMEPLAY;
+    let here = stretch(trip).map(|(a, b, _)| (a, b));
+    !cannot_pass(at, here, water, bridges)
+        && look_along(trip, LOOK_M, |p, on| cannot_pass(p, Some(on), water, bridges).then_some(())).is_some()
 }
 
 /// Narrow: reads water, bridges and road condition, writes the logistics sim's fleet only.

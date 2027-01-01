@@ -402,6 +402,8 @@ pub fn dump_logistics_section(
         fleet_changes.observe(arm.tick, json!({
             "water_wait_count": waits.len(),
             "water_wait_vehicle_ids": waits.iter().take(32).map(|id| id.0).collect::<Vec<_>>(),
+            "flood_shelter_count": s.sim.flood_shelters.len(),
+            "in_flood_shelter": s.sim.vehicles.values().filter(|v| v.in_shelter()).count(),
             "lost_to_fire_total": s.sim.vehicles_lost_to_fire,
             "lost_to_flood_total": s.sim.vehicles_lost_to_flood,
             "lost_to_blast_total": s.sim.vehicles_lost_to_blast,

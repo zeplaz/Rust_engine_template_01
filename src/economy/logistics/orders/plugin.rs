@@ -667,6 +667,8 @@ impl Plugin for LogisticsOrdersPlugin {
             .init_resource::<super::fleet_growth::FleetGrowthPolicy>()
             .init_resource::<super::sim::machines::MachineSpecs>()
             .add_systems(Startup, super::sim::machines::load_machine_specs_system)
+            .init_resource::<super::sim::flood_shelter::FloodShelterTuning>()
+            .add_systems(Startup, super::sim::flood_shelter::load_flood_shelter_tuning_system)
             .init_resource::<super::weather_haul::HaulWeatherDump>()
             .init_resource::<super::stuck_watchdog::TruckStuckTuning>()
             .init_resource::<super::stuck_watchdog::TruckStuckBook>()
@@ -748,6 +750,8 @@ impl Plugin for LogisticsOrdersPlugin {
                         .after(super::weather_haul::sync_haul_weather_mul_system),
                     super::vehicle_flood::apply_order_sim_vehicle_flood_system
                         .after(super::weather_haul::sync_haul_weather_mul_system),
+                    super::sim::flood_shelter::send_trucks_to_flood_shelter_system
+                        .after(super::vehicle_flood::apply_order_sim_vehicle_flood_system),
                     super::vehicle_blast::report_truck_part_losses_system
                         .after(super::vehicle_blast::apply_order_sim_vehicle_blast_system),
                     super::vehicle_flood::report_vehicle_flood_losses_system
@@ -774,7 +778,8 @@ impl Plugin for LogisticsOrdersPlugin {
                         .after(super::haul_amplify::sync_haul_amplify_mul_system)
                         .after(super::vehicle_fire::apply_order_sim_vehicle_fire_system)
                         .after(super::vehicle_blast::apply_order_sim_vehicle_blast_system)
-                        .after(super::vehicle_flood::apply_order_sim_vehicle_flood_system),
+                        .after(super::vehicle_flood::apply_order_sim_vehicle_flood_system)
+                        .after(super::sim::flood_shelter::send_trucks_to_flood_shelter_system),
                 )
                     .in_set(LogisticsOrdersSet::Step),
             )

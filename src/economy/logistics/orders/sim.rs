@@ -561,6 +561,9 @@ pub struct OrderEvent {
 #[path = "machines.rs"]
 pub mod machines;
 
+#[path = "flood_shelter.rs"]
+pub mod flood_shelter;
+
 #[path = "train_care.rs"]
 mod train_care;
 pub use train_care::IdleReason;
@@ -618,6 +621,9 @@ pub struct LogisticsOrderSim {
     /// [`super::vehicle_flood::apply_order_sim_vehicle_flood_system`]. Not persisted.
     #[serde(skip)]
     pub vehicle_water_wait: BTreeSet<VehicleId>,
+    /// Trucks that left for higher ground ([`flood_shelter`]).
+    #[serde(default)]
+    pub flood_shelters: BTreeMap<VehicleId, flood_shelter::ShelterStay>,
     /// Orders whose free trucks are all cut off from the pickup, as of the last allocation; fleet
     /// growth reads it from the snapshot. Not persisted.
     #[serde(skip)]
@@ -1520,7 +1526,7 @@ impl LogisticsOrderSim {
         if v.unknown_legacy_held || v.assignment.is_none() || v.road_trip.is_some() {
             return false;
         }
-        if matches!(v.phase, VehiclePhase::Hauling(_)) {
+        if v.phase.is_loaded() {
             let v = self.vehicles.get_mut(&vid).expect("listed");
             let a = v.assignment.take().expect("checked");
             v.phase = VehiclePhase::Idle;
@@ -1736,10 +1742,16 @@ impl LogisticsOrderSim {
 
     fn advance_vehicles(&mut self, travel: &dyn TravelModel) {
         self.claim_rail_positions(travel);
-        // A stopped truck, or one with nowhere to take its load, is off the carriageway: nobody
-        // queues behind it.
-        let parked: BTreeSet<VehicleId> =
-            self.vehicles.keys().copied().filter(|&v| self.truck_stopped(v) || self.load_stranded(v)).collect();
+        // A stopped truck, one waiting on higher ground, or one with nowhere to take its load, is off
+        // the carriageway: nobody queues behind it. A flood moves the last kind all the same.
+        let parked: BTreeSet<VehicleId> = self
+            .vehicles
+            .values()
+            .filter(|v| {
+                self.truck_stopped(v.id) || v.in_shelter() || (self.load_stranded(v.id) && v.shelter_stop().is_none())
+            })
+            .map(|v| v.id)
+            .collect();
         self.road_queue.rebuild(self.vehicles.iter().filter(|(id, _)| !parked.contains(id)));
         let gap_m = f64::from(self.config.road_exit_gap_m);
         self.road_wrecks.begin_tick(self.tick, gap_m, self.vehicles.iter().filter(|(id, _)| !parked.contains(id)));
@@ -2146,6 +2158,10 @@ impl LogisticsOrderSim {
 
     /// Transition a vehicle whose current leg reached zero.
     fn finish_leg(&mut self, vid: VehicleId, travel: &dyn TravelModel) {
+        // On higher ground: it waits there, load and all, until `flood_shelter` lets it go on.
+        if self.vehicles.get(&vid).is_some_and(|v| v.shelter_stop().is_some()) {
+            return;
+        }
         let (load_ticks, unload_ticks) = (self.config.load_ticks, self.config.unload_ticks);
         let (loading_rail, pair) = {
             let v = self.vehicles.get(&vid).expect("caller checked");

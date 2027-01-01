@@ -531,6 +531,21 @@ impl Vehicle {
         self.road_trip.as_ref().is_some_and(|t| t.held && t.hold_reason != Some(super::suffix::SuffixFailure::NoRoute))
     }
 
+    /// The higher ground a truck drives to, or waits on, because of a flood
+    /// ([`super::sim::flood_shelter`]). Only a truck is turned round for a place; a train is
+    /// turned round along a line.
+    #[must_use]
+    pub fn shelter_stop(&self) -> Option<SiteId> {
+        self.turned_back.filter(|l| !self.mode.is_rail() && l.0 == l.1).map(|l| l.1)
+    }
+
+    /// Standing on the higher ground it was sent to.
+    #[must_use]
+    pub fn in_shelter(&self) -> bool {
+        self.shelter_stop().is_some()
+            && self.road_trip.as_ref().is_some_and(|t| !t.points_m.is_empty() && t.segment + 1 >= t.points_m.len())
+    }
+
     /// Held on a job with no way on, and not already bringing its load back. An empty truck also
     /// gives up its job when the ground under it closed: someone else can fetch that load.
     #[must_use]
@@ -538,6 +553,7 @@ impl Vehicle {
         use super::suffix::SuffixFailure::{BlockedOccupied, NoRoute};
         let empty = matches!(self.phase, VehiclePhase::ToPickup(_));
         !self.unknown_legacy_held
+            && self.turned_back.is_none()
             && matches!(self.phase, VehiclePhase::ToPickup(_) | VehiclePhase::Hauling(_))
             && self.assignment.as_ref().is_some_and(|a| a.source != a.sink)
             && self.road_trip.as_ref().is_some_and(|t| {
@@ -562,6 +578,9 @@ impl Vehicle {
     /// train, or a truck bringing its load back. `None` on an ordinary trip.
     #[must_use]
     pub fn turned_back_to(&self) -> Option<SiteId> {
+        if self.shelter_stop().is_some() {
+            return None;
+        }
         let loaded_back = matches!(&self.assignment, Some(a) if a.source == a.sink)
             && matches!(self.phase, VehiclePhase::Hauling(_));
         (self.turned_back.is_some() || loaded_back).then(|| self.called_back_to())

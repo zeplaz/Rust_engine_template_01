@@ -2995,6 +2995,37 @@ fn stuck_truck_retime_keeps_progress_and_recall_releases_the_trip() {
     assert_eq!(sim.stock.get(FRONT, &cement()).on_hand, 20);
 }
 
+/// A truck given up in any phase takes no cargo with it, also while it unloads.
+#[test]
+fn a_released_trip_keeps_every_unit_of_cargo_in_every_phase() {
+    type Is = fn(&VehiclePhase) -> bool;
+    let phases: [Is; 4] = [
+        |p| matches!(p, VehiclePhase::ToPickup(_)),
+        |p| matches!(p, VehiclePhase::Loading(_)),
+        |p| matches!(p, VehiclePhase::Hauling(_)),
+        |p| matches!(p, VehiclePhase::Unloading(_)),
+    ];
+    for (i, is) in phases.into_iter().enumerate() {
+        let (mut sim, d) = world();
+        let vid = truck(&mut sim, OwnerId::PLAYER, 20);
+        // Away from the depot, so that it drives to its pickup first.
+        sim.vehicles.get_mut(&vid).unwrap().at = FRONT;
+        stock(&mut sim, DEPOT, cement(), 50);
+        let id = run(&mut sim, cement(), FRONT, 20);
+        let reached = (0..200).any(|_| {
+            sim.tick(&d);
+            is(&sim.vehicles[&vid].phase)
+        });
+        assert!(reached, "phase {i}: {:?}", sim.vehicles[&vid].phase);
+        assert!(sim.release_stuck_trip(vid));
+        let (from, to) = (sim.stock.get(DEPOT, &cement()), sim.stock.get(FRONT, &cement()));
+        assert_eq!(from.on_hand + to.on_hand, 50, "phase {i}");
+        assert_eq!((from.reserved_out, to.inbound), (0, 0), "phase {i}");
+        run_until_done(&mut sim, &d, id, 400);
+        assert_eq!(sim.stock.get(FRONT, &cement()).on_hand, 20, "phase {i}");
+    }
+}
+
 /// Seed 1234 chain chart: every starving line aged to the cap, ties went to the lowest order id,
 /// so construction lines made first kept every truck and the front never got one. A standing line
 /// now serves at least its sink's declared demand priority (fronts publish High).

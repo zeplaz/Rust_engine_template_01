@@ -40,7 +40,11 @@ pub fn vehicle_card_lines(v: &Vehicle, site_name: &dyn Fn(u32) -> String, select
         let aside = if to == yard { "" } else { ", first clearing the line for another train" };
         format!("Turned back to {} ({done:.0} %){aside}", site_name(yard.0))
     });
-    let doing = if v.unknown_legacy_held { "Position unknown · legacy save".to_string() } else if let Some(turned) = turned { turned } else { match &v.phase {
+    let doing = if v.unknown_legacy_held { "Position unknown · legacy save".to_string() } else if let Some(turned) = turned { turned } else if v.in_shelter() {
+        "waiting on higher ground until the water stops rising".to_string()
+    } else if v.shelter_stop().is_some() {
+        "driving to higher ground, water is rising near it".to_string()
+    } else { match &v.phase {
         VehiclePhase::Idle if matches!(v.mode, VehicleMode::Machine { job: Some(stop), .. } if stop == v.at) => {
             "standing at the tile it was sent to".to_string()
         }
@@ -84,7 +88,7 @@ pub fn vehicle_card_lines(v: &Vehicle, site_name: &dyn Fn(u32) -> String, select
         lines.push("Keep held, or load a verified earlier save from the existing Load menu.".into());
         return lines;
     }
-    if let Some(trip) = &v.road_trip {
+    if let Some(trip) = v.road_trip.as_ref().filter(|_| !v.in_shelter()) {
         if trip.is_held() {
             use crate::economy::logistics::orders::suffix::SuffixFailure;
             let reason = match trip.hold_reason {
@@ -151,6 +155,20 @@ pub fn truck_damage_lines(damage: Option<&TruckDamage>, owner_has_depot: bool) -
         });
     }
     lines
+}
+
+/// Where a truck that got out of a flood's way is bound for, and what it does after that.
+#[must_use]
+pub fn shelter_line(v: &Vehicle, tile: [i32; 2]) -> Option<String> {
+    let trip = v.road_trip.as_ref().filter(|_| v.shelter_stop().is_some())?;
+    let away_m = crate::economy::logistics::orders::sim::flood_shelter::metres_to_shelter(trip, tile);
+    let [x, y] = tile;
+    let next = if v.assignment.is_some() { "then on with its load" } else { "then home or to a new job" };
+    Some(if v.in_shelter() {
+        format!("Shelter:   at tile {x}, {y} · {next}")
+    } else {
+        format!("Shelter:   tile {x}, {y}, {away_m:.0} m away · {next}")
+    })
 }
 
 /// Why an idle truck waits for work. Holds, road cuts and repairs already have their own lines.
@@ -220,8 +238,13 @@ pub fn sync_vehicle_info_card_system(
             lines.push("Reason:    its job was called off".to_string());
         }
     }
-    if let Some(why) = sim.as_ref().and_then(|s| s.sim.vehicle_hold(v.id)) {
+    if let (Some(s), Some(stop)) = (sim.as_ref(), v.shelter_stop()) {
+        lines.extend(s.sim.machine_stops.get(&stop).and_then(|tile| shelter_line(&v, *tile)));
+    } else if let Some(why) = sim.as_ref().and_then(|s| s.sim.vehicle_hold(v.id)) {
         lines.push(format!("Status:    {why}"));
+    }
+    if sim.as_ref().is_some_and(|s| s.sim.vehicle_water_wait.contains(&v.id)) {
+        lines.push("Waiting:   the water on the road ahead is too deep or too fast".to_string());
     }
     // Orders are for trucks; a machine waits for none.
     if !v.mode.is_machine() {
@@ -306,6 +329,42 @@ mod tests {
         assert_eq!(idle_line(Some(IdleReason::Held("held: x"))), None);
         assert_eq!(idle_line(Some(IdleReason::BeingRepaired)), None);
         assert_eq!(idle_line(None), None);
+    }
+
+    #[test]
+    fn the_card_says_a_truck_leaves_for_higher_ground_and_where() {
+        let stop = SiteId(1 << 31);
+        let trip = "(points_m: [(8.0, 8.0), (168.0, 8.0)], accepted_revision: 1, pair: ((2147483648), (2147483648)), \
+                    pose_m: (8.0, 8.0), segment: 0, segment_offset_m: 0.0, driven_m: 0.0, length_m: 160.0, \
+                    delay_ticks: 0, held: false)";
+        let mut v = Vehicle {
+            id: VehicleId(7),
+            owner: OwnerId::PLAYER,
+            class_mask: CargoClassMask(1),
+            capacity_units: 40,
+            speed_mps: 12.0,
+            home: SiteId(1),
+            at: SiteId(1),
+            phase: VehiclePhase::Hauling(Leg::new(10)),
+            assignment: Some(Assignment { order: OrderId(3), source: SiteId(1), sink: SiteId(2), cargo: CargoKind::new("Gravel"), load: 40 }),
+            mode: Default::default(),
+            signal_hold: false,
+            no_route_retries: 0,
+            road_trip: Some(ron::from_str(trip).unwrap()),
+            stands_m: None,
+            unknown_legacy_held: false,
+            turned_back: Some((stop, stop)),
+        };
+        let name = |id: u32| if id == 1 { "HQ".to_string() } else { "Works 2".to_string() };
+        let text = vehicle_card_lines(&v, &name, 1, None).join("\n");
+        assert!(text.contains("driving to higher ground, water is rising near it"), "{text}");
+        assert!(text.contains("Gravel × 40 of 40") && text.contains("HQ → Works 2"), "{text}");
+        assert_eq!(shelter_line(&v, [10, 0]).as_deref(), Some("Shelter:   tile 10, 0, 160 m away · then on with its load"));
+        v.road_trip.as_mut().unwrap().segment = 1;
+        let text = vehicle_card_lines(&v, &name, 1, None).join("\n");
+        assert!(text.contains("waiting on higher ground") && !text.contains("Road held"), "{text}");
+        v.turned_back = None;
+        assert_eq!(shelter_line(&v, [10, 0]), None);
     }
 
     #[test]

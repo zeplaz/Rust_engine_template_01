@@ -89,6 +89,10 @@ impl LogisticsOrderSim {
             return;
         }
         let Some(v) = self.vehicles.get(&vid) else { return };
+        // First out of the water; where its load may go is looked at after that.
+        if v.shelter_stop().is_some() {
+            return;
+        }
         let Some(a) = v.assignment.as_ref() else { return };
         let (owner, source, sink, home, rail) = (v.owner, a.source, a.sink, v.home, v.mode.is_rail());
         let near: Vec<SiteId> = if rail {
@@ -158,6 +162,13 @@ impl LogisticsOrderSim {
     #[must_use]
     pub fn vehicle_hold(&self, vid: VehicleId) -> Option<&'static str> {
         let v = self.vehicles.get(&vid)?;
+        if v.shelter_stop().is_some() {
+            return Some(if v.in_shelter() {
+                "on higher ground until the water stops rising"
+            } else {
+                "driving to higher ground: water is rising near it"
+            });
+        }
         if self.load_stranded(vid) {
             return Some(if v.mode.is_rail() {
                 "held: no friendly rail yard to take its load"
