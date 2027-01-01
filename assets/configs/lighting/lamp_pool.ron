@@ -1,0 +1,17 @@
+// The few real lights that shine on their surroundings. Every other lamp only glows.
+(
+    // Kept for street lamps while enough of them are lit nearby.
+    street_lamps: 8,
+    // Most aimed lights (floodlights, turning beams) at a time.
+    aimed: 4,
+    // A lamp off the screen counts this much.
+    off_screen: 0.25,
+    // A lamp that has a light keeps it until another is this much better.
+    keep: 1.25,
+    // Seconds a light takes to come up or go down.
+    fade_s: 0.3,
+    // Most a light changes in one picture, as a share of full.
+    step: 0.09,
+    // Frames between two choices.
+    choose_every: 10,
+)

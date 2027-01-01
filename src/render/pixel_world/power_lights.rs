@@ -14,7 +14,7 @@
 //! BuildingPowerLights + StreetPowerLights             ──▶ posts / bulbs / glow / warning meshes
 //!                                                         + PowerLampAnchors (sync_pixel_world_power_lights)
 //! PowerLampAnchors + night factor                     ──▶ pooled point and spot lights near the camera
-//!                                                         (sync_power_lamp_point_lights)
+//!                                                         (lamp_pool)
 //! ```
 //!
 //! Street lights are a **derived presentation of roads**, not construction: they have no cost,
@@ -29,6 +29,8 @@
 //! never remesh. The voxel view is display-referred SDR with no bloom (LGT-06), so the glow is
 //! geometry, and real light on the surroundings comes from a pool of 24 lights at the lit
 //! lamps nearest the camera, the nearest 2 with shadows. All off by day.
+
+pub mod lamp_pool;
 
 use std::collections::HashMap;
 
@@ -716,12 +718,6 @@ pub const LAMP_WARNING: [f32; 4] = [1.0, 0.10, 0.05, 1.0];
 pub const LAMP_OFF: [f32; 4] = [0.15, 0.15, 0.17, 1.0];
 /// Red warning lamps blink with this period (s), lit for the first half.
 pub const WARNING_BLINK_PERIOD_S: f32 = 1.2;
-/// Real point lights (pooled, nearest lit lamps to the camera focus).
-pub const LAMP_LIGHT_POOL: usize = 24;
-const SPOT_BUDGET: usize = 4;
-/// Of those, the nearest ones also cast shadows (cube shadow maps are the costly part).
-pub const LAMP_SHADOWED_LIGHTS: usize = 2;
-
 /// How a lamp is drawn: bulb colour, glow colour when it shines, and whether it blinks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LampLook {
@@ -781,7 +777,7 @@ pub(super) fn lamp_dusk(night_factor: f32) -> f32 {
 /// How big a lamp is and how much light it throws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
 pub enum LampSize {
-    /// Glows only: it takes none of the [`LAMP_LIGHT_POOL`] lights.
+    /// Glows only: it takes none of the real lights of [`lamp_pool`].
     Marker,
     /// Signs, wall lamps and other fittings.
     Small,
@@ -1635,7 +1631,7 @@ pub(crate) fn sync_pixel_world_power_lights(
                 }
             }
             // Window / entrance masks feed the same pool; the facade already draws their glow.
-            lit.extend(package_window_lights(
+            lit.extend(lamp_pool::one_light_per_wall(package_window_lights(
                 package,
                 l,
                 origin,
@@ -1643,7 +1639,7 @@ pub(crate) fn sync_pixel_world_power_lights(
                 planned.placement.as_ref().is_some_and(|p| p.mirror_x),
                 ground,
                 field.units_per_metre,
-            ));
+            )));
             if !keep_default {
                 continue;
             }
@@ -1801,152 +1797,6 @@ fn animate_authored_light_glow(
     }
 }
 
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PowerLampLightSlot(pub u8);
-
-/// A fixed pool on the voxel layer, given to the lit lamps nearest the camera
-/// focus (re-picked every few frames), dimmed by day and off when the voxel view is.
-///
-/// Own pool rather than `pipelines::light::LocalLightPlugin`: that pool lives in map-plane space
-/// on the default layer, scores against the top-down camera and is fed by fire; voxel-space
-/// lamps would light the wrong place there.
-pub(crate) fn sync_power_lamp_point_lights(
-    mut commands: Commands,
-    cam: Res<PixelWorldCameraFrame>,
-    anchors: Res<PowerLampAnchors>,
-    yards: Res<YardLampAnchors>,
-    night: Option<Res<crate::render::PowerNightDistrictPresentation>>,
-    clock: Res<LampClock>,
-    motion: Option<Res<ReducedMotionSettings>>,
-    mut slots: Query<(
-        Entity,
-        &PowerLampLightSlot,
-        Option<&mut PointLight>,
-        Option<&mut SpotLight>,
-        &mut Transform,
-        &mut Visibility,
-    )>,
-    mut picked: Local<(u32, Vec<LampAnchor>)>,
-) {
-    if slots.is_empty() {
-        for i in 0..LAMP_LIGHT_POOL {
-            commands.spawn((
-                PowerLampLightSlot(i as u8),
-                PointLight {
-                    intensity: 0.0,
-                    range: 2.5,
-                    radius: 0.05,
-                    shadow_maps_enabled: i < LAMP_SHADOWED_LIGHTS,
-                    ..default()
-                },
-                Transform::default(),
-                Visibility::Hidden,
-                layer(),
-            ));
-        }
-        return;
-    }
-    let night_k = lamp_night_strength(night.as_deref().map_or(0.0, |n| n.night_factor));
-    // By day the sun drowns the lamps: no lights, no cluster or shadow cost.
-    let on = cam.active && night_k > 0.4 && !(anchors.lit.is_empty() && yards.0.is_empty());
-    picked.0 = picked.0.wrapping_add(1);
-    if on && (picked.0.is_multiple_of(10) || picked.1.is_empty() || anchors.is_changed() || yards.is_changed()) {
-        let focus = p3(cam.focus.x, cam.focus.y, cam.focus_height);
-        let lit = [anchors.lit.as_slice(), &yards.0].concat();
-        picked.1 = nearest_lit_lamps(&lit, focus, LAMP_LIGHT_POOL);
-    }
-    let seconds = clock.secs;
-    let still = motion_still(motion.as_deref());
-    // A resting lamp's light rests with it.
-    let turned = if still { 0.0 } else { seconds };
-    let blink = warning_lit(seconds, still);
-    for (entity, slot, point, spot, mut tf, mut vis) in &mut slots {
-        let Some(a) = picked.1.get(slot.0 as usize).filter(|_| on) else {
-            if *vis != Visibility::Hidden {
-                *vis = Visibility::Hidden;
-            }
-            continue;
-        };
-        let (lumens, range) = a.thrown();
-        let (colour, lumens, range) = match (a.authored, a.warning, a.building) {
-            (Some(light), ..) => {
-                let colour = if light.yard_beacon { beacon_tint(turned, still).into() } else { light.colour };
-                (colour, lumens * light.level(seconds, still), range)
-            }
-            (None, true, _) => (Color::srgb(1.0, 0.12, 0.06), if blink { 2_500.0 } else { 0.0 }, 2.0),
-            (None, false, true) => (Color::srgb(1.0, 0.80, 0.50), lumens, range),
-            (None, false, false) => {
-                let colour = a.tint.map_or(Color::srgb(1.0, 0.82, 0.55), |c| Color::linear_rgba(c[0], c[1], c[2], 1.0));
-                (colour, lumens, range)
-            }
-        };
-        // Many windows light one yard together, so each throws little.
-        let lumens = if a.facing.is_some() && a.authored.is_none() { lumens * 0.35 } else { lumens };
-        let lumens = if a.authored.is_some() { lumens } else { lumens * a.level };
-        let pos = a.pos - Vec3::Y * 0.02;
-        if tf.translation != pos {
-            tf.translation = pos;
-        }
-        let intensity = lumens * night_k;
-        let shadows = usize::from(slot.0) < LAMP_SHADOWED_LIGHTS;
-        let beam = a.authored.and_then(|light| light.aim).map(|aim| aim.direction(turned));
-        if let Some(direction) = beam.or(a.facing) {
-            let (inner_angle, outer_angle) = if beam.is_some() { (0.0, std::f32::consts::FRAC_PI_4) } else { (0.5, 1.3) };
-            let rotation = Transform::IDENTITY.looking_to(direction, Vec3::Y).rotation;
-            if tf.rotation != rotation {
-                tf.rotation = rotation;
-            }
-            if let Some(mut light) = spot {
-                if light.intensity != intensity || light.color != colour || light.range != range || light.outer_angle != outer_angle {
-                    light.inner_angle = inner_angle;
-                    light.outer_angle = outer_angle;
-                    light.intensity = intensity;
-                    light.color = colour;
-                    light.range = range;
-                }
-            } else {
-                commands.entity(entity).remove::<PointLight>().insert(SpotLight {
-                    intensity, color: colour, range, inner_angle, outer_angle, shadow_maps_enabled: shadows, ..default()
-                });
-            }
-        } else if let Some(mut light) = point {
-            if light.intensity != intensity || light.color != colour || light.range != range {
-                light.intensity = intensity;
-                light.color = colour;
-                light.range = range;
-            }
-        } else {
-            commands.entity(entity).remove::<SpotLight>().insert(PointLight {
-                intensity, color: colour, range, radius: 0.05, shadow_maps_enabled: shadows, ..default()
-            });
-        }
-        if *vis != Visibility::Inherited {
-            *vis = Visibility::Inherited;
-        }
-    }
-}
-
-/// The `n` lit lamps nearest `focus`, nearest first (slot 0.. get shadows). A dim lamp counts as
-/// farther away, so a brownout never takes a light from a bright building at the same distance.
-#[must_use]
-pub fn nearest_lit_lamps(lit: &[LampAnchor], focus: Vec3, n: usize) -> Vec<LampAnchor> {
-    let aimed = |a: &LampAnchor| a.authored.is_some_and(|light| light.aim.is_some());
-    let (mut spots, mut points): (Vec<_>, Vec<_>) = lit.iter().copied().partition(aimed);
-    let distance = |a: &LampAnchor| a.pos.distance_squared(focus) / a.level.max(0.01);
-    let nearest = |rows: &mut Vec<LampAnchor>, limit: usize| {
-        if rows.len() > limit {
-            rows.select_nth_unstable_by(limit, |a, b| distance(a).total_cmp(&distance(b)));
-            rows.truncate(limit);
-        }
-        rows.sort_by(|a,b|distance(a).total_cmp(&distance(b)));
-    };
-    nearest(&mut spots, SPOT_BUDGET.min(n));
-    nearest(&mut points, n - spots.len());
-    // The first two selected slots own the shared shadow budget.
-    spots.extend(points);
-    spots
-}
-
 /// Registers the lamp books, publishers and the voxel lamp layer.
 pub(crate) struct PowerLightsPlugin;
 
@@ -1957,6 +1807,7 @@ impl Plugin for PowerLightsPlugin {
             .init_resource::<PowerLampAnchors>()
             .init_resource::<PowerLampMaterials>()
             .init_resource::<LampClock>()
+            .init_resource::<lamp_pool::LampPool>()
             .init_resource::<YardLightPlaces>()
             .init_resource::<YardLampAnchors>()
             .init_resource::<YardBeaconMaterials>()
@@ -1978,7 +1829,7 @@ impl Plugin for PowerLightsPlugin {
                     sync_pixel_world_power_lights,
                     advance_lamp_clock,
                     sync_yard_lights.after(super::yards::sync_pixel_world_yard_stock),
-                    (animate_power_lamp_materials, animate_yard_beacons, animate_authored_light_glow, turn_beacons, sync_power_lamp_point_lights),
+                    (animate_power_lamp_materials, animate_yard_beacons, animate_authored_light_glow, turn_beacons, (lamp_pool::choose_pool_lamps, lamp_pool::drive_pool_lights).chain()),
                 )
                     .chain()
                     .in_set(super::PixelWorldViewSet::Layers)
@@ -2129,7 +1980,6 @@ mod tests {
         for (turns, (offset, facing)) in expected.into_iter().enumerate() {
             let fixtures = package_lamps(&package, &building, building.lo, turns as u8, false, 3.0, 0.25);
             let fixture = fixtures[0];
-            assert_eq!(nearest_lit_lamps(&[fixture; 7], Vec3::ZERO, LAMP_LIGHT_POOL).len(), SPOT_BUDGET);
             let tile = building.lo + offset;
             assert_eq!(fixture.pos, p3(tile.x, tile.y, 4.0));
             building.broken_roof.push(tile.floor().as_ivec2());
@@ -2592,23 +2442,6 @@ mod tests {
         assert!(lamp_night_strength(0.0) < 0.25);
         assert!((lamp_night_strength(1.0) - 1.0).abs() < 1e-5);
         assert!(lamp_night_strength(0.5) > lamp_night_strength(0.3));
-    }
-
-    #[test]
-    fn point_lights_go_to_nearest_lamps_nearest_first() {
-        let a = |x: f32| LampAnchor { pos: Vec3::new(x, 0.0, 0.0), building: false, warning: false, size: LampSize::Normal, level: 1.0, facing: None, authored: None, tint: None };
-        let lit: Vec<_> = [9.0, 1.0, 5.0, 3.0, 7.0].map(a).to_vec();
-        let got = nearest_lit_lamps(&lit, Vec3::ZERO, 3);
-        let xs: Vec<f32> = got.iter().map(|l| l.pos.x).collect();
-        assert_eq!(xs, vec![1.0, 3.0, 5.0]);
-        assert!(nearest_lit_lamps(&lit, Vec3::ZERO, 0).is_empty());
-        assert_eq!(nearest_lit_lamps(&lit, Vec3::ZERO, 50).len(), 5);
-        let overflow: Vec<_> = (0..LAMP_LIGHT_POOL + 1).map(|x| a(x as f32)).collect();
-        let picked = nearest_lit_lamps(&overflow, Vec3::ZERO, LAMP_LIGHT_POOL);
-        assert_eq!(picked.len(), LAMP_LIGHT_POOL);
-        assert_eq!(picked.last(), overflow.get(LAMP_LIGHT_POOL - 1));
-        let dim = LampAnchor { level: 0.35, ..a(1.0) };
-        assert_eq!(nearest_lit_lamps(&[dim, a(1.2)], Vec3::ZERO, 1), vec![a(1.2)], "the brighter lamp keeps the light");
     }
 
     #[test]
