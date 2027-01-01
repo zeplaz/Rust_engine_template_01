@@ -80,6 +80,17 @@ fn end_on(end: crate::strategic::BuildSiteTile, line: &CorridorSegment) -> bool 
     })
 }
 
+/// Whether `end` of the unfinished line `seg` lies on a road that is open.
+pub(super) fn meets_open_road(
+    end: crate::strategic::BuildSiteTile,
+    seg: &CorridorSegment,
+    works: &BTreeMap<u32, CorridorWorks>,
+    network: &CorridorNetwork,
+) -> bool {
+    let being_built = |id: u32| network.awaits_works(id) && works.get(&id).is_none_or(|w| !w.closed);
+    network.segments.iter().any(|s| s.id != seg.id && s.kind.is_rail() == seg.kind.is_rail() && !being_built(s.id) && end_on(end, s))
+}
+
 /// Waiting lines that can be started now, with whether they are built from their last point.
 pub(super) fn lines_to_start(works: &BTreeMap<u32, CorridorWorks>, network: &CorridorNetwork) -> Vec<(u32, bool)> {
     let mut waiting: Vec<&CorridorWorks> = works.values().filter(|w| w.slot.waits && !w.closed).collect();

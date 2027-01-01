@@ -594,6 +594,8 @@ pub(crate) fn rebuild_corridor_transport(
     let snap = roads.bake_snapshot(0.5 * ROAD_MARKER_Y_SCALE + ROAD_MARKER_Y_BIAS);
     let before = std::mem::take(&mut directory.by_edge);
     if hydrate_transport_from_snapshot(topology, fields, directory, &snap).is_err() {
+        // The old graph still stands, so it needs its directory back.
+        directory.by_edge = before;
         return false;
     }
     corridor_book.follow_sections(&before, &directory.by_edge);

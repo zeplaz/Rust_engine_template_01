@@ -12,8 +12,6 @@
 //!
 //! Dams that are not placed with the ghost (scenarios, the AI) have no plan and stand on the ground as it is.
 
-#[path = "dam_tour_tmp.rs"]
-mod dam_tour_tmp; // DBG-TOUR
 
 use std::collections::{HashSet, VecDeque};
 
@@ -433,7 +431,6 @@ pub struct DamWorksPlugin;
 
 impl Plugin for DamWorksPlugin {
     fn build(&self, app: &mut App) {
-        dam_tour_tmp::add(app); // DBG-TOUR
         app.init_resource::<DamPlanView>()
             .add_systems(
                 Update,

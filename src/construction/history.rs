@@ -218,20 +218,25 @@ pub fn construction_undo_input_system(
     }
     let step = ConstructionHistory::pop_step(&mut history.undo_stack);
     // What each line had, read before any of the step's lines goes.
-    let going: Vec<u32> = step
+    let mut going: Vec<u32> = step
         .iter()
         .filter_map(|a| match a {
             ConstructionAction::RoadSegment { segment_id, .. } => Some(*segment_id),
             _ => None,
         })
         .collect();
+    // A road two depots build is two lines, undone and redone as the one that was drawn.
+    going.extend(going.iter().filter_map(|id| roads.far_half_of(*id)).collect::<Vec<_>>());
     for &id in &going {
         let Some(seg) = roads.segment(id) else { continue };
-        let line = UndoneLine {
-            owner_slot: seg.owner_slot,
-            bridge: seg.bridge_pref,
-            kept: kept_after_undo(&roads, &works, &bridges, id, &going),
-        };
+        let mut kept = kept_after_undo(&roads, &works, &bridges, id, &going);
+        for (cargo, n) in roads.far_half_of(id).into_iter().flat_map(|far| kept_after_undo(&roads, &works, &bridges, far, &going)) {
+            match kept.iter_mut().find(|(c, _)| *c == cargo) {
+                Some((_, had)) => *had += n,
+                None => kept.push((cargo, n)),
+            }
+        }
+        let line = UndoneLine { owner_slot: seg.owner_slot, bridge: seg.bridge_pref, kept };
         history.undone.insert(id, line);
     }
     for action in step {
@@ -247,7 +252,10 @@ pub fn construction_undo_input_system(
                         commands.entity(entity).despawn();
                     }
                 }
-                roads.remove_segment(segment_id);
+                let far = roads.far_half_of(segment_id);
+                for id in far.into_iter().chain([segment_id]) {
+                    roads.remove_segment(id);
+                }
                 rebuild_corridor_transport(
                     &roads,
                     &mut topology,

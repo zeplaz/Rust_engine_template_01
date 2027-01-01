@@ -26,6 +26,7 @@
 //! Lines the world starts with (scenario fixtures, settlement skeletons) are not charged.
 
 pub mod road_repair;
+pub mod road_share;
 pub mod road_tip;
 pub mod yard_reach;
 pub mod yard_slots;
@@ -275,8 +276,8 @@ impl CorridorWorksBook {
         let revision = self.revision.wrapping_add(1);
         // Taken as standing until the buildings themselves are back.
         let mut depots: Vec<DepotSpot> = Vec::new();
-        for w in works.values() {
-            let Some(at) = w.slot.depot.or((w.has_yard() && w.slot.at_depot).then_some(w.yard)) else { continue };
+        let main = |w: &CorridorWorks| w.slot.depot.or((w.has_yard() && w.slot.at_depot).then_some(w.yard));
+        for (w, at) in works.values().flat_map(|w| main(w).into_iter().chain(w.slot.helpers.iter().copied()).map(move |at| (w, at))) {
             let known = depots.iter().any(|d| d.owner == w.owner && d.at == at);
             if !known {
                 depots.push(DepotSpot { owner: w.owner, at, size: Default::default() });
@@ -1092,22 +1093,27 @@ pub fn supply_works_bill(row: WorksBillRow<'_>, site: SiteId, pass: &mut WorksSu
     }
     let mut ordered = 0.0;
     for run in plan_works_runs_for(row.owner, row.mid, row.bill, site, snap, pass.works_sites, pass.asked) {
-        pass.requests.write(LogisticsOrderRequest(LogisticsOrderCommand::CreateOneOffRun {
-            owner: row.owner,
-            source: run.source,
-            sink: site,
-            cargo: CargoKind::new(run.cargo.clone()),
-            quantity: run.quantity,
-            priority: Priority::Normal,
-            vehicle_cap: None,
-        }));
-        *pass.asked.entry((run.source, run.cargo.clone())).or_insert(0) += run.quantity;
-        *pass.asked.entry((site, run.cargo)).or_insert(0) += run.quantity;
         *row.last_source = Some(run.source);
         ordered += run.quantity as f32;
+        send_works_run(row.owner, site, run, pass);
         changed = true;
     }
     (changed, ordered)
+}
+
+/// Asks for one run to a works site and notes it until the snapshot shows it.
+fn send_works_run(owner: OwnerId, site: SiteId, run: WorksRun, pass: &mut WorksSupplyPass<'_, '_>) {
+    *pass.asked.entry((run.source, run.cargo.clone())).or_insert(0) += run.quantity;
+    *pass.asked.entry((site, run.cargo.clone())).or_insert(0) += run.quantity;
+    pass.requests.write(LogisticsOrderRequest(LogisticsOrderCommand::CreateOneOffRun {
+        owner,
+        source: run.source,
+        sink: site,
+        cargo: CargoKind::new(run.cargo),
+        quantity: run.quantity,
+        priority: Priority::Normal,
+        vehicle_cap: None,
+    }));
 }
 
 /// Where a cut-off yard moves to: every open run to it is waiting for a way there, nothing has been
@@ -1305,7 +1311,13 @@ pub fn supply_corridor_works_system(
         for (_, cargo, n) in elsewhere() {
             *pass.asked.entry((site, cargo.clone())).or_insert(0) += n;
         }
+        let mut helped = 0.0;
+        for run in road_share::helper_runs(yard.owner, &open[0].slot.helpers, row.bill, site, &pass) {
+            helped += run.quantity as f32;
+            send_works_run(yard.owner, site, run, &mut pass);
+        }
         let (c, o) = supply_works_bill(row, site, &mut pass);
+        let o = o + helped;
         for (_, cargo, n) in elsewhere() {
             if let Some(asked) = pass.asked.get_mut(&(site, cargo.clone())) {
                 *asked = asked.saturating_sub(*n);
@@ -1842,7 +1854,7 @@ pub(crate) mod tests {
 
     use crate::economy::logistics::orders::snapshot::{SiteRow, StockRow};
 
-    fn site(id: u32, x_tiles: f32, gravel: u32) -> SiteRow {
+    pub(crate) fn site(id: u32, x_tiles: f32, gravel: u32) -> SiteRow {
         SiteRow {
             priority: 8,
             id: SiteId(id),

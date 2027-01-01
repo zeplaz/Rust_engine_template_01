@@ -90,6 +90,9 @@ pub struct YardSlot {
     /// The depot that builds it; without one the nearest stock supplies it.
     #[serde(default)]
     pub depot: Option<Vec2>,
+    /// Depots that bring part of the material ([`road_share`]).
+    #[serde(default)]
+    pub helpers: Vec<Vec2>,
     /// Another depot builds it now: orders nobody has loaded are called off.
     #[serde(skip)]
     pub recall: bool,
@@ -214,6 +217,9 @@ impl CorridorWorksBook {
             if w.owner == owner && w.slot.depot == Some(from) {
                 w.slot.depot = Some(to);
             }
+            if w.owner == owner {
+                w.slot.helpers.iter_mut().filter(|h| **h == from).for_each(|h| *h = to);
+            }
             if w.owner == owner && w.slot.at_depot && w.yard == from {
                 w.yard = to;
             }
@@ -238,6 +244,7 @@ impl CorridorWorksBook {
                 }
             }
         }
+        changed |= self.drop_lost_helpers();
         self.searches.retain(|r| self.depots.iter().any(|d| d.owner == r.owner && d.at == r.at));
         for &(id, backwards) in ready {
             changed |= self.start_line(id, backwards);

@@ -142,6 +142,9 @@ pub struct RoadJob {
     /// Built from the line's last point.
     #[serde(default)]
     pub backwards: bool,
+    /// Length of the line when last worked on (tiles); shorter now when a second depot took its half.
+    #[serde(default)]
+    pub tiles: f32,
     /// Tile each stage has got to.
     #[serde(skip)]
     pub front: [[i32; 2]; 2],
@@ -157,6 +160,17 @@ impl RoadJob {
             auto_send: true,
             ..Self::default()
         }
+    }
+
+    /// What is done stays where it is on the ground when the line is cut shorter.
+    fn fit_to(&mut self, tiles: f32) {
+        if self.tiles > tiles && tiles > 0.0 {
+            let longer = self.tiles / tiles;
+            for share in [&mut self.levelled, &mut self.laid, &mut self.rolled] {
+                *share = (*share * longer).min(1.0);
+            }
+        }
+        self.tiles = tiles;
     }
 
     #[must_use]
@@ -232,6 +246,7 @@ impl GroundJobBook {
             });
             let job = &mut roads[k];
             (job.waits, job.backwards) = (line.waits, line.backwards);
+            job.fit_to(line.length_tiles());
             if line.waits {
                 job.sent.iter_mut().for_each(|m| send_home(m, job.owner, snap, outbox));
                 job.by_hand = [false; 2];

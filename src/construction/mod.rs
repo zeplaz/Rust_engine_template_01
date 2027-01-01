@@ -559,6 +559,7 @@ impl Plugin for BuildPlanningPlugin {
                         corridor_works::register_corridor_works_system,
                         corridor_works::yard_reach::apply_yard_search_commands_system,
                         corridor_works::yard_slots::assign_works_yards_system,
+                        corridor_works::road_share::split_shared_roads_system,
                         corridor_works::sync_corridor_works_sites_system,
                         corridor_works::road_tip::move_road_tips_system,
                         corridor_works::supply_corridor_works_system,

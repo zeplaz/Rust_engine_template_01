@@ -121,6 +121,8 @@ pub struct CorridorNetwork {
     graph_stale: bool,
     /// Material a redone line already had when it was undone (cargo, units): taken off its bill.
     kept: HashMap<u32, Vec<(String, f32)>>,
+    /// The far half of a line two depots build, by the line it was cut from: undone together.
+    far_halves: HashMap<u32, u32>,
 }
 
 /// A saved network, checked and ready to put back.
@@ -214,6 +216,7 @@ impl CorridorNetwork {
     pub fn restore(&mut self, saved: SavedCorridorNetwork) {
         self.segments = saved.segments;
         self.kept.clear();
+        self.far_halves.clear();
         self.unfinished = saved.unfinished;
         for s in &mut self.segments {
             s.charged &= self.unfinished.contains(&s.id);
@@ -230,6 +233,7 @@ impl CorridorNetwork {
     fn clear_for_load(&mut self) {
         self.segments.clear();
         self.kept.clear();
+        self.far_halves.clear();
         self.unfinished.clear();
         self.graph_stale = false;
         self.revision = self.revision.wrapping_add(1);
@@ -532,6 +536,36 @@ impl CorridorNetwork {
         self.revision = self.revision.wrapping_add(1);
         self.graph_stale = true;
         true
+    }
+
+    /// Cuts an unfinished line at its node `node`. The line keeps the part from its first node (from
+    /// its last one when `backwards`); the rest becomes a line of its own, unfinished too, whose id
+    /// is returned.
+    pub fn split_unfinished(&mut self, id: u32, node: usize, backwards: bool) -> Option<u32> {
+        if !self.unfinished.contains(&id) {
+            return None;
+        }
+        let new = self.next_id;
+        let seg = self.segments.iter_mut().find(|s| s.id == id)?;
+        if node == 0 || node + 1 >= seg.nodes.len() {
+            return None;
+        }
+        let (first, last) = (seg.nodes[..=node].to_vec(), seg.nodes[node..].to_vec());
+        let (stays, goes) = if backwards { (last, first) } else { (first, last) };
+        let far = CorridorSegment { id: new, nodes: goes, ..seg.clone() };
+        seg.nodes = stays;
+        self.segments.push(far);
+        self.next_id = self.next_id.wrapping_add(1);
+        self.unfinished.insert(new);
+        self.far_halves.insert(id, new);
+        self.revision = self.revision.wrapping_add(1);
+        self.graph_stale = true;
+        Some(new)
+    }
+
+    #[must_use]
+    pub fn far_half_of(&self, id: u32) -> Option<u32> {
+        self.far_halves.get(&id).copied().filter(|far| self.segment(*far).is_some())
     }
 
     /// A line's works have all their material: from now on it can stand for the sections it shares.

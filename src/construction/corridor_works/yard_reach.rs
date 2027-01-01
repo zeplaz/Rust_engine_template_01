@@ -54,6 +54,9 @@ pub enum YardSearchChange {
     Pause(u32, bool),
     /// Stop the job: laid work stays, unused material goes back.
     Stop(u32),
+    /// This depot helps the one that builds the line.
+    Help(u32),
+    StopHelping(u32),
 }
 
 /// A change to how the yard or road depot at `at` finds its work.
@@ -118,6 +121,7 @@ impl CorridorWorksBook {
         if let Some(w) = self.works.get_mut(&id) {
             w.slot.recall |= w.slot.depot != Some(at);
             (w.slot.depot, w.slot.by_hand) = (Some(at), true);
+            w.slot.helpers.retain(|h| *h != at);
         }
         true
     }
@@ -177,6 +181,8 @@ pub fn apply_yard_search_commands_system(
             YardSearchChange::Raise(id, up) => book.move_job(id, ask.owner, ask.at, up),
             YardSearchChange::Pause(id, paused) => book.hold_job(id, ask.owner, ask.at, paused),
             YardSearchChange::Stop(id) => book.stop_job(id, ask.owner, ask.at),
+            YardSearchChange::Help(id) => book.add_helper(id, ask.owner, ask.at),
+            YardSearchChange::StopHelping(id) => book.drop_helper(id, ask.owner, ask.at),
             YardSearchChange::Auto(_) | YardSearchChange::Radius(_) => false,
         };
         if changed {
