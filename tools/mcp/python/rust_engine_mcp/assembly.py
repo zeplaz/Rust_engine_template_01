@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .library import load_index_json
-from .paths import repo_root, resolve_under_root, schemas_dir
+from .paths import repo_root, resolve_under_root, safe_name, schemas_dir
 from .schemas import load_json_file, validate_assembly_snapshot
 from . import aps_tags
 
@@ -55,7 +55,22 @@ def _parse_ron_slots(text: str) -> dict[str, str]:
     return slots
 
 
+# Upper limits for footprints that arrive as tool arguments; they size the placement loops.
+MAX_FOOTPRINT_CELLS = 64
+MAX_FLOORS = 100
+
+
+def check_footprint(width: object, depth: object, floors: object) -> tuple[int, int, int]:
+    limits = (("width", width, MAX_FOOTPRINT_CELLS), ("depth", depth, MAX_FOOTPRINT_CELLS),
+              ("floors", floors, MAX_FLOORS))
+    for label, value, top in limits:
+        if not 1 <= int(value) <= top:  # type: ignore[call-overload]
+            raise ValueError(f"{label} must be 1 to {top}: {value!r}")
+    return int(width), int(depth), int(floors)  # type: ignore[call-overload]
+
+
 def load_style_pack(style_pack_id: str) -> dict[str, Any]:
+    style_pack_id = safe_name(style_pack_id, label="style_pack")
     path = _style_packs_dir() / f"{style_pack_id}.ron"
     if not path.is_file():
         raise FileNotFoundError(f"StylePack not found: {path}")

@@ -99,6 +99,45 @@ def resolve_under_root(root: Path, rel: str | Path, *, label: str = "path") -> P
     return dest
 
 
+# Folders (repo-relative) that tool and CLI arguments may name. Studio code that passes its own
+# paths does not go through these checks.
+READ_FOLDERS = ("assets", "charts", "debug_runs", "docs", "tools", "utils")
+WRITE_FOLDERS = ("assets",)
+
+
+def allowed_path(
+    value: str | Path,
+    *,
+    label: str,
+    folders: tuple[str, ...] = READ_FOLDERS,
+    suffixes: tuple[str, ...] = (),
+) -> Path:
+    """Resolve a path that came from outside. It must stay in one of ``folders`` of the repo."""
+    root = repo_root().resolve()
+    try:
+        dest = resolve_under_root(root, value, label=label)
+    except ValueError:
+        dest = None
+    if dest is None or not any(dest.is_relative_to(root / folder) for folder in folders):
+        raise ValueError(
+            f"{label} {str(value)!r} is not allowed: use a path inside "
+            f"{', '.join(f'{folder}/' for folder in folders)} of the repository"
+        )
+    if suffixes and dest.suffix.lower() not in suffixes:
+        raise ValueError(f"{label} {str(value)!r} is not allowed: the file must end in {' or '.join(suffixes)}")
+    return dest
+
+
+def safe_name(value: object, *, label: str) -> str:
+    """One file or folder name. ``..``, separators and drive letters must not build another path."""
+    name = str(value or "").strip()
+    if not name or name in {".", ".."} or any(c in name for c in "/\\:"):
+        raise ValueError(
+            f"{label} must be a single folder name (no '/', '\\', ':' and not '.' or '..'): {value!r}"
+        )
+    return name
+
+
 def staging_root() -> Path:
     return repo_root() / "assets" / "staging"
 

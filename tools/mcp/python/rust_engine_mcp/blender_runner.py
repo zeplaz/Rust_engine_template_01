@@ -11,12 +11,15 @@ from typing import Any
 
 from . import vehicle_geometry
 from .paths import (
+    WRITE_FOLDERS,
+    allowed_path,
     art_pipeline_log_dir,
     blender_exe,
     blender_scripts_dir,
     jobs_root,
     repo_root,
     resolve_under_root,
+    safe_name,
 )
 from .schemas import (
     load_json_file,
@@ -38,16 +41,7 @@ class JobResult:
 
 def _status_path(job_id: str) -> Path:
     """Status file stays inside the jobs root. ``..`` is not a job id."""
-    name = str(job_id or "").strip()
-    if (
-        not name
-        or name in {".", ".."}
-        or "/" in name
-        or "\\" in name
-        or ":" in name
-        or Path(name).is_absolute()
-    ):
-        raise ValueError(f"job_id must be a single folder name: {job_id!r}")
+    name = safe_name(job_id, label="job_id")
     return resolve_under_root(jobs_root(), f"{name}.status.json", label="job status")
 
 
@@ -77,6 +71,21 @@ def _enforce_seed_in_params(job: dict[str, Any]) -> None:
         raise ValueError(
             "geometry job params require an integer 'seed' when material_profile or variation fields are set"
         )
+
+
+def check_geometry_job(job_path: str | Path) -> Path:
+    """Paths of a job file named by a tool or CLI argument: read in the repo, write a GLB in assets/."""
+    path = allowed_path(job_path, label="job_path")
+    job = load_json_file(path)
+    safe_name(job.get("job_id"), label="job_id")
+    output = job.get("output") or {}
+    allowed_path(output.get("glb") or "", label="output.glb", folders=WRITE_FOLDERS, suffixes=(".glb",))
+    parts = (job.get("params") or {}).get("parts")
+    for i, part in enumerate(parts if isinstance(parts, list) else []):
+        raw = (part.get("glb_path") or part.get("glb")) if isinstance(part, dict) else None
+        if raw:
+            allowed_path(raw, label=f"params.parts[{i}].glb_path")
+    return path
 
 
 def run_geometry_job(job_path: Path) -> JobResult:

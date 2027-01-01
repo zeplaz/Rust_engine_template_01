@@ -52,15 +52,17 @@ def render_charts(dump: str = "debug_runs/sim_run_dump.json", label: str = "late
     """Render every chart the dump supports. Returns per-domain status and chart paths (repo-relative)."""
     repo = paths.repo_root()
     script = repo / "tools" / "sim_review" / "charts_all.py"
-    dump_p = Path(dump)
-    if not dump_p.is_absolute():
-        dump_p = repo / dump_p
+    try:
+        dump_p = paths.allowed_path(dump, label="dump")
+        label = paths.safe_name(label, label="label") if label else ""
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
     if not dump_p.is_file():
         return {"ok": False, "error": f"dump not found: {dump_p}"}
     unknown = [d for d in (domains or []) if d not in DOMAINS]
     if unknown:
         return {"ok": False, "error": f"unknown domains {unknown}; known: {list(DOMAINS)}"}
-    cmd = [_python(), str(script), "--dump", str(dump_p), "--label", label]
+    cmd = [_python(), str(script), "--dump", str(dump_p), f"--label={label}"]
     if domains:
         cmd += ["--only", ",".join(domains)]
     r = subprocess.run(cmd, capture_output=True, text=True, cwd=repo, timeout=timeout_s)
@@ -81,7 +83,10 @@ def render_charts(dump: str = "debug_runs/sim_run_dump.json", label: str = "late
 def list_charts(domain: str | None = None) -> dict[str, Any]:
     """Charts kept in `charts/` (optionally one domain), newest first."""
     root = paths.repo_root() / "charts"
-    base = root / domain if domain else root
+    try:
+        base = root / paths.safe_name(domain, label="domain") if domain else root
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
     if not base.exists():
         return {"ok": True, "charts": []}
     files = [p for p in base.rglob("*") if p.suffix.lower() in (".png", ".gif", ".md") and p.is_file()]

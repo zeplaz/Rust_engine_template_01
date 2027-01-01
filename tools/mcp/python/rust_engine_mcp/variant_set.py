@@ -58,6 +58,13 @@ def save_variant_set(data: dict[str, Any], path: str | Path | None = None) -> Pa
     return out
 
 
+def check_variant_set_path(path: str | Path) -> Path:
+    """A variant set named by a tool or CLI argument that is written back: only inside assets/."""
+    return paths.allowed_path(
+        path, label="variant_set_path", folders=paths.WRITE_FOLDERS, suffixes=(".json", ".ron")
+    )
+
+
 def variant_set_validate(path: str | Path) -> dict[str, Any]:
     data = load_variant_set(path)
     return {
@@ -259,7 +266,7 @@ def variant_bake(
     p = Path(variant_set_path).resolve()
     data = load_variant_set(p)
     idx, entry = _find_variant(data, variant_key)
-    assembly_id = str(data["assembly_id"])
+    assembly_id = paths.safe_name(data["assembly_id"], label="assembly_id")
     if seed is not None:
         render_seed = _require_int_seed(seed)
     elif "seed" in data:
@@ -267,9 +274,9 @@ def variant_bake(
     else:
         render_seed = 42
 
-    assembly_blend = _ensure_assembly_blend(assembly_id)
     tile_variant = layers_to_tile_variant(entry)
     vkey = _variant_key(tile_variant)
+    assembly_blend = _ensure_assembly_blend(assembly_id)
 
     png_rel = f"assets/staging/tiles/{assembly_id}/{vkey}.png"
     job_id = f"tile_{assembly_id}_{vkey}"[:120]

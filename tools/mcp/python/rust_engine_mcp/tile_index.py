@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from rust_engine_mcp import assembly
-from rust_engine_mcp.paths import repo_root, resolve_under_root
+from rust_engine_mcp.paths import allowed_path, repo_root, resolve_under_root, safe_name
 from rust_engine_mcp.schemas import load_json_file
 
 TILE_ATLAS_INDEX_RON = "assets/configs/buildings/_tile_atlas_index.ron"
@@ -215,13 +215,14 @@ def register_tile_atlas_from_batch(
 ) -> dict[str, Any]:
     """Register from staging batch_status + atlas_meta (+ optional batch JSON)."""
     root = repo_root()
+    batch_id = safe_name(batch_id, label="batch_id")
     staging = root / "assets" / "staging" / "tiles" / batch_id
     status_path = staging / "batch_status.json"
     if not status_path.is_file():
         raise FileNotFoundError(f"batch_status missing: {status_path}")
     status = json.loads(status_path.read_text(encoding="utf-8"))
     meta_rel = str(status.get("meta_json") or staging / "atlas_meta.json")
-    meta_path = Path(meta_rel) if Path(meta_rel).is_absolute() else root / meta_rel
+    meta_path = allowed_path(meta_rel, label="meta_json in batch_status.json")
 
     batch: dict[str, Any] | None = None
     if tile_batch_path:

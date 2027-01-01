@@ -38,6 +38,9 @@ import matplotlib.pyplot as plt  # noqa: E402
 
 from chart_out import REPO, charts_dir, run_stamp, save  # noqa: E402
 from chart_run import KINDS as RUN_KINDS  # noqa: E402
+
+sys.path.insert(0, str(REPO / "tools" / "mcp" / "python"))
+from rust_engine_mcp.paths import safe_name  # noqa: E402
 from chart_rail import charts as rail_charts  # noqa: E402
 from chart_dam_recovery import breach_tick, chart_dam_repair, chart_trucks_held  # noqa: E402
 from chart_style import no_data  # noqa: E402
@@ -174,10 +177,19 @@ def main() -> None:
     ap.add_argument("--label", default="", help="run name: charts/<domain>/<stamp>_<label>/ (default <scene>_<seed>)")
     ap.add_argument("--only", default="", help="comma-separated domains (default: all)")
     a = ap.parse_args()
+    if a.label:
+        try:
+            safe_name(a.label, label="--label")  # it names the run folder and the chart files
+        except ValueError as exc:
+            ap.error(str(exc))
     d = json.loads(a.dump.read_text(encoding="utf-8"))
     only = {s.strip() for s in a.only.split(",") if s.strip()}
     dump = str(a.dump)
     label = a.label or f"{d.get('scene') or d.get('stage') or 'run'}_{d.get('seed', 'x')}"
+    try:
+        safe_name(label, label="scene in the dump")
+    except ValueError as exc:
+        ap.error(str(exc))
     # One stamp + dump for every script this run spawns, so they share one run folder.
     run_stamp()
     os.environ["CHART_RUN_DUMP"] = str(Path(dump).resolve().relative_to(REPO)) if Path(dump).resolve().is_relative_to(REPO) else dump

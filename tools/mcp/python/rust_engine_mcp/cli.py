@@ -23,6 +23,7 @@ from pathlib import Path
 from . import blender_runner, library, material_textures, paths, promote, schemas, validate_glb
 from .tile_pipeline import (
     assembly_build_run,
+    check_tile_batch,
     tile_atlas_pack,
     tile_batch_run,
     tile_batch_status,
@@ -34,6 +35,12 @@ from . import assembly_preview
 from . import variant_set
 from .tile_index import register_tile_atlas_from_batch
 from .validators import run_validator
+
+
+def _cwd_path(raw: str | None) -> str:
+    """An existing path relative to the shell's folder, made absolute; else kept (repo-relative)."""
+    text = str(raw or "")
+    return str(Path(text).resolve()) if text and Path(text).exists() else text
 
 
 def _cmd_ping(_: argparse.Namespace) -> int:
@@ -65,7 +72,7 @@ def _cmd_write_spec(args: argparse.Namespace) -> int:
 
 
 def _cmd_run_geometry(args: argparse.Namespace) -> int:
-    result = blender_runner.run_geometry_job(Path(args.path))
+    result = blender_runner.run_geometry_job(blender_runner.check_geometry_job(_cwd_path(args.path)))
     print(json.dumps(result.__dict__))
     return 0 if result.status == "done" else 1
 
@@ -346,23 +353,26 @@ def _cmd_install_art_plugins(args: argparse.Namespace) -> int:
 
 
 def _cmd_tile_atlas_pack(args: argparse.Namespace) -> int:
-    result = tile_atlas_pack(args.folder, keyframe_rename=args.keyframe_rename)
+    folder = paths.allowed_path(_cwd_path(args.folder), label="folder", folders=paths.WRITE_FOLDERS)
+    result = tile_atlas_pack(folder, keyframe_rename=args.keyframe_rename)
     print(json.dumps(result, indent=2))
     return 0 if result.get("ok") else 1
 
 
 def _cmd_tile_batch_run(args: argparse.Namespace) -> int:
-    result = tile_batch_run(args.path or "")
+    result = tile_batch_run(check_tile_batch(_cwd_path(args.path)))
     print(json.dumps(result, indent=2))
     return 0 if result.get("ok") else 1
 
 
 def _cmd_assembly_snapshot_generate(args: argparse.Namespace) -> int:
+    w, d = args.footprint.lower().split("x")
+    width, depth, floors = assembly.check_footprint(w, d, args.floors)
     snap = assembly.generate_assembly_snapshot(
         style_pack_id=args.style_pack,
-        width=int(args.footprint.split("x")[0]),
-        depth=int(args.footprint.split("x")[1]),
-        floors=int(args.floors),
+        width=width,
+        depth=depth,
+        floors=floors,
         seed=int(args.seed),
         source_tier=str(getattr(args, "source_tier", None) or "production"),
     )
@@ -377,15 +387,16 @@ def _cmd_build_iso_rig(args: argparse.Namespace) -> int:
 
 
 def _cmd_assembly_build_run(args: argparse.Namespace) -> int:
+    snapshot = paths.allowed_path(_cwd_path(args.path), label="snapshot_path")
     if getattr(args, "ensure_materials", False):
         result = assembly_build_worker.assembly_build_with_materials(
-            args.path,
+            snapshot,
             ensure_textures=True,
             render_still=getattr(args, "render_still", False),
             building_definition_path=getattr(args, "building_definition", None),
         )
     else:
-        result = assembly_build_run(args.path)
+        result = assembly_build_run(snapshot)
     print(json.dumps(result, indent=2))
     ok = result.get("ok")
     if ok is None:
@@ -450,13 +461,15 @@ def _cmd_variant_set_patch(args: argparse.Namespace) -> int:
     patch = json.loads(Path(args.patch_json).read_text(encoding="utf-8"))
     if isinstance(patch, dict) and "patch" in patch:
         patch = patch["patch"]
-    result = variant_set.variant_set_patch(args.path, patch, write=not args.dry_run)
+    path = variant_set.check_variant_set_path(_cwd_path(args.path))
+    result = variant_set.variant_set_patch(path, patch, write=not args.dry_run)
     print(json.dumps({k: v for k, v in result.items() if k != "document"}, indent=2))
     return 0
 
 
 def _cmd_variant_bake(args: argparse.Namespace) -> int:
-    result = variant_set.variant_bake(args.path, args.variant_key, seed=args.seed or None)
+    path = variant_set.check_variant_set_path(_cwd_path(args.path))
+    result = variant_set.variant_bake(path, args.variant_key, seed=args.seed or None)
     print(json.dumps(result, indent=2))
     return 0 if result.get("ok") else 1
 
@@ -478,7 +491,7 @@ def _cmd_tile_atlas_register(args: argparse.Namespace) -> int:
 
 
 def _cmd_tile_keyframe_export(args: argparse.Namespace) -> int:
-    result = tile_keyframe_export(args.path or "")
+    result = tile_keyframe_export(check_tile_batch(_cwd_path(args.path)))
     print(json.dumps(result, indent=2))
     return 0 if result.get("ok") else 1
 

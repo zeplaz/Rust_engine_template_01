@@ -7,7 +7,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
-from .paths import repo_root, schemas_dir
+from .paths import repo_root, safe_name, schemas_dir
 from .schemas import validate_arch_build_grammar
 
 BETA_KEYS: tuple[str, ...] = (
@@ -73,6 +73,7 @@ def preset_path(preset_id: str) -> Path:
     pid = str(preset_id or "").strip()
     if not pid:
         raise ValueError("preset_id required")
+    pid = safe_name(pid, label="preset_id")
     direct = presets_dir() / f"arch_dna_{pid}.json"
     if direct.is_file():
         return direct

@@ -8,8 +8,6 @@ from __future__ import annotations
 
 import json
 
-from pathlib import Path
-
 try:
     from mcp.server.fastmcp import FastMCP
 except ImportError:
@@ -22,14 +20,8 @@ except ImportError:
         ) from exc
 
 from rust_engine_mcp import blender_runner, library, paths, promote, schemas, validate_glb
-from rust_engine_mcp.tile_pipeline import (
-    assembly_build_run,
-    tile_atlas_pack,
-    tile_batch_run,
-    tile_batch_status,
-    tile_keyframe_export,
-)
 from rust_engine_mcp import assembly
+from rust_engine_mcp import tile_pipeline
 from rust_engine_mcp import variant_set
 from rust_engine_mcp.tile_index import register_tile_atlas_from_batch
 from rust_engine_mcp.validators import run_validator
@@ -95,7 +87,7 @@ def geometry_operations() -> str:
 @mcp.tool()
 def geometry_run_job(job_path: str) -> str:
     """Run a GeometryJob JSON file in Blender headless. Returns job status."""
-    result = blender_runner.run_geometry_job(Path(job_path))
+    result = blender_runner.run_geometry_job(blender_runner.check_geometry_job(job_path))
     return json.dumps(result.__dict__)
 
 
@@ -111,7 +103,7 @@ def geometry_job_status(job_id: str) -> str:
 @mcp.tool()
 def validate_glb_asset(glb_path: str) -> str:
     """Validate a .glb file (header, vertices, budget)."""
-    report = validate_glb.validate_glb(Path(glb_path))
+    report = validate_glb.validate_glb(paths.allowed_path(glb_path, label="glb_path"))
     return json.dumps(report.to_dict())
 
 
@@ -192,7 +184,7 @@ def validate_report(
     """Run a structured validator (cargo/bevy/mcp_spec/mcp_job/asset_glb/param_frame/massing_preview/building_grammar/…). Returns ValidationReport JSON — not raw logs."""
     report = run_validator(
         validator,
-        target or None,
+        str(paths.allowed_path(target, label="target")) if target else None,
         package=package or None,
         compression_level=max(1, min(4, compress)),
         use_cached=use_cached,
@@ -205,7 +197,7 @@ def grammar_preset_pair_validate_tool(preset_id: str = "", path: str = "") -> st
     """MCP-GRAMMAR-SET-002 — ARCH-DNA preset ↔ pilot row ↔ grammar_id parity."""
     body = grammar_build_set.grammar_preset_pair_validate(
         preset_id=preset_id or None,
-        path=path or None,
+        path=paths.allowed_path(path, label="path") if path else None,
     )
     return json.dumps(body)
 
@@ -267,27 +259,33 @@ def validate_bevy_report(package: str = "", compress: int = 3) -> str:
 @mcp.tool()
 def validate_asset_report(glb_path: str, compress: int = 3) -> str:
     """Structured GLB validation report for agents."""
-    report = run_validator("asset_glb", glb_path, compression_level=max(1, min(4, compress)))
+    target = str(paths.allowed_path(glb_path, label="glb_path"))
+    report = run_validator("asset_glb", target, compression_level=max(1, min(4, compress)))
     return json.dumps(report.to_dict())
 
 
 @mcp.tool()
 def tile_atlas_pack_tool(folder: str, keyframe_rename: bool = False) -> str:
     """Pack a folder of PNG tile stills into one atlas via utils/tilemapgen (manual keyframe workflow)."""
-    return json.dumps(tile_atlas_pack(folder, keyframe_rename=keyframe_rename))
+    target = paths.allowed_path(folder, label="folder", folders=paths.WRITE_FOLDERS)
+    return json.dumps(tile_pipeline.tile_atlas_pack(target, keyframe_rename=keyframe_rename))
 
 
 @mcp.tool()
 def tile_batch_validate(tile_batch_path: str) -> str:
     """Validate tile_batch_v1 JSON — returns ValidationReport JSON."""
-    report = run_validator("tile_batch", tile_batch_path)
+    report = run_validator(
+        "tile_batch", str(paths.allowed_path(tile_batch_path, label="tile_batch_path"))
+    )
     return json.dumps(report.to_dict())
 
 
 @mcp.tool()
 def tile_batch_run(tile_batch_path: str) -> str:
     """Run full automated tile batch pipeline (validate → bake → atlas → witness)."""
-    return json.dumps(tile_batch_run(tile_batch_path))
+    # The module prefix matters: this wrapper has the same name as the pipeline function.
+    path = tile_pipeline.check_tile_batch(tile_batch_path)
+    return json.dumps(tile_pipeline.tile_batch_run(path))
 
 
 @mcp.tool()
@@ -303,13 +301,14 @@ def assembly_snapshot_generate(
     Default source_tier=production (BQ-ASSEMBLE-PREF-PROD-001) — lod0 only when explicit.
     """
     w, d = footprint.lower().split("x")
+    width, depth, floors = assembly.check_footprint(w, d, floors)
     tier = (source_tier or "production").strip().lower()
     if tier not in ("production", "lod0"):
         tier = "production"
     snap = assembly.generate_assembly_snapshot(
         style_pack_id=style_pack,
-        width=int(w),
-        depth=int(d),
+        width=width,
+        depth=depth,
         floors=floors,
         seed=seed,
         source_tier=tier,
@@ -320,28 +319,31 @@ def assembly_snapshot_generate(
 @mcp.tool()
 def assembly_build_run(snapshot_path: str) -> str:
     """Headless Blender assembly_build from snapshot JSON."""
-    return json.dumps(assembly_build_run(snapshot_path))
+    path = paths.allowed_path(snapshot_path, label="snapshot_path")
+    return json.dumps(tile_pipeline.assembly_build_run(path))
 
 
 @mcp.tool()
 def tile_batch_status(batch_id: str) -> str:
     """Read tile batch status JSON from staging."""
-    return json.dumps(tile_batch_status(batch_id))
+    return json.dumps(tile_pipeline.tile_batch_status(batch_id))
 
 
 @mcp.tool()
 def variant_set_validate(variant_set_path: str) -> str:
     """Validate variant_set_v1 JSON/RON against schema."""
-    return json.dumps(variant_set.variant_set_validate(variant_set_path))
+    path = paths.allowed_path(variant_set_path, label="variant_set_path")
+    return json.dumps(variant_set.variant_set_validate(path))
 
 
 @mcp.tool()
 def variant_set_patch(variant_set_path: str, patch_json: str) -> str:
     """Apply RFC6902-style patch to variant_set_v1 (deterministic)."""
+    path = variant_set.check_variant_set_path(variant_set_path)
     patch = json.loads(patch_json)
     if isinstance(patch, dict) and "patch" in patch:
         patch = patch["patch"]
-    return json.dumps(variant_set.variant_set_patch(variant_set_path, patch))
+    return json.dumps(variant_set.variant_set_patch(path, patch))
 
 
 @mcp.tool()
@@ -349,7 +351,7 @@ def variant_bake(variant_set_path: str, variant_key: str, seed: int = 0) -> str:
     """Bake one variant_key — PNG + bake.status on variant row."""
     return json.dumps(
         variant_set.variant_bake(
-            variant_set_path,
+            variant_set.check_variant_set_path(variant_set_path),
             variant_key,
             seed=seed or None,
         )
@@ -366,15 +368,16 @@ def variant_agent_request(request_json: str) -> str:
 @mcp.tool()
 def tile_atlas_register(batch_id: str, batch_json: str = "") -> str:
     """Upsert atlas row in assets/configs/buildings/_tile_atlas_index.ron from batch staging."""
-    return json.dumps(
-        register_tile_atlas_from_batch(batch_id, tile_batch_path=batch_json or None)
-    )
+    batch_path = paths.allowed_path(batch_json, label="batch_json") if batch_json else None
+    return json.dumps(register_tile_atlas_from_batch(batch_id, tile_batch_path=batch_path))
 
 
 @mcp.tool()
 def tile_keyframe_export_tool(tile_batch_path: str) -> str:
     """Optional headless keyframe still export (Light rig). Requires RUST_ENGINE_TILE_KEYFRAME_HEADLESS=1."""
-    return json.dumps(tile_keyframe_export(tile_batch_path))
+    return json.dumps(
+        tile_pipeline.tile_keyframe_export(tile_pipeline.check_tile_batch(tile_batch_path))
+    )
 
 
 @mcp.tool()
@@ -389,7 +392,7 @@ def variant_matrix_expand(
 
     return json.dumps(
         expand(
-            matrix_path,
+            paths.allowed_path(matrix_path, label="matrix_path"),
             minimum_only=minimum_only,
             include_fire_row=include_fire_row,
             write_batch=write_batch,
@@ -401,12 +404,8 @@ def variant_matrix_expand(
 def validate_effect_spec_report(path: str, compress: int = 3) -> str:
     """VSS-T4-003 — ValidationReport for effect_spec_v1 JSON (Draft 2020-12 spawn_hook allOf)."""
     from rust_engine_mcp.validators.effect_spec import validate_effect_spec
-    from rust_engine_mcp.paths import repo_root
 
-    p = Path(path)
-    if not p.is_absolute():
-        p = repo_root() / p
-    report = validate_effect_spec(p, compression_level=max(1, min(4, compress)))
+    report = validate_effect_spec(paths.allowed_path(path, label="path"), compression_level=max(1, min(4, compress)))
     return json.dumps(report.to_dict())
 
 
@@ -461,7 +460,9 @@ def arch_dna_snapshot_brief(path: str) -> str:
     """Compressed ARCH-DNA + β from assembly snapshot JSON."""
     from rust_engine_mcp import arch_build_grammar
 
-    return json.dumps(arch_build_grammar.arch_dna_snapshot_brief(path))
+    return json.dumps(
+        arch_build_grammar.arch_dna_snapshot_brief(paths.allowed_path(path, label="path"))
+    )
 
 
 @mcp.tool()
@@ -487,9 +488,8 @@ def atlas_meta_brief_tool(atlas_folder: str, batch_id: str = "") -> str:
     """MCP-ATLAS-BRIEF-001 — ≤40-line atlas folder artist summary."""
     from . import atlas_meta_brief
 
-    return json.dumps(
-        atlas_meta_brief.atlas_meta_brief(atlas_folder, batch_id=batch_id or None)
-    )
+    folder = paths.allowed_path(atlas_folder, label="atlas_folder")
+    return json.dumps(atlas_meta_brief.atlas_meta_brief(folder, batch_id=batch_id or None))
 
 
 @mcp.tool()

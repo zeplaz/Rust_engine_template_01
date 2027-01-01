@@ -24,7 +24,7 @@ from .library import (
     KIT_PROD_NONCORE_BQ_001_JOB_IDS,
     register_module,
 )
-from .paths import repo_root, resolve_under_root, staging_root
+from .paths import repo_root, resolve_under_root, safe_name, staging_root
 from .schemas import load_json_file
 from .validators.asset import validate_asset_glb
 
@@ -110,17 +110,7 @@ def _infer_batch_id(job_id: str) -> str:
 
 def _safe_job_id(job_id: str) -> str:
     """One staging folder name. ``..`` and separators must not leave staging."""
-    name = str(job_id or "").strip()
-    if (
-        not name
-        or name in {".", ".."}
-        or "/" in name
-        or "\\" in name
-        or ":" in name
-        or Path(name).is_absolute()
-    ):
-        raise ValueError(f"job_id must be a single folder name: {job_id!r}")
-    return name
+    return safe_name(job_id, label="job_id")
 
 
 def promote_module(

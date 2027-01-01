@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from rust_engine_mcp import assembly, blender_runner
-from rust_engine_mcp.paths import jobs_root, repo_rel, repo_root
+from rust_engine_mcp.paths import WRITE_FOLDERS, allowed_path, jobs_root, repo_rel, repo_root, safe_name
 from rust_engine_mcp.schemas import load_json_file
 from rust_engine_mcp.tile_index import register_tile_atlas_from_meta
 from rust_engine_mcp.validators import run_validator
@@ -57,14 +57,17 @@ def tile_keyframe_headless_enabled() -> bool:
 
 
 def _variant_key(variant: dict[str, Any]) -> str:
+    """Names the PNG and the job file, so it must be one plain name."""
     if variant.get("variant_key"):
-        return str(variant["variant_key"])
+        return safe_name(variant["variant_key"], label="variant_key")
     state = variant.get("state", "clean")
     damage = variant.get("damage", 0.0)
     power = variant.get("power", "off")
     fill = variant.get("fill", "empty")
     lighting = variant.get("lighting", "day")
-    return f"{state}_d{int(float(damage) * 100):02d}_{power}_{fill}_{lighting}"
+    return safe_name(
+        f"{state}_d{int(float(damage) * 100):02d}_{power}_{fill}_{lighting}", label="variant_key"
+    )
 
 
 def _write_stub_png(path: Path) -> None:
@@ -169,6 +172,39 @@ def _write_atlas_meta(
     return meta_path
 
 
+def check_tile_batch(tile_batch_path: str | Path) -> Path:
+    """Paths and names of a batch file named by a tool or CLI argument, checked before any write."""
+    path = allowed_path(tile_batch_path, label="tile_batch_path")
+    if not path.is_file():
+        return path  # the pipeline reports a missing file
+    batch = load_json_file(path)
+    safe_name(batch.get("batch_id"), label="batch_id")
+    _collect_variant_keys(batch)
+    atlas = batch.get("atlas") or {}
+    for key, suffix in (("output_png", ".png"), ("meta_json", ".json")):
+        if atlas.get(key):
+            allowed_path(atlas[key], label=f"atlas.{key}", folders=WRITE_FOLDERS, suffixes=(suffix,))
+    ref = batch.get("assembly_ref") or {}
+    render = batch.get("render") or {}
+    reads = {
+        "light_blend": batch.get("light_blend"),
+        "render.light_blend": render.get("light_blend"),
+        "pre_baked_folder": batch.get("pre_baked_folder"),
+        "matrix_ref": batch.get("matrix_ref"),
+        "assembly_ref.assembly_snapshot": ref.get("assembly_snapshot"),
+    }
+    for label, raw in reads.items():
+        if raw:
+            allowed_path(raw, label=label)
+    if ref.get("style_pack_id"):
+        safe_name(ref["style_pack_id"], label="style_pack_id")
+    footprint = ref.get("footprint") or {}
+    assembly.check_footprint(
+        footprint.get("width") or 4, footprint.get("depth") or 3, footprint.get("floors") or 2
+    )
+    return path
+
+
 def tile_atlas_pack(
     folder: str | Path,
     *,
@@ -230,7 +266,7 @@ def assembly_build_run(snapshot_path: str | Path) -> dict[str, Any]:
 
     snap_path = Path(snapshot_path).resolve()
     snapshot = assembly.load_assembly_snapshot(snap_path)
-    assembly_id = str(snapshot["assembly_id"])
+    assembly_id = safe_name(snapshot["assembly_id"], label="assembly_id")
     blend_rel = f"assets/staging/assemblies/{assembly_id}.blend"
 
     job_id = f"asm_{assembly_id}"
@@ -267,6 +303,7 @@ def assembly_build_run(snapshot_path: str | Path) -> dict[str, Any]:
 
 
 def tile_batch_status(batch_id: str) -> dict[str, Any]:
+    batch_id = safe_name(batch_id, label="batch_id")
     status_path = repo_root() / "assets" / "staging" / "tiles" / batch_id / "batch_status.json"
     if not status_path.is_file():
         return {"batch_id": batch_id, "status": "unknown"}
@@ -452,7 +489,7 @@ def tile_keyframe_export(tile_batch_path: str | Path) -> dict[str, Any]:
         }
     path = Path(tile_batch_path).resolve()
     batch = load_json_file(path)
-    batch_id = str(batch["batch_id"])
+    batch_id = safe_name(batch["batch_id"], label="batch_id")
     staging = repo_root() / "assets" / "staging" / "tiles" / batch_id
     staging.mkdir(parents=True, exist_ok=True)
     return _tile_batch_keyframe_headless_export(batch, batch_id=batch_id, staging=staging)

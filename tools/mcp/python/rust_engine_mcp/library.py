@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .paths import repo_root
+from .paths import repo_root, safe_name
 from .validators.tier import infer_development_tier, infer_pbr_status, infer_stylepack_visible
 
 ARCHETYPE_TO_CATEGORY: dict[str, str] = {
@@ -464,6 +464,7 @@ def load_index_json() -> list[dict[str, Any]]:
 
 
 def register_module(job_id: str) -> dict[str, Any]:
+    job_id = safe_name(job_id, label="job_id")
     job_dir = _modules_root() / job_id
     if not job_dir.is_dir():
         raise FileNotFoundError(f"Promoted module folder not found: {job_dir}")
