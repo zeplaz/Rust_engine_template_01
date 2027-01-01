@@ -3032,53 +3032,9 @@ class DesignLab(tk.Frame):
         return True
 
     def street_lamps(self):
-        from PIL import ImageTk
-        from rust_engine_mcp.street_lamp_preview import STATE_WORDS, STATES, TIER_WORDS, TIERS, preview_image
-        self.show_section("Street lamps")
-        label(self.page,"Street lamps",size=20,bold=True).pack(fill="x")
-        label(self.page,"See the lamps as the game draws them: lit at night, dark when flooded, gaps where posts are damaged, washed away, fallen or removed, and burnt out after a repair.",
-              color=MUTED,wraplength=760,justify="left").pack(fill="x",pady=(4,10))
-        controls = tk.Frame(self.page,bg=BG)
-        controls.pack(fill="x")
-        self.lamp_tier = getattr(self,"lamp_tier", tk.StringVar(self,"paved"))
-        self.lamp_state = getattr(self,"lamp_state", tk.StringVar(self,"intact_night"))
-        self.lamp_punched = getattr(self,"lamp_punched", ())
-        def chooser(var, keys, words):
-            box = ttk.Combobox(controls,state="readonly",values=[words[k] for k in keys],width=16)
-            box.set(words.get(var.get(), var.get()))
-            box.bind("<<ComboboxSelected>>", lambda _e: (var.set(keys[box.current()]), self.street_lamps()))
-            return box
-        tier = chooser(self.lamp_tier, TIERS, TIER_WORDS)
-        state = chooser(self.lamp_state, STATES, STATE_WORDS)
-        tier.pack(side="left")
-        state.pack(side="left",padx=8)
-        button(controls,"Refresh preview",self.street_lamps,primary=True).pack(side="left")
-        brushes = tk.Frame(self.page,bg=BG)
-        brushes.pack(fill="x",pady=(8,0))
-        button(brushes,"Knock down one lamp",lambda:self._lamp_preview_punch(1)).pack(side="left")
-        button(brushes,"Put the lamps back",self._lamp_preview_restore).pack(side="left",padx=6)
-        button(brushes,"Remove all lamps",lambda:self.lamp_state.set("stripped") or self.street_lamps()).pack(side="left")
-        image = preview_image(self.lamp_tier.get(), self.lamp_state.get(), punched=tuple(self.lamp_punched))
-        photo = ImageTk.PhotoImage(image, master=self)
-        canvas = tk.Label(self.page, image=photo, bg=BG)
-        canvas.image = photo
-        canvas.pack(pady=12)
-        label(self.page,"These buttons change this preview only. In the game, pick a road and use its card to remove, restore or restyle the lamps, set night hours or relight them.",
-              color=MUTED,wraplength=760,justify="left").pack(fill="x")
         from .lamp_panel import attach
+        self.show_section("Street lamps")
         attach(self)
-
-    def _lamp_preview_punch(self, index):
-        punched = set(getattr(self,"lamp_punched", ()))
-        punched.add(index)
-        self.lamp_punched = tuple(sorted(punched))
-        self.street_lamps()
-
-    def _lamp_preview_restore(self):
-        self.lamp_punched = ()
-        if getattr(self,"lamp_state", None) is not None and self.lamp_state.get() == "stripped":
-            self.lamp_state.set("intact_night")
-        self.street_lamps()
 
     def show_root(self):
         projects_root().mkdir(parents=True,exist_ok=True)

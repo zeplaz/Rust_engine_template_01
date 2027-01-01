@@ -4361,7 +4361,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ## Wave 159
 
 ### [LIGHT-STREET-STUDIO] The street lamp page of the artist tool shows and shapes real lamps
-- **Track:** B | **Wave:** 159 | **Status:** [OPEN] | **Depends On:** LIGHT-KINDS
+- **Track:** B | **Wave:** 159 | **Status:** [PARTIAL] | **Depends On:** LIGHT-KINDS
 - **Subsystem Scope:** `src/render/pixel_world/street_lamps.rs` | **Edit Scope:** `tools/mcp`
 - **Contract / Entry Points:** `src/render/pixel_world/street_lamps.rs`, `tools/mcp/art_pipeline_suite/lamp_panel.py`, `tools/mcp/python/rust_engine_mcp/street_lamp_preview.py` → `pub fn label(`
 - **Request (operator, 2026-12-31):** The street light tool in the artist studio is lame, not very good or dynamic. Fix it.
@@ -4371,6 +4371,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** The style file stays the only source for tool and game, and every setting in the tool changes the game. Reuse the field page, undo and drafts of `lamp_panel.py`. The preview uses the numbers of the game's lamp table.
 - **Review check:** Preview full supply, brownout, instability and recovery without saving transient effects into the shared style.
 - **Acceptance & Verification Gate:** A style made in the tool looks the same in a game capture at the same hour. A slider moves the picture at 20 frames a second or better. An artist makes a junction lamp and a bridge lamp without help.
+- **Progress 2026-12-31:** The Studio page picks a kind from pictures, draws its real parts beside a road and a person by day and night, changes light, direction, shape and spacing, compares before and after, and publishes to `lamp_kinds.ron` without touching other rows. 106 tests passed, 1 skipped. Left: bridge, junction and truck scene, rain, editing single parts, a check of brightness against a game capture.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- street_lamps
