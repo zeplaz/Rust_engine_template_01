@@ -5,6 +5,7 @@
 pub mod authoring;
 pub mod bridge_types;
 pub mod profiles;
+pub mod road_lamps;
 pub mod road_tier;
 pub mod settlement;
 pub mod transport;

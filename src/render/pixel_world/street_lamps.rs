@@ -1,5 +1,6 @@
 //! Street-lamp runs on committed roads. Presentation only: fixtures follow the road
-//! surface, condition and a paint book. They are not construction entities.
+//! surface, condition and a paint book. They are not construction entities. Which roads get lamps,
+//! and what players changed, belongs to [`crate::infrastructure::road_lamps`].
 //!
 //! Studio and the engine share [`STYLE_PACK_PATH`]. See
 //! `src/dev/plan_street_lamps_art_requests_v1.md`.
@@ -12,9 +13,13 @@ use bevy::prelude::*;
 
 use super::layers::mix64;
 use super::power_lights::lamp_kinds::{lamp_table, LampKind, LampMount};
+use super::power_lights::{PowerLightState, STREET_LIGHT_GRID_REACH_M};
 use super::roads::{PixelWorldRoadSurface, RoadSurfaceSeg};
 use crate::construction::find_edge_id_for_segment;
 use crate::economy::logistics::road_condition::RoadConditionBook;
+pub use crate::infrastructure::road_lamps::{
+    StreetLampPaintBook, StreetLampResidualOps, StreetLampRunPaint, StreetLampStroke, StreetLampStrokeQueue,
+};
 use crate::infrastructure::RoadTier;
 use crate::strategic::BuildSiteTile;
 use crate::systems::transport::TransportEdgeDirectory;
@@ -205,61 +210,11 @@ pub struct StreetLampCorridorBook {
     pub revision: u64,
 }
 
-/// Per-edge paint. Missing fields keep the tier default.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct StreetLampRunPaint {
-    pub style: Option<String>,
-    pub removed: bool,
-    pub punched: Vec<u16>,
-    pub spacing_m: Option<f32>,
-    pub on_from_night: Option<f32>,
-    /// Inclusive start hour and exclusive end hour on the 24 h clock.
-    pub hours: Option<(u8, u8)>,
-}
-
-/// Brush / stroke overrides (sole writer: [`drain_street_lamp_strokes`]).
-#[derive(Resource, Debug, Default, Clone)]
-pub struct StreetLampPaintBook {
-    pub by_edge: HashMap<u64, StreetLampRunPaint>,
-    pub revision: u64,
-}
-
 /// Burnt-out residue that survives a road rebuild (sole writer: [`apply_street_lamp_residuals`]).
 #[derive(Resource, Debug, Default, Clone)]
 pub struct StreetLampResidualBook {
     pub burnt: HashMap<u64, bool>,
     pub revision: u64,
-}
-
-/// Relight requests drained with the paint strokes (sole writer: [`drain_street_lamp_strokes`]).
-#[derive(Resource, Debug, Default, Clone)]
-pub struct StreetLampResidualOps {
-    pub relight: Vec<u64>,
-    pub relight_all: bool,
-}
-
-/// One paint stroke. Presentation only.
-#[derive(Clone, Debug, PartialEq)]
-pub enum StreetLampStroke {
-    SetStyle { edge: u64, style: String },
-    RemoveRun { edge: u64 },
-    RestoreRun { edge: u64 },
-    Punch { edge: u64, index: u16 },
-    SetHours { edge: u64, hours: Option<(u8, u8)> },
-    Relight { edge: u64 },
-    RelightAll,
-}
-
-/// Pending strokes, drained by the paint owner.
-#[derive(Resource, Debug, Default)]
-pub struct StreetLampStrokeQueue {
-    pub strokes: Vec<StreetLampStroke>,
-}
-
-impl StreetLampStrokeQueue {
-    pub fn push(&mut self, stroke: StreetLampStroke) {
-        self.strokes.push(stroke);
-    }
 }
 
 fn tile_of(t: IVec2) -> BuildSiteTile {
@@ -462,56 +417,6 @@ pub(crate) fn apply_street_lamp_residuals(
     apply_residual_ops(&mut residual, &corridors.rows, &ops);
 }
 
-pub(crate) fn drain_street_lamp_strokes(
-    mut queue: ResMut<StreetLampStrokeQueue>,
-    mut paint: ResMut<StreetLampPaintBook>,
-    mut ops: ResMut<StreetLampResidualOps>,
-) {
-    ops.relight.clear();
-    ops.relight_all = false;
-    if queue.strokes.is_empty() {
-        return;
-    }
-    let strokes = std::mem::take(&mut queue.strokes);
-    let mut paint_changed = false;
-    for stroke in strokes {
-        match stroke {
-            StreetLampStroke::SetStyle { edge, style } => {
-                paint.by_edge.entry(edge).or_default().style = Some(style);
-                paint_changed = true;
-            }
-            StreetLampStroke::RemoveRun { edge } => {
-                paint.by_edge.entry(edge).or_default().removed = true;
-                paint_changed = true;
-            }
-            StreetLampStroke::RestoreRun { edge } => {
-                let row = paint.by_edge.entry(edge).or_default();
-                row.removed = false;
-                row.punched.clear();
-                paint_changed = true;
-            }
-            StreetLampStroke::Punch { edge, index } => {
-                let row = paint.by_edge.entry(edge).or_default();
-                if !row.punched.contains(&index) {
-                    row.punched.push(index);
-                    row.punched.sort_unstable();
-                }
-                paint_changed = true;
-            }
-            StreetLampStroke::SetHours { edge, hours } => {
-                paint.by_edge.entry(edge).or_default().hours = hours;
-                paint_changed = true;
-            }
-            StreetLampStroke::Relight { edge } => ops.relight.push(edge),
-            StreetLampStroke::RelightAll => ops.relight_all = true,
-        }
-    }
-    if paint_changed {
-        paint.revision = paint.revision.wrapping_add(1);
-    }
-}
-
-
 /// Name the player reads for the style `id`.
 #[must_use]
 pub fn lamp_style_name(id: &str) -> &str {
@@ -538,7 +443,7 @@ pub fn lamp_run_label(
         return "Lamps: burnt-out posts, dark until relit".into();
     }
     if corridor.flooded || corridor.blocked {
-        return "Lamps: standing, dark".into();
+        return "Lamps: standing, dark: the road is flooded or blocked".into();
     }
     if corridor.damage >= LAMP_DAMAGE_DARK {
         return "Lamps: damaged, every other post dark".into();
@@ -547,6 +452,39 @@ pub fn lamp_run_label(
         Some(style) => format!("Lamps: {} style", lamp_style_name(style)),
         None => "Lamps: standing".into(),
     }
+}
+
+/// Why an open road is dark or lit, for the road card: `feeds` is the supply at each of its lamps,
+/// `street` whether the rule or the player lights it along its length.
+#[must_use]
+pub fn lamp_cause(feeds: &[PowerLightState], street: bool) -> String {
+    let n = feeds.len();
+    if n == 0 {
+        return if street {
+            "No lamp falls on this short stretch".into()
+        } else {
+            "Not lit: country road. Lamps stand only at junctions, crossings, bridges and drives".into()
+        };
+    }
+    let count = |state| feeds.iter().filter(|f| **f == state).count();
+    let cause = [
+        (PowerLightState::Unpowered, "Dark: the grid is down here".to_owned()),
+        (PowerLightState::Dark, format!("Dark: no power line within {STREET_LIGHT_GRID_REACH_M:.0} m")),
+        (PowerLightState::Short, "Dim: the grid is short of supply".to_owned()),
+    ]
+    .into_iter()
+    .map(|(state, text)| (count(state), text))
+    .filter(|(k, _)| *k > 0)
+    .max_by_key(|(k, _)| *k);
+    let mut text = match cause {
+        Some((k, text)) if k == n => text,
+        Some((k, text)) => format!("{text} ({k} of {n} lamps)"),
+        None => "Power: on".into(),
+    };
+    if !street {
+        text.push_str("\nCountry road: lamps only at junctions, crossings, bridges and drives");
+    }
+    text
 }
 
 /// Content key for street-lamp republish.
@@ -752,6 +690,17 @@ mod tests {
             &StreetLampResidualOps { relight: vec![7], relight_all: false },
         );
         assert!(residual.burnt.get(&7).is_none());
+    }
+
+    #[test]
+    fn the_card_tells_a_country_road_from_a_power_problem() {
+        use PowerLightState::{Dark, Powered, Short, Unpowered};
+        assert!(lamp_cause(&[], false).starts_with("Not lit: country road"));
+        assert_eq!(lamp_cause(&[Dark, Dark], true), "Dark: no power line within 96 m");
+        assert_eq!(lamp_cause(&[Unpowered], true), "Dark: the grid is down here");
+        assert_eq!(lamp_cause(&[Short, Powered], true), "Dim: the grid is short of supply (1 of 2 lamps)");
+        assert_eq!(lamp_cause(&[Powered], true), "Power: on");
+        assert!(lamp_cause(&[Dark], false).contains("Country road"));
     }
 
     #[test]

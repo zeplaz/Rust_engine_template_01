@@ -1,0 +1,24 @@
+// Which roads get lamps. The same for the player and the computer sides. What a player sets on a
+// road, and every lamp a player adds or takes away, goes before all of this.
+(
+    // A town is this many buildings or more, each within town_group_m of the others.
+    town_buildings: 3,
+    town_group_m: 160.0,
+    // A road is a town street this near one of them, and across gaps up to street_gap_m.
+    street_reach_m: 48.0,
+    street_gap_m: 100.0,
+    // Lamps at drives stand at least this far from another junction or drive.
+    key_gap_m: 20.0,
+    // A crossing lamp stands this far from the rails.
+    crossing_off_m: 8.0,
+    // Bridges: lamps on both sides, when an end is in town or the bridge is longer than bridge_long_m.
+    bridge_spacing_m: 20.0,
+    bridge_long_m: 60.0,
+    // A junction on a road wider than this gets a second lamp.
+    wide_road_m: 9.0,
+    // Kinds from lamp_kinds.ron. A junction of gravel roads keeps the plain gravel lamp.
+    junction_kind: "junction",
+    bridge_kind: "bridge_parapet",
+    // Gaps the road card offers.
+    gaps_m: [20, 30, 45, 60, 80],
+)

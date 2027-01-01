@@ -23,9 +23,12 @@ use crate::economy::logistics::orders::model::OwnerId;
 use crate::economy::logistics::orders::plugin::LogisticsOrdersSnapshotRes;
 use crate::economy::shortage_hint::shortage_lines;
 use crate::gui::DeprecatedInteraction;
+use crate::infrastructure::road_lamps::{road_lamp_rules, tier_takes_lamps, RoadLampCoverage, RoadLampPlan};
+use crate::infrastructure::RoadTier;
 use crate::render::pixel_world::power_lights::lamp_kinds::{LampFinish, LampKind};
+use crate::render::pixel_world::power_lights::{PowerLightState, StreetLightKind, StreetPowerLight, StreetPowerLights};
 use crate::render::pixel_world::street_lamps::{
-    lamp_run_label, StreetLampCorridorBook, StreetLampPaintBook, StreetLampResidualBook, StreetLampStroke,
+    lamp_cause, lamp_run_label, StreetLampCorridorBook, StreetLampPaintBook, StreetLampResidualBook, StreetLampStroke,
     StreetLampStrokeQueue, StreetLampStyle, StreetLampStyleBook,
 };
 use crate::gui::style::widgets::{
@@ -178,6 +181,12 @@ pub struct HudRoadLampReport {
     pub style: Option<String>,
     pub removed: bool,
     pub night_hours: bool,
+    /// The player's choice in place of the rule.
+    pub coverage: Option<RoadLampCoverage>,
+    /// Lit along its length, by the rule or the player.
+    pub street: bool,
+    /// Gap the player set (m); `None` = the style's own.
+    pub gap_m: Option<u16>,
 }
 
 fn tile_of(t: IVec2) -> BuildSiteTile {
@@ -191,6 +200,8 @@ pub fn sync_road_lamp_report_system(
     corridors: Option<Res<StreetLampCorridorBook>>,
     paint: Option<Res<StreetLampPaintBook>>,
     residual: Option<Res<StreetLampResidualBook>>,
+    plan: Option<Res<RoadLampPlan>>,
+    lamps: Option<Res<StreetPowerLights>>,
     mut report: ResMut<HudRoadLampReport>,
 ) {
     let next = focus
@@ -200,15 +211,44 @@ pub fn sync_road_lamp_report_system(
                 // Say so instead of leaving dead buttons.
                 return HudRoadLampReport { line: "Lamps: no lamp run on this stretch yet".into(), ..default() };
             };
+            let tier = directory.as_deref().and_then(|d| RoadTier::from_profile_id(&d.by_edge.get(&edge)?.profile));
+            if tier.is_some_and(|t| !tier_takes_lamps(t)) {
+                return HudRoadLampReport { line: "Lamps: none. Tracks and dirt roads have no lamps".into(), ..default() };
+            }
             let corridor = corridors.as_deref().and_then(|c| c.rows.iter().find(|r| r.edge == edge.0));
             let paint_row = paint.as_deref().and_then(|p| p.by_edge.get(&edge.0));
             let burnt = residual.as_deref().is_some_and(|r| r.burnt.get(&edge.0) == Some(&true));
+            let removed = paint_row.is_some_and(|p| p.removed);
+            let coverage = paint_row.and_then(|p| p.coverage);
+            let here: Vec<&StreetPowerLight> =
+                lamps.as_deref().map_or_else(Vec::new, |l| l.lights.iter().filter(|l| l.kind == StreetLightKind::Road && l.edge == edge.0).collect());
+            let middle = (a.as_vec2() + b.as_vec2()) * 0.5 + Vec2::splat(0.5);
+            let street = coverage.map_or_else(
+                || here.iter().any(|l| l.in_row) || plan.as_deref().is_some_and(|p| p.in_town(middle)),
+                |c| c == RoadLampCoverage::Full,
+            );
+            let gap_m = paint_row.and_then(|p| p.spacing_m).map(|m| m.round() as u16);
+            let mut line = lamp_run_label(corridor, paint_row, burnt);
+            let open = corridor.is_some_and(|c| !c.washed_out && !c.seg.fallen && !c.flooded && !c.blocked);
+            if open && !removed && !burnt {
+                if here.is_empty() {
+                    line = "Lamps: none".into();
+                }
+                let feeds: Vec<PowerLightState> = here.iter().map(|l| l.feed).collect();
+                line = format!("{line}\n{}", lamp_cause(&feeds, street));
+            }
+            if let Some(gap) = gap_m {
+                line.push_str(&format!("\nGap: {gap} m"));
+            }
             HudRoadLampReport {
-                line: lamp_run_label(corridor, paint_row, burnt),
+                line,
                 edge: Some(edge.0),
                 style: paint_row.and_then(|p| p.style.clone()),
-                removed: paint_row.is_some_and(|p| p.removed),
+                removed,
                 night_hours: paint_row.is_some_and(|p| p.hours.is_some()),
+                coverage,
+                street,
+                gap_m,
             }
         })
         .unwrap_or_default();
@@ -473,6 +513,12 @@ pub struct RoadLampCardText;
 pub enum RoadLampCardButton {
     Strip,
     Restore,
+    /// Lamps along the whole stretch, or back to the rule.
+    WholeRoad,
+    /// Only the single lamps, or back to the rule.
+    KeyPoints,
+    /// The next gap between lamps, then the style's own.
+    Gap,
     /// Open / close the style picker.
     PickStyle,
     NightHours,
@@ -706,6 +752,9 @@ pub fn sync_road_info_card_system(
             })
             .with_children(|row| {
                 for (label, which, tip) in [
+                    ("Whole road", RoadLampCardButton::WholeRoad, "Light this stretch along its length, also in the country (toggle)"),
+                    ("Key points", RoadLampCardButton::KeyPoints, "Lamps only at junctions, crossings, bridges and drives (toggle)"),
+                    ("Gap", RoadLampCardButton::Gap, "Change the distance between lamps"),
                     ("Lamp style…", RoadLampCardButton::PickStyle, "Choose how this stretch's lamps look"),
                     ("Night hours", RoadLampCardButton::NightHours, "Light only 18:00–06:00 (toggle)"),
                     ("Strip", RoadLampCardButton::Strip, "Remove the lamps from this stretch"),
@@ -767,6 +816,9 @@ pub fn sync_road_lamp_controls_system(
     }
     for (which, mut b) in &mut buttons {
         let (selected, disabled) = match which {
+            RoadLampCardButton::WholeRoad => (lamps.coverage == Some(RoadLampCoverage::Full), unavailable),
+            RoadLampCardButton::KeyPoints => (lamps.coverage == Some(RoadLampCoverage::KeyPoints), unavailable),
+            RoadLampCardButton::Gap => (lamps.gap_m.is_some(), unavailable || !lamps.street),
             RoadLampCardButton::PickStyle => (open, none || lamps.removed),
             RoadLampCardButton::NightHours => (lamps.night_hours, none || lamps.removed),
             RoadLampCardButton::Strip => (false, none || lamps.removed),
@@ -804,7 +856,14 @@ pub fn road_lamp_card_button_system(
         if !ui_button_fired(interaction, state) {
             continue;
         }
+        let toggle = |coverage| StreetLampStroke::SetCoverage { edge, coverage: Some(coverage).filter(|c| lamps.coverage != Some(*c)) };
         match which {
+            RoadLampCardButton::WholeRoad => queue.push(toggle(RoadLampCoverage::Full)),
+            RoadLampCardButton::KeyPoints => queue.push(toggle(RoadLampCoverage::KeyPoints)),
+            RoadLampCardButton::Gap => {
+                let spacing_m = road_lamp_rules().next_gap(lamps.gap_m).map(f32::from);
+                queue.push(StreetLampStroke::SetSpacing { edge, spacing_m });
+            }
             RoadLampCardButton::Strip => queue.push(StreetLampStroke::RemoveRun { edge }),
             RoadLampCardButton::Restore => queue.push(StreetLampStroke::RestoreRun { edge }),
             RoadLampCardButton::PickStyle => {
@@ -832,7 +891,6 @@ mod tests {
     use crate::construction::bridges::{bridge_for_run, WetRun};
     use crate::construction::corridor_network::CorridorKind;
     use crate::construction::corridor_works::register_corridor_works_system;
-    use crate::infrastructure::RoadTier;
 
     const KIND: CorridorKind = CorridorKind::Road { tier: RoadTier::Paved, lanes: 2 };
 
