@@ -11,6 +11,8 @@
     high_delay_s: 2.0,
     // Time a plant stays off before it runs up again.
     plant_wait_s: 30.0,
+    // Plants that can run up on a black grid. The others need power from a live one.
+    starts_alone: [Hydro, Gas],
     // Above this a plant bypasses steam or spills water, faster than its ramp (share of rating a second).
     bypass_hz: 50.5,
     bypass_rate: 0.20,

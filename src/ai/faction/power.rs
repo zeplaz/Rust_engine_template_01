@@ -8,6 +8,8 @@
 //!    with road access is asked for, and a spot already asked for waits until the roads change.
 //! 3. Owned islands short of supply (`served/demand` &lt; [`AI_SERVED_TARGET`]): add the best source,
 //!    which is another plant or a line to an own grid with power to spare.
+//!    An own grid that is black and waits for a starter goes first: it gets one plant that can
+//!    start alone, or a line from one, or from a live own grid ([`starter_for`]).
 //! 4. Close own tripped/open switches that should conduct (not normally-open ties).
 //! 5. Otherwise the next step of [`plan_power_hookup`]: a transformer beside an unwired load, the
 //!    substation that feeds it, the MV and HV feeders, or the LV drop to the load.
@@ -29,7 +31,9 @@ use crate::construction::{
     PowerNodeDamageBook, PowerRepairQueue, SiteGridRole, YardKind,
 };
 use crate::construction::studio_entrance::StudioEntrances;
-use crate::entities::production::power::flow::PowerFlowBook;
+use crate::entities::production::power::flow::{IslandFlow, PowerFlowBook};
+use crate::entities::production::power::frequency::Restart;
+use crate::entities::production::power::protection::starters;
 use crate::entities::production::power::switches::{PowerSwitchRequest, PowerSwitchState};
 use crate::economy::logistics::orders::plant_demand::is_cargo_tag;
 use crate::entities::production::power::{
@@ -142,6 +146,8 @@ pub enum SourceReason {
     NoFuelNeeded,
     /// The line costs less than any plant that can run here.
     SpareOnOwnGrid,
+    /// An own grid is black and this starts it again.
+    StartsBlackGrid,
 }
 
 impl SourceReason {
@@ -151,6 +157,7 @@ impl SourceReason {
             Self::FuelByRoad => "cheapest per MW, with its fuel in reach by road",
             Self::NoFuelNeeded => "cheapest per MW that runs here, and needs no fuel",
             Self::SpareOnOwnGrid => "a line to our own spare power costs less than a plant",
+            Self::StartsBlackGrid => "our grid is dark and this can start it again",
         }
     }
 }
@@ -315,30 +322,89 @@ impl FuelRoads {
     }
 }
 
-/// Lines from the faction's plants on other islands with power to spare to the `short` one.
-/// `island_of` maps a site id to its island.
-fn spare_lines(view: &HookupView, flow: &PowerFlowBook, island_of: &HashMap<u64, u32>, short: u32) -> Vec<SpareLine> {
-    let on_short = |id: u64| island_of.get(&id) == Some(&short);
-    let landings: Vec<_> = view
-        .yards
+/// The own substation or plant on `island` nearest to `p`, where a line can land.
+fn landing(
+    view: &HookupView,
+    island_of: &HashMap<u64, u32>,
+    island: u32,
+    p: Vec2,
+) -> Option<crate::construction::GridSite> {
+    view.yards
         .iter()
         .filter(|y| y.kind == YardKind::Substation)
         .map(|y| y.site)
         .chain(view.plants.iter().copied())
-        .filter(|s| on_short(s.id))
-        .collect();
+        .filter(|s| island_of.get(&s.id) == Some(&island))
+        .min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
+}
+
+/// Lines from the faction's plants on other islands with power to spare to the `short` one.
+/// `island_of` maps a site id to its island.
+fn spare_lines(view: &HookupView, flow: &PowerFlowBook, island_of: &HashMap<u64, u32>, short: u32) -> Vec<SpareLine> {
+    let on_short = |id: u64| island_of.get(&id) == Some(&short);
     let mut out = Vec::new();
     for plant in view.plants.iter().filter(|p| !on_short(p.id)) {
         let Some(isl) = island_of.get(&plant.id).and_then(|&i| flow.island(i)) else { continue };
         let mw = (isl.supply_total_mw() - isl.demand_mw).min(line_rating_mw(VoltageClass::High));
-        let near = |s: &crate::construction::GridSite| s.distance(plant.centre());
-        let Some(to) = landings.iter().min_by(|a, b| near(a).total_cmp(&near(b))).filter(|_| mw > 0.0) else {
+        let Some(to) = landing(view, island_of, short, plant.centre()).filter(|_| mw > 0.0) else {
             continue;
         };
-        let line = view.tie_line(plant, to);
+        let line = view.tie_line(plant, &to);
         out.push(SpareLine { from: plant.id, to: to.id, mw, units: line.material_units(), line });
     }
     out
+}
+
+/// How a black grid gets its starter.
+#[derive(Debug, PartialEq)]
+enum Starter {
+    /// None is there yet.
+    Build,
+    /// A finished one stands idle off the grid: tie it in.
+    Tie(SpareLine),
+    /// One is being fitted, or starts on that grid.
+    OnItsWay,
+    /// One stands idle, but no own yard or plant on that grid can take its line. More of them
+    /// would not help.
+    NoLanding,
+}
+
+/// `own`: the faction's finished plants that can start alone, by site id; `None` while the plant
+/// is still being fitted. One starter is enough, so a usable one always comes before a new one.
+fn starter_for(
+    view: &HookupView,
+    flow: &PowerFlowBook,
+    island_of: &HashMap<u64, u32>,
+    black: u32,
+    own: &[(u64, Option<&PowerPlant>)],
+) -> Starter {
+    use OperationalStatus::{Operational, Standby, StartingUp};
+    let mut idle = Vec::new();
+    for &(id, plant) in own {
+        let Some(plant) = plant else { return Starter::OnItsWay };
+        if plant.fuel_cover <= f32::EPSILON || !matches!(plant.status, Operational | Standby | StartingUp) {
+            continue;
+        }
+        let at = island_of.get(&id);
+        if at == Some(&black) {
+            // Without water or fuel it runs but gives nothing: it starts no grid.
+            if plant.status != Operational || plant.current_output > 0.0 {
+                return Starter::OnItsWay;
+            }
+        } else if at.and_then(|&i| flow.island(i)).is_none_or(|i| i.demand_mw <= f32::EPSILON) {
+            idle.push((id, plant.max_output));
+        }
+    }
+    if idle.is_empty() {
+        return Starter::Build;
+    }
+    let ties = idle.into_iter().filter_map(|(id, mw)| {
+        let from = view.plants.iter().find(|p| p.id == id)?;
+        let to = landing(view, island_of, black, from.centre())?;
+        let line = view.tie_line(from, &to);
+        Some(SpareLine { from: id, to: to.id, mw, units: line.material_units(), line })
+    });
+    ties.min_by(|a, b| a.units.total_cmp(&b.units)).map_or(Starter::NoLanding, Starter::Tie)
 }
 
 /// True while a stretch of `line` still waits for its material.
@@ -460,6 +526,23 @@ fn plant_spot(
 /// the MW it lacks.
 #[must_use]
 pub fn short_island(flow: &PowerFlowBook, graph: &UtilityGraph, owner_slot: u8) -> Option<(u32, f32)> {
+    neediest_island(flow, graph, owner_slot, |isl| isl.served_share() + f32::EPSILON < AI_SERVED_TARGET)
+}
+
+/// The island touched by this slot's lines that is black and waits for a starter, and its demand.
+#[must_use]
+pub fn black_island(flow: &PowerFlowBook, graph: &UtilityGraph, owner_slot: u8) -> Option<(u32, f32)> {
+    neediest_island(flow, graph, owner_slot, |isl| isl.frequency.restart == Some(Restart::NeedsStarter))
+}
+
+/// Of the islands with demand touched by this slot's lines that `want` admits, the one that lacks
+/// the most MW.
+fn neediest_island(
+    flow: &PowerFlowBook,
+    graph: &UtilityGraph,
+    owner_slot: u8,
+    want: impl Fn(&IslandFlow) -> bool,
+) -> Option<(u32, f32)> {
     let mut owned = BTreeSet::new();
     for e in &graph.power_edges {
         if e.owner_slot != owner_slot {
@@ -475,9 +558,7 @@ pub fn short_island(flow: &PowerFlowBook, graph: &UtilityGraph, owner_slot: u8) 
     flow.islands
         .iter()
         .filter(|isl| {
-            owned.contains(&isl.id)
-                && isl.demand_mw > f32::EPSILON
-                && isl.served_share() + f32::EPSILON < AI_SERVED_TARGET
+            owned.contains(&isl.id) && isl.demand_mw > f32::EPSILON && want(isl)
         })
         .map(|isl| (isl.id, isl.demand_mw - isl.served_mw))
         .max_by(|a, b| a.1.total_cmp(&b.1))
@@ -573,8 +654,9 @@ pub struct AiSupplyInputs<'w, 's> {
 }
 
 impl AiSupplyInputs<'_, '_> {
-    /// Catalog plants open to `slot`. Studio variants share their role's row, so only roles count.
-    fn plant_options(&self, slot: u8) -> Vec<PlantOption> {
+    /// Catalog plants open to `slot`, of the kinds in `only` if given. Studio variants share their
+    /// role's row, so only roles count.
+    fn plant_options(&self, slot: u8, only: Option<&[PowerPlantType]>) -> Vec<PlantOption> {
         let (Some(reg), Some(defs)) = (self.registry.as_deref(), self.plant_defs.as_deref()) else {
             return Vec::new();
         };
@@ -584,6 +666,9 @@ impl AiSupplyInputs<'_, '_> {
             .filter(|d| site_grid_role(Some(reg), Some(&d.id), d.site_archetype) == SiteGridRole::Plant)
             .filter_map(|d| {
                 let def = defs.get(d.plant_definition_id.as_deref()?)?;
+                if only.is_some_and(|kinds| !kinds.contains(&def.plant_type)) {
+                    return None;
+                }
                 let needs = d.required_research_ids.iter().chain(&def.research.required_research_ids);
                 let open = self.research.as_deref().is_none_or(|b| b.all_unlocked_for(slot, needs.map(String::as_str)));
                 open.then(|| plant_option(d, def)).flatten()
@@ -597,6 +682,22 @@ impl AiSupplyInputs<'_, '_> {
             .filter(|(_, site, ..)| site.owner == owner && site.phase == SiteConstructionPhase::Operational)
             .map(|(e, _, planned, plant)| (e, planned, plant))
             .collect()
+    }
+
+    /// `owner`'s finished plants that can start a black grid, for [`starter_for`].
+    fn own_starters(&self, owner: Entity) -> Vec<(u64, Option<&PowerPlant>)> {
+        let kind = |planned: &PlannedSite| {
+            let row = self.registry.as_deref()?.get(planned.catalog_id.as_deref()?)?;
+            Some(self.plant_defs.as_deref()?.get(row.plant_definition_id.as_deref()?)?.plant_type)
+        };
+        let mut own: Vec<_> = self
+            .operational(owner)
+            .into_iter()
+            .filter(|(_, planned, _)| kind(planned).is_some_and(|k| starters().contains(&k)))
+            .map(|(_, planned, plant)| (planned.site_id.0, plant))
+            .collect();
+        own.sort_unstable_by_key(|(id, _)| *id);
+        own
     }
 
     fn fuel_roads(&self, net: Option<&CorridorNetwork>, owner: Entity) -> FuelRoads {
@@ -747,20 +848,43 @@ pub fn ai_power_grid_system(
 
         let view = inputs.view(owner, |_| true);
         let plants_any_phase = inputs.plants_owned(owner);
-        let mut short = ctx.flow.as_deref().zip(ctx.graph.as_deref()).and_then(|(f, g)| short_island(f, g, c.slot));
+        let grid = ctx.flow.as_deref().zip(ctx.graph.as_deref());
+        // A black grid comes first: nothing on it runs before it has a starter.
+        let black = grid.and_then(|(f, g)| black_island(f, g, c.slot));
+        let mut short = black.or_else(|| grid.and_then(|(f, g)| short_island(f, g, c.slot)));
         let mut lines = Vec::new();
+        // An own starter only needs its line: no other plant is offered.
+        let mut tie_starter = false;
         if let (Some((island, _)), Some(flow)) = (short, ctx.flow.as_deref()) {
             let islands = ctx.supply.islands(flow, owner);
             lines = spare_lines(&view, flow, &islands, island);
+            let mut starter_coming = false;
+            if black.is_some() {
+                // Only a live grid can start another one.
+                lines.retain(|l| {
+                    islands.get(&l.from).and_then(|&i| flow.island(i)).is_some_and(|i| i.frequency.hz > 0.0)
+                });
+                match starter_for(&view, flow, &islands, island, &ctx.supply.own_starters(owner)) {
+                    Starter::Build => {}
+                    Starter::Tie(line) => {
+                        lines = vec![line];
+                        tie_starter = true;
+                    }
+                    Starter::OnItsWay | Starter::NoLanding => starter_coming = true,
+                }
+            }
             let tie_open = ctx
                 .supply
                 .works
                 .as_deref()
                 .is_some_and(|w| lines.iter().any(|l| line_in_works(w, &l.line, c.slot)));
-            if tie_open || ctx.supply.plant_starting(owner, &islands, island) {
+            if tie_open || starter_coming || ctx.supply.plant_starting(owner, &islands, island) {
                 short = None; // that supply is on its way
             }
             lines.retain(|l| !spots.lines_asked.contains(&(c.slot, l.from, l.to)));
+            if tie_starter && lines.is_empty() {
+                short = None; // its line is already asked for
+            }
         }
         let road_revision = ctx.corridors.as_ref().map_or(0, |n| n.revision);
         let (net, entrances) = (ctx.corridors.as_deref(), ctx.entrances.as_deref());
@@ -769,7 +893,12 @@ pub fn ai_power_grid_system(
             && plants_any_phase <= view.plants.len()
             && !view.loads.is_empty();
         let (plants, roads) = if picks {
-            (ctx.supply.plant_options(c.slot), ctx.supply.fuel_roads(net, owner))
+            let plants = if tie_starter {
+                Vec::new()
+            } else {
+                ctx.supply.plant_options(c.slot, black.map(|_| starters()))
+            };
+            (plants, ctx.supply.fuel_roads(net, owner))
         } else {
             (Vec::new(), FuelRoads::default())
         };
@@ -777,7 +906,9 @@ pub fn ai_power_grid_system(
             plants: &plants,
             lines: &lines,
             road_ok: &|p, tile| plant_has_road(net, entrances, &p.catalog_id, tile, p.tiles),
-            fuel_ok: &|p, tile| roads.supply(p, tile),
+            // A plant runs until its first delivery is used up (`thermal_fuel_cover`), which is
+            // enough to start a black grid.
+            fuel_ok: &|p, tile| black.is_some() || roads.supply(p, tile),
             asked: spots.asked(c.slot, road_revision),
         };
         let Some(step) = plan_power_step(&view, plants_any_phase, &tuning, short.map(|(_, mw)| mw), &supply) else {
@@ -808,7 +939,10 @@ pub fn ai_power_grid_system(
         spots.said.remove(&c.slot);
         info!(target: "ai::power", slot = c.slot, ?step, "AI power step");
         match step {
-            PowerStep::Supply(choice) => {
+            PowerStep::Supply(mut choice) => {
+                if black.is_some() {
+                    choice.reason = SourceReason::StartsBlackGrid;
+                }
                 info!(target: "ai::power", slot = c.slot, "AI power source: {}", choice.reason.text());
                 match &choice.source {
                     PowerSource::Plant { catalog_id, origin_tile, tiles } => {
@@ -879,7 +1013,6 @@ mod tests {
         assert_eq!(memory.held[&(1, 5, 6)], 2);
         assert_eq!(memory.blocked[&(1, PlantBlock::NoRoad.reason())], 1);
     }
-    use crate::entities::production::power::flow::IslandFlow;
 
     fn load(id: u64, tx: f32, tz: f32) -> GridLoad {
         let lo = Vec2::new(tx, tz) * TILE_METRES_GAMEPLAY;
@@ -1097,6 +1230,138 @@ mod tests {
         // With no plant possible the long line is still a way out.
         let only_line = choose_power_source(15.0, &plants, &far, &|_| Err(PlantBlock::NoRoad)).expect("line");
         assert_eq!(only_line.reason, SourceReason::SpareOnOwnGrid);
+    }
+
+    /// Slot 1 with a coal plant (site 1) and a steel mill (site 2) on one grid, island 0.
+    fn coal_town(frequency: crate::entities::production::power::frequency::IslandFrequency) -> (App, Entity) {
+        use crate::ai::faction::FactionDoctrine;
+        use crate::construction::{default_buildings_dir, load_building_definitions_from_dir};
+        use crate::infrastructure::utility::graph::UtilityGraphEdge;
+        let mut app = App::new();
+        app.insert_resource(load_building_definitions_from_dir(default_buildings_dir()))
+            .init_resource::<PlantDefinitionRegistry>()
+            .init_resource::<PlantSpotMemory>()
+            .init_resource::<PowerFlowBook>()
+            .init_resource::<PowerAttachBook>()
+            .init_resource::<UtilityGraph>()
+            .init_resource::<SimStepClock>()
+            .add_message::<CommitConstructionSiteEvent>()
+            .add_message::<PowerLineRequest>()
+            .add_systems(Update, ai_power_grid_system);
+        let ai = app.world_mut().spawn(FactionAiController::new(1, FactionDoctrine::default())).id();
+        let coal = town_site(&mut app, ai, 1, "utilities_coal_plant", UVec2::new(330, 300));
+        app.world_mut().entity_mut(coal).insert(runtime(PowerPlantType::Coal, OperationalStatus::Operational, 200.0));
+        let mill = town_site(&mut app, ai, 2, "industrial_steel_mill", UVec2::new(300, 300));
+        app.world_mut().resource_mut::<UtilityGraph>().power_edges.push(UtilityGraphEdge {
+            from: 1,
+            to: 2,
+            link_id: 1,
+            throughput: 1.0,
+            voltage: VoltageClass::High,
+            owner_slot: 1,
+        });
+        app.world_mut().resource_mut::<PowerAttachBook>().attach.extend([(coal, vec![1]), (mill, vec![2])]);
+        let mut flow = app.world_mut().resource_mut::<PowerFlowBook>();
+        flow.island_of_node.extend([(1, 0), (2, 0), (3, 1)]);
+        flow.islands = vec![
+            IslandFlow { id: 0, plants: 1, demand_mw: 15.0, frequency, ..Default::default() },
+            IslandFlow { id: 1, plants: 1, ..Default::default() },
+        ];
+        (app, ai)
+    }
+
+    fn runtime(plant_type: PowerPlantType, status: OperationalStatus, current_output: f32) -> PowerPlant {
+        PowerPlant {
+            definition_id: String::new(),
+            plant_type,
+            max_output: 500.0,
+            current_output,
+            status,
+            efficiency: 1.0,
+            fuel_cover: 1.0,
+        }
+    }
+
+    fn town_site(app: &mut App, owner: Entity, id: u64, catalog_id: &str, origin: UVec2) -> Entity {
+        let archetype = SiteArchetype::Factory;
+        app.world_mut()
+            .spawn((
+                ConstructionSite {
+                    site_id: id,
+                    owner,
+                    archetype,
+                    phase: SiteConstructionPhase::Operational,
+                    operational_readiness: 1.0,
+                },
+                PlannedSite {
+                    site_id: SiteId(id),
+                    origin: BuildSiteTile { x: origin.x, z: origin.y },
+                    footprint: FootprintTiles { width: 4, depth: 4 },
+                    archetype,
+                    layer: LayerType::Surface,
+                    catalog_id: Some(catalog_id.into()),
+                    placement: None,
+                },
+                crate::economy::activation::BuildingDefinitionRef { catalog_id: catalog_id.into() },
+            ))
+            .id()
+    }
+
+    /// Plants and lines the faction orders over `passes` decisions. Yards are left out.
+    fn orders(app: &mut App, passes: u32) -> (Vec<(String, UVec2)>, usize) {
+        let (mut plants, mut lines) = (Vec::new(), 0);
+        for _ in 0..passes {
+            app.world_mut().resource_mut::<SimStepClock>().steps += AI_POWER_INTERVAL_STEPS;
+            app.update();
+            for e in app.world_mut().resource_mut::<Messages<CommitConstructionSiteEvent>>().drain() {
+                let id = e.catalog_id.unwrap_or_default();
+                if !id.contains("substation") && !id.contains("transformer") {
+                    plants.push((id, UVec2::new(e.origin.x, e.origin.z)));
+                }
+            }
+            lines += app.world_mut().resource_mut::<Messages<PowerLineRequest>>().drain().count();
+        }
+        (plants, lines)
+    }
+
+    #[test]
+    fn a_black_steam_grid_gets_exactly_one_starter_and_its_line() {
+        use crate::entities::production::power::frequency::IslandFrequency;
+        let black = IslandFrequency { hz: 0.0, restart: Some(Restart::NeedsStarter), ..Default::default() };
+        let (mut app, ai) = coal_town(black);
+        let (plants, lines) = orders(&mut app, 1);
+        assert_eq!((plants.len(), lines), (1, 0), "{plants:?}");
+        let (id, origin) = plants[0].clone();
+        assert_eq!(id, "gas_turbine_cc", "the one kind beside a town that starts alone");
+        let choice = app.world().resource::<PlantSpotMemory>().choice[&1].clone();
+        assert_eq!(choice.reason, SourceReason::StartsBlackGrid);
+
+        // Nothing more while it is built and fitted.
+        let gas = town_site(&mut app, ai, 3, &id, origin);
+        let phase = |app: &mut App, phase| app.world_mut().get_mut::<ConstructionSite>(gas).unwrap().phase = phase;
+        phase(&mut app, SiteConstructionPhase::UnderConstruction);
+        assert_eq!(orders(&mut app, 5), (Vec::new(), 0));
+        phase(&mut app, SiteConstructionPhase::Operational);
+        assert_eq!(orders(&mut app, 2), (Vec::new(), 0));
+
+        // Finished, on a grid of its own: one line to the black grid, asked for once.
+        app.world_mut().entity_mut(gas).insert(runtime(PowerPlantType::Gas, OperationalStatus::Standby, 0.0));
+        app.world_mut().resource_mut::<PowerAttachBook>().attach.insert(gas, vec![3]);
+        assert_eq!(orders(&mut app, 5), (Vec::new(), 1));
+
+        // Tied in, it starts up.
+        app.world_mut().resource_mut::<PowerFlowBook>().island_of_node.insert(3, 0);
+        assert_eq!(orders(&mut app, 2), (Vec::new(), 0));
+    }
+
+    #[test]
+    fn a_short_grid_that_runs_still_gets_the_cheapest_plant() {
+        let (mut app, _) = coal_town(Default::default());
+        let (plants, lines) = orders(&mut app, 1);
+        assert_eq!((plants.len(), lines), (1, 0));
+        assert_eq!(plants[0].0, "solar_field_pv", "nobody here makes coal or gas");
+        let choice = &app.world().resource::<PlantSpotMemory>().choice[&1];
+        assert_eq!(choice.reason, SourceReason::NoFuelNeeded);
     }
 
     #[test]

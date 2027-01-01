@@ -135,12 +135,10 @@ mod tests {
             .id()
     }
 
-    #[test]
-    fn grid_frequency_overlay_survives_late_plant_and_same_slot_legacy_reload() {
-        let dir = std::env::temp_dir().join(format!("grid_frequency_{}", std::process::id()));
+    fn grid_app(dir: &std::path::Path) -> App {
         let mut app = App::new();
         app.insert_resource(WorldSaveBundleSettings {
-            bundle_dir: dir.clone(),
+            bundle_dir: dir.to_path_buf(),
         })
         .insert_resource(SaveFlushRequested(true))
         .insert_resource(PlayHydrateResetRequested(true))
@@ -162,6 +160,50 @@ mod tests {
             Update,
             (prepare_governors, compute_power_flow_system).chain(),
         );
+        app
+    }
+
+    #[test]
+    fn a_black_grid_still_waits_for_a_starter_after_a_reload() {
+        use crate::entities::production::power::frequency::Restart;
+        use crate::entities::production::power::protection::RelayState;
+
+        let dir = std::env::temp_dir().join(format!("grid_start_{}", std::process::id()));
+        let mut app = grid_app(&dir);
+        let coal = |app: &mut App| {
+            let entity = plant(app.world_mut());
+            app.world_mut().get_mut::<PowerPlant>(entity).unwrap().plant_type = PowerPlantType::Coal;
+            entity
+        };
+        let first = coal(&mut app);
+        let relay = RelayState { wait_s: 0.001, ..default() };
+        app.world_mut()
+            .resource_mut::<PowerFlowBook>()
+            .governors
+            .insert(first, GovernorState { hz: 0.0, output_mw: 0.0, relay });
+        app.world_mut().run_system_once(write_on_flush).unwrap();
+        app.world_mut().despawn(first);
+        app.world_mut().run_system_once(request_restore).unwrap();
+        let second = coal(&mut app);
+        app.world_mut().resource_mut::<PowerAttachBook>().attach.insert(second, vec![7]);
+        app.update();
+        let frequency = app.world().resource::<PowerFlowBook>().islands[0].frequency;
+        assert_eq!((frequency.hz, frequency.restart), (0.0, Some(Restart::NeedsStarter)));
+
+        // A dam joins the yard and starts the grid.
+        let dam = plant(app.world_mut());
+        app.world_mut().get_mut::<PowerPlant>(dam).unwrap().plant_type = PowerPlantType::Hydro;
+        app.world_mut().resource_mut::<PowerAttachBook>().attach.insert(dam, vec![7]);
+        app.update();
+        let frequency = app.world().resource::<PowerFlowBook>().islands[0].frequency;
+        assert_eq!((frequency.hz, frequency.restart), (50.0, None));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn grid_frequency_overlay_survives_late_plant_and_same_slot_legacy_reload() {
+        let dir = std::env::temp_dir().join(format!("grid_frequency_{}", std::process::id()));
+        let mut app = grid_app(&dir);
         let first = plant(app.world_mut());
         let state = GovernorState {
             hz: 49.25,

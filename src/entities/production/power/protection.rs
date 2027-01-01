@@ -4,6 +4,8 @@
 //!   (towns, essential plants) go last and share what is left equally, so a town goes partly dark.
 //! - Outside the plant band for the delay, plants leave the grid and wait before they run up again.
 //!   Too slow a rescue therefore ends in a black island.
+//! - A black island waits for a plant of a kind in `starts_alone`, or a line to a live grid. The
+//!   other plants follow once it runs (GRID-START). A grid that never ran takes any first plant.
 //! - Steady again, loads come back in the opposite order, no faster than the plants can follow.
 //! - Two live islands join only when their frequencies are close ([`join_blocked`]).
 //!
@@ -12,6 +14,8 @@ use std::sync::LazyLock;
 
 use bevy::prelude::Entity;
 use serde::{Deserialize, Serialize};
+
+use super::power_states::PowerPlantType;
 
 #[derive(Deserialize)]
 pub(super) struct Tuning {
@@ -23,6 +27,7 @@ pub(super) struct Tuning {
     low_delay_s: f32,
     high_delay_s: f32,
     pub(super) plant_wait_s: f32,
+    starts_alone: Vec<PowerPlantType>,
     pub(super) bypass_hz: f32,
     pub(super) bypass_rate: f32,
     back_hz: f32,
@@ -36,6 +41,16 @@ pub(super) struct Tuning {
 pub(super) static TUNING: LazyLock<Tuning> =
     LazyLock::new(|| ron::from_str(include_str!("protection.ron")).expect("valid grid protection tuning"));
 
+/// Kinds of plant that can run up on a black grid.
+#[must_use]
+pub fn starters() -> &'static [PowerPlantType] {
+    &TUNING.starts_alone
+}
+
+/// What is left of the wait of a plant that is ready and lacks only a live grid. Above zero, so
+/// the plant still counts as off the grid, also after a save.
+pub(super) const READY_S: f32 = 1e-3;
+
 /// Relay clocks. Every plant of an island carries the same values, so a split inherits them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -47,6 +62,8 @@ pub struct RelayState {
     pub steady_s: f32,
     /// Seconds this plant still stays off the grid; 0 = connected.
     pub wait_s: f32,
+    /// The plant had no output to give, so it does not hold the grid up.
+    pub idle: bool,
 }
 
 impl RelayState {
@@ -57,6 +74,7 @@ impl RelayState {
             high_s: self.high_s.max(other.high_s),
             steady_s: self.steady_s.min(other.steady_s),
             wait_s: 0.0,
+            idle: false,
         }
     }
 }

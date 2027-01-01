@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::protection::{drawn_mw, CutLoad, GridAction, Island, PlantTrip, RelayState};
+use super::protection::{drawn_mw, starters, CutLoad, GridAction, Island, PlantTrip, RelayState, READY_S};
 use super::{ElectricalComponent, FlowSource, PlantDefinitionRegistry, PowerPlant};
 use crate::systems::sim_control::{SimControlState, SimStepClock};
 
@@ -22,6 +22,15 @@ static TUNING: LazyLock<Tuning> = LazyLock::new(|| {
     ron::from_str(include_str!("frequency.ron")).expect("valid grid frequency tuning")
 });
 
+/// What a black island waits for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Restart {
+    /// Seconds until its first plant runs up alone.
+    In(f32),
+    /// None of its plants with output can: see [`starters`].
+    NeedsStarter,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct IslandFrequency {
     pub hz: f32,
@@ -29,6 +38,8 @@ pub struct IslandFrequency {
     pub reserve_mw: f32,
     pub generation_mw: f32,
     pub stored_mw_s: f32,
+    /// Set while the island is black.
+    pub restart: Option<Restart>,
 }
 
 impl Default for IslandFrequency {
@@ -38,6 +49,7 @@ impl Default for IslandFrequency {
             reserve_mw: 0.0,
             generation_mw: 0.0,
             stored_mw_s: 0.0,
+            restart: None,
         }
     }
 }
@@ -176,6 +188,8 @@ struct Unit<'a> {
     capacity: f32,
     output: f32,
     relay: RelayState,
+    /// Was not on the grid before this pass: new, or without output until now.
+    arrives: bool,
 }
 
 /// The state an island is advanced from, and what the pass writes.
@@ -219,23 +233,30 @@ impl GovernorInputs {
         let mut weighted_error = 0.0;
         let mut weight = 0.0;
         let demand = drawn_mw(loads);
+        let mut tripped = false;
         for (source, _, _) in sources.iter_mut().filter(|(_, _, id)| *id == island) {
             let cap = source.available_mw;
             let old = self.state_before(source.entity, pass.previous);
+            let waiting = old.is_some_and(|o| o.relay.wait_s > 0.0);
+            tripped |= waiting;
             if !cap.is_finite() || cap <= 0.0 {
                 source.available_mw = 0.0;
-                let wait_s = old.map_or(0.0, |o| o.relay.wait_s - self.due as f32 * self.step_s).max(0.0);
-                let relay = RelayState { wait_s, ..Default::default() };
+                // A tripped plant cannot return without output.
+                let wait_s = old
+                    .filter(|_| waiting)
+                    .map_or(0.0, |o| (o.relay.wait_s - self.due as f32 * self.step_s).max(READY_S));
+                let relay = RelayState { wait_s, idle: true, ..Default::default() };
                 pass.next.insert(source.entity, GovernorState { hz: nominal, output_mw: 0.0, relay });
                 continue;
             }
             let limits = self.limits.get(&source.entity).copied().unwrap_or_default();
-            let waiting = old.is_some_and(|o| o.relay.wait_s > 0.0);
+            let arrives = old.map_or(true, |o| o.relay.idle);
+            let clocks = RelayState { idle: false, ..old.map_or_else(Default::default, |o| o.relay) };
             // Splits inherit speed. A merge shares kinetic energy across the running units.
             if let Some(old) = old.filter(|_| !waiting) {
                 weighted_error += (old.hz - *anchor.get_or_insert(old.hz)) * limits.stored_mw_s;
                 weight += limits.stored_mw_s;
-                relay = Some(relay.map_or(old.relay, |r| r.merge(old.relay)));
+                relay = Some(relay.map_or(clocks, |r| r.merge(clocks)));
             }
             let output = match old {
                 _ if waiting => 0.0,
@@ -243,17 +264,28 @@ impl GovernorInputs {
                 None => (demand - capacity).clamp(0.0, cap),
             };
             capacity += if waiting { 0.0 } else { cap };
-            units.push(Unit { source, limits, capacity: cap, output, relay: old.map_or_else(Default::default, |o| o.relay) });
+            units.push(Unit { source, limits, capacity: cap, output, relay: clocks, arrives });
         }
         if let Some(hz) = anchor {
             state.hz = hz + if weight > 0.0 { weighted_error / weight } else { 0.0 };
         }
         let mut relay = relay.unwrap_or_default();
+        // A plant that arrives on a black island does not light it unless it can start alone.
+        if tripped && units.iter().all(|u| u.arrives || u.relay.wait_s > 0.0) {
+            for u in units.iter_mut().filter(|u| u.relay.wait_s <= 0.0 && !starters().contains(&u.source.kind)) {
+                u.relay.wait_s = READY_S;
+                u.output = 0.0;
+            }
+        }
         if units.iter().all(|u| u.relay.wait_s > 0.0) {
             state.hz = 0.0;
         }
         for _ in 0..self.due {
             self.advance_step(island, loads, &mut units, &mut state, &mut relay, pass.actions);
+        }
+        if units.iter().all(|u| u.relay.wait_s > 0.0) && (tripped || !units.is_empty()) {
+            let first = units.iter().filter(|u| starters().contains(&u.source.kind)).map(|u| u.relay.wait_s);
+            state.restart = Some(first.min_by(f32::total_cmp).map_or(Restart::NeedsStarter, Restart::In));
         }
         capacity = 0.0;
         for u in units {
@@ -284,7 +316,12 @@ impl GovernorInputs {
         let rules = &*super::protection::TUNING;
         for u in units.iter_mut().filter(|u| u.relay.wait_s > 0.0) {
             u.relay.wait_s -= self.step_s;
-            if u.relay.wait_s <= 1e-3 {
+            if u.relay.wait_s <= READY_S {
+                if state.hz <= 0.0 && !starters().contains(&u.source.kind) {
+                    // Its pumps and fans need a live grid.
+                    u.relay.wait_s = READY_S;
+                    continue;
+                }
                 u.relay.wait_s = 0.0;
                 if state.hz <= 0.0 {
                     // The first plant back starts an empty grid.
@@ -546,6 +583,119 @@ mod tests {
         assert_eq!(rows.into_iter().skip(7).step_by(8).collect::<Vec<_>>(), fast);
     }
 
+    /// A black island of 100 MW plants that tripped 25 s ago, with a town of 50 MW and five ranked
+    /// loads of 10 MW. `available` gives each plant's output by step.
+    fn black_island(
+        kinds: &[PowerPlantType],
+        available: impl Fn(usize, u32) -> f32,
+        batch: u32,
+        steps: u32,
+    ) -> (Vec<(IslandFrequency, Vec<f32>)>, Vec<GridAction>) {
+        let plant = |i: usize| Entity::from_bits(10 + i as u64);
+        let limits = Limits { stored_mw_s: 450.0, up_mw_s: 1.5, down_mw_s: 1.5 };
+        let inputs = GovernorInputs {
+            due: batch,
+            step_s: 0.2,
+            limits: (0..kinds.len()).map(|i| (plant(i), limits)).collect(),
+            ..Default::default()
+        };
+        let off = GovernorState { hz: 0.0, output_mw: 0.0, relay: RelayState { wait_s: 5.0, ..Default::default() } };
+        let mut previous: HashMap<_, _> = (0..kinds.len()).map(|i| (plant(i), off)).collect();
+        let mut loads: Vec<CutLoad> = (0..5)
+            .map(|i| CutLoad { entity: Entity::from_bits(20 + i), demand: 10.0, ranked: true, cut: 1.0 })
+            .chain([CutLoad { entity: Entity::from_bits(40), demand: 50.0, ranked: false, cut: 1.0 }])
+            .collect();
+        let (mut rows, mut actions) = (Vec::new(), Vec::new());
+        for pass in 0..steps / batch {
+            let mut next = HashMap::new();
+            let mut sources: Vec<_> = kinds
+                .iter()
+                .enumerate()
+                .map(|(i, &kind)| {
+                    (FlowSource { entity: plant(i), kind, available_mw: available(i, pass * batch) }, 1, 0)
+                })
+                .collect();
+            let pass = Pass { previous: &previous, next: &mut next, actions: &mut actions };
+            let f = inputs.advance(0, &mut loads, &mut sources, pass);
+            rows.push((f, loads.iter().map(|l| l.demand * (1.0 - l.cut)).collect()));
+            previous = next;
+        }
+        (rows, actions)
+    }
+
+    #[test]
+    fn a_black_island_with_a_hydro_plant_comes_back_in_steps_by_rank() {
+        // The coal plant is first in the list, yet it has to wait for the dam.
+        let kinds = [PowerPlantType::Coal, PowerPlantType::Hydro];
+        let (rows, actions) = black_island(&kinds, |_, _| 100.0, 1, 2000);
+        let back: Vec<_> = actions
+            .iter()
+            .filter_map(|a| if let GridAction::PlantBack { plant } = a { Some(*plant) } else { None })
+            .collect();
+        assert_eq!(back, [Entity::from_bits(11), Entity::from_bits(10)]);
+        assert!(!actions.iter().any(|a| matches!(a, GridAction::PlantOff { .. } | GridAction::LoadsCut { .. })), "{actions:?}");
+        assert!(matches!(rows[0].0.restart, Some(Restart::In(s)) if (s - 4.8).abs() < 1e-3), "{:?}", rows[0].0);
+        let mut before = 0.0;
+        for (_, served) in &rows {
+            let total: f32 = served.iter().sum();
+            assert!(total >= before && total - before <= 5.01, "{before} to {total} MW at once");
+            // The town is complete before the first ranked load, and those return last to first.
+            assert!(served[4] <= 0.0 || served[5] > 49.9, "{served:?}");
+            assert!(served[0] <= 0.0 || served[4] > 9.9, "{served:?}");
+            before = total;
+        }
+        let (last, _) = rows.last().unwrap();
+        assert!((before - 100.0).abs() < 0.1, "{before}");
+        assert!((last.hz - 50.0).abs() < 0.3 && last.restart.is_none(), "{last:?}");
+
+        let fast = black_island(&kinds, |_, _| 100.0, 8, 2000).0;
+        assert_eq!(rows.into_iter().skip(7).step_by(8).collect::<Vec<_>>(), fast);
+    }
+
+    #[test]
+    fn steam_plants_alone_wait_and_say_for_what() {
+        let kinds = [PowerPlantType::Coal, PowerPlantType::Nuclear];
+        // The coal plant also runs out of fuel for a while, which must not start it.
+        let (rows, actions) = black_island(&kinds, |i, s| if i == 0 && (400..600).contains(&s) { 0.0 } else { 100.0 }, 1, 2000);
+        assert!(actions.is_empty(), "{actions:?}");
+        for (f, served) in &rows {
+            assert_eq!((f.hz, f.restart), (0.0, Some(Restart::NeedsStarter)));
+            assert!(served.iter().all(|mw| *mw == 0.0));
+        }
+    }
+
+    #[test]
+    fn a_dry_dam_starts_the_island_once_it_has_water() {
+        let kinds = [PowerPlantType::Coal, PowerPlantType::Hydro];
+        let (rows, _) = black_island(&kinds, |i, s| if i == 1 && s < 500 { 0.0 } else { 100.0 }, 1, 1000);
+        assert_eq!(rows[499].0.restart, Some(Restart::NeedsStarter));
+        assert!(rows[500].0.hz > 49.0, "{:?}", rows[500].0);
+    }
+
+    #[test]
+    fn a_first_steam_plant_lights_a_new_grid_but_not_a_black_one() {
+        let (old, new) = (Entity::from_bits(10), Entity::from_bits(11));
+        let inputs = GovernorInputs { due: 1, step_s: 0.2, ..Default::default() };
+        let coal = |entity| (FlowSource { entity, kind: PowerPlantType::Coal, available_mw: 50.0 }, 1, 0);
+        let run = |previous: &HashMap<Entity, GovernorState>, mut sources: Vec<(FlowSource, u64, u32)>| {
+            let mut loads = [CutLoad { entity: Entity::from_bits(20), demand: 10.0, ranked: false, cut: 0.0 }];
+            let pass = Pass { previous, next: &mut HashMap::new(), actions: &mut Vec::new() };
+            inputs.advance(0, &mut loads, &mut sources, pass)
+        };
+        // Under construction until now: known to the grid, without output.
+        let idle = GovernorState { hz: 50.0, output_mw: 0.0, relay: RelayState { idle: true, ..Default::default() } };
+        assert!(run(&HashMap::from([(new, idle)]), vec![coal(new)]).hz > 49.0);
+        let off = GovernorState { hz: 0.0, output_mw: 0.0, relay: RelayState { wait_s: READY_S, ..Default::default() } };
+        for previous in [HashMap::from([(old, off), (new, idle)]), HashMap::from([(old, off)])] {
+            let f = run(&previous, vec![coal(new), coal(old)]);
+            assert_eq!((f.hz, f.restart), (0.0, Some(Restart::NeedsStarter)));
+        }
+        // A line to a live grid brings the black plant back.
+        let f = run(&HashMap::from([(old, off), (new, at(50.0, 10.0))]), vec![coal(new), coal(old)]);
+        assert!(f.hz > 49.0 && f.restart.is_none(), "{f:?}");
+        assert_eq!(f.reserve_mw + f.generation_mw, 100.0);
+    }
+
     #[test]
     fn losing_a_fifth_of_the_load_does_not_throw_the_plant_off() {
         let (_, actions) = {
@@ -567,6 +717,8 @@ mod tests {
     fn governor_save_round_trip_and_legacy_default() {
         let old: GovernorState = ron::from_str("(output_mw:12.0)").unwrap();
         assert_eq!(old.hz, 50.0);
+        let shed: GovernorState = ron::from_str("(output_mw:0.0,relay:(wait_s:12.0))").unwrap();
+        assert_eq!(shed.relay, RelayState { wait_s: 12.0, ..Default::default() });
         let state = GovernorState { hz: 49.25, ..old };
         let saved = ron::to_string(&state).unwrap();
         assert_eq!(ron::from_str::<GovernorState>(&saved).unwrap(), state);
