@@ -194,7 +194,7 @@ Earlier [access work](plan_artist_parity_v2.md#multi-sided-access-and-truck-serv
 - [Wave 160](#wave-160) - Lighting and grid: LIGHT-TOOL, GRID-ACDC
 - [Wave 161](#wave-161) - Lighting: LIGHT-LOAD
 - [Wave 162](#wave-162) - Fixes from the 2026-12-31 audits: loading, debug code, Studio times: UI-DEV-MOVE, STU-PERF
-- [Wave 163](#wave-163) - Follow-ups of the 2026-12-31 audits: LOD-ZONE-UNITS, HULL-POSE-GAME, PAD-BUILT-OVER, GRID-AI-WIRE, TRIP-RELEASE-LOAD, GRID-STORES, DEPOT-SHARE-AI
+- [Wave 163](#wave-163) - Follow-ups of the 2026-12-31 audits: LOD-ZONE-UNITS, HULL-POSE-GAME, PAD-BUILT-OVER, GRID-AI-WIRE, GRID-STORES, DEPOT-SHARE-AI
 
 ## Wave 1
 
@@ -2923,11 +2923,12 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [TRUCK-FLOOD] Trucks get out of a flood's way
-- **Track:** B | **Wave:** 80 | **Status:** [OPEN] | **Depends On:** None
+- **Track:** B | **Wave:** 80 | **Status:** [PARTIAL] | **Depends On:** None
 - **Subsystem Scope:** `src/economy/logistics/orders/vehicle_flood.rs` | **Edit Scope:** `src/economy/logistics/orders/vehicle_flood.rs`
 - **Contract / Entry Points:** `src/economy/logistics/orders/vehicle_flood.rs` → `pub fn flood_effect(`
 - **Hard Constraints (Bevy 0.20):** The order simulation stays the only writer of trucks. Same rule for every owner. A truck reacts only to water that is near and rising, not to the whole flood ahead of time.
 - **Acceptance & Verification Gate:** A truck does not drive into water it cannot pass; it waits before it or turns back, and says why. Trucks already caught may still be lost. Play check: break the dam and count the trucks lost.
+- **Progress 2026-12-31:** A truck that rising water is about to reach drives to the nearest free higher ground, waits until it is calm and goes on; its load stays booked (`flood_shelter.rs`, `flood_shelter.ron`). Same rule for every side; its card says why and where. Ten tests pass. Left: the dam run to count trucks lost (3 before), and the first-guess numbers.
 - **Found 2026-12-24 (`batch_1224o`, dam seed 77):** 23 trucks were lost to the flood after the dam broke.
 - **Evidence 2026-12-24 (repair batch, trucks and speed):** In code: a driving truck waits when water at least 0.5 m deep, or fast enough to sweep it, lies within 48 m along its route; bridge decks count as dry until water is over them. Of the 23 trucks lost in `batch_1224o`, 11 have usable tracks: they stood on or beside the valley road, 6 of them idle after their jobs ended at ticks 17,575 to 17,605. So this alone will not save most of them. Left: idle trucks must leave the road for home; check that no truck waits for good at a bridge end.
 - **Evidence 2026-12-24 (repair batch, idle trucks):** Cause of the idle trucks on the road: `send_idle_trucks_home` counted a truck within 200 m of home as parked, also in the middle of a road. In code: a truck whose job ends on the road drives home at once. Not yet run. Left: count the trucks lost in the next breach.
@@ -4326,7 +4327,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [GRID-VOLT] Voltage drops along lines and can be cured
-- **Track:** B | **Wave:** 157 | **Status:** [OPEN] | **Depends On:** GRID-FREQ
+- **Track:** B | **Wave:** 157 | **Status:** [PARTIAL] | **Depends On:** GRID-FREQ
 - **Subsystem Scope:** `src/entities/production/power/ratings.rs` | **Edit Scope:** `src/entities/production/power`
 - **Contract / Entry Points:** `src/entities/production/power/ratings.rs` → `pub fn line_mw(`
 - **Request (operator, 2026-12-31):** The game does not track voltage or frequency. Add them, as in the original concepts.
@@ -4336,6 +4337,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** The power domain is the only writer. Fixed simulation steps, same result at every game speed and for the same seed. Same rules for player and computer sides. Numbers in RON. Systems with at most 8 parameters.
 - **Design trade-off:** Agency: several cures with different costs. Room: substations and yards take land near the load. Readability: lines are coloured by voltage and the end of the line dims first.
 - **Acceptance & Verification Gate:** A long low voltage line browns out its end, the card says why, and a new player cures it. The power town scenario does not brown out without a cause.
+- **Progress 2026-12-31:** Voltage falls along lines by load and length, the cards and the line tool name the cause and the cure, and weak sites work less or stop (`voltage.rs`, `power_far_end.rs`). Tests: a long low line browns out its far end and each cure brings it back; a short town keeps full service. Full run 4,623 passed. Left: one look in play at a town that browns out; capacitor yard, self-adjusting transformer and voltage above 110 % are undecided.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- production::power ratings
@@ -4379,7 +4381,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [LIGHT-ROADS] Lamps in towns, at junctions, bridges and drives
-- **Track:** B | **Wave:** 159 | **Status:** [OPEN] | **Depends On:** LIGHT-FIX
+- **Track:** B | **Wave:** 159 | **Status:** [PARTIAL] | **Depends On:** LIGHT-FIX
 - **Subsystem Scope:** `src/render/pixel_world/street_lamps.rs` | **Edit Scope:** `src/infrastructure`
 - **Contract / Entry Points:** `src/render/pixel_world/street_lamps.rs` → `pub fn label(`
 - **Request (operator, 2026-12-31):** It depends on the road. A country road maybe gets lamps at junctions or where a house or building connects to it, and lamps can be added.
@@ -4388,6 +4390,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** Same rule for player and computer sides. Lamps read power and never write it; the power domain adds their load in LIGHT-LOAD. One writer per resource, systems with at most 8 parameters, settings in RON.
 - **Design trade-off:** Agency: a good start that can be changed lamp by lamp. Room: lit streets show where the town ends. Readability: a lone lamp in the country marks a junction or a drive.
 - **Acceptance & Verification Gate:** At night a new player sees a dark street in a lit town, finds the cause on the road card, runs a power line and sees the lamps come on. A house built on a country road gets one lamp at its drive.
+- **Progress 2026-12-31:** Town streets are lit in full; country roads get single lamps at junctions, drives, crossings and long bridges (`road_lamps.rs`, `road_lamps.ron`; a town is three buildings within 160 m). The road card has Whole road, Key points and Gap, and names why lamps are dark. Full run 4,623 passed. Left: the night look in play.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- pixel_world::power_lights street_lamps
@@ -4397,7 +4400,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ## Wave 160
 
 ### [LIGHT-TOOL] Add, remove, move, space out and restyle lamps in the game
-- **Track:** B | **Wave:** 160 | **Status:** [OPEN] | **Depends On:** LIGHT-ROADS, LIGHT-KINDS
+- **Track:** B | **Wave:** 160 | **Status:** [PARTIAL] | **Depends On:** LIGHT-ROADS, LIGHT-KINDS
 - **Subsystem Scope:** `src/render/pixel_world/street_lamps.rs` | **Edit Scope:** `src/gui/hud`
 - **Contract / Entry Points:** `src/render/pixel_world/street_lamps.rs`, `src/gui/hud/road_info_card.rs` → `pub fn label(`
 - **Request (operator, 2026-12-31):** Players need ways to customize, remove and space out lamps. That is the point of the lamp artist page and the tool in the game: variety and choice in looks.
@@ -4407,6 +4410,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Design trade-off:** Agency: every lamp can be changed, none has to be. Room: the player decides which land stays dark. Readability: the light is shown before it is built.
 - **Review check:** Run the bend check in section 6. Preserve pinned lamps and cleared gaps across spacing edits and reload. Test cancel, class-wide counts and one-step undo of reset. Show kW and protection when LIGHT-LOAD lands.
 - **Acceptance & Verification Gate:** A new player lights a dark country road, doubles the gap, moves one lamp and gives the row another look, without help. All of it is the same after saving and loading.
+- **Progress 2026-12-31:** Roads sheet, Street lamps: add one or a row round bends, remove, move, one side or both, gap 10 to 80 m, undo and redo (`gui/hud/lamp_tool`). 15 tests pass. Left: captures; restyling and spacing of standing rows from the tool (the road card does it); per-lamp colour, height and aim need a decision.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- street_lamps lamp_tool
@@ -4433,7 +4437,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ## Wave 161
 
 ### [LIGHT-LOAD] Street lamps draw a little power and show brownouts, islands and instability
-- **Track:** B | **Wave:** 161 | **Status:** [OPEN] | **Depends On:** LIGHT-ROADS, GRID-VOLT
+- **Track:** B | **Wave:** 161 | **Status:** [PARTIAL] | **Depends On:** LIGHT-ROADS, GRID-VOLT
 - **Subsystem Scope:** `src/render/pixel_world/street_lamps.rs` | **Edit Scope:** `src/entities/production/power`
 - **Contract / Entry Points:** `src/render/pixel_world/street_lamps.rs` → `pub fn label(`
 - **Request (operator, 2026-12-31):** Yes, lamps draw a little power. This way they should be affected by brownouts, islanding and instability, with flicker.
@@ -4444,6 +4448,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Design trade-off:** Agency: the player picks which roads stay lit. Room: no change. Readability: dimming streets warn of a shortage before homes go dark, and the area that wavers together shows which feed has the trouble.
 - **Review check:** Run the fixed-seed supply check in section 6. Compare feeds, LED and discharge recovery, Reduced motion and off-camera totals. Verify shared timing across windows, yards, lamps and signs.
 - **Acceptance & Verification Gate:** A shortage dims streets before homes; a protected road stays lit; the card shows kW. Cutting a line splits a town, and at night a new player points at the half with the weak supply without opening a panel.
+- **Progress 2026-12-31:** Street lamps load the grid by stretch of road (`lamp_load.rs`, `lamp_power.ron`), dim and go off before homes are cut, waver when the grid is unsteady and warm up on return; steady with reduced motion. Tests pass, also that small grids keep their homes. Left: captures of a short grid, a split and a reclosed line; a button to protect a road; wavering windows.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- production::power street_lamps
@@ -4533,19 +4538,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ai::faction::power
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
-```
-
-### [TRIP-RELEASE-LOAD] A stuck truck that is loading or unloading keeps its cargo
-- **Track:** B | **Wave:** 163 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/economy/logistics/orders/sim.rs` | **Edit Scope:** `src/economy/logistics/orders/sim.rs`, `src/economy/logistics/orders/tests.rs`
-- **Contract / Entry Points:** `src/economy/logistics/orders/sim.rs` → `pub fn release_stuck_trip(&mut self, vid: VehicleId) -> bool`
-- **Found (2026-12-31):** Only a hauling truck returns its load here. Other phases with cargo on board fall through to the unloaded path.
-- **Hard Constraints (Bevy 0.20):** No caller reaches it today, so reproduce with a test first. Claims of orders match the fleet after every call.
-- **Acceptance & Verification Gate:** A test releases a truck in every phase and the total of each cargo stays the same.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib logistics::orders
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads
 ```
 
 ### [GRID-STORES] Decide size, cost and look of power stores

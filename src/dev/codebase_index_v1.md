@@ -106,6 +106,7 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Magazine loss | src/combat/magazine_loss.rs | MagazineLossBook.spent keyed by site or callsign. Combat owns remaining rounds. |
 | Fixed-site magazine save | src/io/save/site_magazine_overlay.rs | SiteMagazineHydrateState restores rounds and MagazineLossBook after construction sites. ensure_air_defense_sites_system then cannot refill a spent magazine. Hydrate retries until each saved site has a magazine. |
 | Truck following and give-way | src/economy/logistics/orders/road_queue.rs | RoadQueue: derived field of LogisticsOrderSim, rebuilt each tick by `advance_vehicles`, read by `advance_road_vehicle`. A truck slows for the one ahead or for a crossing truck nearer the corner, and still creeps |
+| Trucks leaving rising water | src/economy/logistics/orders/flood_shelter.rs | FloodShelterTuning (`flood_shelter.ron`); child of the order sim |
 | Road span condition | src/economy/logistics/routes.rs | RoadSpanState (`TruckRoadNetwork::edge_span_state`): Open speed, Blocked, or Gone |
 | Off-road reluctance | src/economy/logistics/routes.rs | OFFROAD_RELUCTANCE weighs off-road effort against road effort in `truck_road_route` (user decision: take the road even at 10x the length) |
 | Off-road runs and mud track | src/economy/logistics/track_wear.rs | OffroadRun, `offroad_runs`, TrackWearBook. A run between two roads (`gap`) wears into a track |
@@ -168,6 +169,8 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Network flow | src/entities/production/power/flow.rs | compute_power_flow_system owns PowerFlowBook, including GovernorState per plant and IslandFlow.frequency |
 | Grid frequency | src/entities/production/power/frequency.rs | prepare_governors publishes GovernorInputs after AdvanceSimTick. The flow pass advances IslandFrequency and reserve from plant limits and fixed steps. GovernorRestore accepts site-keyed requests from src/io/save/grid_frequency_overlay.rs. |
 | Grid protection and restart | src/entities/production/power/protection.rs | Load cut in steps by frequency, black islands, `starters` (plants that start alone), return by rank |
+| Voltage at each grid node | src/entities/production/power/voltage.rs | Called by the flow pass; the line tool reads it in src/gui/hud/power_far_end.rs |
+| Street lamps as grid load, supply as lamps show it | src/entities/production/power/lamp_load.rs, supply.rs | StreetLampLoads, GridSupplyBook; drawn by power_lights/lamp_supply.rs |
 | Detail zones of towns, missions and hubs | src/gui/lod_zone_sources.rs | Writes LodZoneRegistry, in map tiles |
 | Grid diagnostics | src/dev/sim_run_dump_power.rs, src/dev/sim_run_dump_chain.rs | power_flow islands feed chain_history.grid_islands per row. tools/sim_review/power_frequency_chart.py follows node anchors. ops_strip_chips.rs and power_line_card.rs share power_grid_copy::island_readout. |
 | Street light preferences | src/gui/options_street_lights_ui.rs | StreetLightOptionsPlugin loads StreetLightSettings. street_light_option_clicks writes user preferences to street_lights.ron. |
@@ -259,6 +262,8 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 | Road surface, deck height and vehicle drawing | src/render/pixel_world/roads.rs | PixelWorldRoadSurface, RoadSurfaceSeg, sync_pixel_world_trucks |
 | Street lamp corridors, paint and residual fixtures | src/render/pixel_world/street_lamps.rs | StreetLampCorridorBook, StreetLampPaintBook, StreetLampResidualBook, StreetLampStrokeQueue. apply_street_lamp_residuals is the residual writer. Road card strokes and street_lamps_overlay persist paint. power_lights publishes StreetPowerLights from those books. |
 | Kinds of lamp and their shapes | src/render/pixel_world/power_lights/lamp_kinds.rs, lamp_mesh.rs | Rows of `assets/configs/lighting/lamp_kinds.ron`; a new kind needs no Rust |
+| Which roads get lamps, and what players changed | src/infrastructure/road_lamps.rs, src/render/pixel_world/power_lights/lamp_places.rs | RoadLampPlan, StreetLampPaintBook, StreetLampStrokeQueue; numbers in `road_lamps.ron` |
+| Lamp tool | src/gui/hud/lamp_tool/ | Add, remove, move; sends strokes on release only |
 | Which lamps hold a real light | src/render/pixel_world/power_lights/lamp_pool.rs | 24 lights, street lamps first, faded in and out by the step in `lamp_pool.ron` |
 | Studio art requests | tools/mcp/python/rust_engine_mcp/art_request.py | Library queue under assets/staging/artist_studio/art_requests. CLI art-request-submit/list/claim/handoff/status. Handoff allowed at any status. |
 | Rendered road bends, junctions and deck approaches | src/render/pixel_world/road_mesh.rs | joins, push_section, push_pads called by src/render/pixel_world/layers.rs |

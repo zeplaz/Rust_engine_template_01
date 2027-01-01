@@ -4128,3 +4128,7 @@ Focused lib run `site_magazine magazine studio_contents storage_hit five_refiner
 ### [INV-TESTS] Test the untested rules of orders, sites and transport
 - **Track:** B | **Wave:** 163 | **Status:** [DONE] | **Depends On:** None
 - **Evidence:** Commits af9fc55d (T1 to T5, T12) and b7f3b4a9 (random order games against O1 to O6, S5, S6, S9, T10, T11). S9 failed and was fixed: pads miss neighbours placed together. Full run passed. Left: PAD-BUILT-OVER.
+
+### [TRIP-RELEASE-LOAD] A stuck truck that is loading or unloading keeps its cargo
+- **Track:** B | **Wave:** 163 | **Status:** [DONE] | **Depends On:** None
+- **Evidence:** Loaded trucks that were unloading were given up as if empty. Any phase with cargo on board now returns its load. Test `a_released_trip_keeps_every_unit_of_cargo_in_every_phase` covers all four phases.

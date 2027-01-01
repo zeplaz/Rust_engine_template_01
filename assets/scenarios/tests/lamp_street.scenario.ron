@@ -1,6 +1,6 @@
 // Lamp street (`--test roads --scenario assets/scenarios/tests/lamp_street.scenario.ron`): one street for
-// each lamp kind between lit houses, and a country road with a junction and one house. Noon first, then
-// 22:00. Run with RUST_ENGINE_CONSTRUCTION_INSTANT=1 and aim with VFX_CAPTURE_FOCUS.
+// each lamp kind between lit houses, and a country road with a junction and one house. Crews lay the
+// roads first, then noon, then 22:00. Run with RUST_ENGINE_CONSTRUCTION_INSTANT=1 and aim with VFX_CAPTURE_FOCUS.
 (
     schema_version: 2,
     metadata: (
@@ -57,7 +57,8 @@
         // Country: a T-junction and one house by the road.
         PlaceCorridor(kind: "paved", points: [(tile_x: 176, tile_z: 149), (tile_x: 234, tile_z: 149)]),
         PlaceCorridor(kind: "gravel", points: [(tile_x: 212, tile_z: 149), (tile_x: 212, tile_z: 172)]),
-        SimAdvance(ticks: 60),
+        // Crews lay the streets and the grid starts in the meantime; each lamp step waits for its road.
+        SetSimSpeed(speed: 50.0),
         PaintLamps(at: (tile_x: 160, tile_z: 84), kind: "path"),
         PaintLamps(at: (tile_x: 160, tile_z: 89), kind: "town"),
         PaintLamps(at: (tile_x: 160, tile_z: 94), kind: "slab"),
@@ -67,8 +68,10 @@
         PaintLamps(at: (tile_x: 160, tile_z: 114), kind: "high_mast"),
         PaintLamps(at: (tile_x: 160, tile_z: 119), kind: "bollard"),
         PaintLamps(at: (tile_x: 160, tile_z: 124), kind: "bridge_parapet"),
-        MarkStage(name: "Noon"),
-        WaitUntilTick(tick: 1200),
+        MarkStage(name: "Roads built"),
+        SetTimeOfDay(secs: 43200),
+        SetSimSpeed(speed: 1.0),
+        SimAdvance(ticks: 400),
         SetTimeOfDay(secs: 79200),
         MarkStage(name: "Night"),
         Log(message: "lamp street: night"),
