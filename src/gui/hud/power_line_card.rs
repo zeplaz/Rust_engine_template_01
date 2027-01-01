@@ -143,6 +143,9 @@ pub fn sync_power_line_report_system(
             let tripped = trips.as_deref().and_then(|t| t.tripped.get(&GridElement::Line(link))).copied();
             let state = match (sw.map(|s| s.state), tripped) {
                 (_, Some(left)) => format!("TRIPPED (protection), recloses in {left:.0} s"),
+                (Some(PowerSwitchState::Open), _) if sw.is_some_and(|s| s.waits_hz.is_some()) => {
+                    format!("WAITS: the two grids run {:.2} Hz apart", sw.and_then(|s| s.waits_hz).unwrap_or(0.0))
+                }
                 (Some(PowerSwitchState::Open), _) if sw.is_some_and(|s| s.normally_open) => "OPEN (normally-open tie)".to_owned(),
                 (Some(PowerSwitchState::Open), _) => "OPEN (switched off)".to_owned(),
                 (Some(PowerSwitchState::Tripped), _) => "TRIPPED".to_owned(),
@@ -170,6 +173,8 @@ pub fn sync_power_line_report_system(
             }
             if edge.owner_slot == LOCAL_PLAYER_SLOT {
                 let conducting = switches.as_deref().map_or(true, |s| s.is_conducting(link)) && tripped.is_none();
+                // A waiting switch can be called off.
+                let conducting = conducting || sw.is_some_and(|s| s.waits_hz.is_some());
                 next.switch_label = Some(if conducting { "Open line" } else { "Close line" });
             }
         }

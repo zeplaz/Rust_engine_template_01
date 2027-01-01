@@ -13,6 +13,7 @@ pub mod plant_profile;
 pub mod plant_registry;
 pub mod power_states;
 pub mod ratings;
+pub mod protection;
 pub mod switches;
 pub mod systems;
 pub mod trips;

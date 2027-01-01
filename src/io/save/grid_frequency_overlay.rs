@@ -11,7 +11,7 @@ use super::{
     read_ron_file, write_ron_file, PlayHydrateResetRequested, SaveFlushRequested,
     WorldSaveBundleSettings,
 };
-use crate::entities::production::power::frequency::{GovernorRestore, GovernorState};
+use crate::entities::production::power::frequency::{GovernorRestore, GovernorState, GridRestore};
 use crate::entities::production::power::{PowerFlowBook, PowerPlant};
 use crate::strategic::ConstructionSite;
 
@@ -22,6 +22,9 @@ const VERSION: u32 = 1;
 struct Snapshot {
     schema_version: u32,
     plants: BTreeMap<u64, GovernorState>,
+    /// Share of a load that protection had switched off.
+    #[serde(default)]
+    cuts: BTreeMap<u64, f32>,
 }
 
 pub(super) fn overlay_ref() -> OverlaySnapshotRef {
@@ -36,6 +39,7 @@ pub(super) fn write_on_flush(
     settings: Res<WorldSaveBundleSettings>,
     flow: Option<Res<PowerFlowBook>>,
     sites: Query<(Entity, &ConstructionSite), With<PowerPlant>>,
+    loads: Query<(Entity, &ConstructionSite), Without<PowerPlant>>,
 ) {
     if !flush.0 {
         return;
@@ -47,9 +51,14 @@ pub(super) fn write_on_flush(
             Some((site.site_id, *governor))
         })
         .collect();
+    let cuts = loads
+        .iter()
+        .filter_map(|(entity, site)| Some((site.site_id, *flow.as_ref()?.cuts.get(&entity)?)))
+        .collect();
     let snap = Snapshot {
         schema_version: VERSION,
         plants,
+        cuts,
     };
     let path = settings.bundle_dir.join(PATH);
     if let Err(e) = write_ron_file(&path, &snap) {
@@ -67,15 +76,17 @@ pub(super) fn request_restore(
     }
     // A missing overlay must also clear the previous session when reloading a legacy slot.
     let path = settings.bundle_dir.join(PATH);
-    let mut rows = BTreeMap::new();
+    let mut rows = GridRestore::default();
     match read_ron_file::<Snapshot>(&path) {
         Ok(snap) if snap.schema_version == VERSION => {
-            rows = snap.plants;
-            rows.retain(|_, state| {
+            rows = GridRestore { plants: snap.plants, cuts: snap.cuts };
+            rows.cuts.retain(|_, cut| cut.is_finite() && (0.0..=1.0).contains(cut));
+            rows.plants.retain(|_, state| {
                 state.hz.is_finite()
                     && state.hz >= 0.0
                     && state.output_mw.is_finite()
                     && state.output_mw >= 0.0
+                    && [state.relay.low_s, state.relay.high_s, state.relay.steady_s, state.relay.wait_s].iter().all(|s| s.is_finite() && *s >= 0.0)
             });
         }
         Ok(snap) => {
@@ -155,6 +166,7 @@ mod tests {
         let state = GovernorState {
             hz: 49.25,
             output_mw: 34.0,
+            relay: default(),
         };
         app.world_mut()
             .resource_mut::<PowerFlowBook>()

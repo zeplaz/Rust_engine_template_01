@@ -55,6 +55,9 @@ impl Plugin for PowerRuntimePlugin {
                     super::events::record_power_island_events_system
                         .after(super::flow::compute_power_flow_system)
                         .run_if(power_simulation_running),
+                    super::events::record_grid_protection_events_system
+                        .after(super::flow::compute_power_flow_system)
+                        .run_if(power_simulation_running),
                     super::events::record_power_strike_events_system
                         .after(crate::construction::power_node_blast_damage_system)
                         .run_if(power_simulation_running),
@@ -64,6 +67,9 @@ impl Plugin for PowerRuntimePlugin {
                     super::switches::sync_trips_into_switch_book_system
                         .after(super::trips::update_power_trips_system)
                         .run_if(power_simulation_running),
+                    super::switches::join_waiting_switches_system
+                        .after(super::flow::compute_power_flow_system)
+                        .after(super::switches::sync_trips_into_switch_book_system),
                     emit_grid_overload_from_flow_system
                         .after(super::flow::compute_power_flow_system)
                         .run_if(power_simulation_running),

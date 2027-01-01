@@ -24,6 +24,14 @@ pub enum PowerEventKind {
     Reclose,
     IslandSplit,
     IslandMerge,
+    /// Frequency protection (GRID-SHED).
+    LoadsCut,
+    LoadsBack,
+    PlantOff,
+    PlantBack,
+    Black,
+    /// A closing switch waits for two grids to run in step.
+    WaitsToJoin,
     /// Yard node KO or plant taken offline / despawned by blast.
     Strike,
 }
@@ -39,6 +47,12 @@ impl PowerEventKind {
             Self::Reclose => "reclose",
             Self::IslandSplit => "split",
             Self::IslandMerge => "merge",
+            Self::LoadsCut => "loads_cut",
+            Self::LoadsBack => "loads_back",
+            Self::PlantOff => "plant_off",
+            Self::PlantBack => "plant_back",
+            Self::Black => "black",
+            Self::WaitsToJoin => "waits_to_join",
             Self::Strike => "strike",
         }
     }
@@ -104,6 +118,21 @@ pub fn record_power_island_events_system(
         // Larger jumps happen while the prebuilt layer wires yards; omit from the ring.
     }
     *prev = Some(n);
+}
+
+/// Frequency protection's steps of this pass → the ring.
+pub fn record_grid_protection_events_system(flow: Res<PowerFlowBook>, mut book: ResMut<PowerEventBook>) {
+    use super::protection::GridAction::*;
+    for action in &flow.actions {
+        let (kind, detail) = match *action {
+            LoadsCut { island, mw, hz } => (PowerEventKind::LoadsCut, format!("island {island} {mw:.1} MW at {hz:.2} Hz")),
+            LoadsBack { island } => (PowerEventKind::LoadsBack, format!("island {island}")),
+            PlantOff { plant, hz } => (PowerEventKind::PlantOff, format!("plant {plant:?} at {hz:.2} Hz")),
+            PlantBack { plant } => (PowerEventKind::PlantBack, format!("plant {plant:?}")),
+            Black { island } => (PowerEventKind::Black, format!("island {island}")),
+        };
+        book.push(kind, detail);
+    }
 }
 
 /// Node knockouts + plant loss → `strike` in the ring (PG-19).

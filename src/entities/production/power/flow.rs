@@ -34,7 +34,8 @@ use crate::infrastructure::{
 use crate::strategic::PlannedSite;
 
 use super::components::{ElectricalComponent, PowerPlant};
-use super::frequency::{GovernorInputs, GovernorState, IslandFrequency};
+use super::frequency::{GovernorInputs, GovernorState, IslandFrequency, Pass};
+use super::protection::{CutLoad, GridAction};
 use super::power_states::PowerPlantType;
 use super::ratings::PowerRatings;
 
@@ -108,7 +109,7 @@ pub struct BuildingPowerState {
     pub source: bool,
     /// Sources: MW this plant is dispatched for (merit order). Loads: 0.
     pub dispatched_mw: f32,
-    /// Loads: dropped by priority shedding this pass.
+    /// Loads: cut by protection or priority shedding, wholly or in part.
     pub shed: bool,
 }
 
@@ -145,6 +146,10 @@ impl ElementLoading {
 pub struct PowerFlowBook {
     /// Last fixed step, keyed by plant so island renumbering cannot transfer history.
     pub governors: HashMap<Entity, GovernorState>,
+    /// Share of each load that frequency protection keeps switched off (0..1, absent = none).
+    pub cuts: HashMap<Entity, f32>,
+    /// What protection did this pass.
+    pub actions: Vec<GridAction>,
     /// Islands that hold at least one plant or load, by id.
     pub islands: Vec<IslandFlow>,
     pub island_of_node: HashMap<u64, u32>,
@@ -342,31 +347,40 @@ fn solve_flow(
     // The governor and the delivery pass must use the same merit order.
     source_at.sort_by_key(|(s, _, _)| (merit_rank(s.kind), s.entity.to_bits()));
     // Per island: shed by rank until supply covers live demand, then ration the rest.
-    let mut shed: HashSet<Entity> = HashSet::new();
+    let mut cuts: HashMap<Entity, f32> = HashMap::new();
     let mut share: HashMap<u32, f32> = HashMap::new();
     for isl in islands.values_mut() {
         let supply = isl.supply_total_mw();
         let mut live: Vec<&LoadAt> =
             load_at.iter().filter(|l| l.island == isl.id && l.live && l.demand > 0.0).collect();
+        // Cutting order: lowest rank first, unranked last, the newer building first.
+        live.sort_by_key(|l| (l.rank.is_none(), l.rank, std::cmp::Reverse(l.entity.index().index())));
         let mut demand: f32 = live.iter().map(|l| l.demand).sum();
-        if demand > supply {
-            live.sort_by(|a, b| {
-                a.rank.cmp(&b.rank).then(b.entity.index().index().cmp(&a.entity.index().index()))
-            });
+        // The dynamic grid cuts by frequency instead, see `protection`.
+        if demand > supply && dynamics.is_none() {
             for l in live.iter().filter(|l| l.rank.is_some()) {
                 if demand <= supply {
                     break;
                 }
-                shed.insert(l.entity);
+                cuts.insert(l.entity, 1.0);
                 demand -= l.demand;
-                isl.shed_mw += l.demand;
-                isl.shed_loads += 1;
             }
         }
         let generation = if let Some((inputs, previous)) = dynamics {
-            isl.frequency = inputs.advance(
-                isl.id, demand.max(0.0), &mut source_at, &previous.governors, &mut book.governors,
-            );
+            let mut loads: Vec<CutLoad> = live
+                .iter()
+                .map(|l| CutLoad {
+                    entity: l.entity,
+                    demand: l.demand,
+                    ranked: l.rank.is_some(),
+                    cut: inputs.cut_before(l.entity, &previous.cuts),
+                })
+                .collect();
+            let pass = Pass { previous: &previous.governors, next: &mut book.governors, actions: &mut book.actions };
+            isl.frequency = inputs.advance(isl.id, &mut loads, &mut source_at, pass);
+            demand = super::protection::drawn_mw(&loads);
+            book.cuts.extend(loads.iter().filter(|l| l.cut > 0.0).map(|l| (l.entity, l.cut)));
+            cuts.extend(loads.iter().map(|l| (l.entity, l.cut)));
             isl.frequency.generation_mw
         } else {
             isl.frequency.generation_mw = supply.min(demand.max(0.0));
@@ -379,18 +393,20 @@ fn solve_flow(
 
     // Served MW per load.
     for l in &load_at {
-        let is_shed = shed.contains(&l.entity);
-        let served = if l.live && !is_shed {
-            l.demand * share.get(&l.island).copied().unwrap_or(0.0)
+        let cut = cuts.get(&l.entity).copied().unwrap_or(0.0);
+        let served = if l.live {
+            l.demand * (1.0 - cut) * share.get(&l.island).copied().unwrap_or(0.0)
         } else {
             0.0
         };
         if let Some(b) = book.buildings.get_mut(&l.entity) {
             b.served_mw = served;
-            b.shed = is_shed;
+            b.shed = cut > 0.0;
         }
         if let Some(isl) = islands.get_mut(&l.island) {
             isl.served_mw += served;
+            isl.shed_mw += l.demand * cut;
+            isl.shed_loads += usize::from(cut > 0.0);
         }
     }
 

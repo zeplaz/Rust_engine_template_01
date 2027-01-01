@@ -1,0 +1,27 @@
+(
+    // Loads are cut while the frequency is below this and still falling.
+    cut_hz: 49.0,
+    cut_every_s: 0.4,
+    // Largest cut in one step, as a share of the island's demand.
+    cut_step: 0.10,
+    // Plants leave the grid outside this band after the delay.
+    plant_low_hz: 47.5,
+    plant_high_hz: 51.5,
+    low_delay_s: 1.0,
+    high_delay_s: 2.0,
+    // Time a plant stays off before it runs up again.
+    plant_wait_s: 30.0,
+    // Above this a plant bypasses steam or spills water, faster than its ramp (share of rating a second).
+    bypass_hz: 50.5,
+    bypass_rate: 0.20,
+    // Loads come back in steps once the grid is steady.
+    back_hz: 49.8,
+    back_every_s: 2.0,
+    back_step: 0.05,
+    // Dip that one returning step may cause.
+    back_dip_hz: 0.2,
+    // Headroom kept free while loads come back, as a share of capacity.
+    back_reserve: 0.02,
+    // Two live islands may join when they are this close.
+    join_hz: 0.2,
+)
